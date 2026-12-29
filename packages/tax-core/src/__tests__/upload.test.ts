@@ -61,3 +61,14 @@ it("25MB 초과 파일 앞뒤 모두 처리", async () => {
   expect(results[1].message).toContain("25MB");
   expect(state.business.entries.map((e: any) => e.merchant)).toEqual(expect.arrayContaining(["앞","뒤"]));
 });
+
+it("같은 날 같은 금액 두 건 중 한 건 복구", async () => {
+  await mode("business");
+  const file = header+"2025-07-08,같은가게,3200,\n2025-07-08,같은가게,3200,";
+  const result = (await upload(file)).json();
+  const entries = result.state.business.entries.filter((e: any) => e.merchant === "같은가게");
+  expect(entries).toHaveLength(2);
+  await app.inject({ method: "DELETE", url: "/api/entries/"+entries[0].id });
+  const again = (await upload(file)).json();
+  expect(again.state.business.entries.filter((e: any) => e.merchant === "같은가게")).toHaveLength(2);
+});

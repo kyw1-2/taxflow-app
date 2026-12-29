@@ -113,11 +113,18 @@ export function addEntries(book: Book, entries: Entry[]): AddResult {
   const added: Entry[] = [];
   const rowIds: string[] = [];
   let duplicates = 0;
-  const before = [...book.entries];
+  const key = (entry: Entry) => [entry.date, entry.direction, entry.total].join("/");
+  const before = new Map<string, Entry[]>();
+  for (const row of book.entries) {
+    const group = key(row);
+    if (!before.has(group)) before.set(group, []);
+    before.get(group)!.push(row);
+  }
   const matched = new Set<string>();
   for (const entry of entries) {
     // 한 파일 안의 같은 금액 두 건은 실제로 두 번 산 것일 수 있어 이전 자료하고만 비교한다.
-    const twin = before.find((other) => !matched.has(other.id) && isSame(other, entry));
+    const twin = before.get(key(entry))?.find(other => !matched.has(other.id) &&
+      !other.docIds.some(id => entry.docIds.includes(id)) && isSame(other, entry));
     if (twin) {
       matched.add(twin.id);
       rowIds.push(twin.id);
