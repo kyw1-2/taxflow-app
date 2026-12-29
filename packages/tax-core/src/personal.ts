@@ -108,6 +108,8 @@ export type DeductCategory =
 export type PayMethod = "card" | "debit" | "cash";
 
 export interface DeductItem {
+  bundleAmounts?: { docId: string; amount: number }[];
+  amountEdited?: boolean;
   id: string;
   docIds: string[];
   /** 상호로만 추정한 체육시설. 지정 사업자·시설이용분 확인 전에는 일반 결제로 분류한다. */
@@ -362,6 +364,20 @@ const failDoc = (type: Doc["type"], message: string): PersonalIngest => ({
 const sameItem = (a: DeductItem, b: DeductItem) =>
   a.amount === b.amount && a.date === b.date && a.category === b.category && merchantKey(a.name) === merchantKey(b.name);
 
+const bundleConflict = "같은 연도 간소화 자료의 합계가 달라요. 해당 항목의 연간 합계를 확인해 주세요.";
+
+function reconcileBundle(item: DeductItem) {
+  if (!item.bundleAmounts?.length || item.amountEdited) return;
+  const values = new Set(item.bundleAmounts.map(row => row.amount));
+  if (values.size > 1) {
+    item.check = bundleConflict;
+    return;
+  }
+  if (item.check === bundleConflict) delete item.check;
+  item.amount = item.bundleAmounts[0]!.amount;
+  if (item.bundleAmounts.length === 1) delete item.bundleAmounts;
+}
+
 const payConflict = "같은 급여 자료의 결정세액이나 보험료가 달라요. 원본을 대조해 주세요.";
 
 function payDetail(docId: string, { settledTax, pension, health, employment }: Pick<Pay, PayField>): PayDetail {
@@ -451,19 +467,31 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
     const year = found.taxYear;
     if (!year || !Number.isInteger(year) || year < 2000 || year > 2099) return failDoc(found.type, "간소화 자료의 귀속연도를 확인할 수 없어 반영하지 않았어요. 원본을 확인해 주세요.");
     if (found.bundle.some(({ amount }) => !Number.isSafeInteger(amount) || amount < 0)) return failDoc(found.type, "간소화 금액을 확인할 수 없어 반영하지 않았어요. 원본을 확인해 주세요.");
-    // 간소화 자료를 항목별로 받는 경우 다른 항목과 다른 연도는 유지한다.
-    const keys = found.bundle.map(({ category }) => BUNDLE_MAP[category]);
-    book.items = book.items.filter((item) => item.source !== "hometax" || !item.date.startsWith(String(year)) ||
-      !keys.some((key) => key.category === item.category && key.pay === item.pay));
     const items = found.bundle.map<DeductItem>(({ category, amount }) => ({
       id: nextId("i"), docIds: [docId], ...BUNDLE_MAP[category], date: `${year}-12-31`,
       name: "간소화 자료", amount, source: "hometax", reason: "홈택스 간소화 자료",
     }));
-    book.items.push(...items);
-    return {
-      doc: okDoc(found.type, `${year}년 공제 항목 ${items.length}개를 읽었어요.${year !== book.year ? " 선택한 연도와 달라 계산에서 제외했어요." : ""}`, items.map((item) => ({ label: itemLabel(item), value: won(item.amount) })), items.length),
-      itemIds: items.map((item) => item.id),
-    };
+    // 파일 순서는 정정 여부를 증명하지 않는다. 같은 연도·항목·결제수단의 원본만 비교한다.
+    const linked = items.map(item => {
+      const prior = book.items.find(other => other.source === "hometax" && other.date.startsWith(String(year))
+        && other.category === item.category && other.pay === item.pay);
+      if (!prior) {
+        book.items.push(item);
+        return item;
+      }
+      prior.bundleAmounts ??= prior.docIds.map(id => ({ docId: id, amount: prior.amount }));
+      prior.bundleAmounts.push({ docId, amount: item.amount });
+      prior.docIds.push(docId);
+      reconcileBundle(prior);
+      return prior;
+    });
+    const doc = okDoc(found.type, `${year}년 공제 항목 ${items.length}개를 읽었어요.${year !== book.year ? " 선택한 연도와 달라 계산에서 제외했어요." : ""}`,
+      items.map(item => ({ label: itemLabel(item), value: won(item.amount) })), items.length);
+    if (linked.some(item => item.check === bundleConflict)) {
+      doc.status = "check";
+      doc.message = bundleConflict;
+    }
+    return { doc, itemIds: linked.map(item => item.id) };
   }
 
   const amount = found.amount ?? found.total;
@@ -970,6 +998,11 @@ export function removePersonalDoc(book: PersonalBook, docId: string): void {
     items.map((item) => ({ ...item, docIds: item.docIds.filter((id) => id !== docId) }));
   const hadDoc = new Set([...book.items, ...book.pays].filter((item) => item.docIds.includes(docId)).map((item) => item.id));
   book.items = drop(book.items).filter((item) => !hadDoc.has(item.id) || item.docIds.length > 0);
+  for (const item of book.items) {
+    if (!item.bundleAmounts || !hadDoc.has(item.id)) continue;
+    item.bundleAmounts = item.bundleAmounts.filter(row => row.docId !== docId);
+    reconcileBundle(item);
+  }
   book.pays = drop(book.pays).filter((pay) => !hadDoc.has(pay.id) || pay.docIds.length > 0);
   for (const pay of book.pays) {
     if (!pay.details || !hadDoc.has(pay.id)) continue;

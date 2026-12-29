@@ -339,6 +339,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       const { confirm, ...values } = parse(itemSchema, request.body);
       if (confirm && item.check && (!values.date || !values.amount)) throw new UserError("거래일과 금액을 원본과 대조해 주세요.");
       Object.assign(item, clean(values));
+      if (item.source === "hometax" && values.amount !== undefined) item.amountEdited = true;
       if (confirm) {
         delete item.check;
         delete item.dateMissing;

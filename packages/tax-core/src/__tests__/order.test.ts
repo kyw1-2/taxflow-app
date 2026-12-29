@@ -67,3 +67,19 @@ it("카드 총액을 공급가로 본 자산 분류는 세액이 밝혀지면 �
     expect(calculateVat(book).lines["45"]?.vat).toBe(0);
   }
 });
+
+it("간소화 같은 금액은 한 번, 다른 금액은 해당 항목만 보류", () => {
+  const bundle = (amount: number): Extraction => ({ ...stub, type: "year_end_bundle", taxYear: 2026,
+    bundle: [{ category: "pensionSavings", amount }, { category: "publicPension", amount: 400000 }] });
+  for (const amounts of [[1000000,2000000],[2000000,1000000]]) {
+    const book = createPersonalBook(today);
+    book.answers.gross = 50000000;
+    amounts.forEach((amount,i) => ingestPersonal(book,bundle(amount),String(i),today));
+    expect(calculatePersonal(book).credits.pension).toBe(0);
+    expect(calculatePersonal(book).deductions.pension).toBe(400000);
+    expect(book.items.find(i => i.category === "pensionSavings")?.check).toBeTruthy();
+    removePersonalDoc(book,"1");
+    expect(calculatePersonal(book).credits.pension).toBe(amounts[0]! * 15 / 100);
+    expect(calculatePersonal(book).deductions.pension).toBe(400000);
+  }
+});
