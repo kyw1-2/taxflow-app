@@ -57,3 +57,13 @@ it("세 원본 중 세액 충돌 한 건이면 순서에 관계없이 한 번만
     expect(calculateVat(book).inputVat).toBe(0);
   }
 });
+
+it("카드 총액을 공급가로 본 자산 분류는 세액이 밝혀지면 해제", () => {
+  const estimated = { merchant: "기계장비", supply: 1100000, vat: 0, total: 1100000, vatMissing: true };
+  const exact = { merchant: "기계장비", supply: 1000000, vat: 100000, total: 1100000 };
+  for (const order of [[estimated, exact], [exact, estimated]]) {
+    const book = cards(order);
+    expect(book.entries[0]?.account).not.toBe("asset");
+    expect(calculateVat(book).lines["45"]?.vat).toBe(0);
+  }
+});

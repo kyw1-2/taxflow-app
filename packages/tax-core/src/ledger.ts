@@ -79,6 +79,7 @@ function sourcesOf(entry: Entry): NonNullable<Entry["sources"]> {
   const { supply, vat, vatMissing, merchantNo, approvalNo, originalApprovalNo, cardNo, registered, vatBlocked, electronic } = entry;
   return entry.sources ?? entry.docIds.map(docId => ({
     docId, supply, vat, vatMissing, merchantNo, approvalNo, originalApprovalNo, cardNo, registered, vatBlocked, electronic,
+    classification: { account: entry.account, use: entry.use, reason: entry.reason },
   }));
 }
 
@@ -94,6 +95,12 @@ function rebuild(entry: Entry) {
     entry.total = first.supply + first.vat;
     entry.vatMissing = first.vatMissing;
     if (known.some(s => s.vat !== first.vat || s.supply !== first.supply)) entry.check ??= CONFLICT;
+  }
+  // 총액으로 추정한 자산 여부보다 공급가가 확인된 자료의 분류를 우선한다.
+  if (!entry.edited && entry.direction === "purchase" && !entry.gift) {
+    const choices = (known.length ? known : sources).flatMap(s => s.classification ?? []);
+    const picked = choices.find(c => c.use !== "ask") ?? choices[0];
+    if (picked) Object.assign(entry, picked);
   }
   entry.merchantNo = sources.find(s => s.merchantNo)?.merchantNo;
   entry.approvalNo = sources.find(s => s.approvalNo)?.approvalNo;
