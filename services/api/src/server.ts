@@ -1,668 +1,362 @@
-import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import fastifyMultipart from "@fastify/multipart";
 import fastifyStatic from "@fastify/static";
-import Fastify, {
-  type FastifyError,
-  type FastifyInstance,
-  type FastifyReply,
-} from "fastify";
+import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
-  LAW_CATALOG,
-  RELEASE_CALENDAR,
-  SEED_RULES,
-  TAX_TYPES,
-  UPDATE_PIPELINE,
-  UPDATE_SOURCES,
-  buildCaseSummary,
-  getCatalogSummary,
-  normalizePlanning,
-  type CaseState,
-  type DocumentKind,
-  type ExportRecord,
-  type FactRecord,
-  type TransactionRecord,
+  DEDUCT_CATEGORIES,
+  EVIDENCE_LABEL,
+  EXPENSE_ACCOUNTS,
+  type DeductCategory,
+  type Evidence,
+  createBook,
+  createDemoBook,
+  createDemoPersonal,
+  createPersonalBook,
+  flipDoc,
+  isBizNo,
+  formatBizNo,
+  nextId,
+  patchEntry,
+  removeDoc,
+  removePersonalDoc,
 } from "@taxflow/tax-core";
-import { answerAssistant, getAiMode } from "./assistant";
-import {
-  CardStatementParseError,
-  SAMPLE_CARD_STATEMENT_CSV,
-  parseCardStatement,
-  parseSampleCardStatement,
-  type ParsedCardStatement,
-} from "./documents";
-import { getCorpusMetadata, searchLawCorpus } from "./law-corpus";
+import { renderExcel } from "./excel";
+import { type FormId, FORM_FILES, renderForm } from "./forms-pdf";
+import { getArticle, getCorpusMetadata, searchLawCorpus } from "./law-corpus";
 import { getNtsQaMetadata, searchNtsQa } from "./nts-qa";
-import { buildOptimizationPayload } from "./optimization";
+import { ocrName } from "./read";
 import {
-  EXPORTS_DIR,
   REPO_ROOT,
-  UPLOADS_DIR,
-  ensureDataDirs,
-  loadState,
-  resetState,
-  saveState,
+  SHARED,
+  type Workspace,
+  deleteOriginal,
+  isVisitorId,
+  loadWorkspace,
+  newVisitorId,
+  readOriginal,
+  sweepVisitors,
+  todayKst,
+  uploadsDir,
+  withWorkspace,
 } from "./store";
-import { renderDocumentPack } from "./workbook";
+import { type UploadResult, ingestFile } from "./upload";
 
 const WEB_DIST = process.env.TAXFLOW_WEB_DIST
   ? path.resolve(process.env.TAXFLOW_WEB_DIST)
   : path.join(REPO_ROOT, "apps/web/dist");
-const UPLOADABLE_KINDS = [
-  "card_sales_statement",
-  "cash_receipt_statement",
-  "rent_evidence",
-  "payroll_evidence",
-  "insurance_evidence",
-  "depreciation_evidence",
-  "other",
-] as const;
+const VERSION = "2.0.0";
+const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 
-const uploadKindSchema = z.enum(UPLOADABLE_KINDS);
-const assistantSchema = z.object({
-  message: z.string().trim().min(1).max(500),
-});
-const factSchema = z.object({
-  code: z.enum([
-    "cash_receipt_sales_state",
-    "depreciable_asset_state",
-    "rent_expense_exists",
-    "payroll_exists",
-    "insurance_exists",
-  ]),
-  value: z.union([z.string(), z.boolean()]),
-});
-const planningSchema = z.object({
-  taxYear: z
-    .preprocess((value) => Number(value), z.union([z.literal(2026), z.literal(2027)]))
-    .default(2026),
-  pensionSavings: z.coerce.number().min(0).max(100_000_000),
-  retirementPension: z.coerce.number().min(0).max(100_000_000),
-  incomeBand: z.enum(["over45", "under45"]),
-  youth: z.boolean().optional().default(false),
-  birthOrder: z.enum(["none", "first", "second", "third"]).optional().default("none"),
-  children: z.coerce.number().int().min(0).max(10),
-  treatments: z
-    .object({
-      businessGift: z.object({
-        enabled: z.boolean(),
-        deemedSupply: z.boolean(),
-        inputVatDeducted: z.boolean(),
-        marketValue: z.coerce.number().min(0).max(100_000_000),
-      }),
-      buyerInvoice: z.object({
-        enabled: z.boolean(),
-        invoiceObtained: z.boolean(),
-        withinWindow: z.boolean(),
-        supplyAmount: z.coerce.number().min(0).max(100_000_000),
-      }),
-      vehicleCarryforward: z.object({
-        enabled: z.boolean(),
-        carryforwardAmount: z.coerce.number().min(0).max(100_000_000),
-        stillBusinessUse: z.boolean(),
-        specialInsurance: z.boolean(),
-      }),
-    })
-    .optional(),
-});
+const money = z.number().int().min(0).max(1_000_000_000_000);
+const signed = z.number().int().min(-1_000_000_000_000).max(1_000_000_000_000);
+const text = z.string().trim().max(120);
+const date = z.string().regex(/^20\d{2}-\d{2}-\d{2}$/);
+const count = z.number().int().min(0).max(20);
+const modeSchema = z.object({ mode: z.enum(["business", "personal"]) });
+const evidence = z.enum(Object.keys(EVIDENCE_LABEL) as [Evidence, ...Evidence[]]);
 
-function sha256(buffer: Buffer | string): string {
-  return createHash("sha256").update(buffer).digest("hex");
+const entrySchema = z.object({
+  date, merchant: text.min(1), supply: signed, vat: signed, evidence,
+  account: z.enum(["sales", ...EXPENSE_ACCOUNTS]),
+  use: z.enum(["business", "personal"]), direction: z.enum(["sale", "purchase"]),
+}).partial();
+const answersSchema = z.object({
+  children: count.nullable(), dependents: count.nullable(), pensionSavings: money.nullable(), retirementPension: money.nullable(),
+  yellowUmbrella: money.nullable(), nationalPension: money.nullable(), healthInsurance: money.nullable(), incomePrepaid: money.nullable(),
+  vatPrepaid: money.nullable(), consumerFacing: z.boolean().nullable(), vehicle: z.enum(["passenger", "deductible"]).nullable(),
+}).partial();
+const profileSchema = z.object({
+  name: text, owner: text, bizNo: text, birth: text, openDate: text, address: text, bizType: text, bizItem: text, industryCode: text,
+  phone: text, mobile: text, email: text, taxOffice: text, taxpayer: z.enum(["general", "simplified", "exempt"]),
+}).partial();
+const periodSchema = z.object({ year: z.number().int().min(2020).max(2035), half: z.union([z.literal(1), z.literal(2)]) });
+const personalSchema = z.object({
+  year: z.number().int().min(2020).max(2035),
+  person: z.object({ name: text, company: text, companyNo: text, mobile: text, address: text }).partial(),
+  answers: z.object({
+    job: z.enum(["employee", "freelancer", "both"]).nullable(), gross: money.nullable(), withheld: money.nullable(), spouse: z.boolean().nullable(),
+    olderChildren: count.nullable(), youngerChildren: count.nullable(), newborn: count.nullable(), parents: count.nullable(), seniors: count.nullable(),
+    disabled: count.nullable(), married: z.boolean().nullable(), noHouse: z.boolean().nullable(), smallCompany: z.enum(["youth", "other", "no"]).nullable(),
+    freelanceCode: z.string().regex(/^\d{6}$/).nullable(), bigFreelance: z.boolean().nullable(),
+  }).partial(),
+}).partial();
+const category = z.enum(DEDUCT_CATEGORIES as [DeductCategory, ...DeductCategory[]]);
+const itemSchema = z.object({
+  category, pay: z.enum(["card", "debit", "cash"]).nullable(), date, name: text, amount: money, keep: z.boolean(),
+}).partial();
+const paySchema = z.object({ gross: money, tax: money, pension: money, health: money, employment: money, date, payer: text }).partial();
+
+/** 화면에 그대로 보여줄 오류 */
+class UserError extends Error {
+  constructor(message: string, readonly status = 400) {
+    super(message);
+  }
 }
-
-function daysUntil(date: string): number {
-  const todayKst = new Date(Date.now() + 9 * 60 * 60 * 1000)
-    .toISOString()
-    .slice(0, 10);
-  const today = Date.parse(`${todayKst}T00:00:00Z`);
-  const target = Date.parse(`${date}T00:00:00Z`);
-  return Math.ceil((target - today) / 86_400_000);
-}
-
-async function bootstrapPayload(state: CaseState) {
-  return {
-    state,
-    summary: buildCaseSummary(state),
-    catalog: {
-      summary: getCatalogSummary(),
-      taxTypes: TAX_TYPES,
-      laws: LAW_CATALOG,
-      sources: UPDATE_SOURCES,
-      pipeline: UPDATE_PIPELINE,
-      calendar: RELEASE_CALENDAR,
-      seedRules: SEED_RULES,
-    },
-    aiMode: getAiMode(),
-    corpus: await getCorpusMetadata(),
-    qa: await getNtsQaMetadata(),
-    dueDays: daysUntil(state.filing.dueDate),
-    serverTime: new Date().toISOString(),
-  };
-}
-
-function setConfirmedFact(
-  state: CaseState,
-  code: string,
-  value: FactRecord["value"],
-  valueType: FactRecord["valueType"],
-  source: string,
-): void {
-  const next: FactRecord = {
-    code,
-    value,
-    valueType,
-    status: "confirmed",
-    source,
-    updatedAt: new Date().toISOString(),
-  };
-  const index = state.facts.findIndex((fact) => fact.code === code);
-  if (index >= 0) state.facts[index] = next;
-  else state.facts.push(next);
-}
-
-function appendCardStatement(
-  state: CaseState,
-  parsed: ParsedCardStatement,
-  document: {
-    id: string;
-    name: string;
-    uploadedAt: string;
-    size: number;
-    sha256: string;
-    sourceLabel: string;
-  },
-): void {
-  state.documents.push({
-    id: document.id,
-    name: document.name,
-    kind: "card_sales_statement",
-    status: "confirmed",
-    source: "upload",
-    uploadedAt: document.uploadedAt,
-    size: document.size,
-    sha256: document.sha256,
-    summary: `${parsed.rowCount}건 · 공급가액 ${parsed.supplyTotal.toLocaleString("ko-KR")}원`,
-  });
-
-  parsed.rows.forEach((row, index) => {
-    const transaction: TransactionRecord = {
-      id: `tx_${randomUUID().slice(0, 10)}`,
-      date: row.date,
-      counterparty: row.merchant,
-      direction: "sale",
-      kind: "card_sale",
-      evidenceType: "카드매출",
-      supplyAmount: row.supplyAmount,
-      vatAmount: row.vatAmount,
-      totalAmount: row.totalAmount,
-      confirmed: true,
-      source: `${document.sourceLabel} · ${index + 2}행`,
-    };
-    state.transactions.push(transaction);
-  });
-
-  setConfirmedFact(
-    state,
-    "card_sales_supply",
-    parsed.supplyTotal,
-    "won",
-    `${document.name} 합계`,
-  );
-  setConfirmedFact(
-    state,
-    "card_sales_vat",
-    parsed.vatTotal,
-    "won",
-    `${document.name} 합계`,
-  );
-}
-
-function findCaseMismatch(caseId: string, state: CaseState): boolean {
-  return caseId !== state.caseId;
-}
-
-function unsupportedFileKind(reply: FastifyReply) {
-  return reply.code(422).send({
-    error: "UNSUPPORTED_FILE",
-    message: "PDF, 이미지, CSV, XLSX 문서를 올려주세요.",
-  });
-}
+const parse = <T>(schema: z.ZodType<T>, body: unknown): T => {
+  const result = schema.safeParse(body);
+  if (!result.success) throw new UserError("입력한 값을 확인해 주세요.");
+  return result.data;
+};
+const bookOf = (workspace: Workspace) => (workspace.mode === "personal" ? workspace.personal : workspace.business);
+const clean = <T extends object>(value: T) =>
+  Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as Partial<T>;
 
 export async function buildServer(): Promise<FastifyInstance> {
-  await ensureDataDirs();
-  const app = Fastify({ logger: false, bodyLimit: 2 * 1024 * 1024 });
-  await app.register(fastifyMultipart, {
-    limits: { fileSize: 25 * 1024 * 1024, files: 1 },
-  });
+  const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "warn" }, bodyLimit: 1024 * 1024, trustProxy: SHARED ? "127.0.0.1" : false });
+  await app.register(fastifyMultipart, { limits: { fileSize: 25 * 1024 * 1024, files: 50 } });
 
-  app.addHook("onSend", async (_request, reply, payload) => {
-    reply.header("X-Content-Type-Options", "nosniff");
-    reply.header("Referrer-Policy", "no-referrer");
-    reply.header("X-Frame-Options", "DENY");
-    return payload;
-  });
-
-  app.get("/api/health", async () => ({
-    ok: true,
-    name: "taxflow-api",
-    baseVersion: getCatalogSummary().baseVersion,
-    now: new Date().toISOString(),
-  }));
-
-  app.get("/api/bootstrap", async () => {
-    const state = await loadState();
-    return await bootstrapPayload(state);
-  });
-
-  app.get("/api/law-corpus", async (request, reply) => {
-    const query = z
-      .object({
-        query: z.string().trim().max(120).optional(),
-        lawId: z.string().trim().max(80).optional(),
-        limit: z.coerce.number().int().min(1).max(20).optional(),
-      })
-      .safeParse(request.query);
-    if (!query.success) {
-      return reply.code(400).send({
-        error: "INVALID_QUERY",
-        message: "검색어를 확인해 주세요.",
-      });
+  app.addHook("onRequest", async (request, reply) => {
+    reply.headers({
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "X-Frame-Options": "DENY",
+      "Permissions-Policy": "geolocation=(), microphone=()",
+      "Content-Security-Policy":
+        "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+    });
+    const host = request.headers.host ?? "";
+    // 내 컴퓨터에서만 쓰는 서버를 다른 웹페이지가 몰래 부르지 못하게 한다.
+    if (!SHARED && !LOOPBACK.test(host) && LOOPBACK.test(process.env.HOST ?? "127.0.0.1")) {
+      return reply.code(403).send({ message: "허용되지 않은 주소예요." });
     }
-    const [metadata, result] = await Promise.all([
-      getCorpusMetadata(),
-      searchLawCorpus(query.data.query ?? "", {
-        lawId: query.data.lawId,
-        limit: query.data.limit,
-      }),
-    ]);
-    return { metadata, ...result };
+    const { origin } = request.headers;
+    if (origin && request.method !== "GET" && request.method !== "HEAD") {
+      const from = URL.canParse(origin) ? new URL(origin).host : "";
+      if (from !== host) return reply.code(403).send({ message: "허용되지 않은 요청이에요." });
+    }
   });
 
-  app.get("/api/nts-qa", async (request, reply) => {
-    const query = z
-      .object({
-        query: z.string().trim().max(120).optional(),
-        taxType: z.string().trim().max(40).optional(),
-        limit: z.coerce.number().int().min(1).max(20).optional(),
-      })
-      .safeParse(request.query);
-    if (!query.success) {
-      return reply.code(400).send({
-        error: "INVALID_QUERY",
-        message: "검색어를 확인해 주세요.",
-      });
+  /** 같이 쓰는 서버에서는 쿠키로 보관함을 나눈다. 내 컴퓨터에서는 항상 하나다. */
+  const visitorOf = (request: FastifyRequest, reply: FastifyReply): string | null => {
+    if (!SHARED) return null;
+    const found = request.headers.cookie?.match(/(?:^|;\s*)tf_box=([0-9a-f]{48})/)?.[1];
+    if (isVisitorId(found)) return found;
+    const id = newVisitorId();
+    const secure = request.protocol === "https" ? "; Secure" : "";
+    reply.header("Set-Cookie", `tf_box=${id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400${secure}`);
+    request.headers.cookie = `tf_box=${id}`;
+    return id;
+  };
+  const view = (workspace: Workspace) => ({ ...workspace, today: todayKst(), shared: SHARED, appVersion: VERSION });
+  const change = (request: FastifyRequest, reply: FastifyReply, work: (workspace: Workspace, visitor: string | null) => Promise<void> | void) => {
+    const visitor = visitorOf(request, reply);
+    return withWorkspace(visitor, async (workspace) => {
+      await work(workspace, visitor);
+      return view(workspace);
+    });
+  };
+  const idOf = (request: FastifyRequest) => (request.params as { id: string }).id;
+
+  app.get("/api/health", async () => {
+    const [law, qa] = await Promise.all([getCorpusMetadata(), getNtsQaMetadata()]);
+    return { ok: true, version: VERSION, ocr: ocrName, lawDocuments: law?.documentCount ?? 0, qaDocuments: qa?.documentCount ?? 0 };
+  });
+  app.get("/api/state", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    return view(await loadWorkspace(visitorOf(request, reply)));
+  });
+  app.post("/api/mode", (request, reply) =>
+    change(request, reply, (workspace) => { workspace.mode = parse(modeSchema, request.body).mode; }));
+
+  app.post("/api/documents", async (request, reply) => {
+    const visitor = visitorOf(request, reply);
+    await withWorkspace(visitor, (workspace) => {
+      if (!workspace.mode) throw new UserError("먼저 개인인지 사업자인지 골라 주세요.");
+      if (!bookOf(workspace).demo) return;
+      if (workspace.mode === "personal") workspace.personal = createPersonalBook(todayKst());
+      else workspace.business = createBook(todayKst());
+    });
+    const results: UploadResult[] = [];
+    const running = new Set<Promise<void>>();
+    let order = 0;
+    for await (const part of request.files()) {
+      const buffer = await part.toBuffer();
+      const index = order;
+      order += 1;
+      const job: Promise<void> = ingestFile(visitor, { name: part.filename, buffer }).then((result) => { results[index] = result; }).finally(() => running.delete(job));
+      running.add(job);
+      if (running.size >= 3) await Promise.race(running);
     }
-    const [metadata, result] = await Promise.all([
-      getNtsQaMetadata(),
-      searchNtsQa(query.data.query ?? "", {
-        taxType: query.data.taxType,
-        limit: query.data.limit,
-      }),
-    ]);
-    return { metadata, ...result };
+    await Promise.all(running);
+    if (results.length === 0) throw new UserError("올린 파일이 없어요.");
+    return { results, state: view(await loadWorkspace(visitor)) };
   });
 
-  app.get("/api/optimization", async () => {
-    const state = await loadState();
-    return buildOptimizationPayload(state);
+  app.get("/api/documents/:id/file", async (request, reply) => {
+    const visitor = visitorOf(request, reply);
+    const workspace = await loadWorkspace(visitor);
+    const doc = [...workspace.business.docs, ...workspace.personal.docs].find((item) => item.id === idOf(request));
+    if (!doc) throw new UserError("원본을 찾지 못했어요.", 404);
+    const buffer = await readOriginal(visitor, doc.id).catch(() => null);
+    if (!buffer) throw new UserError("예시 자료에는 원본이 없어요.", 404);
+    const inline: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", bmp: "image/bmp", heic: "image/heic", pdf: "application/pdf" };
+    const type = inline[doc.ext];
+    return reply
+      .header("Content-Type", type ?? "application/octet-stream")
+      .header("Content-Disposition", `${type ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(doc.name)}`)
+      .header("X-Frame-Options", "SAMEORIGIN")
+      .header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'")
+      .header("Cache-Control", "private, max-age=3600")
+      .send(buffer);
   });
+  app.delete("/api/documents/:id", (request, reply) =>
+    change(request, reply, async (workspace, visitor) => {
+      removeDoc(workspace.business, idOf(request));
+      removePersonalDoc(workspace.personal, idOf(request));
+      if (z.uuid().safeParse(idOf(request)).success) await deleteOriginal(visitor, idOf(request));
+    }));
+  app.post("/api/documents/:id/flip", (request, reply) =>
+    change(request, reply, ({ business }) => {
+      flipDoc(business, idOf(request));
+      const doc = business.docs.find((item) => item.id === idOf(request));
+      if (doc) delete doc.unsure;
+    }));
+  app.post("/api/documents/:id/sure", (request, reply) =>
+    change(request, reply, ({ business }) => {
+      const doc = business.docs.find((item) => item.id === idOf(request));
+      if (doc) delete doc.unsure;
+    }));
 
-  app.post("/api/cases/:caseId/planning", async (request, reply) => {
-    const state = await loadState();
-    const { caseId } = request.params as { caseId: string };
-    if (findCaseMismatch(caseId, state)) {
-      return reply.code(404).send({ error: "CASE_NOT_FOUND" });
-    }
-    const parsed = planningSchema.safeParse(request.body);
-    if (!parsed.success) {
-      return reply.code(400).send({
-        error: "INVALID_PLANNING",
-        message: "납입액·소득구간·자녀 수를 확인해 주세요.",
-      });
-    }
-    state.planning = normalizePlanning(parsed.data);
-    await saveState(state);
-    return buildOptimizationPayload(state);
-  });
-
-  app.get("/api/sample/card-statement.csv", async (_request, reply) => {
-    reply.header("Content-Type", "text/csv; charset=utf-8");
-    reply.header(
-      "Content-Disposition",
-      'attachment; filename="taxflow_sample_card_statement.csv"',
-    );
-    return SAMPLE_CARD_STATEMENT_CSV;
-  });
-
-  app.post("/api/cases/:caseId/sample-card", async (request, reply) => {
-    const state = await loadState();
-    const { caseId } = request.params as { caseId: string };
-    if (findCaseMismatch(caseId, state)) {
-      return reply.code(404).send({ error: "CASE_NOT_FOUND" });
-    }
-    const already = state.documents.some(
-      (document) =>
-        document.kind === "card_sales_statement" &&
-        document.status === "confirmed",
-    );
-    if (!already) {
-      const parsed = parseSampleCardStatement();
-      const now = new Date().toISOString();
-      const id = `doc_${randomUUID().slice(0, 8)}`;
-      const name = "샘플_2026_2기_카드매출_명세.csv";
-      const bytes = Buffer.from(SAMPLE_CARD_STATEMENT_CSV, "utf8");
-      const stored = path.join(UPLOADS_DIR, `${id}.csv`);
-      await writeFile(stored, bytes);
-      appendCardStatement(state, parsed, {
-        id,
-        name,
-        uploadedAt: now,
-        size: bytes.byteLength,
-        sha256: sha256(bytes),
-        sourceLabel: name,
-      });
-      await saveState(state);
-    }
-    return await bootstrapPayload(await loadState());
-  });
-
-  app.post("/api/cases/:caseId/documents", async (request, reply) => {
-    const state = await loadState();
-    const { caseId } = request.params as { caseId: string };
-    if (findCaseMismatch(caseId, state)) {
-      return reply.code(404).send({ error: "CASE_NOT_FOUND" });
-    }
-    const query = uploadKindSchema.safeParse(
-      (request.query as { kind?: string } | undefined)?.kind,
-    );
-    if (!query.success) {
-      return reply.code(400).send({
-        error: "INVALID_DOCUMENT_KIND",
-        message: "문서 종류를 선택해 주세요.",
-      });
-    }
-    const kind: DocumentKind = query.data;
-    let part: Awaited<ReturnType<typeof request.file>> | null = null;
-    try {
-      part = await request.file();
-    } catch (error) {
-      if ((error as { code?: string }).code === "FST_REQ_FILE_TOO_LARGE") {
-        return reply.code(413).send({
-          error: "FILE_TOO_LARGE",
-          message: "파일은 25MB 이하로 올려주세요.",
-        });
+  app.patch("/api/entries/:id", (request, reply) =>
+    change(request, reply, ({ business }) => {
+      const patch = clean(parse(entrySchema, request.body)) as Parameters<typeof patchEntry>[2];
+      if (!patchEntry(business, idOf(request), patch)) throw new UserError("이미 지워진 거래예요.", 404);
+    }));
+  app.delete("/api/entries/:id", (request, reply) =>
+    change(request, reply, ({ business }) => { business.entries = business.entries.filter((entry) => entry.id !== idOf(request)); }));
+  app.patch("/api/answers", (request, reply) =>
+    change(request, reply, ({ business }) => { Object.assign(business.answers, clean(parse(answersSchema, request.body))); }));
+  app.patch("/api/profile", (request, reply) =>
+    change(request, reply, ({ business }) => {
+      const patch = clean(parse(profileSchema, request.body));
+      if (patch.bizNo) {
+        if (!isBizNo(patch.bizNo)) throw new UserError("사업자등록번호가 맞지 않아요. 숫자 10자리를 확인해 주세요.");
+        patch.bizNo = formatBizNo(patch.bizNo);
       }
-      return reply.code(400).send({
-        error: "FILE_REQUIRED",
-        message: "업로드할 파일을 선택해 주세요.",
-      });
-    }
-    if (!part) {
-      return reply.code(400).send({
-        error: "FILE_REQUIRED",
-        message: "업로드할 파일을 선택해 주세요.",
-      });
-    }
-    const originalName = part.filename?.trim() || "증빙파일";
-    const extension = path.extname(originalName).toLowerCase();
-    if (
-      kind === "card_sales_statement" &&
-      ![".csv", ".xlsx"].includes(extension)
-    ) {
-      return reply.code(422).send({
-        error: "CARD_STATEMENT_FORMAT",
-        message:
-          "카드매출 명세는 .csv 또는 .xlsx 파일로 올려주세요. 샘플 CSV를 참고할 수 있어요.",
-      });
-    }
-    if (
-      kind !== "card_sales_statement" &&
-      ![".pdf", ".png", ".jpg", ".jpeg", ".xlsx", ".csv", ".docx", ".hwp", ".hwpx"].includes(
-        extension,
-      )
-    ) {
-      return unsupportedFileKind(reply);
-    }
-    let buffer: Buffer;
-    try {
-      buffer = await part.toBuffer();
-    } catch {
-      return reply.code(413).send({
-        error: "FILE_TOO_LARGE",
-        message: "파일은 25MB 이하로 올려주세요.",
-      });
-    }
-    if (buffer.byteLength === 0) {
-      return reply.code(422).send({
-        error: "EMPTY_FILE",
-        message: "비어 있는 파일은 업로드할 수 없습니다.",
-      });
-    }
+      Object.assign(business.profile, patch);
+    }));
+  app.patch("/api/period", (request, reply) =>
+    change(request, reply, ({ business }) => { business.period = parse(periodSchema, request.body); }));
 
-    let parsed: ParsedCardStatement | null = null;
-    if (kind === "card_sales_statement") {
-      try {
-        parsed = await parseCardStatement(buffer, originalName);
-      } catch (error) {
-        const message =
-          error instanceof CardStatementParseError
-            ? error.message
-            : "카드매출 명세를 해석하지 못했습니다.";
-        return reply.code(422).send({
-          error: "CARD_STATEMENT_PARSE_FAILED",
-          message,
-        });
+  app.patch("/api/personal", (request, reply) =>
+    change(request, reply, ({ personal }) => {
+      const patch = parse(personalSchema, request.body);
+      if (patch.year) personal.year = patch.year;
+      Object.assign(personal.person, clean(patch.person ?? {}));
+      Object.assign(personal.answers, clean(patch.answers ?? {}));
+    }));
+  app.patch("/api/pays/:id", (request, reply) =>
+    change(request, reply, ({ personal }) => {
+      const pay = personal.pays.find((item) => item.id === idOf(request));
+      if (!pay) throw new UserError("이미 지워진 자료예요.", 404);
+      Object.assign(pay, clean(parse(paySchema, request.body)));
+    }));
+  app.delete("/api/pays/:id", (request, reply) =>
+    change(request, reply, ({ personal }) => { personal.pays = personal.pays.filter((item) => item.id !== idOf(request)); }));
+  /** 직접 적은 금액. 같은 종류를 다시 적으면 바꿔 넣는다. */
+  app.post("/api/items", (request, reply) =>
+    change(request, reply, ({ personal }) => {
+      const body = parse(z.object({ category, amount: money }), request.body);
+      personal.items = personal.items.filter((item) => !(item.source === "manual" && item.category === body.category));
+      if (body.amount > 0) {
+        personal.items.push({ id: nextId("i"), docIds: [], ...body, pay: null, date: `${personal.year}-12-31`, name: "직접 적은 금액", source: "manual", reason: "직접 적은 금액이에요." });
       }
-    }
+    }));
+  app.patch("/api/items/:id", (request, reply) =>
+    change(request, reply, ({ personal }) => {
+      const item = personal.items.find((other) => other.id === idOf(request));
+      if (!item) throw new UserError("이미 지워진 항목이에요.", 404);
+      Object.assign(item, clean(parse(itemSchema, request.body)));
+      delete item.check;
+    }));
+  app.delete("/api/items/:id", (request, reply) =>
+    change(request, reply, ({ personal }) => { personal.items = personal.items.filter((item) => item.id !== idOf(request)); }));
 
-    const now = new Date().toISOString();
-    const id = `doc_${randomUUID().slice(0, 8)}`;
-    const safeName =
-      originalName.replace(/[^\p{L}\p{N}._()\- ]/gu, "_").slice(0, 120) ||
-      "증빙파일";
-    const storedPath = path.join(UPLOADS_DIR, `${id}${extension}`);
-    await writeFile(storedPath, buffer);
-    const fileSha = sha256(buffer);
+  app.post("/api/demo", (request, reply) =>
+    change(request, reply, (workspace) => {
+      const { mode } = parse(modeSchema, request.body);
+      const book = mode === "personal" ? workspace.personal : workspace.business;
+      if (book.docs.length > 0 && !book.demo) throw new UserError("내 자료가 있어서 예시를 열지 않았어요.", 409);
+      workspace.mode = mode;
+      if (mode === "personal") workspace.personal = createDemoPersonal(todayKst());
+      else workspace.business = createDemoBook(todayKst());
+    }));
+  /** 지금 보고 있는 쪽(개인 또는 사업자)만 비운다. */
+  app.post("/api/clear", (request, reply) =>
+    change(request, reply, async (workspace, visitor) => {
+      const { mode } = parse(modeSchema, request.body);
+      const book = mode === "personal" ? workspace.personal : workspace.business;
+      await Promise.all(book.docs.filter((doc) => z.uuid().safeParse(doc.id).success).map((doc) => deleteOriginal(visitor, doc.id)));
+      if (mode === "personal") workspace.personal = createPersonalBook(todayKst());
+      else workspace.business = createBook(todayKst());
+      if (workspace.business.docs.length + workspace.personal.docs.length === 0) await rm(uploadsDir(visitor), { recursive: true, force: true });
+    }));
 
-    if (kind === "card_sales_statement" && parsed) {
-      appendCardStatement(state, parsed, {
-        id,
-        name: safeName,
-        uploadedAt: now,
-        size: buffer.byteLength,
-        sha256: fileSha,
-        sourceLabel: safeName,
-      });
-    } else {
-      state.documents.push({
-        id,
-        name: safeName,
-        kind,
-        status: "confirmed",
-        source: "upload",
-        uploadedAt: now,
-        size: buffer.byteLength,
-        sha256: fileSha,
-        summary: "업로드 확인",
-      });
-      if (kind === "cash_receipt_statement") {
-        setConfirmedFact(
-          state,
-          "cash_receipt_sales_state",
-          "issued",
-          "enum",
-          "현금영수증 매출 명세 업로드",
-        );
-      }
-    }
-    await saveState(state);
-    return await bootstrapPayload(await loadState());
+  app.get("/api/forms/:id", async (request, reply) => {
+    const id = idOf(request).replace(/\.pdf$/, "") as FormId;
+    if (!(id in FORM_FILES)) throw new UserError("없는 서식이에요.", 404);
+    const workspace = await loadWorkspace(visitorOf(request, reply));
+    const { name, bytes } = await renderForm(id, workspace);
+    const download = (request.query as { download?: string }).download === "1";
+    return reply
+      .header("Content-Type", "application/pdf")
+      .header("Content-Disposition", `${download ? "attachment" : "inline"}; filename="${id}.pdf"; filename*=UTF-8''${encodeURIComponent(name)}`)
+      .header("X-Frame-Options", "SAMEORIGIN")
+      .header("Content-Security-Policy", "frame-ancestors 'self'")
+      .header("Cache-Control", "no-store")
+      .send(Buffer.from(bytes));
+  });
+  app.get("/api/export.xlsx", async (request, reply) => {
+    const { name, buffer } = await renderExcel(await loadWorkspace(visitorOf(request, reply)));
+    return reply
+      .header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+      .header("Content-Disposition", `attachment; filename="taxflow.xlsx"; filename*=UTF-8''${encodeURIComponent(name)}`)
+      .header("Cache-Control", "no-store")
+      .send(buffer);
   });
 
-  app.post("/api/cases/:caseId/facts", async (request, reply) => {
-    const state = await loadState();
-    const { caseId } = request.params as { caseId: string };
-    if (findCaseMismatch(caseId, state)) {
-      return reply.code(404).send({ error: "CASE_NOT_FOUND" });
-    }
-    const parsed = factSchema.safeParse(request.body);
-    if (!parsed.success) {
-      return reply.code(400).send({
-        error: "INVALID_FACT",
-        message: "확인할 항목과 값이 올바르지 않습니다.",
-      });
-    }
-    const { code, value } = parsed.data;
-    if (
-      (code === "cash_receipt_sales_state" ||
-        code === "depreciable_asset_state") &&
-      value !== "none"
-    ) {
-      return reply.code(400).send({ error: "INVALID_FACT_VALUE" });
-    }
-    if (
-      ["rent_expense_exists", "payroll_exists", "insurance_exists"].includes(
-        code,
-      ) &&
-      value !== false
-    ) {
-      return reply.code(400).send({ error: "INVALID_FACT_VALUE" });
-    }
-    setConfirmedFact(
-      state,
-      code,
-      value,
-      typeof value === "boolean" ? "boolean" : "enum",
-      "사용자 확인",
-    );
-    await saveState(state);
-    return await bootstrapPayload(await loadState());
+  app.get("/api/law", async (request) => {
+    const { q = "" } = request.query as { q?: string };
+    const query = q.trim().slice(0, 100);
+    if (!query) return { law: [], qa: [] };
+    const [law, qa] = await Promise.all([searchLawCorpus(query, { limit: 12 }), searchNtsQa(query, { limit: 8 })]);
+    return { law: law.results, qa: qa.results };
+  });
+  app.get("/api/article", async (request) => {
+    const { law = "", article = "" } = request.query as { law?: string; article?: string };
+    const found = await getArticle(law, article);
+    if (!found) throw new UserError("조문을 찾지 못했어요.", 404);
+    return found;
   });
 
-  app.post("/api/cases/:caseId/render", async (request, reply) => {
-    const state = await loadState();
-    const { caseId } = request.params as { caseId: string };
-    if (findCaseMismatch(caseId, state)) {
-      return reply.code(404).send({ error: "CASE_NOT_FOUND" });
-    }
-    const summary = buildCaseSummary(state);
-    const buffer = await renderDocumentPack(state, summary);
-    const id = `exp_${randomUUID().slice(0, 8)}`;
-    const stored = path.join(EXPORTS_DIR, `${id}.xlsx`);
-    await writeFile(stored, buffer);
-    const safeBusiness = state.business.name.replace(
-      /[^\p{L}\p{N}_-]/gu,
-      "",
-    );
-    const fileName = `TaxFlow_${safeBusiness}_${state.filing.periodStart.replaceAll("-", "")}_${state.filing.periodEnd.replaceAll("-", "")}.xlsx`;
-    const record: ExportRecord = {
-      id,
-      fileName,
-      createdAt: new Date().toISOString(),
-      sha256: sha256(buffer),
-      size: buffer.byteLength,
-      status:
-        summary.readiness.status === "review_ready" ? "final" : "review",
-      satisfiedCount: summary.readiness.satisfied,
-      totalCount: summary.readiness.total,
-      blockingCount: summary.readiness.p0Blockers,
-    };
-    state.exports.unshift(record);
-    state.exports = state.exports.slice(0, 20);
-    await saveState(state);
-    return {
-      ...(await bootstrapPayload(await loadState())),
-      exportId: id,
-    };
-  });
-
-  app.get("/api/exports/:exportId/download", async (request, reply) => {
-    const state = await loadState();
-    const { exportId } = request.params as { exportId: string };
-    const record = state.exports.find((item) => item.id === exportId);
-    if (!record) {
-      return reply.code(404).send({ error: "EXPORT_NOT_FOUND" });
-    }
-    const filePath = path.join(EXPORTS_DIR, `${exportId}.xlsx`);
-    if (!existsSync(filePath)) {
-      return reply.code(404).send({ error: "EXPORT_FILE_NOT_FOUND" });
-    }
-    const buffer = await readFile(filePath);
-    const encoded = encodeURIComponent(record.fileName);
-    reply.header(
-      "Content-Type",
-      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    );
-    reply.header(
-      "Content-Disposition",
-      `attachment; filename="taxflow-document-pack.xlsx"; filename*=UTF-8''${encoded}`,
-    );
-    reply.header("Content-Length", buffer.byteLength);
-    return reply.send(buffer);
-  });
-
-  app.post("/api/assistant", async (request, reply) => {
-    const parsed = assistantSchema.safeParse(request.body);
-    if (!parsed.success) {
-      return reply.code(400).send({
-        error: "INVALID_MESSAGE",
-        message: "질문을 한 문장으로 입력해 주세요.",
-      });
-    }
-    const state = await loadState();
-    const summary = buildCaseSummary(state);
-    return answerAssistant(parsed.data.message, state, summary);
-  });
-
-  app.post("/api/demo/reset", async () => {
-    const state = await resetState();
-    return await bootstrapPayload(state);
-  });
-
-  app.setErrorHandler((error: FastifyError, request, reply) => {
+  app.setErrorHandler((error: FastifyError | UserError, request, reply) => {
+    if (error instanceof UserError) return reply.code(error.status).send({ message: error.message });
+    const code = (error as FastifyError).code;
+    if (code === "FST_REQ_FILE_TOO_LARGE") return reply.code(413).send({ message: "파일 하나는 25MB까지 올릴 수 있어요." });
+    if (code === "FST_FILES_LIMIT") return reply.code(413).send({ message: "한 번에 50개까지 올릴 수 있어요." });
     request.log.error(error);
-    const message =
-      error.code === "FST_REQ_FILE_TOO_LARGE"
-        ? "파일은 25MB 이하로 올려주세요."
-        : "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.";
-    const status = error.code === "FST_REQ_FILE_TOO_LARGE" ? 413 : 500;
-    return reply.code(status).send({ error: "REQUEST_FAILED", message });
+    const status = (error as FastifyError).statusCode;
+    return reply.code(status && status < 500 ? status : 500).send({ message: "처리하지 못했어요. 잠시 뒤 다시 해 주세요." });
   });
 
   if (existsSync(WEB_DIST)) {
     await app.register(fastifyStatic, {
       root: WEB_DIST,
-      prefix: "/",
       wildcard: false,
       cacheControl: false,
       setHeaders(response, filePath) {
-        const immutableAsset = filePath.includes(
-          `${path.sep}assets${path.sep}`,
-        );
-        response.setHeader(
-          "Cache-Control",
-          immutableAsset
-            ? "public, max-age=31536000, immutable"
-            : "no-cache",
-        );
+        response.setHeader("Cache-Control", filePath.includes(`${path.sep}assets${path.sep}`) ? "public, max-age=31536000, immutable" : "no-cache");
       },
     });
     app.setNotFoundHandler(async (request, reply) => {
       const url = request.raw.url ?? "/";
-      if (url.startsWith("/api/") || url.startsWith("/assets/")) {
-        return reply.code(404).send({ error: "NOT_FOUND" });
-      }
-      const html = await readFile(path.join(WEB_DIST, "index.html"), "utf8");
-      return reply
-        .header("Cache-Control", "no-cache")
-        .type("text/html; charset=utf-8")
-        .send(html);
+      if (url.startsWith("/api/") || url.startsWith("/assets/")) return reply.code(404).send({ message: "없는 주소예요." });
+      return reply.header("Cache-Control", "no-cache").type("text/html; charset=utf-8").send(await readFile(path.join(WEB_DIST, "index.html"), "utf8"));
     });
   }
-
   return app;
 }
 
@@ -671,10 +365,11 @@ async function start(): Promise<void> {
   const port = Number(process.env.PORT ?? 8787);
   const host = process.env.HOST ?? "127.0.0.1";
   await app.listen({ port, host });
-  console.log(`TaxFlow API · http://${host}:${port}`);
-  console.log(
-    `Static web · ${existsSync(WEB_DIST) ? "serving apps/web/dist" : "Vite dev server expected on :5173"}`,
-  );
+  if (SHARED) {
+    void sweepVisitors();
+    setInterval(() => void sweepVisitors(), 3_600_000).unref();
+  }
+  console.log(`TaxFlow ${VERSION} · http://${host}:${port}`);
 }
 
 if (process.env.TAXFLOW_NO_AUTOSTART !== "1") {

@@ -27,8 +27,6 @@ const corpusGzName = `taxflow-${version}-law-corpus.json.gz`;
 const corpusGzPath = path.join(releaseDir, corpusGzName);
 const qaGzName = `taxflow-${version}-nts-qa.json.gz`;
 const qaGzPath = path.join(releaseDir, qaGzName);
-const yearsGzName = `taxflow-${version}-tax-year-versions.json.gz`;
-const yearsGzPath = path.join(releaseDir, yearsGzName);
 
 function run(command, args, options = {}) {
   execFileSync(command, args, { cwd: ROOT, stdio: "inherit", ...options });
@@ -52,10 +50,6 @@ const corpus = JSON.parse(
 const ntsQa = JSON.parse(
   readFileSync(path.join(ROOT, "data", "nts-qa.json"), "utf8"),
 );
-const taxYearVersions = JSON.parse(
-  readFileSync(path.join(ROOT, "data", "tax-year-versions.json"), "utf8"),
-);
-
 rmSync(releaseDir, { recursive: true, force: true });
 mkdirSync(appDir, { recursive: true });
 
@@ -70,6 +64,10 @@ run(path.join(ROOT, "node_modules", ".bin", "esbuild"), [
   "--format=cjs",
   "--target=node22",
   `--outfile=${path.join(appDir, "server.cjs")}`,
+  // 글자 읽기는 실행할 때 파일을 직접 찾아 쓰므로 묶지 않고 폴더째 담는다.
+  "--external:tesseract.js",
+  "--external:pdfjs-dist",
+  "--log-override:empty-import-meta=silent",
   "--log-level=warning",
 ]);
 
@@ -87,9 +85,40 @@ cpSync(
   path.join(ROOT, "data", "nts-qa.json"),
   path.join(appDir, "data", "nts-qa.json"),
 );
-cpSync(
-  path.join(ROOT, "data", "tax-year-versions.json"),
-  path.join(appDir, "data", "tax-year-versions.json"),
+for (const folder of ["forms", "fonts"]) {
+  cpSync(path.join(ROOT, "data", folder), path.join(appDir, "data", folder), { recursive: true });
+}
+
+/** 실행에 필요한 패키지만, 그 안에서도 쓰는 파일만 담는다. */
+const KEEP = {
+  "pdfjs-dist": /^(package\.json|LICENSE|legacy\/build\/pdf(\.worker)?\.mjs|cmaps\/.*|standard_fonts\/.*)$/,
+  // tesseract.js 7은 Node에서 이름에 lstm이 없는 쪽을 불러온다.
+  "tesseract.js-core": /^(package\.json|LICENSE|index\.js|tesseract-core(-simd|-relaxedsimd)?\.(js|wasm))$/,
+  "tesseract.js": /^(package\.json|LICENSE.*|src\/.*)$/,
+  "@tesseract.js-data/kor": /^(package\.json|README\.md|4\.0\.0_best_int\/.*)$/,
+  "@tesseract.js-data/eng": /^(package\.json|README\.md|4\.0\.0_best_int\/.*)$/,
+};
+const SKIP = new Set(["opencollective-postinstall", "idb-keyval"]);
+const shipped = new Set();
+function ship(name) {
+  if (shipped.has(name) || SKIP.has(name)) return;
+  shipped.add(name);
+  const from = path.join(ROOT, "node_modules", name);
+  const keep = KEEP[name];
+  cpSync(from, path.join(appDir, "node_modules", name), {
+    recursive: true,
+    filter: (source) => {
+      const inside = path.relative(from, source).split(path.sep).join("/");
+      return !inside || statSync(source).isDirectory() || (keep ? keep.test(inside) : !/\.(map|md|ts)$/.test(inside));
+    },
+  });
+  const { dependencies = {} } = JSON.parse(readFileSync(path.join(from, "package.json"), "utf8"));
+  Object.keys(dependencies).forEach(ship);
+}
+["pdfjs-dist", "tesseract.js", "@tesseract.js-data/kor", "@tesseract.js-data/eng"].forEach(ship);
+writeFileSync(
+  path.join(appDir, "package.json"),
+  `${JSON.stringify({ name: "taxflow", version, private: true, engines: { node: ">=22" } }, null, 2)}\n`,
 );
 cpSync(path.join(ROOT, "README.md"), path.join(appDir, "README.md"));
 cpSync(
@@ -116,22 +145,23 @@ chmodSync(path.join(appDir, "start.command"), 0o755);
 
 writeFileSync(
   path.join(appDir, "DATA_SOURCES.md"),
-  `# Data sources\n\n- Korean law corpus: ${corpus.source}\n- Corpus version: ${corpus.corpusVersion}\n- Synced at: ${corpus.syncedAt}\n- ${corpus.baseLawCount} laws, ${corpus.decreeCount} decrees, ${corpus.ruleCount} rules, ${corpus.articleCount} articles\n- NTS Q&A: ${ntsQa.source}\n- Q&A version: ${ntsQa.qaVersion}\n- Synced at: ${ntsQa.syncedAt}\n- ${ntsQa.documentCount} Q&As selected from ${ntsQa.scannedCount} recent list entries\n- Tax year versions verified at: ${taxYearVersions.verifiedAt}\n\nTaxFlow is a tax-preparation workspace, not an official filing service or tax advice.\n`,
+  `# Data sources\n\n- Korean law corpus: ${corpus.source}\n- Corpus version: ${corpus.corpusVersion}\n- Synced at: ${corpus.syncedAt}\n- ${corpus.baseLawCount} laws, ${corpus.decreeCount} decrees, ${corpus.ruleCount} rules, ${corpus.articleCount} articles\n- NTS Q&A: ${ntsQa.source}\n- Q&A version: ${ntsQa.qaVersion}\n- Synced at: ${ntsQa.syncedAt}\n- ${ntsQa.documentCount} Q&As selected from ${ntsQa.scannedCount} recent list entries\n- Official forms: law.go.kr annexed forms (data/forms)\n\nTaxFlow prepares numbers and forms. It is not an official filing service or tax advice.\n`,
   "utf8",
 );
 
 console.log("4/5 create archives");
-run("tar", ["-czf", tarPath, "-C", stagingRoot, `taxflow-${version}`]);
+run("tar", ["--no-xattrs", "-czf", tarPath, "-C", stagingRoot, `taxflow-${version}`], {
+  // 맥이 끼워 넣는 ._ 파일을 뺀다.
+  env: { ...process.env, COPYFILE_DISABLE: "1" },
+});
 const corpusBuffer = readFileSync(path.join(ROOT, "data", "law-corpus.json"));
 writeFileSync(corpusGzPath, gzipSync(corpusBuffer, { level: 9 }));
 const qaBuffer = readFileSync(path.join(ROOT, "data", "nts-qa.json"));
 writeFileSync(qaGzPath, gzipSync(qaBuffer, { level: 9 }));
-const yearsBuffer = readFileSync(path.join(ROOT, "data", "tax-year-versions.json"));
-writeFileSync(yearsGzPath, gzipSync(yearsBuffer, { level: 9 }));
 rmSync(stagingRoot, { recursive: true, force: true });
 
 console.log("5/5 checksums");
-const assets = [tarPath, corpusGzPath, qaGzPath, yearsGzPath];
+const assets = [tarPath, corpusGzPath, qaGzPath];
 const lines = assets.map((asset) => `${sha256(asset)}  ${path.basename(asset)}`);
 writeFileSync(path.join(releaseDir, "SHA256SUMS.txt"), `${lines.join("\n")}\n`);
 for (const asset of assets) {

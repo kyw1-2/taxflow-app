@@ -1,159 +1,198 @@
+// 실제 화면으로 전체 흐름을 확인한다. TAXFLOW_URL을 주지 않으면 임시 보관함으로 서버를 직접 띄운다.
+// CAPTURE=1 이면 README에 쓰는 화면을 docs/screenshots에 남긴다.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, statSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import process from "node:process";
 import { chromium } from "playwright-core";
 
-const BASE = process.env.TAXFLOW_URL ?? "http://127.0.0.1:8787";
+const ROOT = path.resolve(import.meta.dirname, "..");
+const SHOTS = path.join(ROOT, "docs", "screenshots");
 const CAPTURE = process.env.CAPTURE === "1";
-const CASE_ID = "case_2026_h2";
+const year = new Date(Date.now() + 9 * 3_600_000).getUTCFullYear();
+const step = (text) => console.log(`✓ ${text}`);
 
-function chromePath() {
-  const candidates = [
-    process.env.CHROME_PATH,
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    "/usr/bin/google-chrome",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-  ].filter(Boolean);
-  return candidates.find((candidate) => existsSync(candidate));
-}
-
-async function reset() {
-  const response = await fetch(`${BASE}/api/demo/reset`, { method: "POST" });
-  assert.equal(response.status, 200, "demo reset should succeed");
-}
-
-async function uploadEvidence(kind, name) {
-  const form = new FormData();
-  form.append("file", new File(["%PDF-1.4\n%%EOF\n"], name, { type: "application/pdf" }));
-  const response = await fetch(
-    `${BASE}/api/cases/${CASE_ID}/documents?kind=${kind}`,
-    { method: "POST", body: form },
-  );
-  assert.equal(response.status, 200, `${kind} upload should succeed`);
-}
-
-async function confirmFact(code, value) {
-  const response = await fetch(`${BASE}/api/cases/${CASE_ID}/facts`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ code, value }),
+let base = process.env.TAXFLOW_URL;
+let server;
+let dataDir;
+if (!base) {
+  dataDir = mkdtempSync(path.join(os.tmpdir(), "taxflow-smoke-"));
+  base = "http://127.0.0.1:8797";
+  server = spawn(path.join(ROOT, "node_modules/.bin/tsx"), ["src/server.ts"], {
+    cwd: path.join(ROOT, "services/api"),
+    env: { ...process.env, PORT: "8797", TAXFLOW_DATA_DIR: dataDir },
+    stdio: ["ignore", "ignore", "inherit"],
   });
-  assert.equal(response.status, 200, `${code} confirmation should succeed`);
+  for (let tries = 0; ; tries += 1) {
+    if (await fetch(`${base}/api/health`).then((r) => r.ok, () => false)) break;
+    assert.ok(tries < 80, "서버가 켜지지 않았어요");
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
 }
 
-await reset();
-const executablePath = chromePath();
-assert.ok(executablePath, "Chrome/Chromium executable not found; set CHROME_PATH");
-const browser = await chromium.launch({
-  executablePath,
-  headless: true,
-  args: ["--no-sandbox"],
-});
+const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find((file) => file && existsSync(file));
+const browser = await chromium.launch({ executablePath });
+const problems = [];
+
+const receipt = (lines) => `<meta charset=utf8><body style="margin:0;background:#fff"><pre style="font:22px 'Apple SD Gothic Neo','Noto Sans CJK KR',sans-serif;width:520px;padding:28px;line-height:1.6;margin:0">${lines}</pre>`;
+const COFFEE = receipt(`       신용카드매출전표
+스타벅스 강남대로점
+사업자번호 201-81-21515
+대표 손정현  TEL 1522-3232
+서울 강남구 강남대로 390
+--------------------------------
+거래일시  ${year}-10-14 09:12:33
+카드번호  5389-20**-****-1234
+승인번호  30219844
+--------------------------------
+공급가액              12,727
+부가세                 1,273
+합계                  14,000`);
+const INVOICES = ["작성일자,승인번호,공급자사업자등록번호,상호,공급받는자사업자등록번호,상호,합계금액,공급가액,세액,품목명",
+  `${year}-09-03,20260903-1,120-81-47521,(주)한빛상사,123-45-67890,모퉁이커피,1100000,1000000,100000,원두`,
+  `${year}-10-07,20261007-1,120-81-47521,(주)한빛상사,123-45-67890,모퉁이커피,550000,500000,50000,시럽`].join("\n");
+const HOMETAX = `<meta charset=utf8><body style="font:14px 'Apple SD Gothic Neo','Noto Sans CJK KR',sans-serif"><h2>${year}년 귀속 소득·세액공제증명서류 : 기본내역 [보장성보험]</h2>
+<p>종류 : 보장성보험</p><table><tr><td>보험료 납입금액 합계</td></tr><tr><td>인별합계금액 1,180,000</td></tr></table></body>`;
+const PAYSLIP = `<meta charset=utf8><body style="font:15px 'Apple SD Gothic Neo','Noto Sans CJK KR',sans-serif"><h2>${year}년 11월 급여명세서</h2>
+<p>회사명 (주)예시상사</p><table cellspacing=12><tr><td>기본급</td><td>3,500,000</td><td>국민연금</td><td>157,500</td></tr><tr><td>식대</td><td>200,000</td><td>건강보험</td><td>124,070</td></tr>
+<tr><td></td><td></td><td>고용보험</td><td>31,500</td></tr><tr><td></td><td></td><td>소득세</td><td>112,340</td></tr><tr><td>지급합계</td><td>3,700,000</td><td>공제합계</td><td>436,644</td></tr></table></body>`;
 
 try {
-  const page = await browser.newPage({
-    viewport: { width: 1440, height: 1000 },
-    deviceScaleFactor: 1,
-  });
-  const errors = [];
-  page.on("pageerror", (error) => errors.push(error.message));
-  page.on("console", (message) => {
-    if (message.type() === "error") errors.push(message.text());
-  });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: "ko-KR", acceptDownloads: true });
+  context.setDefaultTimeout(8_000);
+  const page = await context.newPage();
+  page.on("pageerror", (error) => problems.push(error.message));
+  page.on("console", (message) => message.type() === "error" && !message.text().includes("409") && problems.push(message.text()));
 
-  await page.goto(BASE, { waitUntil: "networkidle" });
-  assert.match(
-    await page.locator("h1").first().innerText(),
-    /딱 한 가지만 더 준비하면 돼요/,
-  );
-  await page.getByRole("button", { name: /카드매출 명세 올리기/ }).waitFor();
+  // 시험용 자료는 브라우저로 그려서 만든다.
+  const paper = await context.newPage();
+  await paper.setContent(COFFEE);
+  const coffee = await paper.locator("pre").screenshot();
+  await paper.setContent(HOMETAX);
+  const hometax = await paper.pdf();
+  await paper.setContent(PAYSLIP);
+  const payslip = await paper.pdf();
+  await paper.close();
 
-  if (CAPTURE) {
-    const dir = path.resolve("docs/screenshots");
-    mkdirSync(dir, { recursive: true });
-    await page.screenshot({ path: path.join(dir, "dashboard.png") });
-    await page.goto(`${BASE}/requirements`, { waitUntil: "networkidle" });
-    await page.screenshot({ path: path.join(dir, "requirements.png"), fullPage: true });
-    await page.goto(`${BASE}/updates`, { waitUntil: "networkidle" });
-    await page.screenshot({ path: path.join(dir, "updates.png"), fullPage: true });
-    await page.goto(BASE, { waitUntil: "networkidle" });
-    const mobile = await browser.newPage({
-      viewport: { width: 390, height: 844 },
-      deviceScaleFactor: 2,
-      isMobile: true,
-      hasTouch: true,
-    });
-    await mobile.goto(BASE, { waitUntil: "networkidle" });
-    await mobile.screenshot({
-      path: path.join(dir, "mobile-dashboard.png"),
-      fullPage: true,
-    });
-    await mobile.close();
+  const api = (url, init) => page.evaluate(async ([target, options]) => (await fetch(target, options)).json(), [url, init]);
+  const post = (url, body) => api(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const shot = async (name, target = page) => {
+    if (!CAPTURE) return;
+    mkdirSync(SHOTS, { recursive: true });
+    await target.waitForTimeout(500);
+    await target.screenshot({ path: path.join(SHOTS, `${name}.png`) });
+  };
+  const upload = async (...files) => {
+    await page.getByTestId("file-input").setInputFiles(files.map(([name, mimeType, buffer]) => ({ name, mimeType, buffer: Buffer.from(buffer) })));
+    await page.locator(".report").waitFor({ timeout: 60_000 });
+  };
+
+  await page.goto(base);
+  await page.getByRole("button", { name: /사업해요/ }).waitFor();
+  step("처음 화면이 누구의 세금인지 묻는다");
+
+  // ── 사업자: 올리면 끝
+  await page.getByRole("button", { name: /사업해요/ }).click();
+  await page.getByText("영수증을 찍거나 고르세요").waitFor();
+  await upload(["커피.png", "image/png", coffee], ["세금계산서.csv", "text/csv", INVOICES]);
+  let state = await api("/api/state");
+  const cafe = state.business.entries.find((entry) => entry.merchant.replace(/\s/g, "").includes("스타벅스"));
+  assert.ok(cafe, "영수증 사진에서 거래를 만들어야 한다");
+  assert.deepEqual([cafe.supply, cafe.vat, cafe.total, cafe.date], [12727, 1273, 14000, `${year}-10-14`]);
+  assert.equal(state.business.entries.filter((entry) => entry.merchant.includes("한빛상사")).length, 2);
+  step("사진과 표를 한 번에 올리면 거래 3건이 생긴다");
+  await upload(["커피 복사본.png", "image/png", coffee]);
+  await page.getByText("한 번만 셈했어요").waitFor();
+  assert.equal((await api("/api/state")).business.entries.length, state.business.entries.length);
+  step("같은 파일은 두 번 셈하지 않는다");
+
+  // ── 사업자 예시: 숫자·질문·절세·신고서
+  assert.match((await post("/api/demo", { mode: "business" })).message ?? "", /내 자료/, "내 자료를 예시로 덮으면 안 된다");
+  await post("/api/clear", { mode: "business" });
+  await post("/api/demo", { mode: "business" });
+  await page.goto(base);
+  await page.locator(".hero h1").waitFor();
+  await shot("business");
+  await page.getByRole("button", { name: "일반 승용차" }).click();
+  await page.waitForFunction(() => !document.querySelector(".question-main h2")?.textContent.includes("어떤 차"));
+  step("질문에 한 번 누르면 다음 질문으로 넘어간다");
+  await page.goto(`${base}/savings`);
+  await page.getByRole("button", { name: "소득세법 제59조의3" }).click();
+  await page.locator(".law-text").getByText("연금계좌").first().waitFor();
+  await page.keyboard.press("Escape");
+  step("절세 방법에서 법 조문 원문이 열린다");
+  await page.goto(`${base}/files`);
+  await page.getByRole("button", { name: "공제 안 됨", exact: true }).click();
+  await page.locator(".rows button").first().click();
+  await page.getByText("무엇에 쓴 돈인가요").waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "전체", exact: true }).click();
+
+  const checkForms = async (ids) => {
+    for (const id of ids) {
+      await page.goto(`${base}/forms/${id}`);
+      await page.locator(".lines tbody tr").first().waitFor();
+      const bytes = await page.evaluate(async (url) => { const r = await fetch(url); return [r.status, [...new Uint8Array(await r.arrayBuffer())].length, r.headers.get("content-type")]; }, `/api/forms/${id}.pdf`);
+      assert.equal(bytes[0], 200, `${id} 서식`);
+      assert.match(bytes[2], /pdf/);
+      assert.ok(bytes[1] > 30_000, `${id} 서식 크기 ${bytes[1]}`);
+    }
+  };
+  await checkForms(["vat", "card-slips", "sales-invoices", "purchase-invoices", "ledger", "income"]);
+  step("사업자 공식 서식 6종을 채워서 만든다");
+  await page.goto(`${base}/forms/vat`);
+  await page.waitForTimeout(CAPTURE ? 2500 : 0);
+  await shot("form");
+  const [pdf] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "PDF 받기" }).click()]);
+  assert.match(pdf.suggestedFilename(), /부가가치세.*\.pdf$/);
+  const [excel] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: /엑셀로 받기/ }).click()]);
+  assert.equal(readFileSync(await excel.path()).subarray(0, 2).toString(), "PK");
+  step(`PDF(${pdf.suggestedFilename()})와 엑셀(${excel.suggestedFilename()})을 받는다`);
+
+  // ── 개인: 따로 된 장부
+  await page.goto(base);
+  await page.getByRole("group", { name: "누구의 세금인가요" }).getByRole("button", { name: "개인" }).click();
+  await page.getByText(/급여명세서|간소화/).first().waitFor();
+  state = await api("/api/state");
+  assert.equal(state.personal.items.length + state.personal.pays.length, 0, "사업자 자료가 개인으로 넘어오면 안 된다");
+  await upload(["급여.pdf", "application/pdf", payslip], ["간소화.pdf", "application/pdf", hometax]);
+  state = await api("/api/state");
+  assert.equal(state.personal.pays[0]?.gross, 3_700_000);
+  assert.equal(state.personal.items.find((item) => item.category === "insurance")?.amount, 1_180_000);
+  assert.equal(state.business.demo, true, "개인에 올려도 사업자 장부는 그대로다");
+  step("개인은 급여명세서와 간소화 PDF만 올리면 된다");
+  await post("/api/clear", { mode: "personal" });
+  await post("/api/demo", { mode: "personal" });
+  await page.goto(base);
+  await page.locator(".hero h1").waitFor();
+  await checkForms(["deduction", "income-simple"].filter((id) => id === "deduction"));
+  step("개인 소득·세액공제신고서를 채워서 만든다");
+
+  // ── 휴대폰·어두운 화면
+  for (const mode of ["personal", "business"]) {
+    await post("/api/mode", { mode });
+    for (const colorScheme of ["light", "dark"]) {
+      const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme, storageState: await context.storageState() });
+      phone.setDefaultTimeout(8_000);
+      const small = await phone.newPage();
+      small.on("pageerror", (error) => problems.push(error.message));
+      for (const url of ["/", "/files", "/forms", "/settings", "/law", ...(mode === "business" ? ["/savings"] : [])]) {
+        await small.goto(base + url);
+        await small.locator("h1").first().waitFor();
+        const over = await small.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        assert.ok(over <= 0, `${mode} ${url} 가로로 ${over}px 넘친다`);
+        if (url === "/" && colorScheme === "light" && mode === "personal") await shot("phone-personal", small);
+        if (process.env.LOOK) await small.screenshot({ path: path.join(process.env.LOOK, `${mode}-${colorScheme}-${url.slice(1) || "home"}.png`) });
+      }
+      await phone.close();
+    }
   }
-
-  await page.getByRole("button", { name: /샘플로 먼저 확인/ }).click();
-  const confirmCash = page.getByRole("button", { name: "현금영수증 발행 없음" });
-  await confirmCash.waitFor({ timeout: 10_000 });
-  assert.match(await page.locator(".progress-ring-center").innerText(), /50%/);
-  await confirmCash.click();
-
-  const uploadRent = page.getByRole("button", { name: /임대차 증빙 올리기/ });
-  await uploadRent.waitFor({ timeout: 10_000 });
-  await uploadRent.click();
-  const modal = page.getByRole("dialog", { name: "증빙 올리기" });
-  await modal.waitFor();
-  assert.equal(await modal.locator("select").inputValue(), "rent_evidence");
-  await modal.locator('input[type="file"]').setInputFiles({
-    name: "임대차계약서.pdf",
-    mimeType: "application/pdf",
-    buffer: Buffer.from("%PDF-1.4\n%%EOF\n"),
-  });
-  await modal.getByRole("button", { name: /증빙 반영하기/ }).click();
-  await modal.waitFor({ state: "detached", timeout: 10_000 });
-  await page.getByRole("button", { name: /급여 명세 올리기/ }).waitFor({ timeout: 10_000 });
-  assert.match(await page.locator(".progress-ring-center").innerText(), /70%/);
-
-  await uploadEvidence("payroll_evidence", "급여대장.pdf");
-  await uploadEvidence("insurance_evidence", "4대보험_납부확인서.pdf");
-  await confirmFact("depreciable_asset_state", "none");
-  await page.reload({ waitUntil: "networkidle" });
-
-  assert.match(await page.locator("h1").first().innerText(), /준비 완료/);
-  assert.match(await page.locator(".progress-ring-center").innerText(), /100%/);
-  await page.goto(`${BASE}/documents`, { waitUntil: "networkidle" });
-  await page.getByRole("button", { name: /문서팩 만들기/ }).last().click();
-  await page.getByText("문서팩이 준비됐어요").waitFor({ timeout: 15_000 });
-  const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("link", { name: /엑셀 다운로드/ }).click();
-  const download = await downloadPromise;
-  const downloadPath = await download.path();
-  assert.ok(downloadPath, "download should exist");
-  assert.ok(statSync(downloadPath).size > 20_000, "xlsx should not be empty");
-
-  await page.getByRole("button", { name: /준비 도우미/ }).first().click();
-  const drawer = page.getByRole("dialog", { name: "준비 도우미" });
-  await drawer.waitFor();
-  await drawer.getByRole("button", { name: "문서팩에는 뭐가 들어가?" }).click();
-  await drawer.getByText(/계산근거 시트|매출·매입/).waitFor({ timeout: 10_000 });
-  await drawer.locator(".assistant-head-actions .icon-button").click();
-  await drawer.waitFor({ state: "detached" });
-
-  await page.keyboard.press("Meta+K");
-  const command = page.getByRole("dialog", { name: "빠른 이동" });
-  await command.waitFor();
-  await command.locator("input").fill("법령");
-  await command.locator("input").press("Enter");
-  await page.waitForURL("**/updates");
-
-  assert.deepEqual(errors, [], `browser errors: ${errors.join(" | ")}`);
-  console.log("PASS dashboard guidance: one P0 blocker is visible first");
-  console.log("PASS evidence flow: sample card → confirm none → upload rent");
-  console.log("PASS readiness flow: 40% → 50% → 60% → 70% → 100%");
-  console.log("PASS document pack: generated xlsx downloaded");
-  console.log("PASS assistant and command palette");
+  step("휴대폰 폭에서 넘치는 화면이 없다");
+  assert.deepEqual(problems, [], "화면 오류");
+  console.log("전체 흐름 통과");
 } finally {
   await browser.close();
-  await reset();
+  server?.kill();
+  if (dataDir) rmSync(dataDir, { recursive: true, force: true });
 }

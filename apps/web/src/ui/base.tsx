@@ -1,0 +1,154 @@
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { X } from "lucide-react";
+import clsx from "clsx";
+import { comma, toNumber } from "../lib/format";
+
+/** 오른쪽(휴대폰에서는 아래)에서 열리는 창. <dialog>라서 초점·Esc 처리는 브라우저가 해 준다. */
+export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const id = useId();
+  useEffect(() => {
+    const dialog = ref.current!;
+    if (!dialog.open) dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog
+      ref={ref} className="sheet" aria-labelledby={id}
+      onCancel={(event) => { event.preventDefault(); onClose(); }}
+      onMouseDown={(event) => { if (event.target === ref.current) onClose(); }}
+    >
+      <div className="sheet-body">
+        <header className="sheet-head">
+          <h2 id={id}>{title}</h2>
+          <button type="button" className="icon-button" onClick={onClose} aria-label="닫기"><X size={22} /></button>
+        </header>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+
+interface SegmentedProps<T extends string> {
+  label: string;
+  value: T | null;
+  options: { value: T; label: string }[];
+  onChange: (value: T) => void;
+  small?: boolean;
+}
+export function Segmented<T extends string>({ label, value, options, onChange, small }: SegmentedProps<T>) {
+  return (
+    <div className={clsx("segmented", small && "small")} role="group" aria-label={label}>
+      {options.map((option) => (
+        <button key={option.value} type="button" aria-pressed={option.value === value} onClick={() => { if (option.value !== value) onChange(option.value); }}>
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** 금액을 적고 Enter나 버튼으로 저장한다. */
+export function MoneyForm({ label, value, button = "저장", onSave, none, autoFocus }: {
+  label: string;
+  value?: number | null;
+  button?: string;
+  onSave: (value: number) => unknown;
+  /** 없으면 0으로 답하는 버튼 */
+  none?: string;
+  autoFocus?: boolean;
+}) {
+  const [text, setText] = useState(value ? comma(value) : "");
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (text) void onSave(toNumber(text));
+  };
+  return (
+    <form className="inline-form" onSubmit={submit}>
+      <span className="money-input">
+        <input
+          aria-label={label} inputMode="numeric" autoComplete="off" placeholder="0" value={text} autoFocus={autoFocus}
+          onChange={(event) => setText(event.target.value.replace(/\D/g, "") ? comma(toNumber(event.target.value)) : "")}
+        />
+        <span aria-hidden>원</span>
+      </span>
+      <button className="button" type="submit" disabled={!text}>{button}</button>
+      {none && <button className="button quiet" type="button" onClick={() => void onSave(0)}>{none}</button>}
+    </form>
+  );
+}
+
+export function TextForm({ label, value = "", placeholder, onSave }: { label: string; value?: string; placeholder?: string; onSave: (value: string) => unknown }) {
+  const [text, setText] = useState(value);
+  return (
+    <form className="inline-form" onSubmit={(event) => { event.preventDefault(); if (text.trim()) void onSave(text.trim()); }}>
+      <input aria-label={label} placeholder={placeholder} value={text} onChange={(event) => setText(event.target.value)} />
+      <button className="button" type="submit" disabled={!text.trim()}>저장</button>
+    </form>
+  );
+}
+
+const COUNTS = [0, 1, 2, 3, 4, 5];
+export function CountButtons({ label, value, max = 4, onPick }: { label: string; value?: number | null; max?: number; onPick: (value: number) => void }) {
+  return (
+    <div className="counts" role="group" aria-label={label}>
+      {COUNTS.filter((count) => count <= max).map((count) => (
+        <button key={count} type="button" className="button choice" aria-pressed={value === count} onClick={() => onPick(count)}>
+          {count === 0 ? "없어요" : `${count}명`}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** 바깥을 누르거나 다른 칸으로 옮기면 저장되는 입력 칸 */
+export function Field({ label, value, onSave, type = "text", hint, money }: {
+  label: string;
+  value: string;
+  onSave: (value: string) => unknown;
+  type?: "text" | "date" | "email" | "tel";
+  hint?: string;
+  money?: boolean;
+}) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  return (
+    <label className="field">
+      <span>{label}</span>
+      <input
+        type={type} value={text} inputMode={money ? "numeric" : undefined}
+        onChange={(event) => setText(money && event.target.value ? comma(toNumber(event.target.value)) : event.target.value)}
+        onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
+        onBlur={() => { if (text !== value) void onSave(text); }}
+      />
+      {hint && <small>{hint}</small>}
+    </label>
+  );
+}
+
+const still = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** 자료를 올리면 숫자가 새 값으로 굴러간다. */
+export function Rolling({ value }: { value: number }) {
+  const [shown, setShown] = useState(value);
+  const from = useRef(value);
+  useEffect(() => {
+    const start = from.current;
+    if (start === value) return;
+    if (still()) { from.current = value; setShown(value); return; }
+    const began = performance.now();
+    let frame = 0;
+    const step = (now: number) => {
+      const t = Math.min(1, (now - began) / 600);
+      const next = Math.round(start + (value - start) * (1 - (1 - t) ** 4));
+      from.current = next;
+      setShown(next);
+      if (t < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    // 탭이 가려져 애니메이션이 멈춰도 값은 맞게 끝난다.
+    const settle = setTimeout(() => { from.current = value; setShown(value); }, 700);
+    return () => { cancelAnimationFrame(frame); clearTimeout(settle); };
+  }, [value]);
+  return <>{comma(shown)}</>;
+}

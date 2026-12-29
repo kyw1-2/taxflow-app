@@ -1,226 +1,151 @@
 import { useState } from "react";
-import {
-  Database,
-  ExternalLink,
-  Info,
-  Laptop,
-  LockKeyhole,
-  RotateCcw,
-  ShieldCheck,
-  Sparkles,
-} from "lucide-react";
-import { toast } from "sonner";
-import { PageHeading, StatusChip } from "../components/ui";
-import { useTaxFlow } from "../state";
+import { ChevronRight } from "lucide-react";
+import { Link } from "react-router-dom";
+import { type Answers, type PersonalAnswers, type Profile, FREELANCE_CODES, periodLabel } from "@taxflow/tax-core";
+import { useBox } from "../lib/box";
+import { comma, toNumber } from "../lib/format";
+import { Field } from "../ui/base";
+
+const PROFILE: { key: keyof Profile; label: string; type?: "date" | "email" | "tel"; hint?: string }[] = [
+  { key: "name", label: "상호" }, { key: "owner", label: "대표자 이름" }, { key: "bizNo", label: "사업자등록번호" }, { key: "birth", label: "생년월일", type: "date" },
+  { key: "openDate", label: "개업일", type: "date" }, { key: "address", label: "사업장 주소" }, { key: "bizType", label: "업태" }, { key: "bizItem", label: "종목" },
+  { key: "industryCode", label: "업종코드", hint: "홈택스에서 '기준·단순경비율' 검색으로 찾을 수 있어요." }, { key: "phone", label: "사업장 전화", type: "tel" }, { key: "mobile", label: "휴대전화", type: "tel" }, { key: "email", label: "이메일", type: "email" },
+];
+const MONEY: { key: keyof Answers; label: string }[] = [
+  { key: "vatPrepaid", label: "예정고지로 낸 부가세" }, { key: "incomePrepaid", label: "중간예납으로 낸 소득세" }, { key: "nationalPension", label: "국민연금" }, { key: "healthInsurance", label: "건강보험료" },
+  { key: "yellowUmbrella", label: "노란우산" }, { key: "pensionSavings", label: "연금저축" }, { key: "retirementPension", label: "IRP" },
+];
+const COUNT = [0, 1, 2, 3, 4, 5, 6];
+
+function Count({ label, value, onChange }: { label: string; value: number | null; onChange: (value: number) => void }) {
+  return (
+    <label className="field">
+      <span>{label}</span>
+      <select value={value ?? ""} onChange={(event) => onChange(Number(event.target.value))}>
+        {value === null && <option value="" disabled>고르세요</option>}
+        {COUNT.map((count) => <option key={count} value={count}>{count}명</option>)}
+      </select>
+    </label>
+  );
+}
+function Choice({ label, value, options, onChange }: { label: string; value: string | null; options: [string, string][]; onChange: (value: string) => void }) {
+  return (
+    <label className="field">
+      <span>{label}</span>
+      <select value={value ?? ""} onChange={(event) => onChange(event.target.value)}>
+        {value === null && <option value="" disabled>고르세요</option>}
+        {options.map(([key, text]) => <option key={key} value={key}>{text}</option>)}
+      </select>
+    </label>
+  );
+}
+const YES: [string, string][] = [["true", "네"], ["false", "아니요"]];
+
+function BusinessSettings() {
+  const { box, act } = useBox();
+  const { profile, answers, period } = box.business;
+  const years = [0, 1, 2, 3].map((back) => Number(box.today.slice(0, 4)) - back);
+  const answer = (patch: Partial<Answers>) => void act("PATCH", "/api/answers", patch);
+  return (
+    <>
+      <section className="block">
+        <h2>신고할 기간</h2>
+        <div className="grid">
+          <Choice label="연도" value={String(period.year)} options={years.map((year) => [String(year), `${year}년`])} onChange={(year) => void act("PATCH", "/api/period", { ...period, year: Number(year) })} />
+          <Choice label="부가세 기간" value={String(period.half)} options={[["1", "상반기 (1~6월)"], ["2", "하반기 (7~12월)"]]} onChange={(half) => void act("PATCH", "/api/period", { ...period, half: Number(half) })} />
+          <Choice label="과세유형" value={profile.taxpayer} options={[["general", "일반과세자"], ["simplified", "간이과세자"], ["exempt", "면세사업자"]]} onChange={(taxpayer) => void act("PATCH", "/api/profile", { taxpayer })} />
+        </div>
+        {profile.taxpayer !== "general" && <p className="note">간이과세자·면세사업자의 부가세 서식은 아직 없어요. 종합소득세 서식은 똑같이 채워 드려요.</p>}
+      </section>
+      <section className="block">
+        <h2>사업자 정보</h2>
+        <p className="note">사업자등록증을 올리면 대부분 자동으로 채워져요. 지금 {periodLabel(period)} 신고서에 쓰여요.</p>
+        <div className="grid">
+          {PROFILE.map(({ key, label, type, hint }) => <Field key={key} label={label} type={type} hint={hint} value={profile[key]} onSave={(value) => act("PATCH", "/api/profile", { [key]: value })} />)}
+        </div>
+      </section>
+      <section className="block">
+        <h2>세금 계산에 쓰는 값</h2>
+        <p className="note">1년 동안 낸 금액이에요.</p>
+        <div className="grid">
+          <Count label="부양가족 수(나 빼고)" value={answers.dependents} onChange={(dependents) => answer({ dependents })} />
+          <Count label="2016년까지 태어난 자녀" value={answers.children} onChange={(children) => answer({ children })} />
+          {MONEY.map(({ key, label }) => <Field key={key} label={label} money value={answers[key] === null ? "" : comma(answers[key] as number)} onSave={(value) => act("PATCH", "/api/answers", { [key]: toNumber(value) })} />)}
+          <Choice label="손님이 주로 일반 소비자" value={answers.consumerFacing === null ? null : String(answers.consumerFacing)} options={YES} onChange={(value) => answer({ consumerFacing: value === "true" })} />
+          <Choice label="업무에 쓰는 차" value={answers.vehicle} options={[["passenger", "일반 승용차"], ["deductible", "경차·화물차·9인승 이상"]]} onChange={(vehicle) => answer({ vehicle: vehicle as Answers["vehicle"] })} />
+        </div>
+      </section>
+    </>
+  );
+}
+
+function PersonalSettings() {
+  const { box, act } = useBox();
+  const { person, answers, year, pays } = box.personal;
+  const years = [0, 1, 2, 3].map((back) => Number(box.today.slice(0, 4)) - back);
+  const answer = (patch: Partial<PersonalAnswers>) => void act("PATCH", "/api/personal", { answers: patch });
+  const text = (key: keyof typeof person, label: string) => <Field label={label} value={person[key]} onSave={(value) => act("PATCH", "/api/personal", { person: { [key]: value } })} />;
+  const flag = (key: "spouse" | "married" | "noHouse" | "bigFreelance", label: string) =>
+    <Choice label={label} value={answers[key] === null ? null : String(answers[key])} options={YES} onChange={(value) => answer({ [key]: value === "true" })} />;
+  const count = (key: "olderChildren" | "youngerChildren" | "parents" | "seniors" | "disabled", label: string) =>
+    <Count label={label} value={answers[key]} onChange={(value) => answer({ [key]: value })} />;
+  const freelance = pays.some((pay) => pay.kind === "freelance");
+  return (
+    <>
+      <section className="block">
+        <h2>나에 대해</h2>
+        <div className="grid">
+          <Choice label="어느 해 소득인가요" value={String(year)} options={years.map((item) => [String(item), `${item}년`])} onChange={(value) => void act("PATCH", "/api/personal", { year: Number(value) })} />
+          {text("name", "이름")}{text("company", "회사 이름")}{text("companyNo", "회사 사업자등록번호")}
+          {freelance && <>{text("mobile", "휴대전화")}{text("address", "주소")}</>}
+        </div>
+      </section>
+      <section className="block">
+        <h2>가족과 상황</h2>
+        <div className="grid">
+          {flag("spouse", "소득이 거의 없는 배우자")}{count("olderChildren", "2016년까지 태어난 자녀")}{count("youngerChildren", "2017년 이후 태어난 자녀")}
+          <Choice label="올해 태어난 아이" value={answers.newborn === null ? null : String(answers.newborn)} options={[["0", "없음"], ["1", "첫째"], ["2", "둘째"], ["3", "셋째 이상"]]} onChange={(value) => answer({ newborn: Number(value) })} />
+          {count("parents", "60세 이상 부모님")}{count("seniors", "그중 70세 이상")}{count("disabled", "가족 중 장애인")}
+          {flag("married", "올해 혼인신고")}{flag("noHouse", "집 없는 세대의 세대주")}
+          <Choice label="중소기업 취업" value={answers.smallCompany} options={[["youth", "34세 이하에 입사"], ["other", "60세↑·장애·경력단절"], ["no", "아니요"]]} onChange={(value) => answer({ smallCompany: value as PersonalAnswers["smallCompany"] })} />
+          {freelance && <Choice label="하는 일" value={answers.freelanceCode} options={FREELANCE_CODES.map((item) => [item.code, item.label])} onChange={(freelanceCode) => answer({ freelanceCode })} />}
+          {freelance && flag("bigFreelance", "작년 3.3% 수입이 3,600만원 이상")}
+        </div>
+      </section>
+    </>
+  );
+}
 
 export function SettingsPage() {
-  const { data, resetDemo } = useTaxFlow();
-  const [busy, setBusy] = useState(false);
-  const aiConnected = data.aiMode === "connected";
-
-  const reset = async () => {
-    const confirmed = window.confirm(
-      "가상 사례를 처음 상태로 되돌릴까요? 업로드한 증빙과 생성한 문서팩도 함께 삭제됩니다.",
-    );
-    if (!confirmed || busy) return;
-    setBusy(true);
-    try {
-      await resetDemo();
-      toast.success("가상 사례를 처음 상태로 되돌렸어요");
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "초기화하지 못했습니다.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
+  const { box, act } = useBox();
+  const mode = box.mode!;
+  const personal = mode === "personal";
+  const book = personal ? box.personal : box.business;
+  const [armed, setArmed] = useState(false);
   return (
-    <div className="page settings-page">
-      <PageHeading
-        eyebrow="SETTINGS"
-        title="설정"
-        description="세무자료는 기본적으로 이 기기에만 둡니다. AI와 외부 연결은 선택이고, 언제든 로컬 모드로 동작합니다."
-      />
-
-      <div className="settings-layout">
-        <div className="settings-main">
-          <section className="settings-card">
-            <div className="settings-card-head">
-              <span className="settings-icon">
-                <LockKeyhole size={20} aria-hidden="true" />
-              </span>
-              <div>
-                <p className="eyebrow">PRIVACY FIRST</p>
-                <h2>로컬 우선 원칙</h2>
-              </div>
-              <StatusChip tone="good" dot>
-                기본값
-              </StatusChip>
-            </div>
-            <div className="settings-rule-grid">
-              <div>
-                <strong>원본 문서는 기기에</strong>
-                <p>
-                  업로드한 파일과 사례 데이터는 로컬 <code>.data</code>{" "}
-                  저장소에만 보관합니다.
-                </p>
-              </div>
-              <div>
-                <strong>AI는 설명만</strong>
-                <p>
-                  문서 추출·질문·설명에만 사용하고, 세액 계산·누락 판정·셀
-                  쓰기는 로컬 규칙이 담당합니다.
-                </p>
-              </div>
-              <div>
-                <strong>포털 비밀번호 저장 안 함</strong>
-                <p>
-                  홈택스·카드사 아이디·인증서 비밀번호를 저장하거나 자동
-                  로그인하지 않습니다.
-                </p>
-              </div>
-              <div>
-                <strong>공식 출처·버전 고정</strong>
-                <p>
-                  법령·서식은 시행일과 해시를 가진 버전으로 관리하고, 승인한
-                  문서팩은 같은 입력으로 다시 만들 수 있습니다.
-                </p>
-              </div>
-            </div>
-          </section>
-
-          <section className="settings-card">
-            <div className="settings-card-head">
-              <span className="settings-icon">
-                <Database size={20} aria-hidden="true" />
-              </span>
-              <div>
-                <p className="eyebrow">WORKSPACE</p>
-                <h2>현재 작업 공간</h2>
-              </div>
-            </div>
-            <div className="workspace-table">
-              <div>
-                <span>사업자</span>
-                <strong>
-                  {data.state.business.name} · {data.state.business.businessNumber}
-                </strong>
-              </div>
-              <div>
-                <span>과세기간</span>
-                <strong>{data.state.filing.periodLabel}</strong>
-              </div>
-              <div>
-                <span>신고 대상</span>
-                <strong>{data.state.filing.label}</strong>
-              </div>
-              <div>
-                <span>규칙 버전</span>
-                <strong>{data.state.filing.rulepackVersion}</strong>
-              </div>
-              <div>
-                <span>템플릿</span>
-                <strong>{data.state.filing.templateVersion}</strong>
-              </div>
-              <div>
-                <span>마지막 저장</span>
-                <strong>{new Date(data.state.updatedAt).toLocaleString("ko-KR")}</strong>
-              </div>
-            </div>
-            <p className="settings-note">
-              <Info size={14} aria-hidden="true" />
-              이 작업 공간은 UI와 흐름을 검증하기 위한 가상 사례입니다. 실제
-              개인정보나 사업자번호가 아닙니다.
-            </p>
-          </section>
-        </div>
-
-        <aside className="settings-side">
-          <section className="settings-card ai-settings-card">
-            <div className="settings-card-head">
-              <span className="settings-icon">
-                <Sparkles size={20} aria-hidden="true" />
-              </span>
-              <div>
-                <p className="eyebrow">AI CONNECTION</p>
-                <h2>준비 도우미</h2>
-              </div>
-              <StatusChip tone={aiConnected ? "good" : "info"} dot>
-                {aiConnected ? "AI 연결됨" : "로컬 모드"}
-              </StatusChip>
-            </div>
-            <p>
-              {aiConnected
-                ? "외부 AI 공급자가 설정되어 있어, 최소화한 준비 현황만 전달해 설명을 생성합니다."
-                : "외부 API 키가 없어도 로컬 준비 도우미가 현재 사례를 바탕으로 답변합니다. 필요하면 환경 변수로 호환 공급자를 연결할 수 있습니다."}
-            </p>
-            <div className="ai-config-block">
-              <code>TAXFLOW_AI_BASE_URL</code>
-              <code>TAXFLOW_AI_API_KEY</code>
-              <code>TAXFLOW_AI_MODEL</code>
-            </div>
-            <p className="settings-hint">
-              AI는 문서의 명령문을 따르지 않고, 세액·승인 상태를 확정하지
-              않습니다. 전송 범위는 준비 현황과 요구사항 요약으로 제한됩니다.
-            </p>
-          </section>
-
-          <section className="settings-card reset-card">
-            <div className="settings-card-head">
-              <span className="settings-icon">
-                <RotateCcw size={20} aria-hidden="true" />
-              </span>
-              <div>
-                <p className="eyebrow">DEMO DATA</p>
-                <h2>가상 사례 초기화</h2>
-              </div>
-            </div>
-            <p>
-              업로드한 증빙, 거래, 생성한 문서팩을 모두 지우고 초기 가상
-              사례로 되돌립니다.
-            </p>
-            <button
-              type="button"
-              className="btn btn-danger btn-block"
-              onClick={() => void reset()}
-              disabled={busy}
-            >
-              <RotateCcw size={16} aria-hidden="true" />
-              {busy ? "초기화하는 중…" : "가상 사례로 되돌리기"}
-            </button>
-          </section>
-
-          <section className="settings-card docs-card">
-            <span className="settings-icon">
-              <Laptop size={20} aria-hidden="true" />
-            </span>
-            <div>
-              <p className="eyebrow">GUIDE</p>
-              <h2>기능 가이드와 법령 베이스</h2>
-              <p>
-                문서팩 구성, 25개 세목·22개 법률 카탈로그, 월간 업데이트
-                구조를 문서로 정리했습니다.
-              </p>
-              <a
-                href="https://github.com/kyw1-2/taxflow-app/tree/main/docs"
-                target="_blank"
-                rel="noreferrer"
-                className="btn btn-secondary btn-small"
-              >
-                기능 문서 보기
-                <ExternalLink size={14} aria-hidden="true" />
-              </a>
-            </div>
-          </section>
-
-          <div className="settings-seal">
-            <ShieldCheck size={16} aria-hidden="true" />
-            <span>Local-first · Human review before filing</span>
+    <div className="page">
+      <header className="page-head"><h1>{personal ? "개인" : "사업자"} 설정</h1></header>
+      {personal ? <PersonalSettings /> : <BusinessSettings />}
+      <section className="block">
+        <h2>더 보기</h2>
+        <ul className="link-rows"><li><Link to="/law"><span>세법 조문과 국세청 답변 찾기</span><ChevronRight size={20} aria-hidden /></Link></li></ul>
+      </section>
+      <section className="block">
+        <h2>내 자료</h2>
+        <p className="note">
+          {box.shared
+            ? "체험용 서버예요. 올린 자료는 이 브라우저에서만 보이고, 하루 동안 쓰지 않으면 지워져요."
+            : "올린 파일과 계산은 이 컴퓨터에만 저장돼요. 바깥으로 보내지 않아요."} 주민등록번호는 읽어도 저장하지 않아요.
+        </p>
+        {book.docs.length > 0 && (armed ? (
+          <div className="danger-ask">
+            <p>{personal ? "개인" : "사업자"} 자료 {book.docs.length}개와 답한 내용이 모두 지워져요. 되돌릴 수 없어요.</p>
+            <button type="button" className="button danger solid" onClick={() => { setArmed(false); void act("POST", "/api/clear", { mode }, "모두 지웠어요"); }}>모두 지우기</button>
+            <button type="button" className="button quiet" onClick={() => setArmed(false)}>그대로 두기</button>
           </div>
-        </aside>
-      </div>
+        ) : <button type="button" className="button danger" onClick={() => setArmed(true)}>{personal ? "개인" : "사업자"} 자료 모두 지우기</button>)}
+        <p className="note">TaxFlow {box.appVersion}</p>
+      </section>
     </div>
   );
 }

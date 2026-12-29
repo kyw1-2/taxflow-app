@@ -1,6 +1,6 @@
 {
   "name": "taxflow-app",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -19,7 +19,6 @@
     "smoke": "node scripts/e2e-smoke.mjs",
     "sync:laws": "tsx scripts/sync-laws.ts",
     "sync:nts": "tsx scripts/sync-nts-qa.ts",
-    "sync:tax-years": "tsx scripts/sync-tax-years.ts",
     "package:release": "node scripts/package-release.mjs"
   },
   "devDependencies": {

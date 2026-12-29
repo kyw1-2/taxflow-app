@@ -1,0 +1,273 @@
+/** 증빙 한 장이 어떤 종류인지. 부가세 공제 가능 여부가 여기서 갈린다. */
+export type Evidence =
+  | "tax_invoice" // 세금계산서(전자·종이)
+  | "invoice" // 면세 계산서
+  | "card" // 신용·체크카드 전표
+  | "cash_receipt" // 현금영수증(지출증빙) 또는 현금영수증 매출
+  | "cash_receipt_personal" // 현금영수증(소득공제용)
+  | "simple_receipt" // 간이영수증
+  | "etc"; // 이체·고지서 등
+
+export type Direction = "sale" | "purchase";
+/** business: 업무용, personal: 개인용, ask: 사용자에게 물어봐야 함 */
+export type Use = "business" | "personal" | "ask";
+
+export type AccountCode =
+  | "goods"
+  | "payroll"
+  | "tax"
+  | "rent"
+  | "interest"
+  | "entertain"
+  | "donation"
+  | "vehicle"
+  | "fee"
+  | "supplies"
+  | "welfare"
+  | "shipping"
+  | "ads"
+  | "travel"
+  | "comms"
+  | "utility"
+  | "insurance"
+  | "books"
+  | "etc"
+  | "asset"
+  | "sales";
+
+export interface Entry {
+  id: string;
+  docIds: string[];
+  date: string;
+  merchant: string;
+  merchantNo?: string;
+  direction: Direction;
+  evidence: Evidence;
+  supply: number;
+  vat: number;
+  total: number;
+  account: AccountCode;
+  /** 왜 이렇게 분류했는지 — 화면에 그대로 보여준다. */
+  reason: string;
+  use: Use;
+  approvalNo?: string;
+  cardNo?: string;
+  /** 전자세금계산서인지. 합계표에서 전자/그 외 칸이 갈린다. */
+  electronic?: boolean;
+  /** 홈택스에 등록한 사업용카드로 쓴 거래. 수령명세서에 합계만 적으면 된다. */
+  registered?: boolean;
+  /** 부가세가 원본에 적혀 있지 않아 0으로 둔 경우 */
+  vatMissing?: boolean;
+  /** 홈택스에서 받은 자료가 이미 공제 불가로 표시한 경우 */
+  vatBlocked?: string;
+  /** 읽은 값이 서로 맞지 않아 사람이 한 번 봐야 하는 경우 */
+  check?: string;
+  /** 사용자가 고친 항목은 다시 자동 분류하지 않는다. */
+  edited?: boolean;
+}
+
+export type DocType =
+  | "card_receipt"
+  | "cash_receipt"
+  | "simple_receipt"
+  | "tax_invoice"
+  | "invoice"
+  | "business_registration"
+  | "lease"
+  | "payroll"
+  | "pension_statement"
+  | "health_statement"
+  | "yellow_umbrella"
+  | "pension_savings"
+  | "donation_receipt"
+  | "vat_notice"
+  | "income_notice"
+  | "medical_receipt"
+  | "education_receipt"
+  | "wage_statement"
+  | "freelance_statement"
+  | "year_end_bundle"
+  | "table"
+  | "unknown";
+
+export type DocStatus = "done" | "check" | "failed";
+
+export interface DocField {
+  label: string;
+  value: string;
+}
+
+export interface Doc {
+  id: string;
+  name: string;
+  ext: string;
+  size: number;
+  sha256: string;
+  uploadedAt: string;
+  type: DocType;
+  status: DocStatus;
+  message: string;
+  fields: DocField[];
+  entryCount: number;
+  duplicateCount: number;
+  /** 매출인지 매입인지 파일만으로 알 수 없어 매입으로 넣은 경우 */
+  unsure?: boolean;
+}
+
+export interface Profile {
+  name: string;
+  owner: string;
+  bizNo: string;
+  birth: string;
+  openDate: string;
+  address: string;
+  bizType: string;
+  bizItem: string;
+  industryCode: string;
+  phone: string;
+  mobile: string;
+  email: string;
+  taxOffice: string;
+  taxpayer: "general" | "simplified" | "exempt";
+}
+
+/** 영수증만으로는 알 수 없어서 한 번만 물어보는 것들. null = 아직 안 물어봄 */
+export interface Answers {
+  children: number | null;
+  dependents: number | null;
+  pensionSavings: number | null;
+  retirementPension: number | null;
+  yellowUmbrella: number | null;
+  nationalPension: number | null;
+  healthInsurance: number | null;
+  incomePrepaid: number | null;
+  vatPrepaid: number | null;
+  /** 음식점·소매처럼 손님이 주로 일반 소비자인 업종인지 */
+  consumerFacing: boolean | null;
+  /** 승용차인지, 경차·화물차·9인승 이상인지 */
+  vehicle: "passenger" | "deductible" | null;
+}
+
+export interface Period {
+  year: number;
+  half: 1 | 2;
+}
+
+export interface LearnedRule {
+  account: AccountCode;
+  use: Use;
+}
+
+export interface Book {
+  version: 2;
+  demo: boolean;
+  period: Period;
+  profile: Profile;
+  answers: Answers;
+  docs: Doc[];
+  entries: Entry[];
+  /** 사용자가 한 번 고른 가맹점 분류. 다음 영수증부터 그대로 적용한다. */
+  learned: Record<string, LearnedRule>;
+}
+
+export const EMPTY_PROFILE: Profile = {
+  name: "",
+  owner: "",
+  bizNo: "",
+  birth: "",
+  openDate: "",
+  address: "",
+  bizType: "",
+  bizItem: "",
+  industryCode: "",
+  phone: "",
+  mobile: "",
+  email: "",
+  taxOffice: "",
+  taxpayer: "general",
+};
+
+export const EMPTY_ANSWERS: Answers = {
+  children: null,
+  dependents: null,
+  pensionSavings: null,
+  retirementPension: null,
+  yellowUmbrella: null,
+  nationalPension: null,
+  healthInsurance: null,
+  incomePrepaid: null,
+  vatPrepaid: null,
+  consumerFacing: null,
+  vehicle: null,
+};
+
+export const EVIDENCE_LABEL: Record<Evidence, string> = {
+  tax_invoice: "세금계산서",
+  invoice: "계산서(면세)",
+  card: "카드",
+  cash_receipt: "현금영수증",
+  cash_receipt_personal: "현금영수증(소득공제용)",
+  simple_receipt: "간이영수증",
+  etc: "기타",
+};
+
+export const DOC_LABEL: Record<DocType, string> = {
+  card_receipt: "카드 영수증",
+  cash_receipt: "현금영수증",
+  simple_receipt: "영수증",
+  tax_invoice: "세금계산서",
+  invoice: "계산서(면세)",
+  business_registration: "사업자등록증",
+  lease: "임대차계약서",
+  payroll: "급여 자료",
+  pension_statement: "국민연금 납부확인서",
+  health_statement: "건강보험 납부확인서",
+  yellow_umbrella: "노란우산 납입증명서",
+  pension_savings: "연금 납입확인서",
+  donation_receipt: "기부금 영수증",
+  vat_notice: "부가세 예정고지서",
+  income_notice: "소득세 중간예납 고지서",
+  medical_receipt: "병원·약국 영수증",
+  education_receipt: "교육비 납입증명서",
+  wage_statement: "근로소득 원천징수영수증",
+  freelance_statement: "사업소득 원천징수영수증",
+  year_end_bundle: "연말정산 간소화 자료",
+  table: "거래 목록",
+  unknown: "알 수 없는 파일",
+};
+
+/** 신고 마감까지 가장 가까운 과세기간. 1월에는 지난해 2기를 신고한다. */
+export function defaultPeriod(today: string): Period {
+  const [year = 2026, month = 1] = today.split("-").map(Number);
+  if (month === 1) return { year: year - 1, half: 2 };
+  return { year, half: month <= 6 ? 1 : 2 };
+}
+
+export function periodRange(period: Period): { start: string; end: string; due: string } {
+  return period.half === 1
+    ? { start: `${period.year}-01-01`, end: `${period.year}-06-30`, due: `${period.year}-07-25` }
+    : {
+        start: `${period.year}-07-01`,
+        end: `${period.year}-12-31`,
+        due: `${period.year + 1}-01-25`,
+      };
+}
+
+export function periodOf(date: string): Period {
+  return { year: Number(date.slice(0, 4)), half: Number(date.slice(5, 7)) <= 6 ? 1 : 2 };
+}
+
+export const periodLabel = (period: Period) => `${period.year}년 ${period.half}기`;
+
+export function createBook(today: string): Book {
+  return {
+    version: 2,
+    demo: false,
+    period: defaultPeriod(today),
+    profile: { ...EMPTY_PROFILE },
+    answers: { ...EMPTY_ANSWERS },
+    docs: [],
+    entries: [],
+    learned: {},
+  };
+}

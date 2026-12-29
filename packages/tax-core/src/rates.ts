@@ -1,0 +1,82 @@
+/**
+ * 세율·한도 표. 값마다 근거 조문을 적어 둔다.
+ * 확인일 2026-12-29 (국가법령정보센터 본문, 국세청 2026년 귀속 연말정산 신고안내)
+ */
+export const BASIC_DEDUCTION = 1_500_000; // 소득세법 제50조
+
+interface Bracket {
+  upTo: number;
+  rate: number;
+  minus: number;
+}
+
+/** 소득세법 제55조, 2023년 이후 */
+const BRACKETS: Bracket[] = [
+  { upTo: 14_000_000, rate: 0.06, minus: 0 },
+  { upTo: 50_000_000, rate: 0.15, minus: 1_260_000 },
+  { upTo: 88_000_000, rate: 0.24, minus: 5_760_000 },
+  { upTo: 150_000_000, rate: 0.35, minus: 15_440_000 },
+  { upTo: 300_000_000, rate: 0.38, minus: 19_940_000 },
+  { upTo: 500_000_000, rate: 0.4, minus: 25_940_000 },
+  { upTo: 1_000_000_000, rate: 0.42, minus: 35_940_000 },
+  { upTo: Infinity, rate: 0.45, minus: 65_940_000 },
+];
+
+export function bracketOf(base: number): Bracket {
+  return BRACKETS.find((bracket) => base <= bracket.upTo) ?? BRACKETS[BRACKETS.length - 1]!;
+}
+
+export function incomeTaxOn(base: number): number {
+  if (base <= 0) return 0;
+  const { rate, minus } = bracketOf(base);
+  return Math.floor(base * rate - minus);
+}
+
+/**
+ * 자녀세액공제 대상 나이. 2026~2029년에는 한 살씩 오르고 2017년생은 2030년까지 빠져서
+ * 결국 "2016년 12월 31일 이전에 태어난 자녀"가 된다. (소득세법 부칙 제21548호, 2026. 4. 21.)
+ */
+export const CHILD_CREDIT_BORN_BY = "2016년 12월 31일";
+
+/** 소득세법 제59조의2 */
+export function childCredit(children: number): number {
+  if (children <= 0) return 0;
+  if (children === 1) return 250_000;
+  return 550_000 + Math.max(0, children - 2) * 400_000;
+}
+
+/** 출산·입양: 첫째 30만, 둘째 50만, 셋째부터 70만. 2026년 귀속까지 (제59조의2 제3항, 2026. 12. 22. 삭제) */
+export function birthCredit(order: number, year: number): number {
+  if (year > 2026 || order <= 0) return 0;
+  return order === 1 ? 300_000 : order === 2 ? 500_000 : 700_000;
+}
+
+export const PENSION_SAVINGS_CAP = 6_000_000; // 소득세법 제59조의3
+export const PENSION_TOTAL_CAP = 9_000_000;
+
+export function pensionCreditBase(savings: number, retirement: number): number {
+  return Math.min(Math.min(savings, PENSION_SAVINGS_CAP) + retirement, PENSION_TOTAL_CAP);
+}
+
+/** 노란우산 소득공제 한도 (조세특례제한법 제86조의3). 사업소득금액 기준 */
+export function yellowUmbrellaCap(businessIncome: number): number {
+  if (businessIncome <= 40_000_000) return 6_000_000;
+  if (businessIncome <= 60_000_000) return 5_000_000;
+  if (businessIncome <= 100_000_000) return 4_000_000;
+  return 2_000_000;
+}
+
+/** 신용카드매출전표 발행세액공제 (부가가치세법 제46조, 시행령 제88조) */
+export function cardIssueRule(year: number): { rate: number; cap: number } {
+  return year <= 2026 ? { rate: 0.013, cap: 10_000_000 } : { rate: 0.01, cap: 5_000_000 };
+}
+
+/** 전자신고 세액공제 (조세특례제한법 시행령 제104조의5, 2026. 2. 27. 개정) */
+export const E_FILING_INCOME = 10_000;
+export const E_FILING_VAT = 5_000;
+
+export interface Basis {
+  law: string;
+  article: string;
+}
+export const basis = (law: string, article: string): Basis => ({ law, article });

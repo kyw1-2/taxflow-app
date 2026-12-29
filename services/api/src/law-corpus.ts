@@ -198,3 +198,19 @@ export async function searchLawCorpus(
   );
   return { query, total: matches.length, results: matches.slice(0, limit) };
 }
+
+/** "소득세법", "제59조의3" 으로 조문 하나를 찾는다. */
+export async function getArticle(title: string, key: string) {
+  const corpus = await loadLawCorpus();
+  const document = corpus?.documents.find((item) => item.title === title);
+  const article = document?.articles.find((item) => item.key === key);
+  if (!document || !article) return null;
+  return {
+    law: title,
+    article: key,
+    heading: article.heading,
+    text: article.text,
+    effective: document.effectiveLabel,
+    url: `https://www.law.go.kr/법령/${encodeURIComponent(title.replace(/\s/g, ""))}/${encodeURIComponent(key)}`,
+  };
+}

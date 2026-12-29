@@ -1,0 +1,715 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import fontkit from "@pdf-lib/fontkit";
+import { type PDFFont, type PDFPage, PDFDocument, rgb } from "pdf-lib";
+import {
+  type Book,
+  type FormId,
+  type InvoiceParty,
+  type PersonalBook,
+  type SlipSum,
+  FREELANCE_CODES,
+  calculateIncome,
+  calculatePersonal,
+  calculateVat,
+  cardSlips,
+  countedItems,
+  groupInvoices,
+  ledgerLines,
+  periodRange,
+  wageDeduction,
+} from "@taxflow/tax-core";
+import { REPO_ROOT, type Workspace } from "./store";
+
+export type { FormId };
+
+/** 국가법령정보센터에서 받은 별지 서식 원본. 필요한 쪽만 남겼다. */
+export const FORM_FILES: Record<FormId, { file: string; name: string }> = {
+  vat: { file: "vat-21.pdf", name: "부가가치세 신고서" },
+  "card-slips": { file: "vat-16.pdf", name: "신용카드매출전표등 수령명세서" },
+  "sales-invoices": { file: "vat-38.pdf", name: "매출처별 세금계산서합계표" },
+  "purchase-invoices": { file: "vat-39.pdf", name: "매입처별 세금계산서합계표" },
+  ledger: { file: "income-74.pdf", name: "간편장부 소득금액계산서" },
+  income: { file: "income-40-1.pdf", name: "종합소득세 신고서" },
+  deduction: { file: "income-37.pdf", name: "소득세액 공제신고서" },
+  "income-simple": { file: "income-40-4.pdf", name: "종합소득세 신고서(단순경비율)" },
+};
+
+type Value = string | number | null | undefined;
+interface TextOptions {
+  size?: number;
+  /** 칸 너비. 넘치면 글자를 줄이고, 그래도 넘치면 두 줄로 나눈다. */
+  width?: number;
+  align?: "left" | "right" | "center";
+}
+
+/**
+ * fontkit은 글자 모양을 원본 길이 그대로 이어 붙이는데, 짧은 위치표(loca)는 짝수 위치만 가리킬 수 있어
+ * 홀수 길이 글자가 나오면 그 뒤 글자들이 사라진다. 항상 4바이트 위치표를 쓰게 해서 막는다.
+ */
+interface GlyphSubset {
+  loca: { version?: number };
+  _addGlyph(gid: number): number;
+}
+const safeFontkit = {
+  create(data: Uint8Array) {
+    const font = fontkit.create(data) as unknown as { createSubset(): GlyphSubset };
+    const createSubset = font.createSubset.bind(font);
+    font.createSubset = () => {
+      const subset = createSubset();
+      const add = subset._addGlyph.bind(subset);
+      subset._addGlyph = (gid) => {
+        subset.loca.version = 1;
+        return add(gid);
+      };
+      return subset;
+    };
+    return font;
+  },
+} as unknown as Parameters<PDFDocument["registerFontkit"]>[0];
+
+const INK = rgb(0.05, 0.13, 0.5);
+const comma = (value: number) => (value < 0 ? "-" : "") + Math.abs(Math.round(value)).toLocaleString("en-US");
+
+/**
+ * 원본 서식을 그대로 두고 값만 얹는다. 좌표는 서식을 zoom배로 그린 그림에서 잰 값이고,
+ * y는 글자 줄의 가운데 높이다.
+ */
+class Sheet {
+  constructor(private readonly page: PDFPage, private readonly font: PDFFont, private readonly zoom: number) {}
+
+  text(x: number, y: number, value: Value, { size = 8, width, align = "left" }: TextOptions = {}): void {
+    if (value === null || value === undefined || value === "") return;
+    const text = this.printable(typeof value === "number" ? comma(value) : value);
+    const room = width ? width / this.zoom : Infinity;
+    let fitted = size;
+    while (fitted > 4 && this.font.widthOfTextAtSize(text, fitted) > room) fitted -= 0.2;
+    if (this.font.widthOfTextAtSize(text, fitted) > room) {
+      const half = this.split(text, fitted, room);
+      const gap = (fitted * 0.62 * this.zoom);
+      half.forEach((line, index) => this.draw(x, y + (index - (half.length - 1) / 2) * gap * 1.7, line, fitted, align));
+      return;
+    }
+    this.draw(x, y, text, fitted, align);
+  }
+
+  /** 오른쪽 끝에 맞춘 금액. 0은 비워 둔다. */
+  money(right: number, y: number, value: number | undefined, options: { zero?: boolean; size?: number; width?: number } = {}): void {
+    if (!value && !options.zero) return;
+    this.text(right, y, value ?? 0, { size: options.size ?? 8, align: "right", width: options.width });
+  }
+
+  /** 조·십억·백만·천·일 칸에 세 자리씩 나눠 적는다. */
+  groups(edges: number[], y: number, value: number): void {
+    if (!value) return;
+    const parts = Math.abs(value).toLocaleString("en-US").split(",");
+    const cells = edges.length - 1;
+    parts.forEach((part, index) => {
+      const cell = cells - parts.length + index;
+      this.text(edges[cell + 1]! - 4, y, index === 0 && value < 0 ? `-${part}` : part, { align: "right", size: 8 });
+    });
+  }
+
+  digits(centers: number[], y: number, value: string): void {
+    const only = value.replace(/\D/g, "");
+    centers.forEach((x, index) => this.text(x, y, only[index], { align: "center", size: 8.5 }));
+  }
+
+  ring(x: number, y: number, radius = 8): void {
+    this.page.drawEllipse({ ...this.at(x, y), xScale: radius / this.zoom, yScale: radius / this.zoom, borderColor: INK, borderWidth: 1 });
+  }
+
+  tick(x: number, y: number): void {
+    const { x: px, y: py } = this.at(x, y);
+    this.page.drawLine({ start: { x: px - 2.8, y: py + 0.4 }, end: { x: px - 0.8, y: py - 2.2 }, color: INK, thickness: 1.1 });
+    this.page.drawLine({ start: { x: px - 0.8, y: py - 2.2 }, end: { x: px + 3.4, y: py + 3.2 }, color: INK, thickness: 1.1 });
+  }
+
+  private at(x: number, y: number) {
+    return { x: x / this.zoom, y: this.page.getHeight() - y / this.zoom };
+  }
+  private draw(x: number, y: number, text: string, size: number, align: "left" | "right" | "center"): void {
+    const width = this.font.widthOfTextAtSize(text, size);
+    const point = this.at(x, y);
+    const left = align === "right" ? point.x - width : align === "center" ? point.x - width / 2 : point.x;
+    this.page.drawText(text, { x: left, y: point.y - size * 0.35, size, font: this.font, color: INK });
+  }
+  /** 글꼴에 없는 글자(이모지 등)는 빼서 출력이 멈추지 않게 한다. */
+  private printable(text: string): string {
+    const known = new Set(this.font.getCharacterSet());
+    return [...text].filter((char) => known.has(char.codePointAt(0)!)).join("");
+  }
+  private split(text: string, size: number, room: number): string[] {
+    const lines: string[] = [""];
+    for (const char of text) {
+      const last = lines[lines.length - 1]!;
+      if (this.font.widthOfTextAtSize(last + char, size) > room && last) {
+        if (lines.length === 2) return [lines[0]!, `${last.slice(0, -1)}…`];
+        lines.push(char);
+      } else lines[lines.length - 1] = last + char;
+    }
+    return lines;
+  }
+}
+
+interface Draft {
+  /** 원본의 쪽 번호(0부터)를 복사해 빈 서식 한 장을 더한다. */
+  add: (index: number) => Promise<Sheet>;
+}
+
+const split = (date: string) => date.split("-").map((part) => String(Number(part))) as [string, string, string];
+
+/** "2026년 제 2 기 ( 7월 1일 ~ 12월 31일)" */
+function periodHeader(sheet: Sheet, book: Book, y: number, xs: number[], size = 9): void {
+  const { start, end } = periodRange(book.period);
+  const [a, b] = [split(start), split(end)];
+  const values = [String(book.period.year), String(book.period.half), a[1], a[2], b[1], b[2]];
+  values.forEach((value, index) => sheet.text(xs[index]!, y, value, { align: index === 1 ? "center" : "right", size }));
+}
+const dates = (sheet: Sheet, y: number, xs: number[], date: string, yearSize = 8) =>
+  split(date).forEach((value, index) => sheet.text(xs[index]!, y, value, { align: "right", size: index === 0 ? yearSize : 8 }));
+
+async function vat(book: Book, { add }: Draft): Promise<void> {
+  const { profile } = book;
+  const { lines, payable } = calculateVat(book);
+  const one = await add(0);
+  one.tick(537, 63);
+  periodHeader(one, book, 181, [194, 246, 298, 333, 381, 415]);
+  one.text(236, 206, profile.name, { width: 154 });
+  one.text(468, 206, profile.owner, { width: 114 });
+  one.digits([703, 721, 740, 777, 795, 832, 850, 869, 887, 905], 207, profile.bizNo);
+  one.text(236, 240, profile.birth.replaceAll("-", ". "));
+  one.text(624, 248, profile.phone, { align: "center", width: 74, size: 7 });
+  one.text(850, 248, profile.mobile, { align: "center", width: 120, size: 7 });
+  one.text(236, 272, profile.address, { width: 345 });
+  one.text(668, 272, profile.email, { width: 240 });
+  const rows: Record<string, number> = {
+    "1": 348, "3": 388, "4": 408, "5": 431, "9": 519, "10": 539, "12": 579, "15": 639, "16": 659, "17": 679, "18": 699, "20": 761,
+  };
+  for (const [no, y] of Object.entries(rows)) {
+    const total = no === "9" || no === "16" || no === "18";
+    one.money(638, y, lines[no]!.supply, { zero: total });
+    one.money(907, y, lines[no]!.vat, { zero: total });
+  }
+  one.money(907, 720, lines.net!.vat, { zero: true });
+  one.money(907, 741, lines["19"]!.vat);
+  one.money(907, 781, lines["21"]!.vat);
+  one.money(907, 841, lines["24"]!.vat);
+  one.money(907, 962, payable, { zero: true });
+  one.text(138, 1227, profile.bizType, { width: 54, size: 7 });
+  one.text(198, 1227, profile.bizItem, { width: 32, size: 7 });
+  one.digits([296, 309, 323, 337, 351, 364], 1227, profile.industryCode);
+  one.money(446, 1227, lines["9"]!.supply, { size: 7.5 });
+  one.money(446, 1314, lines["9"]!.supply, { size: 7.5 });
+  one.text(728, 1220, profile.owner);
+
+  const two = await add(1);
+  two.digits([234, 257, 277, 312, 333, 369, 388, 408, 428, 448], 167, profile.bizNo);
+  const more: Record<string, number> = { "44": 389, "45": 407, "52": 535, "53": 579, "56": 633 };
+  for (const [no, y] of Object.entries(more)) {
+    two.money(681, y, lines[no]!.supply);
+    two.money(908, y, lines[no]!.vat);
+  }
+  two.money(908, 678, lines["57"]!.vat);
+  two.money(908, 787, lines["63"]!.vat);
+}
+
+async function slips(book: Book, { add }: Draft): Promise<void> {
+  const { profile } = book;
+  const data = cardSlips(book);
+  const sheet = await add(0);
+  periodHeader(sheet, book, 204, [347, 416, 486, 533, 603, 650], 10);
+  sheet.text(236, 314, profile.name, { width: 315, size: 9 });
+  sheet.text(236, 356, profile.owner, { width: 315, size: 9 });
+  sheet.text(596, 347, profile.bizNo, { size: 11 });
+  const row = (y: number, sum: SlipSum) => {
+    if (!sum.count) return;
+    sheet.text(440, y, sum.count, { align: "center", size: 9 });
+    sheet.money(688, y, sum.supply, { size: 9 });
+    sheet.money(907, y, sum.vat, { size: 9 });
+  };
+  row(493, data.total);
+  row(531, data.cash);
+  row(609, data.registered);
+  row(648, data.other);
+  const detail = (target: Sheet, y: number, no: number | null, item: (typeof data.details)[number], xs: number[]) => {
+    if (no) target.text(123, y, no, { align: "center" });
+    target.text(xs[0]!, y, item.cardNo, { align: "center", width: 205 });
+    target.text(xs[1]!, y, item.no, { align: "center" });
+    target.text(xs[2]!, y, item.count, { align: "center" });
+    target.money(xs[3]!, y, item.supply);
+    target.money(907, y, item.vat);
+  };
+  data.details.slice(0, 15).forEach((item, index) => detail(sheet, 805 + index * 34.8, null, item, [257, 440, 561, 780]));
+  for (let from = 15; from < data.details.length; from += 26) {
+    const next = await add(1);
+    periodHeader(next, book, 210, [347, 416, 486, 533, 603, 650], 10);
+    next.text(626, 281, profile.bizNo, { size: 11 });
+    data.details.slice(from, from + 26).forEach((item, index) => detail(next, 458 + index * 29.95, from + index + 1, item, [262, 446, 566, 787]));
+  }
+}
+
+const sumParties = (parties: InvoiceParty[]) => ({
+  places: parties.length,
+  count: parties.reduce((acc, party) => acc + party.count, 0),
+  supply: parties.reduce((acc, party) => acc + party.supply, 0),
+  vat: parties.reduce((acc, party) => acc + party.vat, 0),
+});
+
+const INVOICE_LAYOUT = {
+  sale: {
+    header: [350, 418, 488, 535, 605, 652], no: 309, name: 716, owner: 359, address: [586, 380, 328], dates: 431, today: [781, 832, 883],
+    rows: { total: 598, eBiz: 642, eSum: 740, pBiz: 788, pSum: 872 }, places: 335, count: 395,
+    supply: [423, 472, 521, 571, 620, 673], vat: [673, 719, 768, 818, 867, 918],
+    details: { from: 1060, step: 34.75, name: 260, nameWidth: 103, count: 395, supply: [423, 464, 506, 548, 589, 631], vat: [631, 672, 714, 756, 797, 839] },
+  },
+  purchase: {
+    header: [348, 416, 486, 533, 603, 650], no: 304, name: 714, owner: 345, address: [718, 347, 192], dates: 408, today: [779, 830, 881],
+    rows: { total: 584, eBiz: 628, eSum: 726, pBiz: 774, pSum: 859 }, places: 333, count: 389,
+    supply: [418, 467, 516, 566, 615, 668], vat: [668, 714, 763, 813, 862, 913],
+    details: { from: 1068, step: 34.75, name: 260, nameWidth: 98, count: 389, supply: [418, 459, 501, 543, 584, 626], vat: [626, 667, 709, 750, 792, 834] },
+  },
+} as const;
+
+async function invoices(book: Book, direction: "sale" | "purchase", { add }: Draft, today: string): Promise<void> {
+  const { profile } = book;
+  const layout = INVOICE_LAYOUT[direction];
+  const { electronic, paper } = groupInvoices(book, direction);
+  const sheet = await add(0);
+  const { start, end } = periodRange(book.period);
+  periodHeader(sheet, book, 195, [...layout.header], 10);
+  sheet.text(268, layout.no, profile.bizNo, { size: 10 });
+  sheet.text(layout.name, layout.no, profile.name, { width: 195, size: 9 });
+  sheet.text(248, layout.owner, profile.owner, { size: 9 });
+  sheet.text(layout.address[0], layout.address[1], profile.address, { width: layout.address[2], size: 8.5 });
+  dates(sheet, layout.dates, [301, 335, 369], start);
+  dates(sheet, layout.dates, [445, 479, 513], end);
+  dates(sheet, layout.dates, [...layout.today], today);
+  const fill = (y: number, parties: InvoiceParty[]) => {
+    const total = sumParties(parties);
+    if (!total.places) return;
+    sheet.text(layout.places, y, total.places, { align: "center" });
+    sheet.text(layout.count, y, total.count, { align: "center" });
+    sheet.groups([...layout.supply], y, total.supply);
+    sheet.groups([...layout.vat], y, total.vat);
+  };
+  const { rows, details } = layout;
+  fill(rows.total, [...electronic, ...paper]);
+  fill(rows.eBiz, electronic);
+  fill(rows.eSum, electronic);
+  fill(rows.pBiz, paper);
+  fill(rows.pSum, paper);
+  paper.slice(0, 5).forEach((party, index) => {
+    const y = details.from + index * details.step;
+    sheet.text(202, y, party.no, { align: "center", width: 104 });
+    sheet.text(details.name, y, party.name, { width: details.nameWidth });
+    sheet.text(details.count, y, party.count, { align: "center" });
+    sheet.groups([...details.supply], y, party.supply);
+    sheet.groups([...details.vat], y, party.vat);
+  });
+  for (let from = 5; from < paper.length; from += 15) {
+    const next = await add(1);
+    periodHeader(next, book, 210, [347, 416, 486, 533, 603, 650], 10);
+    next.text(626, 270, profile.bizNo, { size: 11 });
+    paper.slice(from, from + 15).forEach((party, index) => {
+      const y = 404 + index * 45.4;
+      next.text(120, y, from + index + 1, { align: "center" });
+      next.text(198, y, party.no, { align: "center", width: 104 });
+      next.text(255, y, party.name, { width: 103 });
+      next.text(387, y, party.count, { align: "center" });
+      next.groups([413, 455, 496, 538, 579, 621], y, party.supply);
+      next.groups([621, 663, 704, 746, 787, 829], y, party.vat);
+    });
+  }
+}
+
+const yearRange = (book: Book) => {
+  const { year } = book.period;
+  const opened = book.profile.openDate.startsWith(String(year)) ? book.profile.openDate : `${year}-01-01`;
+  return { start: opened, end: `${year}-12-31` };
+};
+
+async function ledger(book: Book, { add }: Draft): Promise<void> {
+  const { profile } = book;
+  const income = calculateIncome(book);
+  const data = ledgerLines(book);
+  const { start, end } = yearRange(book);
+  const head = (sheet: Sheet, xs: { owner: number; phone: number; birth: number; left: number; width: number }, ys: number[]) => {
+    sheet.text(xs.owner, ys[1]!, profile.owner, { size: 9 });
+    sheet.text(xs.phone, ys[0]!, profile.phone || profile.mobile, { size: 8, width: 150 });
+    sheet.text(xs.birth, ys[1]!, profile.birth.replaceAll("-", ". "), { size: 8 });
+    sheet.text(xs.left, ys[2]!, profile.address, { width: xs.width, size: 7 });
+    sheet.text(xs.left, ys[3]!, [profile.bizType, profile.bizItem].filter(Boolean).join(" / "), { width: xs.width, size: 7 });
+    sheet.text(xs.left, ys[4]!, profile.industryCode);
+    sheet.text(xs.left, ys[5]!, profile.bizNo);
+    dates(sheet, ys[6]!, [367, 386, 405], start, 6);
+    dates(sheet, ys[7]!, [367, 386, 405], end, 6);
+  };
+  const one = await add(0);
+  one.text(561, 152, `${income.year}년`, { size: 9.5, align: "center" });
+  head(one, { owner: 180, phone: 645, birth: 645, left: 348, width: 104 }, [189, 224, 263, 295, 327, 359, 393, 430]);
+  one.ring(415, 465, 9);
+  const expense = data.total - income.entertainOver;
+  for (const [y, value] of [
+    [495, income.revenue], [578, income.revenue], [612, data.total], [649, income.entertainOver], [720, expense], [753, income.revenue - expense], [851, income.revenue - expense],
+  ] as const) one.money(452, y, value, { zero: value === income.revenue });
+  one.text(500, 985, profile.owner, { size: 9 });
+
+  const two = await add(1);
+  two.text(598, 153, `${income.year}년`, { size: 9.5, align: "center" });
+  head(two, { owner: 180, phone: 625, birth: 625, left: 348, width: 93 }, [191, 224, 259, 285, 311, 338, 365, 390]);
+  two.ring(411, 416, 9);
+  two.money(441, 442, data.revenue, { zero: true });
+  two.money(441, 495, data.revenue, { zero: true });
+  two.money(441, 547, data.goods);
+  two.money(441, 597, data.goods);
+  const ys = [783, 805, 828, 850, 873, 895, 918, 940, 962, 983, 1005, 1027, 1049, 1071, 1093];
+  data.rows.slice(1).forEach((row, index) => two.money(441, ys[index]!, row.amount));
+  two.money(441, 1122, data.total - data.goods);
+  two.money(441, 1151, data.total, { zero: true });
+}
+
+async function income(book: Book, { add }: Draft): Promise<void> {
+  const { profile, answers } = book;
+  const r = calculateIncome(book);
+  const { start, end } = yearRange(book);
+  const one = await add(0);
+  one.text(262, 104, String(r.year), { align: "right", size: 11 });
+  one.text(185, 193, profile.owner, { size: 9 });
+  one.text(578, 231, profile.phone, { size: 8 });
+  one.text(185, 249, profile.mobile, { size: 8 });
+  one.text(556, 249, profile.email, { size: 8, width: 230 });
+  one.ring(400, 268);
+  one.ring(418, 288);
+  one.ring(193, 309);
+  const rows: [number, number][] = [
+    [440, r.income], [462, r.deductions.total], [484, r.base], [529, r.tax], [573, r.credits.total], [595, r.finalTax], [639, r.finalTax],
+    [722, r.finalTax], [744, r.prepaid], [766, r.payable], [855, r.payable],
+  ];
+  for (const [y, value] of rows) one.money(546, y, value, { size: 9, zero: y !== 744 });
+  one.text(546, 506, `${Math.round(r.rate * 100)}%`, { size: 9, align: "right" });
+  one.text(575, 986, profile.owner, { size: 9 });
+
+  const two = await add(1);
+  const cell = (y: number, value: Value) => two.text(349, y, value, { align: "center", width: 126 });
+  cell(135, "40");
+  cell(160, "1");
+  two.text(286, 183, profile.address, { width: 126, size: 7 });
+  two.text(313, 230, "1", { align: "center" });
+  cell(256, profile.name);
+  cell(284, profile.bizNo);
+  cell(312, "2");
+  cell(339, "20");
+  cell(367, profile.industryCode);
+  two.money(411, 395, r.revenue, { zero: true });
+  two.money(411, 422, r.expenseTotal, { zero: true });
+  two.money(411, 450, r.income, { zero: true });
+  cell(478, start.replaceAll("-", ". "));
+  cell(505, end.replaceAll("-", ". "));
+
+  const three = await add(2);
+  three.money(440, 218, 1_500_000);
+  if (r.deductions.people > 1) {
+    three.text(268, 315, r.deductions.people - 1, { align: "center" });
+    three.money(440, 315, (r.deductions.people - 1) * 1_500_000);
+  }
+  three.money(440, 517, r.deductions.basic);
+  three.money(802, 218, r.deductions.pension);
+  if (r.deductions.yellowUmbrella) {
+    three.text(52, 894, "제86조의3(소기업·소상공인 공제부금)");
+    three.money(658, 894, r.deductions.yellowUmbrella);
+    three.money(658, 1069, r.deductions.yellowUmbrella);
+  }
+  three.money(446, 1112, r.deductions.total, { zero: true });
+
+  const four = await add(3);
+  if (r.credits.child) {
+    four.text(309, 415, answers.children, { align: "center" });
+    four.money(679, 415, r.credits.child);
+  }
+  const saving = Math.min(answers.pensionSavings ?? 0, 6_000_000);
+  const retirement = Math.min(answers.retirementPension ?? 0, 9_000_000 - saving);
+  const savingCredit = Math.min(r.credits.pensionAccount, Math.floor(saving * r.credits.pensionRate));
+  four.money(511, 499, saving);
+  four.money(679, 499, savingCredit);
+  four.money(511, 478, retirement);
+  four.money(679, 478, r.credits.pensionAccount - savingCredit);
+  four.money(679, 721, r.credits.standard);
+  if (r.credits.efile) {
+    four.text(60, 928, "전자신고 세액공제(제104조의8)");
+    four.money(679, 928, r.credits.efile);
+  }
+  four.money(679, 988, r.credits.total);
+}
+
+async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
+  const r = calculatePersonal(book);
+  const { person, answers } = book;
+  const items = countedItems(book);
+  const sum = (test: (item: (typeof items)[number]) => boolean) => {
+    const pick = (hometax: boolean) => items.filter((item) => (item.source === "hometax") === hometax && test(item)).reduce((acc, item) => acc + item.amount, 0);
+    return [pick(true), pick(false)] as const;
+  };
+  const of = (...categories: string[]) => sum((item) => categories.includes(item.category));
+  const paid = (pay: string) => sum((item) => item.pay === pay && ["usage", "medicalSelf", "medicalFamily", "glasses", "uniform"].includes(item.category));
+  const all = (...categories: string[]) => of(...categories).reduce((acc, value) => acc + value, 0);
+  const one = await add(0);
+  one.text(754, 138, String(r.year), { align: "right", size: 6.5 });
+  one.text(228, 211, person.name, { size: 9 });
+  one.text(228, 231, person.company, { size: 9, width: 265 });
+  const no = person.companyNo.split("-");
+  [700, 763, 830].forEach((x, index) => one.text(x, 231, no[index], { size: 9, align: "center" }));
+  if (answers.noHouse) one.tick(305, 251);
+  one.tick(298, 291);
+  const total = { align: "center", size: 8 } as const;
+  one.text(351, 514, r.people, total);
+  one.text(397, 514, answers.seniors || null, total);
+  one.text(397, 546, answers.disabled || null, total);
+  one.text(433, 530, r.credits.marriage ? "1" : null, total);
+  one.text(463, 514, answers.newborn ? "1" : null, total);
+  one.text(463, 546, answers.olderChildren || null, total);
+  one.text(157, 604, "1", total);
+  one.text(229, 579, person.name, { align: "center", width: 78 });
+  if (r.credits.marriage) one.text(433, 579, "○", total);
+  const alone = r.people === 1;
+  const upper = (x: number, width: number, [hometax, other]: readonly [number, number]) => {
+    for (const [y, value] of alone ? [[514, hometax], [546, other], [579, hometax], [604, other]] : [[514, hometax], [546, other]]) one.money(x, y!, value, { width });
+  };
+  upper(618, 41, of("insurance"));
+  upper(707, 37, of("medicalFamily"));
+  const [selfHometax, selfOther] = of("medicalSelf");
+  const glasses = all("glasses") ? Math.min(all("glasses"), 500_000 * r.people) : 0;
+  upper(864, 74, [selfHometax, selfOther + glasses]);
+  upper(914, 47, of("medicalRefund"));
+  const lower = (x: number, width: number, [hometax, other]: readonly [number, number]) => {
+    for (const [y, value] of alone ? [[815, hometax], [833, other], [851, hometax], [870, other]] : [[815, hometax], [833, other]]) one.money(x, y!, value, { width });
+  };
+  lower(289, 45, of("educationSelf", "educationChild", "educationUniv", "uniform"));
+  lower(399, 57, paid("card"));
+  lower(462, 60, paid("debit"));
+  const cash = paid("cash");
+  lower(535, 70, [cash[0] + cash[1], 0]);
+  lower(619, 80, of("culture"));
+  lower(704, 82, of("market"));
+  lower(788, 80, of("transit"));
+  lower(914, 120, of("donation", "political", "hometown"));
+
+  const two = await add(1);
+  two.money(740, 833, all("housingSavings"));
+  two.money(740, 855, all("housingSavings"));
+  two.money(914, 855, r.deductions.housing);
+  const { usage } = r.card;
+  [usage.card, usage.debit, usage.cash, usage.culture, usage.market, usage.transit].forEach((value, index) => two.money(740, 1104 + index * 22.4, value));
+  two.money(740, 1238, r.card.total);
+  two.money(914, 1238, r.deductions.card);
+
+  const three = await add(2);
+  const line = (y: number, spent: number, base: number, credit: number) => {
+    three.money(635, y, spent);
+    three.money(809, y, base);
+    three.money(911, y, credit, { width: 32 });
+  };
+  const { credits } = r;
+  const saving = Math.min(all("pensionSavings"), 6_000_000);
+  const retirement = Math.min(all("retirementPension"), 9_000_000 - saving);
+  const savingCredit = Math.min(credits.pension, Math.floor(saving * r.pensionRate));
+  line(352, all("retirementPension"), retirement, credits.pension - savingCredit);
+  line(376, all("pensionSavings"), saving, savingCredit);
+  line(424, 0, saving + retirement, credits.pension);
+  line(442, all("insurance"), r.bases.insurance, credits.insurance);
+  line(476, 0, r.bases.insurance, credits.insurance);
+  three.money(635, 501, all("medicalSelf") + glasses);
+  three.money(635, 560, all("medicalFamily"));
+  three.money(635, 577, all("medicalRefund"));
+  line(594, 0, r.bases.medical, credits.medical);
+  three.money(635, 612, all("educationSelf"));
+  const child = all("educationChild", "uniform");
+  three.money(635, (answers.olderChildren ?? 0) > 0 ? 647 : 629, child);
+  three.money(635, 664, all("educationUniv"));
+  line(699, 0, r.bases.education, credits.education);
+  const political = all("political");
+  three.money(635, 717, Math.min(political, 100_000));
+  three.money(635, 734, Math.max(0, political - 100_000));
+  const home = all("hometown");
+  three.money(635, 752, Math.min(home, 100_000));
+  three.money(635, 778, Math.min(100_000, Math.max(0, home - 100_000)));
+  three.money(635, 802, Math.max(0, home - 200_000));
+  three.money(635, 886, all("donation"));
+  three.money(911, 935, credits.political + credits.hometown + credits.donation, { width: 32 });
+  three.money(635, 1075, all("rent"));
+  three.money(908, 1075, credits.rent);
+  three.text(560, 1143, person.name, { size: 10 });
+  if (saving + retirement + all("housingSavings") > 0) {
+    three.text(501, 1234, "○", total);
+    await add(3);
+  }
+  if (all("rent") > 0) {
+    three.text(501, 1262, "○", total);
+    await add(4);
+  }
+}
+
+async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
+  const r = calculatePersonal(book);
+  const { person, answers } = book;
+  const { credits, deductions, sums } = r;
+  const one = await add(0);
+  const amount = (y: number, value: number, zero = false) => one.money(921, y, value, { zero });
+  one.text(280, 57, String(r.year), { align: "right", size: 12 });
+  one.text(265, 131, person.name, { size: 9 });
+  one.text(265, 152, person.address, { width: 350, size: 8 });
+  one.text(765, 173, person.mobile, { size: 8 });
+  one.ring(208, 191);
+  one.ring(474, 191);
+  one.ring(703, 190);
+  amount(311, r.income, true);
+  amount(338, deductions.total, true);
+  one.text(156, 401, "0", { align: "center" });
+  one.text(195, 401, person.name, { align: "center", width: 38 });
+  one.text(253, 401, "1", { align: "center" });
+  const head = (y: number, count: number, each: number) => {
+    if (!count) return;
+    one.text(709, y, count, { align: "center" });
+    amount(y, count * each);
+  };
+  head(401, 1, 1_500_000);
+  head(417, answers.spouse ? 1 : 0, 1_500_000);
+  head(434, r.people - 1 - (answers.spouse ? 1 : 0), 1_500_000);
+  head(450, Math.min(answers.seniors ?? 0, r.people), 1_000_000);
+  head(466, answers.disabled ?? 0, 2_000_000);
+  amount(549, deductions.pension);
+  amount(667, deductions.yellowUmbrella);
+  const wageDeductions = deductions.health + deductions.housing + deductions.card;
+  amount(710, wageDeductions);
+  amount(752, r.base, true);
+  one.text(921, 768, `${Math.round(r.rate * 100)}%`, { align: "right" });
+  amount(785, r.tax, true);
+  amount(817, r.reduction);
+  amount(833, credits.total);
+  amount(866, credits.marriage);
+  if (credits.child) one.text(703, 898, answers.olderChildren, { align: "right" });
+  amount(898, credits.child);
+  if (credits.birth) one.text(703, 932, "1", { align: "right" });
+  amount(932, credits.birth);
+  const saving = Math.min(sums.pensionSavings ?? 0, 6_000_000);
+  const retirement = Math.min(sums.retirementPension ?? 0, 9_000_000 - saving);
+  const savingCredit = Math.min(credits.pension, Math.floor(saving * r.pensionRate));
+  one.money(722, 965, retirement, { width: 34 });
+  one.money(722, 981, saving, { width: 34 });
+  amount(965, credits.pension - savingCredit);
+  amount(981, savingCredit);
+  one.money(722, 1045, sums.donation ?? 0);
+  amount(1045, credits.donation);
+  amount(1140, credits.standard);
+  const splitTenth = (sum: number, credit: number): [number, number] => {
+    const first = Math.min(credit, Math.floor((Math.min(sum, 100_000) * 100) / 110));
+    return [first, credit - first];
+  };
+  const political = splitTenth(sums.political ?? 0, credits.political);
+  amount(1188, political[0]);
+  amount(1204, political[1]);
+  const home = splitTenth(sums.hometown ?? 0, credits.hometown);
+  amount(1221, home[0]);
+  amount(1237, home[1]);
+  const wageCredits = credits.wage + credits.insurance + credits.medical + credits.education + credits.rent;
+  amount(1280, wageCredits);
+  amount(1306, credits.efile);
+  amount(1322, r.finalTax, true);
+
+  const two = await add(1);
+  const total = (y: number, value: number, zero = false) => two.money(922, y, value, { zero });
+  total(680, r.finalTax, true);
+  total(747, r.withheld);
+  total(791, r.finalTax - r.withheld, true);
+  total(841, r.finalTax - r.withheld, true);
+  const rate = FREELANCE_CODES.find((item) => item.code === answers.freelanceCode) ?? FREELANCE_CODES[1]!;
+  const jobs = book.pays.filter((pay) => pay.kind === "freelance");
+  // 경비율은 합계로 계산하므로, 소득금액 합이 맞도록 마지막 줄에서 끝수를 맞춘다.
+  let used = 0;
+  const shown = jobs.length <= 6 ? jobs : [...jobs.slice(0, 5), jobs.slice(5).reduce((a, b) => ({ ...a, payer: "그 밖", payerNo: undefined, gross: a.gross + b.gross, tax: a.tax + b.tax }))];
+  shown.forEach((job, index) => {
+    const y = 1156 + index * 20;
+    const last = index === shown.length - 1;
+    const cost = last ? r.freelanceExpense - used : Math.floor((r.freelanceExpense * job.gross) / Math.max(1, r.freelance));
+    used += cost;
+    two.text(103, y, index + 1, { align: "center" });
+    two.text(156, y, job.payer, { align: "center", width: 70 });
+    two.text(251, y, job.payerNo, { align: "center" });
+    two.text(345, y, "40", { align: "center" });
+    two.text(408, y, rate.code, { align: "center" });
+    two.money(505, y, job.gross, { width: 66 });
+    if (r.simpleOk) two.text(529, y, String(rate.base), { align: "center" });
+    two.money(662, y, cost, { width: 65 });
+    two.money(748, y, job.gross - cost);
+    two.money(825, y, job.tax, { width: 64 });
+    two.text(876, y, job.payerNo, { align: "center", width: 94 });
+  });
+
+  const three = await add(2);
+  const cell = (y: number, value: number) => three.money(918, y, value);
+  if (r.gross > 0) {
+    const wages = book.pays.filter((pay) => pay.kind !== "freelance");
+    three.text(119, 192, "50", { align: "center" });
+    three.text(176, 192, "1", { align: "center" });
+    three.text(244, 192, wages[0]?.payer || person.company, { align: "center", width: 78 });
+    three.text(345, 192, wages[0]?.payerNo || person.companyNo, { align: "center" });
+    three.money(530, 192, r.gross);
+    three.money(657, 192, wageDeduction(r.gross));
+    three.money(737, 192, r.wageIncome, { width: 74 });
+    three.money(825, 192, r.withheld - jobs.reduce((acc, job) => acc + job.tax, 0));
+    cell(338, deductions.health);
+    cell(383, deductions.housing);
+    cell(448, deductions.card);
+    cell(492, wageDeductions);
+    cell(581, r.reduction);
+    cell(625, r.reduction);
+    cell(670, credits.wage);
+    cell(692, r.bases.insurance);
+    cell(713, credits.insurance);
+    cell(778, r.bases.medical);
+    cell(800, credits.medical);
+    cell(822, r.bases.education);
+    cell(843, credits.education);
+    cell(909, r.bases.rent);
+    cell(930, credits.rent);
+    cell(952, wageCredits);
+  }
+  three.text(740, 1062, person.name, { size: 9 });
+}
+
+const ZOOM: Record<FormId, number> = { vat: 1.7, "card-slips": 1.7, "sales-invoices": 1.7, "purchase-invoices": 1.7, ledger: 1.5, income: 1.5, deduction: 1.7, "income-simple": 1.7 };
+
+export async function renderForm(id: FormId, workspace: Workspace, today = new Date(Date.now() + 32_400_000).toISOString().slice(0, 10)): Promise<{ name: string; bytes: Uint8Array }> {
+  const { file, name } = FORM_FILES[id];
+  const [template, fontBytes] = await Promise.all([
+    readFile(path.join(REPO_ROOT, "data/forms", file)),
+    readFile(path.join(REPO_ROOT, "data/fonts/Pretendard-Regular.ttf")),
+  ]);
+  const source = await PDFDocument.load(template);
+  const output = await PDFDocument.create();
+  output.registerFontkit(safeFontkit);
+  const font = await output.embedFont(fontBytes, { subset: true, features: { calt: false, kern: false, liga: false } });
+  output.setTitle(name);
+  output.setCreator("TaxFlow");
+  const add = async (index: number): Promise<Sheet> => {
+    const [page] = await output.copyPages(source, [index]);
+    output.addPage(page);
+    // 종합소득세 본문(첫 쪽)만 다른 배율의 그림에서 좌표를 쟀다.
+    return new Sheet(page!, font, id === "income" && index === 0 ? 1.4 : ZOOM[id]);
+  };
+  const { business, personal } = workspace;
+  const draft: Draft = { add };
+  switch (id) {
+    case "vat": await vat(business, draft); break;
+    case "card-slips": await slips(business, draft); break;
+    case "sales-invoices": await invoices(business, "sale", draft, today); break;
+    case "purchase-invoices": await invoices(business, "purchase", draft, today); break;
+    case "ledger": await ledger(business, draft); break;
+    case "income": await income(business, draft); break;
+    case "deduction": await deduction(personal, draft); break;
+    case "income-simple": await incomeSimple(personal, draft); break;
+  }
+  const { year, half } = business.period;
+  const label = id === "deduction" || id === "income-simple" ? `${personal.year}년` : id === "ledger" || id === "income" ? `${year}년` : `${year}년 ${half}기`;
+  return { name: `${label} ${name}.pdf`, bytes: await output.save() };
+}

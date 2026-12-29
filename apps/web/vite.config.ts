@@ -8,13 +8,13 @@ export default defineConfig({
     port: 5173,
     proxy: {
       "/api": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
+        target: process.env.TAXFLOW_API ?? "http://127.0.0.1:8787",
+        changeOrigin: false,
       },
     },
   },
   build: {
     target: "es2022",
-    sourcemap: true,
+    sourcemap: false,
   },
 });

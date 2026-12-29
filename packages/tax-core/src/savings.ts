@@ -1,0 +1,459 @@
+import { ACCOUNTS, isMeal } from "./accounts";
+import type { Answers, Book, Entry } from "./model";
+import { inPeriod, inYear, learnedKey } from "./ledger";
+import { short, won } from "./parse";
+import {
+  PENSION_SAVINGS_CAP,
+  PENSION_TOTAL_CAP,
+  type Basis,
+  CHILD_CREDIT_BORN_BY,
+  basis,
+  bracketOf,
+  cardIssueRule,
+  childCredit,
+  incomeTaxOn,
+  yellowUmbrellaCap,
+} from "./rates";
+import { calculateIncome, calculateVat, costOf, daysUntil, vatStatus } from "./tax";
+
+export type SavingAction =
+  | { type: "review" }
+  | { type: "entries"; filter: string }
+  | { type: "upload" }
+  | { type: "answer"; key: string }
+  | { type: "guide" };
+
+export interface Saving {
+  id: string;
+  title: string;
+  why: string;
+  /** 줄어드는 세금. 조건을 확인해야 알 수 있으면 null */
+  amount: number | null;
+  /** todo: 지금 할 일, check: 조건 확인, done: 이미 반영 */
+  state: "todo" | "check" | "done";
+  action: SavingAction;
+  steps: string[];
+  basis: Basis[];
+  deadline?: string;
+}
+
+const VAT = "부가가치세법";
+const INCOME = "소득세법";
+const SPECIAL = "조세특례제한법";
+
+export interface Question {
+  id: string;
+  kind: "entry" | "answer";
+  title: string;
+  detail: string;
+  /** 같은 가게의 거래가 몇 건인지 */
+  count: number;
+  amount: number;
+  options: { label: string; value: string }[];
+  entryId?: string;
+  answerKey?: keyof Answers;
+}
+
+/** 한 번 누르면 끝나는 질문. 같은 가게는 한 번만 묻는다. */
+export function buildQuestions(book: Book): Question[] {
+  const groups = new Map<string, Entry[]>();
+  for (const entry of book.entries) {
+    if (entry.direction !== "purchase" || entry.use !== "ask") continue;
+    const key = learnedKey(entry) || entry.id;
+    groups.set(key, [...(groups.get(key) ?? []), entry]);
+  }
+  const questions: Question[] = [...groups.values()]
+    .map((entries) => {
+      const first = entries.reduce((a, b) => (Math.abs(a.total) >= Math.abs(b.total) ? a : b));
+      const total = entries.reduce((acc, entry) => acc + entry.total, 0);
+      const meal = isMeal(first.account, first.reason);
+      const detail = entries.length > 1 ? `${entries.length}건 · ${won(total)}` : `${first.date.slice(5).replace("-", "월 ")}일 · ${won(total)}`;
+      return {
+        id: `entry:${first.id}`,
+        kind: "entry" as const,
+        title: meal ? `${first.merchant}, 누구와 쓰셨어요?` : `${first.merchant}, 업무용인가요?`,
+        detail,
+        count: entries.length,
+        amount: total,
+        entryId: first.id,
+        options: meal
+          ? [
+              { label: "거래처와", value: "entertain" },
+              { label: "직원과", value: "welfare" },
+              { label: "개인용", value: "personal" },
+            ]
+          : [
+              { label: "업무용", value: "business" },
+              { label: "개인용", value: "personal" },
+            ],
+      };
+    })
+    .sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
+
+  const { answers } = book;
+  const vehicles = book.entries.filter((entry) => entry.account === "vehicle" && entry.use === "business" && entry.vat > 0);
+  if (answers.vehicle === null && vehicles.length > 0) {
+    questions.unshift({
+      id: "answer:vehicle",
+      kind: "answer",
+      answerKey: "vehicle",
+      title: "주유·정비한 차는 어떤 차인가요?",
+      detail: "경차·화물차·9인승 이상이면 부가세를 돌려받아요.",
+      count: vehicles.length,
+      amount: vehicles.reduce((acc, entry) => acc + entry.total, 0),
+      options: [
+        { label: "일반 승용차", value: "passenger" },
+        { label: "경차·화물·9인승↑", value: "deductible" },
+      ],
+    });
+  }
+  if (answers.consumerFacing === null && book.entries.some((entry) => entry.direction === "sale" && (entry.evidence === "card" || entry.evidence === "cash_receipt"))) {
+    questions.unshift({
+      id: "answer:consumerFacing",
+      kind: "answer",
+      answerKey: "consumerFacing",
+      title: "손님이 주로 일반 소비자인가요?",
+      detail: "식당·카페·소매점·미용실처럼 소비자 상대 업종이면 세금을 더 깎아요.",
+      count: 1,
+      amount: 0,
+      options: [
+        { label: "네", value: "true" },
+        { label: "아니요, 회사 상대", value: "false" },
+      ],
+    });
+  }
+  return questions;
+}
+
+const METRO = /서울|인천|경기/;
+const TRADE = /도매|소매|의료/;
+
+/** 중소기업특별세액감면 감면율: 소기업 도소매 10%, 그 외 수도권 20%, 비수도권 30% (제7조 제1항 제2호) */
+export function smallBusinessRate(bizType: string, address: string): number | null {
+  if (!bizType || !address) return null;
+  if (TRADE.test(bizType)) return 0.1;
+  return METRO.test(address) ? 0.2 : 0.3;
+}
+
+const wait = (days: number) => (days < 0 ? "지난 기한" : days === 0 ? "오늘까지" : `${days}일 남음`);
+
+export function buildSavings(book: Book, today: string): Saving[] {
+  const list: Saving[] = [];
+  const year = book.period.year;
+  const income = calculateIncome(book, year);
+  const vat = calculateVat(book);
+  const { answers, profile } = book;
+  const purchases = book.entries.filter((entry) => entry.direction === "purchase");
+  const inScope = purchases.filter((entry) => inPeriod(entry, book.period));
+  const marginal = income.base > 0 ? bracketOf(income.base).rate : 0;
+  const general = profile.taxpayer === "general";
+  /** 과세표준을 이만큼 줄이면 줄어드는 세금 */
+  const taxCut = (amount: number) =>
+    Math.max(0, Math.min(income.finalTax, incomeTaxOn(income.base) - incomeTaxOn(Math.max(0, income.base - amount))));
+
+  const asks = purchases.filter((entry) => entry.use === "ask" && inYear(entry, year));
+  if (asks.length > 0) {
+    const back = general
+      ? asks.filter((entry) => inPeriod(entry, book.period) && !entry.vatBlocked && (entry.evidence === "card" || entry.evidence === "cash_receipt"))
+          .reduce((acc, entry) => acc + entry.vat, 0)
+      : 0;
+    list.push({
+      id: "review",
+      title: `업무용인지 고르기 · ${asks.length}건`,
+      why: "식당·마트처럼 이름만으로 알 수 없는 지출이에요. 업무용으로 확인된 만큼만 세금이 줄어요.",
+      amount: back + taxCut(asks.reduce((acc, entry) => acc + entry.supply, 0)),
+      state: "todo",
+      action: { type: "review" },
+      steps: ["홈의 '확인할 것'에서 업무용인지 개인용인지 누르세요.", "한 번 고르면 같은 가게는 다음부터 자동으로 들어가요."],
+      basis: [basis(INCOME, "제27조"), basis(VAT, "제38조")],
+    });
+  }
+
+  if (general) {
+    const personalCash = inScope.filter((entry) => entry.evidence === "cash_receipt_personal" && entry.use === "business");
+    const swap = personalCash.reduce((acc, entry) => acc + entry.vat, 0);
+    if (swap > 0) {
+      list.push({
+        id: "cash-receipt-switch",
+        title: `현금영수증 ${personalCash.length}건을 지출증빙용으로 바꾸기`,
+        why: "소득공제용으로 끊어서 부가세를 못 돌려받고 있어요. 홈택스에서 용도만 바꾸면 돼요.",
+        amount: swap,
+        state: "todo",
+        action: { type: "guide" },
+        steps: ["홈택스 → 전자(세금)계산서·현금영수증 → 현금영수증 수정", "'소득공제용 → 지출증빙용으로 변경'을 고르세요.", "바꾼 뒤 자료 화면에서 증빙을 '현금영수증'으로 고치면 바로 반영돼요."],
+        basis: [basis(VAT, "제46조")],
+      });
+    }
+
+    const missing = inScope.filter((entry) => entry.vatMissing && entry.use === "business" && entry.evidence === "card" && !entry.vatBlocked && entry.account !== "entertain" && entry.account !== "vehicle");
+    if (missing.length > 0) {
+      const back = missing.reduce((acc, entry) => acc + Math.floor(entry.total / 11), 0);
+      list.push({
+        id: "card-vat-missing",
+        title: `카드 ${missing.length}건의 부가세 되찾기`,
+        why: "카드사 내역에는 부가세가 안 적혀 있어요. 홈택스 사업용카드 파일을 올리면 부가세가 자동으로 채워져요.",
+        amount: back,
+        state: "todo",
+        action: { type: "upload" },
+        steps: ["홈택스 → 전자(세금)계산서·현금영수증·신용카드 → 사업용 신용카드 사용내역", "매입세액 공제 확인/변경에서 기간을 고르고 엑셀로 내려받으세요.", "그 파일을 여기에 올리면 끝이에요. 같은 거래는 한 번만 셈해요."],
+        basis: [basis(VAT, "제46조")],
+      });
+    }
+
+    const simple = inScope.filter((entry) => entry.evidence === "simple_receipt" && entry.use === "business" && entry.total > 30_000);
+    if (simple.length > 0) {
+      list.push({
+        id: "simple-receipt",
+        title: `간이영수증 ${simple.length}건을 카드·세금계산서로`,
+        why: "3만원이 넘는데 간이영수증만 있으면 부가세를 못 돌려받고, 2% 가산세가 붙을 수 있어요.",
+        amount: simple.reduce((acc, entry) => acc + Math.floor(entry.total / 11), 0),
+        state: "todo",
+        action: { type: "entries", filter: "simple_receipt" },
+        steps: ["가게에 연락해 세금계산서나 지출증빙 현금영수증으로 다시 받아 주세요.", "다음부터는 사업자번호로 현금영수증을 받거나 카드로 결제하세요."],
+        basis: [basis(INCOME, "제160조의2"), basis(INCOME, "제81조의6")],
+      });
+    }
+  }
+
+  for (const gap of recurringGaps(book, today)) {
+    list.push({
+      id: `gap:${gap.key}`,
+      title: `${gap.merchant} ${gap.months.map((month) => `${month}월`).join("·")} 영수증 찾기`,
+      why: `매달 나가던 ${ACCOUNTS[gap.account].label}인데 이 달만 없어요.`,
+      amount: gap.vat * gap.months.length + taxCut(gap.supply * gap.months.length),
+      state: "todo",
+      action: { type: "upload" },
+      steps: ["빠진 달의 영수증이나 세금계산서를 올려 주세요."],
+      basis: [basis(INCOME, "제27조")],
+    });
+  }
+
+  const sales = book.entries.filter((entry) => entry.direction === "sale");
+  if (general && answers.consumerFacing && vat.lines["20"]!.vat > 0) {
+    const { rate, cap } = cardIssueRule(year);
+    list.push({
+      id: "card-issue",
+      title: "카드·현금영수증 매출 세액공제",
+      why: `소비자에게 카드로 받은 매출의 ${(rate * 100).toFixed(1)}%를 부가세에서 뺐어요. (연 ${won(cap)}까지)`,
+      amount: vat.lines["20"]!.vat,
+      state: "done",
+      action: { type: "guide" },
+      steps: ["신고서 (20)번 줄에 이미 들어 있어요."],
+      basis: [basis(VAT, "제46조"), basis(`${VAT} 시행령`, "제88조")],
+    });
+  }
+
+  if (income.finalTax > 0) {
+    const yearEnd = `${year}-12-31`;
+    const left = daysUntil(yearEnd, today);
+    const cap = yellowUmbrellaCap(income.income);
+    const room = Math.max(0, cap - (answers.yellowUmbrella ?? 0));
+    const cut = taxCut(room);
+    if (room > 0 && cut > 0 && left >= 0) {
+      list.push({
+        id: "yellow-umbrella",
+        title: `노란우산 ${short(room)} 더 넣기`,
+        why: "나중에 돌려받는 내 돈인데, 넣은 만큼 올해 소득에서 빠져요.",
+        amount: cut,
+        state: "todo",
+        action: { type: "answer", key: "yellowUmbrella" },
+        steps: [`12월 31일까지 넣은 돈만 인정돼요 (${wait(left)}).`, "이미 넣었다면 납입증명서를 올리거나 금액을 적어 주세요.", "중도 해지하면 세금을 다시 낼 수 있으니 여유 자금으로 넣으세요."],
+        basis: [basis(SPECIAL, "제86조의3")],
+        deadline: yearEnd,
+      });
+    }
+    const savings = answers.pensionSavings ?? 0;
+    const retirement = answers.retirementPension ?? 0;
+    const pensionRoom = Math.max(0, PENSION_TOTAL_CAP - Math.min(savings, PENSION_SAVINGS_CAP) - retirement);
+    const pensionCut = Math.min(income.finalTax, Math.floor(pensionRoom * income.credits.pensionRate));
+    if (pensionRoom > 0 && left >= 0) {
+      list.push({
+        id: "pension",
+        title: `연금저축·IRP ${short(pensionRoom)} 더 넣기`,
+        why: `넣은 돈의 ${income.credits.pensionRate * 100}%를 세금에서 바로 빼 줘요.`,
+        amount: pensionCut,
+        state: "todo",
+        action: { type: "answer", key: "pensionSavings" },
+        steps: [`연금저축은 ${won(PENSION_SAVINGS_CAP)}, IRP까지 합쳐 ${won(PENSION_TOTAL_CAP)}이 한도예요.`, `12월 31일까지 넣어야 해요 (${wait(left)}).`, "55세 이후 연금으로 받을 돈이라 중간에 빼면 불리해요."],
+        basis: [basis(INCOME, "제59조의3")],
+        deadline: yearEnd,
+      });
+    }
+    if (answers.healthInsurance === null) {
+      list.push({
+        id: "health-insurance",
+        title: "내 건강보험료도 비용으로 넣기",
+        why: "사업자 본인의 지역 건강보험료도 비용이 돼요. 많이들 빠뜨려요.",
+        amount: null,
+        state: "todo",
+        action: { type: "answer", key: "healthInsurance" },
+        steps: ["국민건강보험공단 → 보험료 납부확인서를 받아 올리거나, 올해 낸 금액을 적어 주세요."],
+        basis: [basis(`${INCOME} 시행령`, "제55조")],
+      });
+    }
+    if (answers.nationalPension === null) {
+      list.push({
+        id: "national-pension",
+        title: "국민연금 낸 돈 전액 공제",
+        why: "올해 낸 국민연금은 전부 소득에서 빠져요.",
+        amount: null,
+        state: "todo",
+        action: { type: "answer", key: "nationalPension" },
+        steps: ["국민연금공단 납부확인서를 올리거나, 올해 낸 금액을 적어 주세요."],
+        basis: [basis(INCOME, "제51조의3")],
+      });
+    }
+    if (answers.dependents === null) {
+      list.push({
+        id: "dependents",
+        title: "부양가족 1명마다 150만원 공제",
+        why: "소득이 없는 배우자, 20세 이하 자녀, 60세 이상 부모님이 해당돼요.",
+        amount: taxCut(1_500_000),
+        state: "todo",
+        action: { type: "answer", key: "dependents" },
+        steps: ["나를 뺀 가족 수만 적어 주세요. 금액은 1명 기준이에요."],
+        basis: [basis(INCOME, "제50조")],
+      });
+    }
+    if (answers.children === null && (answers.dependents ?? 1) > 0) {
+      list.push({
+        id: "children",
+        title: "자녀 세액공제",
+        why: `${CHILD_CREDIT_BORN_BY}까지 태어난 20세 이하 자녀가 있으면 세금을 바로 빼 줘요.`,
+        amount: Math.min(income.finalTax, childCredit(1)),
+        state: "todo",
+        action: { type: "answer", key: "children" },
+        steps: ["1명 25만원, 2명 55만원, 3명부터는 1명마다 40만원이 더해져요."],
+        basis: [basis(INCOME, "제59조의2")],
+      });
+    }
+
+    list.push(...reductions(book, income.tax, income.finalTax, year));
+
+    list.push({
+      id: "bookkeeping",
+      title: "복식부기로 신고하면 세금 20% 공제",
+      why: "간편장부 대상자가 복식부기로 신고하면 받는 혜택이에요. 최대 100만원이에요.",
+      amount: Math.min(1_000_000, Math.floor(income.tax * 0.2), income.finalTax),
+      state: "check",
+      action: { type: "guide" },
+      steps: ["세무사 기장료와 비교해 보세요. 기장료보다 공제가 크면 유리해요.", "업종별 매출 기준을 넘으면 복식부기가 의무라 이 공제는 없어요."],
+      basis: [basis(INCOME, "제56조의2")],
+    });
+    if (income.assets > 0) {
+      list.push({
+        id: "depreciation",
+        title: `장비 ${short(income.assets)}을 나눠서 비용으로`,
+        why: "100만원이 넘는 장비는 한 번에 못 넣고 몇 년에 나눠 넣어요. 지금 계산에는 빠져 있어요.",
+        amount: null,
+        state: "check",
+        action: { type: "entries", filter: "asset" },
+        steps: ["간편장부에 고정자산으로 적고 감가상각비를 넣으세요.", "컴퓨터·전화기·공구는 100만원이 넘어도 바로 비용으로 넣을 수 있어요. 분류를 '소모품'으로 바꾸세요."],
+        basis: [basis(`${INCOME} 시행령`, "제67조")],
+      });
+    }
+  }
+
+  if (general && (sales.length > 0 || purchases.length > 0)) {
+    list.push({
+      id: "efile",
+      title: "홈택스로 직접 신고하면 자동 공제",
+      why: "부가세 5천원, 종합소득세 1만원을 빼 줘요. 계산에 이미 넣었어요.",
+      amount: 5_000 + income.credits.efile,
+      state: "done",
+      action: { type: "guide" },
+      steps: ["종이로 내면 받을 수 없어요."],
+      basis: [basis(`${SPECIAL} 시행령`, "제104조의5")],
+    });
+  }
+
+  const order = { todo: 0, check: 1, done: 2 };
+  return list
+    .filter((item) => item.amount !== 0)
+    .sort((a, b) => order[a.state] - order[b.state] || (b.amount ?? 1) - (a.amount ?? 1));
+}
+
+/** 창업감면과 중소기업특별감면은 같이 못 받으므로 더 큰 하나만 권한다 (조특법 제127조). */
+function reductions(book: Book, tax: number, finalTax: number, year: number): Saving[] {
+  const { profile } = book;
+  if (!profile.openDate && !profile.bizType) return [];
+  const found: Saving[] = [];
+  const openYear = Number(profile.openDate.slice(0, 4)) || 0;
+  const birthYear = Number(profile.birth.slice(0, 4)) || 0;
+  const age = openYear && birthYear ? openYear - birthYear : null;
+  const metro = METRO.test(profile.address);
+  if (openYear && year - openYear <= 4 && openYear <= 2027) {
+    const young = age !== null && age >= 15 && age <= 34;
+    // 과밀억제권역 경계는 주소만으로 확정할 수 없어 가장 낮은 비율로 잡는다.
+    const rate = young ? (metro ? 0.5 : 1) : metro ? 0 : 0.5;
+    if (rate > 0) {
+      found.push({
+        id: "startup",
+        title: young ? "청년 창업 감면 받기" : "창업 감면 받기",
+        why: `창업하고 5년 동안 소득세의 ${rate * 100}%${metro ? " 이상" : ""}를 깎아 주는 제도예요. 조건이 맞으면 가장 커요.`,
+        amount: Math.min(finalTax, Math.floor(tax * rate)),
+        state: "check",
+        action: { type: "guide" },
+        steps: ["음식점·제조·정보통신·전문서비스·통신판매업 등 대상 업종이어야 해요.", "가게를 그대로 넘겨받았거나 같은 업종을 다시 시작한 경우는 안 돼요.", "신고할 때 '세액감면신청서'를 같이 내세요."],
+        basis: [basis(SPECIAL, "제6조"), basis(`${SPECIAL} 시행령`, "제5조")],
+      });
+    }
+  }
+  const rate = smallBusinessRate(profile.bizType, profile.address);
+  if (rate) {
+    found.push({
+      id: "small-business",
+      title: `중소기업 특별세액감면 ${rate * 100}%`,
+      why: `${profile.bizType.split(/[,\s]/)[0]} · ${metro ? "수도권" : "비수도권"} 소기업 기준이에요. 대상 업종이면 매년 받을 수 있어요.`,
+      amount: Math.min(finalTax, Math.floor(tax * rate)),
+      state: "check",
+      action: { type: "guide" },
+      steps: ["업종 목록에 내 업종이 있는지 확인하세요. 대부분의 도소매·제조·음식점·전문서비스가 들어 있어요.", "신고할 때 '세액감면신청서'를 같이 내세요."],
+      basis: [basis(SPECIAL, "제7조")],
+    });
+  }
+  return found.sort((a, b) => (b.amount ?? 0) - (a.amount ?? 0)).slice(0, 1);
+}
+
+interface Gap {
+  key: string;
+  merchant: string;
+  account: Entry["account"];
+  months: number[];
+  supply: number;
+  vat: number;
+}
+
+/** 석 달 넘게 매달 나가던 비용이 중간에 빠졌는지 찾는다. 아직 오지 않은 달은 세지 않는다. */
+export function recurringGaps(book: Book, today: string): Gap[] {
+  const monthly = new Set(["rent", "comms", "utility", "fee", "insurance"]);
+  const groups = new Map<string, Entry[]>();
+  for (const entry of book.entries) {
+    if (entry.direction !== "purchase" || entry.use !== "business" || !monthly.has(entry.account)) continue;
+    if (!inPeriod(entry, book.period) || entry.total <= 0) continue;
+    const key = learnedKey(entry);
+    groups.set(key, [...(groups.get(key) ?? []), entry]);
+  }
+  const gaps: Gap[] = [];
+  const thisMonth = Number(today.slice(5, 7));
+  const last = today.startsWith(String(book.period.year)) ? thisMonth - 1 : 12;
+  for (const [key, entries] of groups) {
+    const months = new Set(entries.map((entry) => Number(entry.date.slice(5, 7))));
+    if (months.size < 3) continue;
+    const first = Math.min(...months);
+    const until = Math.max(Math.max(...months), Math.min(last, book.period.half === 1 ? 6 : 12));
+    const missing: number[] = [];
+    for (let month = first; month <= until; month += 1) if (!months.has(month)) missing.push(month);
+    if (missing.length === 0 || missing.length > 2) continue;
+    const recent = entries[entries.length - 1]!;
+    gaps.push({
+      key,
+      merchant: recent.merchant,
+      account: recent.account,
+      months: missing,
+      supply: Math.round(entries.reduce((acc, entry) => acc + costOf(entry, book), 0) / entries.length),
+      vat: Math.round(entries.reduce((acc, entry) => acc + (vatStatus(entry, book).ok ? entry.vat : 0), 0) / entries.length),
+    });
+  }
+  return gaps;
+}

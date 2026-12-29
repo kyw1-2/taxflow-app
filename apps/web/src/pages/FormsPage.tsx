@@ -1,0 +1,133 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Copy, Download, FileSpreadsheet, Printer } from "lucide-react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { toast } from "sonner";
+import { type FormView, type Missing, businessForms, personalForms } from "@taxflow/tax-core";
+import { useBox } from "../lib/box";
+import { comma, day, won } from "../lib/format";
+import { useUpload } from "../lib/upload";
+import { CountButtons, MoneyForm, TextForm } from "../ui/base";
+
+const PLACEHOLDER: Record<string, string> = { bizNo: "숫자 10자리", birth: "1990-01-31", openDate: "2024-03-02", industryCode: "숫자 6자리" };
+
+function MissingItem({ item }: { item: Missing }) {
+  const { act } = useBox();
+  const { pick } = useUpload();
+  const navigate = useNavigate();
+  if (item.kind === "profile") return <li><span>{item.label}</span><TextForm label={item.label} placeholder={PLACEHOLDER[item.key]} onSave={(value) => act("PATCH", "/api/profile", { [item.key]: value })} /></li>;
+  if (item.kind === "person") return <li><span>{item.label}</span><TextForm label={item.label} onSave={(value) => act("PATCH", "/api/personal", { person: { [item.key]: value } })} /></li>;
+  if (item.kind === "answer") {
+    const save = (value: number) => act("PATCH", "/api/answers", { [item.key]: value });
+    return (
+      <li>
+        <span>{item.label}</span>
+        {item.key === "children" || item.key === "dependents"
+          ? <CountButtons label={item.label} onPick={(value) => void save(value)} />
+          : <MoneyForm label={item.label} none={item.optional ? "없어요" : undefined} onSave={save} />}
+      </li>
+    );
+  }
+  return (
+    <li>
+      <span>{item.label}</span>
+      {item.kind === "upload"
+        ? <button type="button" className="button" onClick={pick}>올리기</button>
+        : <button type="button" className="button" onClick={() => navigate("/#questions")}>답하러 가기</button>}
+    </li>
+  );
+}
+
+function CopyValue({ value, label }: { value: number; label: string }) {
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(String(Math.round(value)));
+      toast.success(`${comma(value)} 복사했어요`);
+    } catch {
+      toast.error("복사하지 못했어요. 숫자를 직접 옮겨 적어 주세요.");
+    }
+  };
+  return <button type="button" className="copy" onClick={() => void copy()} aria-label={`${label} ${comma(value)} 복사`}>{comma(value)}<Copy size={15} aria-hidden /></button>;
+}
+
+function Detail({ form, stamp }: { form: FormView; stamp: string }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const url = `/api/forms/${form.id}.pdf`;
+  const hasAmount = form.lines.some((line) => line.amount !== undefined);
+  const hasTax = form.lines.some((line) => line.tax !== undefined);
+  const print = () => {
+    const target = frame.current;
+    // 휴대폰처럼 미리보기가 없는 화면에서는 PDF를 새 창으로 연다.
+    if (!target || target.offsetParent === null) { window.open(url, "_blank", "noopener"); return; }
+    target.contentWindow?.focus();
+    target.contentWindow?.print();
+  };
+  return (
+    <div className="form-detail">
+      <div className="form-side">
+        <header>
+          <h1>{form.title}</h1>
+          {form.result && <p className="form-result">{form.result.label} <b>{won(form.result.amount)}</b></p>}
+          <p className="note">{day(form.due)}까지 · {form.where}</p>
+        </header>
+        <div className="form-actions">
+          <button type="button" className="button big" onClick={print}><Printer size={20} aria-hidden /> 인쇄</button>
+          <a className="button big quiet" href={`${url}?download=1`}><Download size={20} aria-hidden /> PDF 받기</a>
+          <a className="button big quiet only-small" href={url} target="_blank" rel="noreferrer">서식 보기</a>
+        </div>
+        {form.missing.length > 0 && (
+          <section className="missing">
+            <h2>비어 있는 칸 {form.missing.length}개</h2>
+            <ul>{form.missing.map((item) => <MissingItem key={item.key} item={item} />)}</ul>
+          </section>
+        )}
+        <section>
+          <h2>홈택스에 옮겨 적을 값</h2>
+          <table className="lines">
+            <thead><tr><th scope="col">항목</th>{hasAmount && <th scope="col">금액</th>}{hasTax && <th scope="col">{form.id === "deduction" ? "공제액" : "세액"}</th>}</tr></thead>
+            <tbody>
+              {form.lines.map((line, index) => (
+                <tr key={`${line.label}-${index}`} className={line.strong ? "strong" : undefined}>
+                  <th scope="row">{line.no && <i>{line.no}</i>}{line.label}</th>
+                  {hasAmount && <td>{line.amount !== undefined ? <CopyValue value={line.amount} label={line.label} /> : line.text ?? ""}</td>}
+                  {hasTax && <td>{line.tax !== undefined ? <CopyValue value={line.tax} label={`${line.label} 세액`} /> : ""}</td>}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+        {form.notes.length > 0 && <ul className="notes">{form.notes.map((note) => <li key={note}>{note}</li>)}</ul>}
+        <a className="text-link export" href="/api/export.xlsx"><FileSpreadsheet size={18} aria-hidden /> 장부와 계산을 엑셀로 받기</a>
+      </div>
+      <figure className="form-paper">
+        <iframe ref={frame} key={stamp} src={`${url}?v=${stamp}#toolbar=0&navpanes=0&view=FitH`} title={`${form.title} 공식 서식`} />
+        <figcaption>{form.official}</figcaption>
+      </figure>
+    </div>
+  );
+}
+
+export function FormsPage() {
+  const { box } = useBox();
+  const { id } = useParams();
+  const forms = useMemo(() => (box.mode === "personal" ? personalForms(box.personal) : businessForms(box.business)), [box]);
+  const form = forms.find((item) => item.id === id) ?? forms[0];
+  // 값이 바뀔 때만 미리보기를 다시 그린다.
+  const [stamp, setStamp] = useState("0");
+  const seen = useRef(box);
+  useEffect(() => {
+    if (seen.current === box) return;
+    seen.current = box;
+    setStamp(String(Date.now()));
+  }, [box]);
+  if (!form) return <div className="page"><p className="nothing">이 과세유형은 만들어 드릴 신고서가 아직 없어요.</p></div>;
+  return (
+    <div className="page wide">
+      {forms.length > 1 && (
+        <nav className="chips form-tabs" aria-label="신고서 고르기">
+          {forms.map((item) => <Link key={item.id} to={`/forms/${item.id}`} replace className="chip" aria-current={item.id === form.id ? "page" : undefined}>{item.title}</Link>)}
+        </nav>
+      )}
+      <Detail key={form.id} form={form} stamp={stamp} />
+    </div>
+  );
+}

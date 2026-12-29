@@ -1,102 +1,75 @@
-import { lazy, Suspense } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
-import { Toaster } from "sonner";
-import "sonner/dist/styles.css";
-import { AppShell } from "./components/AppShell";
-import { DashboardPage } from "./pages/DashboardPage";
-import { TaxFlowProvider } from "./state";
+import { FileText, FolderOpen, House, PiggyBank, Settings } from "lucide-react";
+import { useEffect } from "react";
+import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Segmented } from "./ui/base";
+import { type Mode, useBox } from "./lib/box";
+import { useUpload } from "./lib/upload";
+import { BusinessHome } from "./pages/BusinessHome";
+import { FilesPage } from "./pages/FilesPage";
+import { FormsPage } from "./pages/FormsPage";
+import { LawPage } from "./pages/LawPage";
+import { PersonalHome } from "./pages/PersonalHome";
+import { SavingsPage } from "./pages/SavingsPage";
+import { SettingsPage } from "./pages/SettingsPage";
+import { StartPage } from "./pages/StartPage";
 
-const RequirementsPage = lazy(() =>
-  import("./pages/RequirementsPage").then((module) => ({
-    default: module.RequirementsPage,
-  })),
-);
-const OptimizationPage = lazy(() =>
-  import("./pages/OptimizationPage").then((module) => ({
-    default: module.OptimizationPage,
-  })),
-);
-const EvidencePage = lazy(() =>
-  import("./pages/EvidencePage").then((module) => ({
-    default: module.EvidencePage,
-  })),
-);
-const TransactionsPage = lazy(() =>
-  import("./pages/TransactionsPage").then((module) => ({
-    default: module.TransactionsPage,
-  })),
-);
-const DocumentsPage = lazy(() =>
-  import("./pages/DocumentsPage").then((module) => ({
-    default: module.DocumentsPage,
-  })),
-);
-const UpdatesPage = lazy(() =>
-  import("./pages/UpdatesPage").then((module) => ({
-    default: module.UpdatesPage,
-  })),
-);
-const SettingsPage = lazy(() =>
-  import("./pages/SettingsPage").then((module) => ({
-    default: module.SettingsPage,
-  })),
-);
+const HOME = { to: "/", label: "홈", icon: House };
+const FILES = { to: "/files", label: "자료", icon: FolderOpen };
+const FORMS = { to: "/forms", label: "신고서", icon: FileText };
+const SAVINGS = { to: "/savings", label: "절세", icon: PiggyBank };
+// 개인은 절세 목록을 홈에서 바로 본다.
+const TABS = { business: [HOME, FILES, SAVINGS, FORMS], personal: [HOME, FILES, FORMS] };
 
-function RouteFallback() {
+export function App() {
+  const { box, act } = useBox();
+  const { dismiss } = useUpload();
+  const { pathname, hash } = useLocation();
+  useEffect(() => {
+    const target = hash ? document.getElementById(decodeURIComponent(hash.slice(1))) : null;
+    if (target) target.scrollIntoView({ block: "center" });
+    else window.scrollTo(0, 0);
+  }, [pathname, hash]);
+
+  const { mode } = box;
+  if (!mode) return <StartPage />;
+  const tabs = TABS[mode];
+  const book = mode === "personal" ? box.personal : box.business;
+  const change = (next: Mode) => {
+    dismiss();
+    void act("POST", "/api/mode", { mode: next });
+  };
   return (
-    <div className="route-loading" role="status" aria-label="화면을 준비하는 중">
-      <span className="spinner" aria-hidden="true" />
-      화면을 준비하는 중
-    </div>
-  );
-}
-
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 15_000,
-      refetchOnWindowFocus: false,
-      retry: 1,
-    },
-  },
-});
-
-export default function App() {
-  return (
-    <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <TaxFlowProvider>
-          <Suspense fallback={<RouteFallback />}>
-            <Routes>
-              <Route element={<AppShell />}>
-                <Route index element={<DashboardPage />} />
-                <Route path="requirements" element={<RequirementsPage />} />
-                <Route path="optimization" element={<OptimizationPage />} />
-                <Route path="evidence" element={<EvidencePage />} />
-                <Route path="transactions" element={<TransactionsPage />} />
-                <Route path="documents" element={<DocumentsPage />} />
-                <Route path="updates" element={<UpdatesPage />} />
-                <Route path="settings" element={<SettingsPage />} />
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Route>
-            </Routes>
-          </Suspense>
-          <Toaster
-            position="bottom-right"
-            richColors
-            closeButton
-            toastOptions={{
-              style: {
-                fontFamily:
-                  '"Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, system-ui, sans-serif',
-                borderRadius: "16px",
-                border: "1px solid rgba(18, 33, 31, 0.10)",
-              },
-            }}
-          />
-        </TaxFlowProvider>
-      </BrowserRouter>
-    </QueryClientProvider>
+    <>
+      <a className="skip" href="#main">본문으로 가기</a>
+      <header className="top">
+        <div className="top-in">
+          <Link to="/" className="logo"><img src="/favicon.svg" alt="" width={28} height={28} /><span>TaxFlow</span></Link>
+          <nav className="tabs" aria-label="메뉴">
+            {tabs.map(({ to, label, icon: Icon }) => (
+              <NavLink key={to} to={to} end={to === "/"}><Icon size={22} aria-hidden /><span>{label}</span></NavLink>
+            ))}
+          </nav>
+          <Segmented<Mode> small label="누구의 세금인가요" value={mode} onChange={change} options={[{ value: "personal", label: "개인" }, { value: "business", label: "사업자" }]} />
+          <NavLink to="/settings" className="icon-button" aria-label="설정"><Settings size={22} /></NavLink>
+        </div>
+      </header>
+      {book.demo && (
+        <div className="demo-bar">
+          <span>지어낸 예시 자료를 보고 있어요.</span>
+          <button type="button" className="text-link" onClick={() => void act("POST", "/api/clear", { mode })}>내 자료로 시작하기</button>
+        </div>
+      )}
+      <main id="main" key={mode}>
+        <Routes>
+          <Route path="/" element={mode === "personal" ? <PersonalHome /> : <BusinessHome />} />
+          <Route path="/files" element={<FilesPage />} />
+          <Route path="/savings" element={mode === "personal" ? <Navigate to="/" replace /> : <SavingsPage />} />
+          <Route path="/forms/:id?" element={<FormsPage />} />
+          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/law" element={<LawPage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </main>
+    </>
   );
 }

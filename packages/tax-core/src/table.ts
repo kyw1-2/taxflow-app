@@ -1,0 +1,199 @@
+import type { Direction, Evidence } from "./model";
+import { formatBizNo, isBizNo, parseDate, parseWon } from "./parse";
+
+export type Cell = string | number | Date | boolean | null | undefined;
+
+export interface TableRow {
+  date: string;
+  merchant: string;
+  merchantNo?: string;
+  direction: Direction;
+  evidence: Evidence;
+  supply: number;
+  vat: number;
+  total: number;
+  approvalNo?: string;
+  cardNo?: string;
+  hint: string;
+  electronic?: boolean;
+  registered?: boolean;
+  vatMissing?: boolean;
+  vatBlocked?: string;
+  debit?: boolean;
+}
+
+export interface TableResult {
+  title: string;
+  rows: TableRow[];
+  skipped: number;
+  /** 매출인지 매입인지 파일만으로 알 수 없었던 경우 */
+  unsure: boolean;
+}
+
+type Column =
+  | "date"
+  | "merchant"
+  | "bizNo"
+  | "supply"
+  | "vat"
+  | "total"
+  | "approval"
+  | "card"
+  | "deduct"
+  | "status"
+  | "item"
+  | "supplierNo"
+  | "buyerNo"
+  | "purpose";
+
+const COLUMNS: [Column, RegExp][] = [
+  ["supplierNo", /^공급자(사업자)?(등록)?번호$/],
+  ["buyerNo", /^공급받는자(사업자)?(등록)?번호$/],
+  ["date", /^(작성일자|작성일|승인일시|승인일자|승인일|거래일시|거래일자|거래일|이용일시|이용일자|이용일|사용일시|사용일자|사용일|매출일자|매출일시|매입일시|매입일자|결제일시|결제일자|일자|날짜)$/],
+  ["bizNo", /^(가맹점|거래처)?(사업자등록번호|사업자번호|등록번호)$/],
+  ["merchant", /^(가맹점명?|가맹점상호|상호|상호명|상호\(법인명\)|이용하신곳|이용가맹점(명)?|사용처|거래처명?|업체명|이용처|내용|판매처)$/],
+  ["supply", /^(공급가액|공급가|공급금액|과세금액)$/],
+  ["vat", /^(세액|부가세|부가가치세|부가세액)$/],
+  ["total", /^(합계금액|합계|총금액|총액|승인금액|이용금액|거래금액|사용금액|매출금액|결제금액|금액|이용금액\(원\)|승인금액\(원\)|매입금액|국내이용금액.*)$/],
+  ["approval", /^승인번호$/],
+  ["card", /^(카드번호|이용카드|카드)$/],
+  ["deduct", /^(공제여부결정|공제여부|공제구분|공제)$/],
+  ["status", /^(승인구분|거래구분|거래종류|구분|상태|취소여부|매출구분|거래유형|승인상태)$/],
+  ["purpose", /^(용도|발행용도|발급용도|거래용도)$/],
+  ["item", /^(품목명?|업종|업종명|가맹점유형|비고|적요|메모)$/],
+];
+
+const key = (cell: Cell) => String(cell ?? "").replace(/[\s\r\n]+/g, "").replace(/^[①-⑳]/, "");
+
+interface Header {
+  index: number;
+  columns: Map<Column, number[]>;
+}
+
+function findHeader(rows: Cell[][]): Header | null {
+  let best: Header | null = null;
+  let bestScore = 2;
+  rows.slice(0, 20).forEach((row, index) => {
+    const columns = new Map<Column, number[]>();
+    row.forEach((cell, column) => {
+      const text = key(cell);
+      const hit = COLUMNS.find(([, pattern]) => pattern.test(text));
+      if (hit) columns.set(hit[0], [...(columns.get(hit[0]) ?? []), column]);
+    });
+    const money = columns.has("total") || columns.has("supply");
+    if (!columns.has("date") || !money) return;
+    if (columns.size > bestScore) {
+      bestScore = columns.size;
+      best = { index, columns };
+    }
+  });
+  return best;
+}
+
+/** 홈택스·카드사에서 내려받은 표를 알아서 해석한다. 파일 종류를 고를 필요가 없다. */
+export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): TableResult | null {
+  const header = findHeader(rows);
+  if (!header) return null;
+  const { columns } = header;
+  const at = (row: Cell[], column: Column, nth = 0): Cell => {
+    const index = columns.get(column)?.[nth];
+    return index === undefined ? undefined : row[index];
+  };
+  const heading = rows.slice(0, header.index).flat().map(key).join(" ");
+  const label = `${fileName.normalize("NFC")} ${heading}`;
+  const headerText = (rows[header.index] ?? []).map(key).join(" ");
+  const isInvoice = columns.has("supplierNo") || columns.has("buyerNo") || /세금계산서|계산서목록/.test(label);
+  const isFreeInvoice = isInvoice && /(?<!세금)계산서/.test(label) && !/세금계산서/.test(label);
+  const isCash = /현금영수증/.test(label);
+  const isDebit = /체크|직불/.test(label);
+  const own = ownBizNo.replace(/\D/g, "");
+  const body = rows.slice(header.index + 1);
+
+  let fileDirection: Direction | null = null;
+  if (/매출|판매내역|입금예정/.test(label) || /매출일자|매출금액|입금예정/.test(headerText)) fileDirection = "sale";
+  if (/매입|사용내역|이용내역|지출/.test(label)) fileDirection = "purchase";
+  if (fileDirection === null && isInvoice && !own) {
+    // 매번 같은 번호가 나오는 쪽이 본인이다.
+    const uniq = (column: Column) =>
+      new Set(body.map((row) => String(at(row, column) ?? "").replace(/\D/g, "")).filter((no) => no.length === 10)).size;
+    const suppliers = uniq("supplierNo");
+    const buyers = uniq("buyerNo");
+    if (suppliers === 1 && buyers > 1) fileDirection = "sale";
+    if (buyers === 1 && suppliers > 1) fileDirection = "purchase";
+  }
+
+  const result: TableRow[] = [];
+  let skipped = 0;
+  for (const row of body) {
+    if (!row || row.every((cell) => key(cell) === "")) continue;
+    const date = parseDate(at(row, "date"));
+    if (!date) {
+      if (!/합계|소계|총계/.test(row.map(key).join(""))) skipped += 1;
+      continue;
+    }
+    let supply = parseWon(at(row, "supply"));
+    let vat = parseWon(at(row, "vat"));
+    let total = parseWon(at(row, "total"));
+    if (total === null && supply !== null) total = supply + (vat ?? 0);
+    if (total === null || total === 0) {
+      skipped += 1;
+      continue;
+    }
+    const vatMissing = vat === null;
+    vat ??= 0;
+    supply ??= total - vat;
+
+    const status = key(at(row, "status"));
+    if (/거절|실패|한도초과/.test(status)) continue;
+    if (/취소|반품|환불/.test(status) && total > 0) {
+      supply = -supply;
+      vat = -vat;
+      total = -total;
+    }
+
+    const supplierNo = String(at(row, "supplierNo") ?? "").replace(/\D/g, "");
+    const buyerNo = String(at(row, "buyerNo") ?? "").replace(/\D/g, "");
+    let direction = fileDirection;
+    if (own && supplierNo === own) direction = "sale";
+    else if (own && buyerNo === own) direction = "purchase";
+    const resolved: Direction = direction ?? "purchase";
+
+    // 전자세금계산서 목록은 상호 열이 공급자·공급받는자 순서로 두 번 나온다.
+    const twoNames = (columns.get("merchant")?.length ?? 0) > 1;
+    const merchant = String(at(row, "merchant", twoNames && resolved === "sale" ? 1 : 0) ?? "").trim();
+    const rawNo = isInvoice && (supplierNo || buyerNo)
+      ? resolved === "sale" ? buyerNo : supplierNo
+      : String(at(row, "bizNo") ?? "").replace(/\D/g, "");
+    const deduct = key(at(row, "deduct"));
+    const personal = /소득공제/.test(key(at(row, "purpose")));
+    result.push({
+      date,
+      merchant: merchant || "이름 없음",
+      merchantNo: isBizNo(rawNo) ? formatBizNo(rawNo) : undefined,
+      direction: resolved,
+      evidence: isInvoice
+        ? isFreeInvoice ? "invoice" : "tax_invoice"
+        : isCash ? (personal ? "cash_receipt_personal" : "cash_receipt") : "card",
+      supply,
+      vat,
+      total,
+      approvalNo: String(at(row, "approval") ?? "").trim() || undefined,
+      cardNo: String(at(row, "card") ?? "").trim() || undefined,
+      hint: (columns.get("item") ?? []).map((index) => String(row[index] ?? "")).join(" ").trim(),
+      electronic: isInvoice ? !/종이/.test(label) : undefined,
+      registered: !isInvoice && !isCash && columns.has("deduct") ? true : undefined,
+      vatMissing: vatMissing && !isFreeInvoice ? true : undefined,
+      vatBlocked: /불공제|선택불가|공제불가/.test(deduct) ? "홈택스에서 공제 대상이 아니라고 표시된 거래예요." : undefined,
+      debit: isDebit || undefined,
+    });
+  }
+  if (result.length === 0) return null;
+  const direction = result[0]!.direction === "sale" ? "매출" : "매입";
+  const kind = isInvoice ? (isFreeInvoice ? "계산서" : "세금계산서") : isCash ? "현금영수증" : "카드";
+  return {
+    title: `${kind} ${direction} ${result.length}건`,
+    rows: result,
+    skipped,
+    unsure: fileDirection === null && !(own && isInvoice),
+  };
+}

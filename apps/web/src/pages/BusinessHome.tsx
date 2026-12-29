@@ -1,0 +1,90 @@
+import { useMemo } from "react";
+import { ArrowRight, ChevronRight } from "lucide-react";
+import { Link } from "react-router-dom";
+import { buildQuestions, buildSavings, calculateIncome, calculateVat, daysUntil, incomeDue, periodRange, vatDue } from "@taxflow/tax-core";
+import { useBox } from "../lib/box";
+import { about, comma, day, dday, halfLabel } from "../lib/format";
+import { Rolling } from "../ui/base";
+import { type Ask, Questions } from "../ui/questions";
+import { UploadButton, UploadHero, UploadReportCard } from "../ui/upload";
+
+const ENTRY_ANSWER: Record<string, object> = {
+  business: { use: "business" },
+  personal: { use: "personal" },
+  entertain: { use: "business", account: "entertain" },
+  welfare: { use: "business", account: "welfare" },
+};
+
+export function BusinessHome() {
+  const { box, act } = useBox();
+  const { business: book, today } = box;
+  const view = useMemo(() => ({
+    vat: calculateVat(book), income: calculateIncome(book), questions: buildQuestions(book),
+    savings: buildSavings(book, today).filter((saving) => saving.state !== "done" && saving.id !== "review").slice(0, 3),
+  }), [book, today]);
+
+  if (book.docs.length === 0) {
+    return (
+      <div className="page empty">
+        <UploadReportCard />
+        <UploadHero title="영수증을 찍거나 고르세요" hint="비용 영수증, 카드 내역, 세금계산서, 사업자등록증까지 한꺼번에 올려도 돼요" />
+        <p className="empty-help">
+          사진·PDF·엑셀을 읽어서 분류하고, 세금을 계산하고, 국세청 신고서 양식을 채워요.{" "}
+          <button type="button" className="text-link" onClick={() => void act("POST", "/api/demo", { mode: "business" })}>예시 먼저 보기</button>
+        </p>
+      </div>
+    );
+  }
+
+  const { vat, income, questions, savings } = view;
+  const general = book.profile.taxpayer === "general";
+  const { start, end } = periodRange(book.period);
+  const due = vatDue(book.period);
+  const owed = vat.payable;
+  const asks: Ask[] = questions.map((question) => ({
+    id: question.id, title: question.title, detail: question.detail, type: "choice", options: question.options,
+    answer: (value) => question.kind === "entry"
+      ? act("PATCH", `/api/entries/${question.entryId}`, ENTRY_ANSWER[value]!)
+      : act("PATCH", "/api/answers", { [question.answerKey!]: value === "true" ? true : value === "false" ? false : value }),
+  }));
+  return (
+    <div className="page">
+      <UploadReportCard />
+      {general && (
+        <section className="hero">
+          <p>{book.period.year}년 {halfLabel(book.period.half)} 부가세 <span>{day(start)}~{day(end)}</span></p>
+          <h1><small>{owed >= 0 ? "낼 돈" : "돌려받을 돈"}</small><b><Rolling value={Math.abs(owed)} /></b>원</h1>
+          <p className="hero-due">{day(due)}까지 신고 · <strong>{dday(daysUntil(due, today))}</strong></p>
+          {vat.lines["9"]!.count === 0 && <p className="hero-note">아직 판 돈 자료가 없어요. 카드 매출이나 세금계산서를 올리면 낼 세금이 정확해져요.</p>}
+        </section>
+      )}
+      <UploadButton />
+      <Questions asks={asks} title="확인할 것" />
+
+      <dl className="facts">
+        {general && <div><dt>판 돈에 붙은 부가세</dt><dd>{comma(vat.outputVat)}원</dd></div>}
+        {general && <div><dt>산 돈에서 돌려받는 부가세</dt><dd>{comma(vat.inputVat)}원</dd></div>}
+        <div><dt>{income.year}년 소득세 예상</dt><dd>{income.payable >= 0 ? "" : "환급 "}{about(Math.abs(income.payable))}</dd></div>
+        <div><dt>소득세 신고</dt><dd>{income.year + 1}년 {day(incomeDue(income.year))}까지</dd></div>
+      </dl>
+
+      {savings.length > 0 && (
+        <section className="block">
+          <h2>세금 더 줄이기</h2>
+          <ul className="link-rows">
+            {savings.map((saving) => (
+              <li key={saving.id}>
+                <Link to={`/savings?open=${encodeURIComponent(saving.id)}`}>
+                  <span>{saving.title}</span>
+                  <b>{saving.amount ? about(saving.amount) : "조건 확인"}</b>
+                  <ChevronRight size={20} aria-hidden />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <Link to="/forms" className="button big quiet">채워진 신고서 보기 <ArrowRight size={20} aria-hidden /></Link>
+    </div>
+  );
+}

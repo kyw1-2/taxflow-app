@@ -1,0 +1,93 @@
+export const won = (value: number) => `${Math.round(value).toLocaleString("ko-KR")}원`;
+/** 만원으로 떨어지는 금액은 "900만원"처럼 짧게 쓴다. */
+export const short = (value: number) => (value >= 10_000 && value % 10_000 === 0 ? `${(value / 10_000).toLocaleString("ko-KR")}만원` : won(value));
+
+/** "₩12,000원", "(1,200)", "△500" 같은 표기를 정수 원으로 바꾼다. */
+export function parseWon(raw: unknown): number | null {
+  if (typeof raw === "number") return Number.isFinite(raw) ? Math.round(raw) : null;
+  const text = String(raw ?? "").trim();
+  if (!text) return null;
+  const digits = text.replace(/[^\d.]/g, "");
+  if (!digits || !/\d/.test(digits)) return null;
+  const value = Math.round(Number(digits.replace(/\.(?=.*\.)/g, "")));
+  if (!Number.isFinite(value)) return null;
+  return /^\s*[-−△▲(]/.test(text) ? -value : value;
+}
+
+const pad = (value: number) => String(value).padStart(2, "0");
+
+export function isRealDate(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1) return false;
+  return day <= new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/** 셀 하나에서 날짜를 읽는다. 엑셀 날짜 일련번호와 20260701 형식도 받는다. */
+export function parseDate(raw: unknown): string | null {
+  if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
+    return raw.toISOString().slice(0, 10);
+  }
+  const text = String(raw ?? "").trim();
+  if (/^\d{5}(\.\d+)?$/.test(text)) {
+    const serial = Number(text);
+    if (serial > 40_000 && serial < 60_000) {
+      return new Date(Date.UTC(1899, 11, 30) + Math.floor(serial) * 86_400_000)
+        .toISOString()
+        .slice(0, 10);
+    }
+  }
+  return findDates(text)[0] ?? null;
+}
+
+/** 글 속의 날짜를 나온 순서대로 모두 찾는다. */
+export function findDates(text: string): string[] {
+  const found: string[] = [];
+  const push = (y: string, m: string, d: string) => {
+    const year = y.length === 2 ? 2000 + Number(y) : Number(y);
+    if (year < 2015 || year > 2040) return;
+    if (isRealDate(year, Number(m), Number(d))) found.push(`${year}-${pad(Number(m))}-${pad(Number(d))}`);
+  };
+  const pattern =
+    /(?<![\d-])(20\d{2}|\d{2})\s*(?:([./-])\s*(\d{1,2})\s*\2\s*(\d{1,2})|년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일)(?!\d)|(?<!\d)(20[1-4]\d)(\d{2})(\d{2})(?!\d)/g;
+  for (const match of text.matchAll(pattern)) {
+    if (match[7]) push(match[7], match[8]!, match[9]!);
+    else push(match[1]!, match[3] ?? match[5]!, match[4] ?? match[6]!);
+  }
+  return found;
+}
+
+/** 국세청 사업자등록번호 검증식 */
+export function isBizNo(raw: string): boolean {
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length !== 10 || /^0{3}/.test(digits)) return false;
+  const n = [...digits].map(Number);
+  const weights = [1, 3, 7, 1, 3, 7, 1, 3, 5];
+  let sum = weights.reduce((acc, weight, index) => acc + weight * n[index]!, 0);
+  sum += Math.floor((n[8]! * 5) / 10);
+  return (10 - (sum % 10)) % 10 === n[9];
+}
+
+export const formatBizNo = (raw: string) => {
+  const digits = raw.replace(/\D/g, "");
+  return digits.length === 10
+    ? `${digits.slice(0, 3)}-${digits.slice(3, 5)}-${digits.slice(5)}`
+    : raw;
+};
+
+export function findBizNos(text: string): string[] {
+  const found: string[] = [];
+  for (const match of text.matchAll(/(?<![\d-])(\d{3})\s?[-–.]?\s?(\d{2})\s?[-–.]?\s?(\d{5})(?![\d-])/g)) {
+    const digits = `${match[1]}${match[2]}${match[3]}`;
+    if (isBizNo(digits)) found.push(formatBizNo(digits));
+  }
+  return found;
+}
+
+/** 지점명·법인 표기를 떼어 같은 가게를 한 이름으로 묶는다. */
+export function merchantKey(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/\(주\)|㈜|주식회사|\(유\)|유한회사/g, "")
+    .replace(/[^\p{L}\p{N}]/gu, "")
+    .replace(/(?<=.{2})(\d+호?점|[가-힣]{1,6}점)$/u, "")
+    .replace(/\d{3,}$/u, "");
+}

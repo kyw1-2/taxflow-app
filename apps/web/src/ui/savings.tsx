@@ -1,0 +1,121 @@
+import { useEffect, useState } from "react";
+import { ChevronDown, ExternalLink } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { type DeductCategory, type Saving, DEDUCT_LABEL } from "@taxflow/tax-core";
+import { type Box, call, useBox } from "../lib/box";
+import { about, won } from "../lib/format";
+import { useUpload } from "../lib/upload";
+import { CountButtons, MoneyForm, Sheet } from "./base";
+
+interface Article { law: string; article: string; heading: string; text: string; effective: string; url: string }
+
+export function ArticleSheet({ law, article, onClose }: { law: string; article: string; onClose: () => void }) {
+  const [found, setFound] = useState<Article | null>(null);
+  const [problem, setProblem] = useState("");
+  useEffect(() => {
+    call<Article>("GET", `/api/article?${new URLSearchParams({ law, article })}`).then(setFound, (error: Error) => setProblem(error.message));
+  }, [law, article]);
+  return (
+    <Sheet title={`${law} ${article}`} onClose={onClose}>
+      {problem && <p className="note">{problem}</p>}
+      {found && (
+        <article className="law-text">
+          <h3>{found.heading}</h3>
+          <p>{found.text}</p>
+          <p className="note">{found.effective}</p>
+          <a className="button quiet" href={found.url} target="_blank" rel="noreferrer">국가법령정보센터에서 보기 <ExternalLink size={16} aria-hidden /></a>
+        </article>
+      )}
+    </Sheet>
+  );
+}
+
+const ANSWER_LABEL: Record<string, string> = {
+  yellowUmbrella: "올해 낸 노란우산", pensionSavings: "올해 넣은 연금저축", healthInsurance: "올해 낸 건강보험료",
+  nationalPension: "올해 낸 국민연금", dependents: "부양가족 수", children: "자녀 수",
+};
+
+function ActionArea({ saving, box }: { saving: Saving; box: Box }) {
+  const { act } = useBox();
+  const { pick } = useUpload();
+  const navigate = useNavigate();
+  const { action } = saving;
+  if (action.type === "upload") return <button type="button" className="button" onClick={pick}>자료 올리기</button>;
+  if (action.type === "review") return <button type="button" className="button" onClick={() => navigate("/#questions")}>골라 주기</button>;
+  if (action.type === "entries") return <button type="button" className="button" onClick={() => navigate(`/files?show=${action.filter}`)}>해당 거래 보기</button>;
+  if (action.type !== "answer") return null;
+
+  if (action.key.startsWith("item:")) {
+    const category = action.key.slice(5) as DeductCategory;
+    const now = box.personal.items.find((item) => item.source === "manual" && item.category === category)?.amount;
+    return (
+      <div className="action-form">
+        <span>올해 낸 {DEDUCT_LABEL[category]}</span>
+        <MoneyForm label={`올해 낸 ${DEDUCT_LABEL[category]}`} value={now} onSave={(amount) => act("POST", "/api/items", { category, amount }, "계산에 넣었어요")} />
+      </div>
+    );
+  }
+  if (action.key === "smallCompany") {
+    const pick = (value: string) => void act("PATCH", "/api/personal", { answers: { smallCompany: value } }, "계산에 넣었어요");
+    return (
+      <div className="choices">
+        <button type="button" className="button choice" onClick={() => pick("youth")}>34세 이하에 입사</button>
+        <button type="button" className="button choice" onClick={() => pick("other")}>60세↑·장애·경력단절</button>
+        <button type="button" className="button choice" onClick={() => pick("no")}>해당 없어요</button>
+      </div>
+    );
+  }
+  if (action.key === "parents") {
+    return <CountButtons label="60세 이상 부모님" value={box.personal.answers.parents} onPick={(parents) => void act("PATCH", "/api/personal", { answers: { parents } }, "계산에 넣었어요")} />;
+  }
+  const key = action.key as keyof Box["business"]["answers"];
+  if (key === "children" || key === "dependents") {
+    return <CountButtons label={ANSWER_LABEL[key]!} value={box.business.answers[key]} onPick={(value) => void act("PATCH", "/api/answers", { [key]: value }, "계산에 넣었어요")} />;
+  }
+  return (
+    <div className="action-form">
+      <span>{ANSWER_LABEL[key]}</span>
+      <MoneyForm label={ANSWER_LABEL[key] ?? "금액"} value={box.business.answers[key] as number | null} onSave={(value) => act("PATCH", "/api/answers", { [key]: value }, "계산에 넣었어요")} />
+    </div>
+  );
+}
+
+export function SavingList({ savings, openFirst }: { savings: Saving[]; openFirst?: string }) {
+  const { box } = useBox();
+  const [open, setOpen] = useState<string | null>(openFirst ?? null);
+  const [law, setLaw] = useState<{ law: string; article: string } | null>(null);
+  return (
+    <>
+      <ul className="savings">
+        {savings.map((saving) => {
+          const shown = open === saving.id;
+          return (
+            <li key={saving.id} className={shown ? "saving open" : "saving"} id={saving.id}>
+              <button type="button" className="saving-head" aria-expanded={shown} onClick={() => setOpen(shown ? null : saving.id)}>
+                <span className="saving-title">{saving.title}</span>
+                <span className="saving-amount">{saving.amount ? (saving.state === "done" ? won(saving.amount) : about(saving.amount)) : "조건 확인"}{saving.state === "check" && saving.amount ? <small>조건이 맞으면</small> : null}</span>
+                <ChevronDown size={20} aria-hidden />
+              </button>
+              {shown && (
+                <div className="saving-body">
+                  <p>{saving.why}</p>
+                  {saving.steps.length > 0 && <ol>{saving.steps.map((step) => <li key={step}>{step}</li>)}</ol>}
+                  <ActionArea saving={saving} box={box} />
+                  {saving.basis.length > 0 && (
+                    <p className="basis">
+                      근거{" "}
+                      {saving.basis.map((item) => (
+                        <button key={`${item.law}${item.article}`} type="button" className="text-link" onClick={() => setLaw(item)}>{item.law} {item.article}</button>
+                      ))}
+                    </p>
+                  )}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {law && <ArticleSheet {...law} onClose={() => setLaw(null)} />}
+    </>
+  );
+}

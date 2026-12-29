@@ -1,0 +1,110 @@
+import { createHash, randomUUID } from "node:crypto";
+import {
+  type Doc,
+  type Entry,
+  addEntries,
+  entriesFromTable,
+  extractDocument,
+  ingestExtraction,
+  ingestPersonal,
+  ingestPersonalTable,
+  parseTable,
+  settlePeriod,
+} from "@taxflow/tax-core";
+import { type ReadResult, ReadError, readDocument, sniff } from "./read";
+import { type Workspace, saveOriginal, todayKst, withWorkspace } from "./store";
+
+export interface UploadFile {
+  name: string;
+  buffer: Buffer;
+}
+export interface UploadResult {
+  docId: string | null;
+  name: string;
+  status: Doc["status"] | "same";
+  message: string;
+}
+
+const MAX_DOCS = 2_000;
+const MAX_SHARED_DOCS = 60;
+
+type Outcome = Pick<Doc, "type" | "status" | "message" | "fields" | "entryCount" | "duplicateCount"> & { unsure?: boolean };
+const failure = (message: string): Outcome => ({ type: "unknown", status: "failed", message, fields: [], entryCount: 0, duplicateCount: 0 });
+
+function apply(workspace: Workspace, read: ReadResult, name: string, docId: string): Outcome {
+  const today = todayKst();
+  const { business, personal } = workspace;
+  if (read.kind === "pages") {
+    const found = extractDocument(read.pages);
+    return workspace.mode === "personal"
+      ? ingestPersonal(personal, found, docId, today).doc
+      : ingestExtraction(business, found, docId, today).doc;
+  }
+  const tables = read.sheets.flatMap((sheet) => parseTable(sheet, name, business.profile.bizNo) ?? []);
+  if (tables.length === 0) {
+    return failure("날짜와 금액이 있는 표를 찾지 못했어요. 홈택스나 카드사에서 받은 파일 그대로 올려 주세요.");
+  }
+  if (workspace.mode === "personal") {
+    const parts = tables.map((table) => ingestPersonalTable(personal, table, docId).doc);
+    return parts.find((part) => part.status === "done") ?? parts[0]!;
+  }
+  const entries: Entry[] = tables.flatMap((table) => entriesFromTable(business, table.rows, docId));
+  const { added, duplicates } = addEntries(business, entries);
+  const skipped = tables.reduce((acc, table) => acc + table.skipped, 0);
+  const unsure = tables.some((table) => table.unsure) && added.length > 0;
+  return {
+    type: "table",
+    status: "done",
+    message: [
+      tables.map((table) => table.title).join(", "),
+      duplicates ? `이미 있던 ${duplicates}건은 한 번만 셈했어요` : "",
+      skipped ? `날짜나 금액이 없는 ${skipped}줄은 뺐어요` : "",
+    ].filter(Boolean).join(" · "),
+    fields: [],
+    entryCount: added.length,
+    duplicateCount: duplicates,
+    ...(unsure ? { unsure } : {}),
+  };
+}
+
+/** 파일을 읽는 일(느림)은 동시에, 장부에 넣는 일(빠름)은 한 줄로 한다. */
+export async function ingestFile(visitor: string | null, file: UploadFile): Promise<UploadResult> {
+  const name = file.name.normalize("NFC").replace(/[\\/\u0000-\u001f]/g, " ").slice(0, 160) || "이름 없는 파일";
+  const sha256 = createHash("sha256").update(file.buffer).digest("hex");
+  const bookOf = (workspace: Workspace) => (workspace.mode === "personal" ? workspace.personal : workspace.business);
+  const known = await withWorkspace(visitor, (workspace) => {
+    const { docs } = bookOf(workspace);
+    if (docs.length >= (visitor ? MAX_SHARED_DOCS : MAX_DOCS)) return "full" as const;
+    return docs.find((doc) => doc.sha256 === sha256 && doc.status !== "failed") ?? null;
+  });
+  if (known === "full") return { docId: null, name, status: "failed", message: "올릴 수 있는 파일 수를 넘었어요." };
+  if (known) return { docId: known.id, name, status: "same", message: "이미 올린 파일이에요." };
+
+  const docId = randomUUID();
+  let read: ReadResult | null = null;
+  let problem = "";
+  try {
+    read = await readDocument(file.buffer, name);
+  } catch (error) {
+    if (!(error instanceof ReadError)) console.error(error);
+    problem = error instanceof ReadError ? error.message : "파일을 읽는 중에 문제가 생겼어요. 다시 올려 주세요.";
+  }
+  const saved = await withWorkspace(visitor, async (workspace) => {
+    const book = bookOf(workspace);
+    if (book.docs.some((doc) => doc.sha256 === sha256 && doc.status !== "failed")) return null;
+    // 예시를 보다가 내 자료를 올리면 예시는 치운다.
+    if (book.demo) return "demo" as const;
+    book.docs = book.docs.filter((doc) => doc.sha256 !== sha256);
+    const outcome = read ? apply(workspace, read, name, docId) : failure(problem);
+    const doc: Doc = {
+      id: docId, name, ext: sniff(file.buffer, name), size: file.buffer.length, sha256, uploadedAt: new Date().toISOString(), ...outcome,
+    };
+    book.docs.unshift(doc);
+    if (workspace.mode !== "personal") settlePeriod(workspace.business);
+    await saveOriginal(visitor, docId, file.buffer);
+    return doc;
+  });
+  if (saved === null) return { docId: null, name, status: "same", message: "이미 올린 파일이에요." };
+  if (saved === "demo") throw new Error("demo workspace must be cleared before upload");
+  return { docId, name, status: saved.status, message: saved.message };
+}

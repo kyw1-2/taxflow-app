@@ -1,73 +1,23 @@
-export const wonFormatter = new Intl.NumberFormat("ko-KR");
+export const comma = (value: number) => Math.round(value).toLocaleString("ko-KR");
+export const won = (value: number) => `${comma(value)}원`;
 
-export function formatWon(value: number): string {
-  return `${wonFormatter.format(Math.round(value))}원`;
+/** 어림한 금액은 만원 단위로 보여 준다. 정확한 값처럼 보이지 않게. */
+export function about(value: number): string {
+  const size = Math.abs(value);
+  if (size < 10_000) return won(value);
+  return `약 ${comma(Math.round(value / 10_000))}만원`;
 }
 
-export function formatCompactWon(value: number): string {
-  if (Math.abs(value) >= 100_000_000) {
-    return `${wonFormatter.format(Math.round(value / 100_000_000))}억원`;
-  }
-  if (Math.abs(value) >= 10_000) {
-    const man = Math.round(value / 10_000);
-    return `${wonFormatter.format(man)}만원`;
-  }
-  return formatWon(value);
+export function day(date: string): string {
+  const [, month = "", rest = ""] = date.split("-");
+  return `${Number(month)}월 ${Number(rest)}일`;
+}
+export const monthOf = (date: string) => `${date.slice(0, 4)}년 ${Number(date.slice(5, 7))}월`;
+export const halfLabel = (half: 1 | 2) => (half === 1 ? "상반기" : "하반기");
+
+export function dday(days: number): string {
+  if (days === 0) return "오늘까지";
+  return days > 0 ? `${days}일 남음` : `${-days}일 지남`;
 }
 
-export function formatFileSize(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${bytes} B`;
-}
-
-const dateFormatter = new Intl.DateTimeFormat("ko-KR", {
-  year: "numeric",
-  month: "short",
-  day: "numeric",
-});
-
-const dateTimeFormatter = new Intl.DateTimeFormat("ko-KR", {
-  month: "short",
-  day: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: false,
-});
-
-export function formatDate(value: string): string {
-  return dateFormatter.format(new Date(value));
-}
-
-export function formatDateTime(value: string): string {
-  return dateTimeFormatter.format(new Date(value));
-}
-
-export function dueLabel(days: number): string {
-  if (days === 0) return "기한 오늘";
-  if (days > 0) return `D-${days}`;
-  return `기한 ${Math.abs(days)}일 지남`;
-}
-
-export function statusLabel(
-  status: "satisfied" | "missing" | "blocked" | "not_applicable",
-): string {
-  if (status === "satisfied") return "확인됨";
-  if (status === "blocked") return "검토 필요";
-  if (status === "not_applicable") return "해당 없음";
-  return "누락";
-}
-
-export function severityLabel(severity: "P0" | "P1" | "P2"): string {
-  if (severity === "P0") return "필수";
-  if (severity === "P1") return "권장";
-  return "보완";
-}
-
-export function evidenceTypeLabel(
-  kind: "tax_invoice" | "card_sale" | "cash_receipt_sale",
-): string {
-  if (kind === "card_sale") return "카드매출";
-  if (kind === "cash_receipt_sale") return "현금영수증";
-  return "세금계산서";
-}
+export const toNumber = (text: string) => Number(text.replace(/\D/g, "").slice(0, 12) || 0);
