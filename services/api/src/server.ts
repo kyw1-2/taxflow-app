@@ -48,7 +48,7 @@ import {
   uploadsDir,
   withWorkspace,
 } from "./store";
-import { type UploadResult, ingestFile, reconcilePersonal } from "./upload";
+import { type UploadResult, ingestFile, markRemoved, reconcilePersonal } from "./upload";
 
 const WEB_DIST = process.env.TAXFLOW_WEB_DIST
   ? path.resolve(process.env.TAXFLOW_WEB_DIST)
@@ -256,6 +256,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     }));
   app.delete("/api/entries/:id", (request, reply) =>
     change(request, reply, ({ business }) => {
+      markRemoved(business.docs, business.entries, idOf(request));
       business.entries = business.entries.filter((entry) => entry.id !== idOf(request));
       reconcileCards(business.entries);
     }));
@@ -306,7 +307,10 @@ export async function buildServer(): Promise<FastifyInstance> {
       }
     }));
   app.delete("/api/pays/:id", (request, reply) =>
-    change(request, reply, ({ personal }) => { personal.pays = personal.pays.filter((item) => item.id !== idOf(request)); }));
+    change(request, reply, ({ personal }) => {
+      markRemoved(personal.docs, personal.pays, idOf(request));
+      personal.pays = personal.pays.filter((item) => item.id !== idOf(request));
+    }));
   /** 직접 적은 금액. 같은 종류를 다시 적으면 바꿔 넣는다. */
   app.post("/api/items", (request, reply) =>
     change(request, reply, ({ personal }) => {
@@ -331,6 +335,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     }));
   app.delete("/api/items/:id", (request, reply) =>
     change(request, reply, ({ personal }) => {
+      markRemoved(personal.docs, personal.items, idOf(request));
       personal.items = personal.items.filter((item) => item.id !== idOf(request));
       reconcilePersonal(personal);
     }));

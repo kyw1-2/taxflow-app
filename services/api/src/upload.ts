@@ -34,7 +34,21 @@ export interface UploadResult {
 const MAX_DOCS = 2_000;
 const MAX_SHARED_DOCS = 60;
 
-type Outcome = Pick<Doc, "type" | "status" | "message" | "fields" | "entryCount" | "duplicateCount"> & { unsure?: boolean };
+type IndexedDoc = Doc & { rowIds?: string[]; removed?: number[] };
+type Linked = { id: string; docIds: string[] };
+
+export function markRemoved(docs: IndexedDoc[], rows: Linked[], id: string) {
+  const row = rows.find(r => r.id === id);
+  for (const source of row?.docIds ?? []) {
+    const doc = docs.find(d => d.id === source);
+    if (!doc) continue;
+    doc.rowIds ??= rows.filter(r => r.docIds.includes(source)).map(r => r.id);
+    const index = doc.rowIds.indexOf(id);
+    if (index >= 0) (doc.removed ??= []).push(index);
+  }
+}
+
+type Outcome = Pick<Doc, "type" | "status" | "message" | "fields" | "entryCount" | "duplicateCount"> & { unsure?: boolean; rowIds?: string[] };
 const failure = (message: string): Outcome => ({ type: "unknown", status: "failed", message, fields: [], entryCount: 0, duplicateCount: 0 });
 
 // 개인은 양수 지출을 기존처럼 합산하되 취소의 근거가 되는 거래를 묶음 안에 보존한다.
@@ -121,7 +135,7 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
     if (entry.date > today) entry.check ??= "앞날의 날짜로 읽혔어요. 원본의 거래일을 확인해 주세요.";
     return entry;
   }));
-  const { added, duplicates } = addEntries(business, entries);
+  const { added, duplicates, rowIds } = addEntries(business, entries);
   const skipped = tables.reduce((acc, table) => acc + table.skipped, 0);
   const pending = business.entries.filter((e) => e.check && e.docIds.includes(docId)).length;
   return {
@@ -137,6 +151,7 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
     fields: [],
     entryCount: added.length,
     duplicateCount: duplicates,
+    rowIds: duplicates ? rowIds : undefined,
   };
 }
 
@@ -147,11 +162,12 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
   const bookOf = (workspace: Workspace) => (mode === "personal" ? workspace.personal : workspace.business);
   const known = await withWorkspace(visitor, (workspace) => {
     const { docs } = bookOf(workspace);
-    if (docs.length >= (visitor ? MAX_SHARED_DOCS : MAX_DOCS)) return "full" as const;
-    return docs.find((doc) => doc.sha256 === sha256 && doc.status !== "failed") ?? null;
+    const prior: IndexedDoc | undefined = docs.find(doc => doc.sha256 === sha256 && doc.status !== "failed");
+    if (prior) return prior;
+    return docs.length >= (visitor ? MAX_SHARED_DOCS : MAX_DOCS) ? "full" as const : null;
   });
   if (known === "full") return { docId: null, name, status: "failed", message: "올릴 수 있는 파일 수를 넘었어요." };
-  if (known) return { docId: known.id, name, status: "same", message: "이미 올린 파일이에요." };
+  if (known && !known.removed?.length) return { docId: known.id, name, status: "same", message: "이미 올린 파일이에요." };
 
   const docId = randomUUID();
   let read: ReadResult | null = null;
@@ -164,9 +180,39 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
   }
   const saved = await withWorkspace(visitor, async (workspace) => {
     const book = bookOf(workspace);
-    if (book.docs.some((doc) => doc.sha256 === sha256 && doc.status !== "failed")) return null;
+    const prior: IndexedDoc | undefined = book.docs.find(doc => doc.sha256 === sha256 && doc.status !== "failed");
     // 예시를 보다가 내 자료를 올리면 예시는 치운다.
     if (book.demo || workspace.mode !== mode) return "changed" as const;
+    if (prior) {
+      if (!prior.removed?.length || !prior.rowIds) return null;
+      if (!read) return { id: prior.id, ...failure(problem) };
+      // 원본만 다시 읽고 삭제한 위치의 거래만 복원한다. 다른 행의 수동 수정은 유지한다.
+      const isolated = {
+        ...workspace,
+        business: { ...workspace.business, entries: [], docs: [] } as Workspace["business"],
+        personal: { ...workspace.personal, items: [], pays: [], docs: [] } as Workspace["personal"],
+      };
+      const outcome = apply(isolated, read, prior.name, prior.id);
+      const { items, pays } = isolated.personal;
+      const rows = mode === "business" ? isolated.business.entries : [...items, ...pays];
+      if (outcome.status === "failed" || rows.length !== prior.rowIds.length) {
+        return { id: prior.id, ...failure("원본의 줄 수가 달라 복원하지 않았어요. 원본을 확인해 주세요.") };
+      }
+      const removed = new Set(prior.removed);
+      const selected = (_: Linked, i: number) => removed.has(i);
+      if (mode === "business") {
+        const restored = addEntries(workspace.business, isolated.business.entries.filter(selected));
+        let n = 0;
+        prior.rowIds = prior.rowIds.map((id,i) => removed.has(i) ? restored.rowIds[n++]! : id);
+      } else {
+        workspace.personal.items.push(...items.filter(selected));
+        workspace.personal.pays.push(...pays.filter(selected));
+        prior.rowIds = prior.rowIds.map((id,i) => removed.has(i) ? rows[i]!.id : id);
+        reconcilePersonal(workspace.personal);
+      }
+      delete prior.removed;
+      return { ...prior, message: `삭제한 ${removed.size}건을 다시 넣었어요.` };
+    }
     book.docs = book.docs.filter((doc) => doc.sha256 !== sha256);
     const outcome = read ? apply(workspace, read, name, docId) : failure(problem);
     const doc: Doc = {
@@ -182,5 +228,5 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
   });
   if (saved === null) return { docId: null, name, status: "same", message: "이미 올린 파일이에요." };
   if (saved === "changed") return { docId: null, name, status: "failed", message: "장부가 바뀌어 저장하지 않았어요. 원래 장부에 다시 올려 주세요." };
-  return { docId, name, status: saved.status, message: saved.message };
+  return { docId: saved.id, name, status: saved.status, message: saved.message };
 }

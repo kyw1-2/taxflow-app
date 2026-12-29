@@ -37,3 +37,17 @@ it("개인 취소만 보류하고 다른 지출과 사업자는 분리", async (
   const removed = (await app.inject({ method: "DELETE", url: "/api/documents/"+second.results[0].docId })).json();
   expect(removed.personal.items.find((i: any) => i.amount < 0)?.check).toContain("원승인");
 });
+
+it("같은 파일에서 삭제한 줄만 복구", async () => {
+  await mode("business");
+  const file = header+"2025-05-01,문구점,11000,123456\n2025-05-02,마트,5000,666666";
+  const state = (await upload(file)).json().state;
+  const [first,second] = state.business.entries;
+  await app.inject({ method: "PATCH", url: "/api/entries/"+second.id, payload: { merchant: "고친 이름", supply: 6300 } });
+  await app.inject({ method: "DELETE", url: "/api/entries/"+first.id });
+  const again = (await upload(file)).json();
+  expect(again.state.business.entries).toHaveLength(2);
+  expect(again.state.business.entries.find((e: any) => e.id === second.id)).toMatchObject({ merchant: "고친 이름", total: 6300 });
+  expect(again.state.business.docs).toHaveLength(1);
+  expect((await upload(file)).json().results[0].status).toBe("same");
+});

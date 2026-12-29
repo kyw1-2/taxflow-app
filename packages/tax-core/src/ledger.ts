@@ -106,10 +106,12 @@ function rebuild(entry: Entry) {
 export interface AddResult {
   added: Entry[];
   duplicates: number;
+  rowIds: string[];
 }
 
 export function addEntries(book: Book, entries: Entry[]): AddResult {
   const added: Entry[] = [];
+  const rowIds: string[] = [];
   let duplicates = 0;
   const before = [...book.entries];
   const matched = new Set<string>();
@@ -118,6 +120,7 @@ export function addEntries(book: Book, entries: Entry[]): AddResult {
     const twin = before.find((other) => !matched.has(other.id) && isSame(other, entry));
     if (twin) {
       matched.add(twin.id);
+      rowIds.push(twin.id);
       duplicates += 1;
       twin.sources = [...sourcesOf(twin), ...sourcesOf(entry)];
       twin.docIds = [...new Set([...twin.docIds, ...entry.docIds])];
@@ -126,9 +129,10 @@ export function addEntries(book: Book, entries: Entry[]): AddResult {
     }
     book.entries.push(entry);
     added.push(entry);
+    rowIds.push(entry.id);
   }
   reconcileCards(book.entries);
-  return { added, duplicates };
+  return { added, duplicates, rowIds };
 }
 
 export const entriesFromTable = (book: Book, rows: TableRow[], docId: string): Entry[] =>
