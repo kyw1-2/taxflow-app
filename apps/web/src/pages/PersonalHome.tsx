@@ -20,7 +20,7 @@ export function PersonalHome() {
     return (
       <div className="page empty">
         <UploadReportCard />
-        <UploadHero title="자료를 올리면 환급액이 나와요" hint="홈택스 간소화 PDF, 급여명세서, 원천징수영수증, 병원·안경 영수증" />
+        <UploadHero title="자료를 올려 예상 세금을 확인하세요" hint="홈택스 간소화 PDF, 급여명세서, 원천징수영수증, 병원·안경 영수증" />
         <Questions asks={questions.filter((item) => item.key === "job" || item.key === "gross").map((item) => toAsk(item))} title="자료가 없어도 돼요" />
         <p className="empty-help">
           홈택스 → 편리한 연말정산 → 간소화 자료에서 PDF로 내려받을 수 있어요.{" "}
@@ -45,17 +45,18 @@ export function PersonalHome() {
   const done = savings.filter((saving) => saving.state === "done");
   const may = result.filing === "income_tax";
   const back = result.refund >= 0;
+  const pending = [...book.pays, ...book.items].some(row => row.check && (row.dateMissing || row.date.startsWith(`${book.year}-`)));
   return (
     <div className="page">
       <UploadReportCard />
-      <ReviewNotice />
       {result.reviewReasons.length > 0 && <details className="more"><summary>검토 필요 · 추정 근거 {result.reviewReasons.length}건</summary>
         <ul className="notes">{result.reviewReasons.map(reason => <li key={reason}>{reason}</li>)}</ul></details>}
       <section className="hero">
         <p>{result.year}년 {may ? "종합소득세" : "연말정산"}</p>
         {result.ready ? (
           <>
-            <h1><small>{back ? "예상 환급액" : "예상 추가 납부액"}</small><b><Rolling value={Math.abs(result.refund)} /></b>원</h1>
+            <h1><small>{pending && "확인 전 자료 제외 · "}{back ? "예상 환급액" : "예상 추가 납부액"}</small><b><Rolling value={Math.abs(result.refund)} /></b>원</h1>
+            <ReviewNotice />
             <p className="hero-due">
               {may ? <>{day(incomeDue(result.year))}까지 신고 · <strong>{dday(daysUntil(incomeDue(result.year), today))}</strong></> : `${result.year + 1}년 1~2월 회사 연말정산 기준`}
               {" · "}지방소득세 별도
@@ -84,7 +85,7 @@ export function PersonalHome() {
             </details>
           </>
         ) : (
-          <h1 className="hero-wait">급여 자료를 올리면<br />환급액이 나와요</h1>
+          <><h1 className="hero-wait">소득 자료가 있어야<br />세금을 예상할 수 있어요</h1><ReviewNotice /></>
         )}
       </section>
       <UploadButton />

@@ -45,7 +45,7 @@ export function App() {
       <a className="skip" href="#main">본문으로 가기</a>
       <header className="top">
         <div className="top-in">
-          <Link to="/" className="logo"><img src="/favicon.svg" alt="" width={28} height={28} /><span>TaxFlow</span></Link>
+          <Link to="/" className="logo" aria-label="TaxFlow 홈"><img src="/favicon.svg" alt="" width={28} height={28} /><span>TaxFlow</span></Link>
           <nav className="tabs" aria-label="메뉴">
             {tabs.map(({ to, label, icon: Icon }) => (
               <NavLink key={to} to={to} end={to === "/"}><Icon size={22} aria-hidden /><span>{label}</span></NavLink>

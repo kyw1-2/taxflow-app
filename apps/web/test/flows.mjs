@@ -1,5 +1,37 @@
 import assert from "node:assert/strict";
 
+// 브라우저의 실제 글자색과 가장 가까운 불투명 배경, 클릭 영역을 검사한다.
+export function access() {
+  const issues = new Set();
+  const luminance = color => {
+    const [r, g, b] = color.match(/[\d.]+/g).map(n => {
+      const v = Number(n) / 255;
+      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  for (const el of document.querySelectorAll("#root *")) {
+    if (!el.checkVisibility() || el.matches(".skip,svg *,option")) continue;
+    const rect = el.getBoundingClientRect();
+    if (!rect.width || !rect.height) continue;
+    const label = el.className || el.tagName;
+    if (el.matches("button,a,input,select,summary")) {
+      if (rect.width < 44 || rect.height < 44) issues.add(`${label} 44px 미만`);
+      if (!el.getAttribute("aria-label") && !el.textContent.trim() && !el.labels?.length && !el.querySelector("img[alt]")) issues.add(`${label} 이름 없음`);
+    }
+    if (![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) && !el.matches("input,select")) continue;
+    const fg = getComputedStyle(el).color;
+    let parent = el;
+    while (parent && getComputedStyle(parent).backgroundColor === "rgba(0, 0, 0, 0)") parent = parent.parentElement;
+    const bg = parent && getComputedStyle(parent).backgroundColor;
+    if (!fg.startsWith("rgb(") || !bg?.startsWith("rgb(")) continue;
+    const a = luminance(fg), b = luminance(bg);
+    const contrast = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    if (contrast < 4.5) issues.add(`${label} 대비 ${contrast.toFixed(2)} ${fg}/${bg}`);
+  }
+  return [...issues];
+}
+
 export async function undo({ page, base }) {
   await page.clock.install();
   await page.goto(`${base}/files`);
@@ -23,6 +55,23 @@ export async function undo({ page, base }) {
   await page.clock.runFor(11000);
   assert.deepEqual(deleted, []);
   page.off("request", watch);
+}
+
+export async function keyboard({ page, base }) {
+  await page.goto(`${base}/files`);
+  await page.locator(".rows button").first().waitFor();
+  await page.keyboard.press("Tab");
+  assert.ok(await page.locator(".skip:focus-visible").count());
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  assert.ok(await page.locator("main .upload-bar:focus-visible").count());
+  const first = page.locator(".rows button").first();
+  await first.focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("dialog").waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  assert.ok(await first.evaluate(el => el === document.activeElement), "닫은 창을 열었던 거래로 초점이 돌아와야 한다");
 }
 
 // 격리 서버의 사업자 예시로만 실행한다. 지연 시간 대신 응답을 직접 풀어 순서를 고정한다.

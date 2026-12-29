@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright-core";
 import ExcelJS from "exceljs";
-import { changes, undo, uploads } from "../apps/web/test/flows.mjs";
+import { access, changes, keyboard, undo, uploads } from "../apps/web/test/flows.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const SHOTS = path.join(ROOT, "docs", "screenshots");
@@ -229,6 +229,7 @@ ${year} 07 20,000,000 3 600,000 60,000 660,000`));
   assert.equal(state.business.demo, true, "개인에 올려도 사업자 장부는 그대로다");
   step("개인은 급여명세서와 간소화 PDF만 올리면 된다");
   await upload(["날짜확인.pdf", "application/pdf", undated]);
+  await page.locator(".hero h1").filter({ hasText: "확인 전 자료 제외" }).waitFor();
   const held = (await api("/api/state")).personal.items.find(i => i.check);
   assert.ok(held);
   const rejected = await context.request.patch(`${base}/api/items/${held.id}`, { data: { confirm: true } });
@@ -264,15 +265,21 @@ ${year} 07 20,000,000 3 600,000 60,000 660,000`));
   for (const mode of ["personal", "business"]) {
     await post("/api/mode", { mode });
     for (const colorScheme of ["light", "dark"]) {
-      const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme, storageState: await context.storageState() });
+      const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme, reducedMotion: "reduce" });
       phone.setDefaultTimeout(8_000);
       const small = await phone.newPage();
       small.on("pageerror", (error) => problems.push(error.message));
       for (const url of ["/", "/files", "/forms", "/settings", "/law", ...(mode === "business" ? ["/savings"] : [])]) {
         await small.goto(base + url);
         await small.locator("h1").first().waitFor();
-        const over = await small.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-        assert.ok(over <= 0, `${mode} ${url} 가로로 ${over}px 넘친다`);
+        await small.evaluate(() => document.fonts.ready);
+        // 1280px에서 200% 확대했을 때와 같은 640 CSS px도 확인한다.
+        for (const width of [1280, 768, 640, 390]) {
+          await small.setViewportSize({ width, height: 844 });
+          const over = await small.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+          assert.ok(over <= 0, `${mode} ${url} ${width}px 가로로 ${over}px 넘친다`);
+          assert.deepEqual(await small.evaluate(access), [], `${mode} ${url} ${colorScheme} ${width}px 접근성`);
+        }
         if (url === "/" && colorScheme === "light" && mode === "personal") await shot("phone-personal", small);
         if (process.env.LOOK) await small.screenshot({ path: path.join(process.env.LOOK, `${mode}-${colorScheme}-${url.slice(1) || "home"}.png`) });
       }
@@ -281,6 +288,7 @@ ${year} 07 20,000,000 3 600,000 60,000 660,000`));
   }
   step("휴대폰 폭에서 넘치는 화면이 없다");
   if (server) {
+    await keyboard({ page, base });
     await undo({ page, base });
     step("거래와 원본 삭제를 되돌린다");
     await changes({ page, base });

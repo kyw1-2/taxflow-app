@@ -47,7 +47,7 @@ export function UploadReportCard() {
           <CheckCircle2 size={22} aria-hidden />
           <span>
             <strong>{good.length === 1 ? good[0]!.message || "읽었어요" : `${good.length}개를 읽어서 넣었어요`}</strong>
-            {gain >= 1 && <em>{box.mode === "personal" ? "돌려받을 돈" : "부가세"} {won(gain)} {box.mode === "personal" ? "늘었어요" : "줄었어요"}</em>}
+            {gain >= 1 && <em>예상 {box.mode === "personal" ? "소득세" : "부가세"} 부담이 {won(gain)} 줄었어요</em>}
           </span>
         </p>
       )}
@@ -83,7 +83,7 @@ export function ReviewNotice() {
   return (
     <Link className="review-link" to={pending ? "/files?show=review" : "/files?show=docs"}>
       <CircleAlert size={21} aria-hidden />
-      <span>{pending ? `원본 확인 전 ${pending}건을 계산에서 제외했어요` : `파일 ${docs.length}개의 인식 결과를 확인해 주세요`}</span>
+      <span>{pending ? `원본과 대조할 자료 ${pending}건이 있어요` : `파일 ${docs.length}개의 인식 결과를 확인해 주세요`}</span>
       <b>확인하기</b>
     </Link>
   );

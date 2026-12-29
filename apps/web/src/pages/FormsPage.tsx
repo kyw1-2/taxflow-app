@@ -54,6 +54,7 @@ function Detail({ form, stamp }: { form: FormView; stamp: string }) {
   const url = `/api/forms/${form.id}.pdf`;
   const hasAmount = form.lines.some((line) => line.amount !== undefined);
   const hasTax = form.lines.some((line) => line.tax !== undefined);
+  const pending = form.missing.some(item => item.key === "ocr");
   const print = () => {
     const target = frame.current;
     // 휴대폰처럼 미리보기가 없는 화면에서는 PDF를 새 창으로 연다.
@@ -66,11 +67,11 @@ function Detail({ form, stamp }: { form: FormView; stamp: string }) {
       <div className="form-side">
         <header>
           <h1>{form.title}</h1>
-          {form.result && <p className="form-result">{form.result.label} <b>{won(form.result.amount)}</b></p>}
+          {form.result && <p className="form-result">{pending ? "확인 전 자료 제외 · 예상 " : form.estimateOnly ? "예상 " : ""}{form.result.label} <b>{won(form.result.amount)}</b></p>}
           <p className="note">{form.due.slice(0, 4)}년 {day(form.due)}까지 · {form.where}</p>
         </header>
         {form.estimateOnly && <p className="alert">단순경비율을 쓸 수 없어 예상 금액만 보여 드려요.</p>}
-        {form.missing.some((item) => item.key === "ocr") && <p className="alert">확인 전 자료가 빠진 임시 계산이에요. 인쇄·다운로드 전에 원본을 확인해 주세요.</p>}
+        {pending && <Link className="review-link" to="/files?show=review">빠진 자료가 있어요. 신고 전에 원본을 확인하세요.<b>원본 확인</b></Link>}
         {form.notes.some(note => note.startsWith("검토 필요:")) && <p className="alert">검토가 필요한 추정치입니다. 아래 판정 근거와 증빙을 확인하세요.</p>}
         {!form.estimateOnly && <div className="form-actions">
           <button type="button" className="button big" onClick={print}><Printer size={20} aria-hidden /> 인쇄</button>
