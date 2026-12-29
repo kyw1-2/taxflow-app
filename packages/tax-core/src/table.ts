@@ -89,6 +89,13 @@ function findHeader(rows: Cell[][]): Header | null {
       const hit = COLUMNS.find(([, pattern]) => pattern.test(text));
       if (hit) columns.set(hit[0], [...(columns.get(hit[0]) ?? []), column]);
     });
+    // 할부 명세서의 결제금액은 당월 청구분이다. 다른 거래금액끼리의 충돌은 계속 검사한다.
+    for (const kind of ["total", "won"] as const) {
+      const indices = columns.get(kind);
+      if (indices?.some(i => /^이용금액(?:\(|$)/.test(key(row[i])))) {
+        columns.set(kind, indices.filter(i => !/^결제금액/.test(key(row[i]))));
+      }
+    }
     const money = columns.has("foreign") || columns.has("won") || columns.has("total") || columns.has("supply");
     if (!columns.has("date") || !money) return;
     if (columns.size > bestScore) {

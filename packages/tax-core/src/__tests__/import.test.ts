@@ -38,3 +38,11 @@ it("외화는 원화 환산액만", () => {
   expect(read("KRW")?.rows[0]?.total).toBe(20);
   expect(parseTable([["이용일","가맹점","이용금액(USD)"],["2026-08-02","가게",20]], "해외이용내역.csv")?.issue).toContain("원화");
 });
+
+it("할부 이용금액 우선과 거래금액 충돌", () => {
+  const read = (other: string) => parseTable([["이용일","가맹점",other,"이용금액"],
+    ["2026-08-02","가게",11000,33000]], "카드이용내역.csv")!.rows[0]!;
+  expect(read("결제금액")).toMatchObject({ total: 33000, check: undefined });
+  expect(read("결제금액(이번 달 청구액)").total).toBe(33000);
+  expect(read("승인금액").check).toBeTruthy();
+});
