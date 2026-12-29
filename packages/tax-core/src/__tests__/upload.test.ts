@@ -162,3 +162,17 @@ it("ZIP의 CP949 이름·숨은 항목·경로 탈출·과대 압축을 파일�
   expect(results.map((r: any) => r.status)).toEqual(["done","failed","failed","done"]);
   expect(state.business.entries.filter((r: any) => r.merchant === "테스트")).toHaveLength(2);
 });
+
+it("가족 답변 일괄 저장과 연도별 자료 건너뛰기·되돌리기", async () => {
+  await mode("personal");
+  const set = (year: number) => app.inject({method:"PATCH",url:"/api/personal",payload:{
+    year, answers:{job:"both",spouse:false,parents:0,married:false}
+  }});
+  expect((await set(2025)).json().personal.answers).toMatchObject({parents:0,spouse:false,married:false});
+  const skip = () => app.inject({method:"POST",url:"/api/materials/freelance/skip"});
+  expect((await skip()).json().personal.materialSkips).toEqual({"2025":["freelance"]});
+  expect((await app.inject({method:"POST",url:"/api/undo"})).json().personal.materialSkips).toBeUndefined();
+  await skip();
+  await set(2024);
+  expect((await skip()).json().personal.materialSkips).toEqual({"2025":["freelance"],"2024":["freelance"]});
+});

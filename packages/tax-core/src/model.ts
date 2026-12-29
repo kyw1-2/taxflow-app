@@ -183,6 +183,7 @@ export interface LearnedRule {
 }
 
 export interface Book {
+  materialSkips?: Record<string, string[]>;
   version: 2;
   demo: boolean;
   period: Period;

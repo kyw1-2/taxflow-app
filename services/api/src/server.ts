@@ -11,6 +11,7 @@ import {
   EXPENSE_ACCOUNTS,
   type DeductCategory,
   type Evidence,
+  businessMaterials, personalMaterials, materialPeriod,
   changeAnswers,
   periodRange,
   createBook,
@@ -395,6 +396,16 @@ export async function buildServer(): Promise<FastifyInstance> {
     remove(request, reply, ({ personal }) => {
       markRemoved(personal.docs, personal.items, idOf(request));
       personal.items = personal.items.filter((item) => item.id !== idOf(request));
+    }));
+
+  app.post("/api/materials/:id/skip", (request, reply) =>
+    remove(request, reply, (workspace) => {
+      const book = bookOf(workspace);
+      const list = "period" in book ? businessMaterials(book, todayKst()) : personalMaterials(book, todayKst());
+      const id = idOf(request);
+      if (!list.some(m => m.id === id && m.skippable)) throw new UserError("자료 목록이 바뀌었어요.", 409);
+      book.materialSkips ??= {};
+      (book.materialSkips[materialPeriod(book)] ??= []).push(id);
     }));
 
   app.post("/api/undo", (request, reply) =>
