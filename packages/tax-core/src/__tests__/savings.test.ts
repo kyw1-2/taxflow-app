@@ -85,3 +85,10 @@ it("결정세액 0원일 때 추가 소비를 권하지 않는다", () => {
   book.answers.gross = 5000000;
   expect(personalSavings(book,today).filter(s => s.state !== "done")).toEqual([]);
 });
+
+it("선택한 연도보다 나중인 개업일로 창업감면을 권하지 않는다", () => {
+  const book = business();
+  book.profile.openDate = "2027-01-01";
+  book.profile.address = "대전";
+  expect(find(book,"startup")).toBeUndefined();
+});

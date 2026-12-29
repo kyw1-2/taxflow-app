@@ -384,7 +384,7 @@ function reductions(book: Book, tax: number, finalTax: number, year: number): Sa
   const birthYear = Number(profile.birth.slice(0, 4)) || 0;
   const age = openYear && birthYear ? openYear - birthYear : null;
   const metro = METRO.test(profile.address);
-  if (openYear && year - openYear <= 4 && openYear <= 2027) {
+  if (openYear && openYear <= year && year - openYear <= 4 && openYear <= 2027) {
     const young = age !== null && age >= 15 && age <= 34;
     // 과밀억제권역 경계는 주소만으로 확정할 수 없어 가장 낮은 비율로 잡는다.
     const rate = young ? (metro ? 0.5 : 1) : metro ? 0 : 0.5;
