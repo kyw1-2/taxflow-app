@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { readFile, rm } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import fastifyMultipart from "@fastify/multipart";
 import fastifyStatic from "@fastify/static";
@@ -38,14 +38,12 @@ import {
   REPO_ROOT,
   SHARED,
   type Workspace,
-  deleteOriginal,
   isVisitorId,
   loadWorkspace,
   newVisitorId,
   readOriginal,
   sweepVisitors,
   todayKst,
-  uploadsDir,
   withWorkspace,
 } from "./store";
 import { type UploadResult, ingestFile, markRemoved, reconcilePersonal } from "./upload";
@@ -225,11 +223,10 @@ export async function buildServer(): Promise<FastifyInstance> {
       .send(buffer);
   });
   app.delete("/api/documents/:id", (request, reply) =>
-    change(request, reply, async (workspace, visitor) => {
+    change(request, reply, (workspace) => {
       removeDoc(workspace.business, idOf(request));
       removePersonalDoc(workspace.personal, idOf(request));
       reconcilePersonal(workspace.personal);
-      if (z.uuid().safeParse(idOf(request)).success) await deleteOriginal(visitor, idOf(request));
     }));
   app.post("/api/documents/:id/flip", (request, reply) =>
     change(request, reply, ({ business }) => {
@@ -361,13 +358,11 @@ export async function buildServer(): Promise<FastifyInstance> {
     }));
   /** 지금 보고 있는 쪽(개인 또는 사업자)만 비운다. */
   app.post("/api/clear", (request, reply) =>
-    change(request, reply, async (workspace, visitor) => {
+    change(request, reply, (workspace) => {
       const { mode } = parse(modeSchema, request.body);
-      const book = mode === "personal" ? workspace.personal : workspace.business;
-      await Promise.all(book.docs.filter((doc) => z.uuid().safeParse(doc.id).success).map((doc) => deleteOriginal(visitor, doc.id)));
+
       if (mode === "personal") workspace.personal = createPersonalBook(todayKst());
       else workspace.business = createBook(todayKst());
-      if (workspace.business.docs.length + workspace.personal.docs.length === 0) await rm(uploadsDir(visitor), { recursive: true, force: true });
     }));
 
   app.get("/api/forms/:id", async (request, reply) => {
