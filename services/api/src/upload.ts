@@ -2,6 +2,11 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   type Doc,
   type Entry,
+  type CardRecord,
+  type DeductItem,
+  type TableRow,
+  classifyPersonal,
+  reconcileCards,
   addEntries,
   entriesFromTable,
   extractDocument,
@@ -32,6 +37,32 @@ const MAX_SHARED_DOCS = 60;
 type Outcome = Pick<Doc, "type" | "status" | "message" | "fields" | "entryCount" | "duplicateCount"> & { unsure?: boolean };
 const failure = (message: string): Outcome => ({ type: "unknown", status: "failed", message, fields: [], entryCount: 0, duplicateCount: 0 });
 
+// 개인은 양수 지출을 기존처럼 합산하되 취소의 근거가 되는 거래를 묶음 안에 보존한다.
+type CardItem = DeductItem & { purchases?: CardRecord[] };
+export function reconcilePersonal(personal: Workspace["personal"]) {
+  const items: CardItem[] = personal.items;
+  reconcileCards(items.flatMap(item => item.purchases ?? []));
+  const pending = new Set<string>();
+  for (const item of items) {
+    if (!item.purchases) continue;
+    if (item.check === REFUND_CHECK) delete item.check;
+    if (item.purchases.some(row => row.check === REFUND_CHECK)) {
+      item.check ??= REFUND_CHECK;
+      for (const id of item.docIds) pending.add(id);
+    }
+  }
+  for (const doc of personal.docs) {
+    if (doc.type !== "table" || doc.status === "failed") continue;
+    if (pending.has(doc.id)) {
+      doc.status = "check";
+      doc.message = REFUND_CHECK;
+    } else if (doc.message === REFUND_CHECK) {
+      doc.status = "done";
+      doc.message = "승인과 취소 내역을 대조했어요.";
+    }
+  }
+}
+
 function apply(workspace: Workspace, read: ReadResult, name: string, docId: string): Outcome {
   const today = todayKst();
   const { business, personal } = workspace;
@@ -51,13 +82,36 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
     if (issue) return failure(issue + " 표 전체를 반영하지 않았어요.");
     // 한 시트의 실패를 다른 시트의 성공으로 가리지 않는다. 같은 파일의 여러 연도를 한 번에 분리한다.
     const rows = tables.flatMap(table => table.rows);
-    const years = new Set(rows.filter(row => row.direction === "purchase").map(row => Number(row.date.slice(0, 4))));
+    const pending = rows.find(r => r.check && r.check !== REFUND_CHECK);
+    const skipped = tables.reduce((n,t) => n + t.skipped, 0);
+    if (pending || skipped) return failure((pending?.check ?? `읽지 못한 행이 ${skipped}건 있어요.`) + " 표 전체를 반영하지 않았어요.");
+    const groups = new Map<string, TableRow[]>();
+    const years = new Set<number>();
+    for (const row of rows) {
+      if (row.direction !== "purchase") continue;
+      const year = Number(row.date.slice(0,4));
+      years.add(year);
+      const picked = classifyPersonal(`${row.merchant} ${row.hint}`, row.evidence, row.debit, row.date);
+      const key = picked.sportsCandidate || (row.evidence === "card" && row.total < 0)
+        ? "single" + groups.size : [year, picked.category, picked.pay].join("/");
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key)!.push(row);
+    }
     if (!years.size) return failure("개인 지출 내역이 없어요.");
-    const table = { ...tables[0]!, rows, skipped: tables.reduce((n, t) => n + t.skipped, 0) };
-    const parts = [...years].map(year => ingestPersonalTable({ ...personal, year }, table, docId).doc);
+    const parts = [...groups.values()].map(group => {
+      const year = Number(group[0]!.date.slice(0,4));
+      const table = { ...tables[0]!, skipped: 0, rows: group.map(r => ({ ...r, check: undefined })) };
+      const part = ingestPersonalTable({ ...personal, year }, table, docId);
+      const item: CardItem = personal.items.at(-1)!;
+      const purchases = group.filter(r => r.evidence === "card").map(({
+        date, merchant, merchantNo, direction, evidence, total, approvalNo, originalApprovalNo, cardNo, partialRefund,
+      }) => ({ date, merchant, merchantNo, direction, evidence, total, approvalNo, originalApprovalNo, cardNo, partialRefund }));
+      if (purchases.length) item.purchases = purchases;
+      return { ...part.doc, year };
+    });
     return {
-      ...parts[0]!, message: parts.map(part => part.message).join(" · "),
-      fields: parts.flatMap((part, i) => part.fields.map(field => ({ ...field, label: `${[...years][i]}년 ${field.label}` }))),
+      ...parts[0]!, message: `개인 지출 ${rows.length}건을 공제 종류별로 나눴어요.`,
+      fields: parts.flatMap(part => part.fields.map(field => ({ ...field, label: `${part.year}년 ${field.label}` }))),
       entryCount: parts.reduce((n, part) => n + part.entryCount, 0),
     };
   }
@@ -119,6 +173,7 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
       id: docId, name, ext: sniff(file.buffer, name), size: file.buffer.length, sha256, uploadedAt: new Date().toISOString(), ...outcome,
     };
     book.docs.unshift(doc);
+    if (mode === "personal") reconcilePersonal(workspace.personal);
     if (workspace.mode === "business" && doc.entryCount > 0 && workspace.business.entries.some(e => !e.check && e.docIds.includes(docId))) {
       settlePeriod(workspace.business);
     }

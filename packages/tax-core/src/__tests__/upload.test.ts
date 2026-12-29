@@ -1,0 +1,39 @@
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import path from "node:path";
+import type { FastifyInstance } from "fastify";
+
+let dir: string;
+let app: FastifyInstance;
+beforeAll(async () => {
+  dir = await mkdtemp(path.join(process.cwd(), ".upload-test-"));
+  vi.stubEnv("TAXFLOW_DATA_DIR", dir);
+  vi.stubEnv("TAXFLOW_NO_AUTOSTART", "1");
+  vi.stubEnv("TAXFLOW_SHARED", "0");
+  vi.stubEnv("LOG_LEVEL", "silent");
+  app = await (await import("../../../../services/api/src/server")).buildServer();
+});
+afterAll(async () => {
+  await app?.close();
+  await rm(dir, { recursive: true, force: true });
+  vi.unstubAllEnvs();
+});
+const mode = (mode: string) => app.inject({ method: "POST", url: "/api/mode", payload: { mode } });
+const upload = (...data: (Buffer|string)[]) => app.inject({
+  method: "POST", url: "/api/documents", headers: { "content-type": "multipart/form-data; boundary=testboundary" },
+  payload: Buffer.concat([...data.flatMap((value,i) => [
+    Buffer.from('--testboundary\r\nContent-Disposition: form-data; name="file"; filename="2025-'+i+'.csv"\r\nContent-Type: text/csv\r\n\r\n'),
+    Buffer.from(value), Buffer.from("\r\n")]), Buffer.from("--testboundary--\r\n")]),
+});
+const header = "카드이용내역\n이용일,가맹점,이용금액,승인번호\n";
+it("개인 취소만 보류하고 다른 지출과 사업자는 분리", async () => {
+  await mode("personal");
+  const first = (await upload(header+"2025-05-01,문구점,-11000,123456\n2025-05-02,마트,5000,666666")).json();
+  expect(first.state.personal.items).toHaveLength(2);
+  expect(first.state.personal.items.find((i: any) => i.amount < 0)?.check).toContain("원승인");
+  const second = (await upload(header+"2025-04-30,문구점,11000,123456")).json();
+  expect(second.state.personal.items.every((i: any) => !i.check)).toBe(true);
+  expect(second.state.business.entries).toEqual([]);
+  const removed = (await app.inject({ method: "DELETE", url: "/api/documents/"+second.results[0].docId })).json();
+  expect(removed.personal.items.find((i: any) => i.amount < 0)?.check).toContain("원승인");
+});

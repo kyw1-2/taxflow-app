@@ -48,7 +48,7 @@ import {
   uploadsDir,
   withWorkspace,
 } from "./store";
-import { type UploadResult, ingestFile } from "./upload";
+import { type UploadResult, ingestFile, reconcilePersonal } from "./upload";
 
 const WEB_DIST = process.env.TAXFLOW_WEB_DIST
   ? path.resolve(process.env.TAXFLOW_WEB_DIST)
@@ -219,6 +219,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     change(request, reply, async (workspace, visitor) => {
       removeDoc(workspace.business, idOf(request));
       removePersonalDoc(workspace.personal, idOf(request));
+      reconcilePersonal(workspace.personal);
       if (z.uuid().safeParse(idOf(request)).success) await deleteOriginal(visitor, idOf(request));
     }));
   app.post("/api/documents/:id/flip", (request, reply) =>
@@ -326,9 +327,13 @@ export async function buildServer(): Promise<FastifyInstance> {
         delete item.check;
         delete item.dateMissing;
       }
+      reconcilePersonal(personal);
     }));
   app.delete("/api/items/:id", (request, reply) =>
-    change(request, reply, ({ personal }) => { personal.items = personal.items.filter((item) => item.id !== idOf(request)); }));
+    change(request, reply, ({ personal }) => {
+      personal.items = personal.items.filter((item) => item.id !== idOf(request));
+      reconcilePersonal(personal);
+    }));
 
   app.post("/api/demo", (request, reply) =>
     change(request, reply, (workspace) => {
