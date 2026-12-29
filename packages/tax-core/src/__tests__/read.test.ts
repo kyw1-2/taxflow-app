@@ -148,3 +148,20 @@ describe("표 파일", () => {
     expect(parseTable([["안녕", "하세요"]], "x.xlsx")).toBeNull();
   });
 });
+
+it("공개 조회표의 거래처·세금·이용일", () => {
+  const date = "2026-02-03";
+  expect(parseTable([
+    ["작성일자","공급자사업자등록번호","상호","공급받는자사업자등록번호","상호1","합계금액","세액"],
+    [date, ME,"판매", SHOP,"구매",11000,1000]], "전자세금계산서 매출.xlsx",ME)?.rows[0]?.merchant).toBe("구매");
+  expect(parseTable([["승인일자","가맹점사업자","가맹점명","합계","공제여부결정"],
+    [date,SHOP,"가게",11000,"불공제"]],"사업용신용카드 매입.xlsx")?.rows[0]?.merchantNo).toBe(SHOP);
+  for (const side of ["매입","매출"]) {
+    expect(parseTable([["거래일시","공급사업자","거래구분","합계금액","세액"],
+      [date,"가게","승인",11000,1000]],"현금영수증 "+side+".xlsx")?.rows[0]).toMatchObject({
+        direction: side === "매입" ? "purchase" : "sale", merchant: "가게", evidence: "cash_receipt" });
+  }
+  expect(parseTable([["카드No.","이용일시","이용가맹점(매출표보기)","거래상태","승인금액","결제일자","세금(VAT)"],
+    ["****1234",date,"가게","승인",11000,"2026-03-01",1000]], "카드사용내역.csv")?.rows[0])
+    .toMatchObject({ cardNo: "****1234", date, merchant: "가게", vat: 1000, check: undefined });
+});
