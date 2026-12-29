@@ -1,4 +1,4 @@
-import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, type RefObject, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { Book, PersonalBook } from "@taxflow/tax-core";
 
@@ -34,6 +34,8 @@ export async function call<T>(method: string, url: string, body?: unknown): Prom
 interface BoxContext {
   box: Box;
   enqueue: (work: (current: Box, publish: (next: Box) => void) => Promise<void>) => Promise<void>;
+  /** 파일을 다 읽으면 끝난다. 장부를 통째로 바꾸는 일은 이것을 기다린다. */
+  reading: RefObject<Promise<void>>;
   /** 바꾸고 화면을 새 값으로 갈아 끼운다. 성공하면 true */
   act: (method: "POST" | "PATCH" | "DELETE", url: string, body?: unknown, done?: string) => Promise<boolean>;
 }
@@ -44,6 +46,7 @@ export function BoxProvider({ children }: { children: ReactNode }) {
   const [problem, setProblem] = useState("");
   const latest = useRef<Box | null>(null);
   const queue = useRef(Promise.resolve());
+  const reading = useRef(Promise.resolve());
   const publish = useCallback((next: Box) => { latest.current = next; setBox(next); }, []);
   // 응답은 변경분이 아니라 장부 전체다. 업로드까지 요청 순서대로 보내야 서버와 화면이 일치한다.
   const enqueue = useCallback<BoxContext["enqueue"]>(work => {
@@ -63,6 +66,7 @@ export function BoxProvider({ children }: { children: ReactNode }) {
   const act = useCallback<BoxContext["act"]>(async (method, url, body, done) => {
     try {
       const shown = latest.current!;
+      if (["/api/mode", "/api/clear", "/api/demo"].includes(url)) await reading.current;
       await enqueue(async (current, update) => {
         const period = current.business.period;
         const changed = period.year !== shown.business.period.year || period.half !== shown.business.period.half;
@@ -82,7 +86,7 @@ export function BoxProvider({ children }: { children: ReactNode }) {
       return false;
     }
   }, [enqueue]);
-  const value = useMemo(() => (box ? { box, enqueue, act } : null), [box, act, enqueue]);
+  const value = useMemo(() => (box ? { box, enqueue, act, reading } : null), [box, act, enqueue]);
 
   if (!value) {
     return (

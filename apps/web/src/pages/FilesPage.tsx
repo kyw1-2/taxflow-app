@@ -15,17 +15,15 @@ import { UploadButton, UploadReportCard } from "../ui/upload";
 
 const PREVIEW = new Set(["jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "pdf"]);
 
-// 서버는 원본과 연결된 거래를 함께 지운다. 취소 시간 동안은 장부와 신고서 모두 그대로 둔다.
+/** 묻지 않고 바로 지우고, 잘못 눌렀으면 되돌린다. */
 function useDelete(onClose: () => void) {
-  const { act, box } = useBox();
-  return (url: string, label: string) => {
+  const { act } = useBox();
+  return async (url: string, label: string) => {
     onClose();
-    const id = `delete:${url}`;
-    let cancelled = false;
-    toast(`${box.mode === "personal" ? "개인" : "사업자"} 장부에서 ${label} 잠시 뒤 지워요.`, {
-      id, duration: 10000, dismissible: false,
-      action: { label: "되돌리기", onClick: () => { cancelled = true; } },
-      onAutoClose: () => { if (!cancelled) void act("DELETE", url, undefined, `${label} 지웠어요`); },
+    if (!await act("DELETE", url)) return;
+    toast.success(`${label} 지웠어요`, {
+      id: "deleted", duration: 10_000,
+      action: { label: "되돌리기", onClick: () => void act("POST", "/api/undo", undefined, "되돌렸어요") },
     });
   };
 }
@@ -101,7 +99,7 @@ function ReviewSheet({ row, docs, onClose }: { row: Entry | Pay | DeductItem; do
         <p className="note">확인 후 해당 연도 계산에 사용해요. 분류와 공제 요건은 별도로 확인하세요.</p>
         {error && <p role="alert" className="alert">{error}</p>}
         <button type="submit" className="button" disabled={busy}>원본과 대조했어요</button>
-        <button type="button" className="button danger" disabled={busy} onClick={() => remove(url, "이 내역을")}>이 내역 삭제</button>
+        <button type="button" className="button danger" disabled={busy} onClick={() => void remove(url, "이 내역을")}>이 내역 삭제</button>
       </form>
     </Sheet>
   );
@@ -185,7 +183,7 @@ function EntrySheet({ entry, onClose }: { entry: Entry; onClose: () => void }) {
         </label>
         <Segmented label="판 돈인가요, 쓴 돈인가요" value={entry.direction} onChange={(direction) => void patch({ direction })} options={[{ value: "purchase", label: "쓴 돈" }, { value: "sale", label: "판 돈" }]} />
       </details>
-      <button type="button" className="button danger" onClick={() => remove(`/api/entries/${entry.id}`, "거래를")}><Trash2 size={18} aria-hidden /> 이 거래 지우기</button>
+      <button type="button" className="button danger" onClick={() => void remove(`/api/entries/${entry.id}`, "거래를")}><Trash2 size={18} aria-hidden /> 이 거래 지우기</button>
     </Sheet>
   );
 }
@@ -290,7 +288,7 @@ function ItemSheet({ item, onClose }: { item: DeductItem; onClose: () => void })
       <Field label="금액" money value={comma(item.amount)} onSave={(value) => patch({ amount: toNumber(value) })} />
       <Field label="날짜" type="date" value={item.date} onSave={(date) => patch({ date })} />
       <Original docs={book.docs.filter((doc) => item.docIds.includes(doc.id))} />
-      <button type="button" className="button danger" onClick={() => remove(`/api/items/${item.id}`, "공제 항목을")}><Trash2 size={18} aria-hidden /> 이 항목 지우기</button>
+      <button type="button" className="button danger" onClick={() => void remove(`/api/items/${item.id}`, "공제 항목을")}><Trash2 size={18} aria-hidden /> 이 항목 지우기</button>
     </Sheet>
   );
 }
@@ -311,7 +309,7 @@ function PaySheet({ pay, onClose }: { pay: Pay; onClose: () => void }) {
         onSave={(value) => act("PATCH", `/api/pays/${pay.id}`, { settledTax: toNumber(value) })} />}
       {pay.kind !== "freelance" && <>{money("pension", "국민연금")}{money("health", "건강보험(장기요양 포함)")}{money("employment", "고용보험")}</>}
       <Original docs={box.personal.docs.filter((doc) => pay.docIds.includes(doc.id))} />
-      <button type="button" className="button danger" onClick={() => remove(`/api/pays/${pay.id}`, "소득 자료를")}><Trash2 size={18} aria-hidden /> 이 자료 지우기</button>
+      <button type="button" className="button danger" onClick={() => void remove(`/api/pays/${pay.id}`, "소득 자료를")}><Trash2 size={18} aria-hidden /> 이 자료 지우기</button>
     </Sheet>
   );
 }
@@ -400,7 +398,7 @@ function DocSheet({ doc, onClose }: { doc: Doc; onClose: () => void }) {
       <p className={clsx("vat-line", doc.status === "done" && "ok")}>{doc.message}</p>
       {doc.fields.length > 0 && <dl className="read">{doc.fields.map((field) => <div key={field.label}><dt>{field.label}</dt><dd>{field.value}</dd></div>)}</dl>}
       <Original docs={[doc]} />
-      <button type="button" className="button danger" onClick={() => remove(`/api/documents/${doc.id}`, "파일과 읽은 내용을")}><Trash2 size={18} aria-hidden /> 파일과 읽은 내용 지우기</button>
+      <button type="button" className="button danger" onClick={() => void remove(`/api/documents/${doc.id}`, "파일과 읽은 내용을")}><Trash2 size={18} aria-hidden /> 파일과 읽은 내용 지우기</button>
     </Sheet>
   );
 }

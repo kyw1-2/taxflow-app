@@ -32,29 +32,32 @@ export function access() {
   return [...issues];
 }
 
+// 지우면 바로 사라지고, 되돌리면 거래와 원본이 모두 제자리로 온다.
 export async function undo({ page, base }) {
-  await page.clock.install();
+  const state = async () => (await (await page.request.get(`${base}/api/state`)).json()).business;
   await page.goto(`${base}/files`);
-  const deleted = [];
-  const watch = req => { if (req.method() === "DELETE") deleted.push(req.url()); };
-  page.on("request", watch);
+  const back = page.getByRole("button", { name: "되돌리기", exact: true });
   const first = page.locator(".rows button").first();
-  await first.focus();
   const title = await first.textContent();
+  const before = await state();
+  await first.focus();
   await page.keyboard.press("Enter");
   await page.getByRole("button", { name: "이 거래 지우기" }).press("Enter");
-  const back = page.getByRole("button", { name: "되돌리기", exact: true });
+  await back.waitFor();
+  assert.equal((await state()).entries.length, before.entries.length - 1);
+  assert.notEqual(await first.textContent(), title);
   await back.press("Enter");
-  await page.clock.runFor(11000);
+  await page.getByText("되돌렸어요").waitFor();
+  assert.deepEqual((await state()).entries, before.entries);
   assert.equal(await first.textContent(), title);
-  assert.deepEqual(deleted, []);
   await page.getByRole("button", { name: /올린 파일 \d/ }).click();
   await first.click();
   await page.getByRole("button", { name: "파일과 읽은 내용 지우기" }).click();
+  await page.getByText("파일과 읽은 내용을 지웠어요").waitFor();
+  assert.equal((await state()).docs.length, before.docs.length - 1);
   await back.click();
-  await page.clock.runFor(11000);
-  assert.deepEqual(deleted, []);
-  page.off("request", watch);
+  await page.waitForFunction((n) => document.querySelector("main")?.textContent.includes(`올린 파일 ${n}`), before.docs.length);
+  assert.deepEqual((await state()).docs, before.docs);
 }
 
 export async function keyboard({ page, base }) {

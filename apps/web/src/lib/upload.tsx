@@ -38,7 +38,7 @@ function gainOf(before: Box, after: Box): number {
 }
 
 export function UploadProvider({ children }: { children: ReactNode }) {
-  const { box, enqueue } = useBox();
+  const { box, enqueue, reading } = useBox();
   const input = useRef<HTMLInputElement>(null);
   const [progress, setProgress] = useState("");
   const [reports, setReports] = useState<Partial<Record<NonNullable<Box["mode"]>, UploadReport>>>({});
@@ -65,48 +65,48 @@ export function UploadProvider({ children }: { children: ReactNode }) {
     if (work.length > files.length) return; // 읽는 중에 놓은 파일도 같은 목록 끝에 추가한다.
     setProgress(`${work.length}개 준비 중`);
     setReports(previous => ({ ...previous, [mode]: undefined }));
+    let finish = () => {};
+    reading.current = new Promise((resolve) => { finish = resolve; });
+    const results: UploadResult[] = [];
+    const retry: File[] = [];
+    let gain = 0;
     try {
-      await enqueue(async (before, publish) => {
-        if (mode !== before.mode) throw new Error("장부가 바뀌었어요. 올릴 장부를 고른 뒤 다시 올려 주세요.");
-        let latest = before;
-        const results: UploadResult[] = [];
-        const retry: File[] = [];
-        for (const [index, file] of work.entries()) {
-          setProgress(`${work.length}개 중 ${index + 1}번째 읽는 중`);
+      let connected = true;
+      for (const [index, file] of work.entries()) {
+        setProgress(`${work.length}개 중 ${index + 1}번째 읽는 중`);
+        // 파일마다 줄을 다시 서서, 읽는 동안 고친 값도 파일 사이에 바로 저장된다.
+        await enqueue(async (before, publish) => {
           const form = new FormData();
           form.append("files", file, file.name);
           try {
-            const response = await call<{ results: UploadResult[]; state: Box }>("POST", "/api/documents", form);
-            const result = response.results[0];
-            if (!result || response.state.mode !== mode) throw new ConnectionError();
-            latest = response.state;
-            publish(latest);
+            const { results: [result], state } = await call<{ results: UploadResult[]; state: Box }>("POST", "/api/documents", form);
+            if (!result || state.mode !== mode) throw new ConnectionError();
+            publish(state);
+            gain += gainOf(before, state);
             results.push(result);
             if (result.status === "failed") retry.push(file);
           } catch (error) {
-            if (error instanceof ConnectionError) {
-              for (const pending of work.slice(index)) {
-                retry.push(pending);
-                results.push({ name: pending.name, docId: null, status: "failed", message: pending === file
-                  ? "연결이 끊겨 저장 여부를 확인하지 못했어요. 다시 올려도 한 번만 계산해요." : "아직 보내지 못했어요." });
-              }
-              if (navigator.onLine) void refresh();
-              break;
-            }
             retry.push(file);
-            results.push({ name: file.name, docId: null, status: "failed", message: (error as Error).message });
+            connected = !(error instanceof ConnectionError);
+            results.push({ name: file.name, docId: null, status: "failed", message: connected
+              ? (error as Error).message : "연결이 끊겨 저장 여부를 확인하지 못했어요. 다시 올려도 한 번만 계산해요." });
           }
+        });
+        if (connected) continue;
+        for (const pending of work.slice(index + 1)) {
+          retry.push(pending);
+          results.push({ name: pending.name, docId: null, status: "failed", message: "아직 보내지 못했어요." });
         }
-        const gain = gainOf(before, latest);
-        setReports(previous => ({ ...previous, [mode]: { mode, results, retry, gain } }));
-      });
-    } catch (error) {
-      toast.error((error as Error).message);
+        if (navigator.onLine) void refresh();
+        break;
+      }
+      setReports(previous => ({ ...previous, [mode]: { mode, results, retry, gain } }));
     } finally {
       batch.current = [];
       setProgress("");
+      finish();
     }
-  }, [enqueue, mode, refresh]);
+  }, [enqueue, mode, reading, refresh]);
 
   // 화면 어디에 놓아도 올라간다.
   const ready = box.mode !== null;

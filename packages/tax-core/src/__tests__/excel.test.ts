@@ -13,7 +13,7 @@ it("엑셀은 반기 부가세와 연간 매출을 구분하고 보류·문자�
   s.business.entries.push(sale, { ...sale, id: "b", date: "2026-09-01" }, { ...sale, id: "c", check: "금액 확인" }, { ...sale, id: "d", check: "날짜 확인", dateMissing: true });
   const { name, buffer } = await renderExcel({ ...s, mode: "business" });
   const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(buffer);
+  await wb.xlsx.load(buffer as never);
   expect.soft(name).toMatch(/1기 부가세.*연간/);
   const ledger = wb.getWorksheet("장부")!;
   expect.soft(ledger.getCell("C2").text).toBe("=1+2");
@@ -40,7 +40,7 @@ it("개인 합산 신고는 월급 중복과 보류 급여를 구분하고 사�
   s.personal.pays.push({ ...pay, kind: "payslip" }, { ...pay, kind: "yearly", gross: 24000000 }, { ...pay, kind: "freelance" }, { ...pay, kind: "yearly", check: "보류" });
   const { name, buffer } = await renderExcel({ ...s, mode: "personal" });
   const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(buffer);
+  await wb.xlsx.load(buffer as never);
   expect.soft(name).toContain("종합소득세");
   expect(wb.getWorksheet("장부")).toBeUndefined();
   expect.soft(wb.getWorksheet("받은 돈")!.getCell("J2").text).toContain("제외");
