@@ -826,6 +826,10 @@ export interface PersonalQuestion {
   detail: string;
   type: "choice" | "count" | "money";
   options?: { label: string; value: string }[];
+  /** 같은 묶음의 질문은 한 화면에서 해당하는 것만 고른다. */
+  group?: "family";
+  /** "해당 없음"일 때 저장할 답 */
+  none?: 0 | false;
 }
 
 const yesNo = (yes = "네", no = "아니요") => [{ label: yes, value: "true" }, { label: no, value: "false" }];
@@ -852,16 +856,16 @@ export function personalQuestions(book: PersonalBook): PersonalQuestion[] {
     options: FREELANCE_CODES.map((item) => ({ label: item.label, value: item.code })),
   });
   ask(hasFree, { key: "bigFreelance", type: "choice", title: "작년 3.3% 수입이 3,600만원 이상이었나요?", detail: "미만이거나 올해 처음이면 영수증 없이도 비용을 크게 인정받아요.", options: yesNo("네, 이상이에요", "아니요") });
-  ask(true, { key: "spouse", type: "choice", title: "소득이 거의 없는 배우자가 있나요?", detail: `배우자 소득금액이 ${year <= 2026 ? "100만원(월급만 있으면 총급여 500만원)" : "300만원(월급만 있으면 총급여 750만원)"} 이하면 150만원을 공제받아요.`, options: yesNo("있어요", "없어요") });
-  ask(true, { key: "olderChildren", type: "count", title: `${childCutoff(year)}년 12월 31일까지 태어난 자녀는 몇 명인가요?`, detail: "기본공제 대상인 20세 이하 자녀·손자녀만 세어 주세요." });
-  ask(true, { key: "youngerChildren", type: "count", title: `${childCutoff(year) + 1}년부터 태어난 자녀는 몇 명인가요?`, detail: "기본공제 대상인 자녀·손자녀만 세어 주세요." });
+  ask(true, { group: "family", none: false, key: "spouse", type: "choice", title: "소득이 거의 없는 배우자가 있나요?", detail: `배우자 소득금액이 ${year <= 2026 ? "100만원(월급만 있으면 총급여 500만원)" : "300만원(월급만 있으면 총급여 750만원)"} 이하면 150만원을 공제받아요.`, options: yesNo("있어요", "없어요") });
+  ask(true, { group: "family", none: 0, key: "olderChildren", type: "count", title: `${childCutoff(year)}년 12월 31일까지 태어난 자녀는 몇 명인가요?`, detail: "기본공제 대상인 20세 이하 자녀·손자녀만 세어 주세요." });
+  ask(true, { group: "family", none: 0, key: "youngerChildren", type: "count", title: `${childCutoff(year) + 1}년부터 태어난 자녀는 몇 명인가요?`, detail: "기본공제 대상인 자녀·손자녀만 세어 주세요." });
   ask((answers.youngerChildren ?? 0) > 0 && year <= 2026, {
     key: "newborn", type: "choice", title: "올해 태어나거나 입양한 아이가 있나요?", detail: "첫째 30만원, 둘째 50만원, 셋째부터 70만원이에요.",
     options: [{ label: "없어요", value: "0" }, { label: "첫째", value: "1" }, { label: "둘째", value: "2" }, { label: "셋째 이상", value: "3" }],
   });
-  ask(true, { key: "parents", type: "count", title: "60세 이상이고 소득이 거의 없는 부모님은요?", detail: "따로 살아도 생활비를 드리면 돼요. 형제가 이미 공제받으면 빼 주세요." });
+  ask(true, { group: "family", none: 0, key: "parents", type: "count", title: "60세 이상이고 소득이 거의 없는 부모님은요?", detail: "따로 살아도 생활비를 드리면 돼요. 형제가 이미 공제받으면 빼 주세요." });
   ask((answers.parents ?? 0) > 0, { key: "seniors", type: "count", title: "그중 70세 이상은 몇 분인가요?", detail: "한 분마다 100만원을 더 공제받아요." });
-  ask(year >= 2024 && year <= 2026, { key: "married", type: "choice", title: `${year}년에 혼인신고하고 처음으로 혼인공제를 받으시나요?`, detail: "혼인신고한 해에 생애 한 번, 산출세액에서 최대 50만원을 공제해요.", options: yesNo("네", "아니요") });
+  ask(year >= 2024 && year <= 2026, { group: "family", none: false, key: "married", type: "choice", title: `${year}년에 혼인신고하고 처음으로 혼인공제를 받으시나요?`, detail: "혼인신고한 해에 생애 한 번, 산출세액에서 최대 50만원을 공제해요.", options: yesNo("네", "아니요") });
   ask(wage, { key: "noHouse", type: "choice", title: "집이 없는 세대의 세대주인가요?", detail: "월세와 주택청약 공제를 받을 수 있는지 확인해요.", options: yesNo("네", "아니요") });
   ask(wage, {
     key: "smallCompany", type: "choice", title: "중소기업 취업자 감면 대상인가요?", detail: "회사에서 대상 업종과 감면 기간을 확인해 주세요. 급여 전액이 감면 대상이라고 가정해요.",

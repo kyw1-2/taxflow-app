@@ -11,3 +11,4 @@ export * from "./forms";
 export * from "./demo";
 export * from "./rates";
 export * from "./personal";
+export * from "./materials";

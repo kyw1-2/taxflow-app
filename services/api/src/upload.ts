@@ -29,6 +29,8 @@ export interface UploadResult {
   name: string;
   status: Doc["status"] | "same";
   message: string;
+  /** 암호가 걸려 못 읽었다. 화면이 암호를 물어 같은 파일을 다시 보낸다. */
+  reason?: "password";
 }
 
 const MAX_DOCS = 2_000;

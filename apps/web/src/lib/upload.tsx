@@ -8,6 +8,8 @@ export interface UploadResult {
   name: string;
   status: "done" | "check" | "failed" | "same";
   message: string;
+  /** 암호가 걸려 못 읽었다. 같은 파일을 form의 password와 함께 다시 보내면 된다. */
+  reason?: "password";
 }
 export interface UploadReport {
   mode: Box["mode"];
