@@ -1,5 +1,61 @@
 import assert from "node:assert/strict";
 
+export async function reviews({ page, base, state, look }) {
+  const sample = state.business.entries[0];
+  const rows = state.business.entries = ["금액 확인", "구분 확인"].map((check, i) => ({
+    ...sample, check, id: `row${i}`, merchant: `합성 가게 ${i}`, use: "business", date: state.today,
+    supply: 12000, vat: 1200, total: 13200, docIds: ["receipt"],
+  }));
+  state.business.docs = [{ ...state.business.docs[0], id: "receipt", size: 100, ext: "png", name: "거래.png" }];
+  const image = await page.evaluate(() => {
+    const paper = document.createElement("canvas"); paper.width = 480; paper.height = 440;
+    const c = paper.getContext("2d"); c.fillStyle = "white"; c.fillRect(0, 0, 480, 440);
+    c.fillStyle = "black"; c.font = "24px sans-serif";
+    ["합성 가게", "2026-10-14", "공급가액  12,000", "부가세   1,200", "합계   13,200"].forEach((s, i) => c.fillText(s, 64, 64 + i * 72));
+    return paper.toDataURL().split(",")[1];
+  });
+  await page.route("**/api/documents/receipt/file", r => r.fulfill({ contentType: "image/png", body: Buffer.from(image, "base64") }));
+  const saved = [];
+  await page.route("**/api/entries/*", route => {
+    const row = rows.find(row => route.request().url().endsWith(row.id));
+    saved.push(route.request().postDataJSON()); delete row.check;
+    return route.fulfill({ json: state });
+  });
+  await page.goto(`${base}/files?show=review`);
+  await page.locator(".rows button").first().press("Enter");
+  const supply = page.locator('[name=supply]:focus');
+  assert.equal(await supply.inputValue(), "12,000");
+  await page.getByRole("button", { name: /크게 보기/ }).click();
+  await page.locator(".zoom[open]").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator('[name=supply]').focus();
+  await look("reviews");
+  await supply.fill("13000");
+  assert.equal(await supply.inputValue(), "13,000");
+  await page.keyboard.press("Enter");
+  await page.locator("[name=direction]:focus").waitFor();
+  await page.getByText("1건 남음").waitFor();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await page.getByText("확인을 모두 마쳤어요").waitFor();
+  assert.deepEqual(saved.map(v => [v.supply, v.vat, v.confirm]), [[13000, 1200, true], [12000, 1200, true]]);
+  state.mode = "personal";
+  const personal = [state.personal.pays[0], state.personal.items[0]];
+  for (const row of personal) Object.assign(row, { check: "거래일 확인", dateMissing: true });
+  await page.route(/\/api\/(pays|items)\//, r => {
+    delete personal.find(row => r.request().url().endsWith(row.id)).check;
+    return r.fulfill({ json: state });
+  });
+  await page.reload();
+  await page.locator(".rows button").first().press("Enter");
+  for (const row of personal) {
+    await page.locator("[name=date]:focus").fill(row.date);
+    await page.keyboard.press("Control+Enter");
+    await page.locator(row.payer ? "[name=gross]" : "[name=amount]").waitFor({ state: "hidden" });
+  }
+  await page.getByText("확인을 모두 마쳤어요").waitFor();
+}
+
 export async function family({ page, base, state, look }) {
   state.mode = "personal";
   const patches = [];

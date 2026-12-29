@@ -4,12 +4,18 @@ import clsx from "clsx";
 import { comma, toNumber } from "../lib/format";
 
 /** 오른쪽(휴대폰에서는 아래)에서 열리는 창. <dialog>라서 초점·Esc 처리는 브라우저가 해 준다. */
-export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Sheet({ title, onClose, children, focus, remaining }: { title: string; onClose: () => void; children: ReactNode; focus?: string; remaining?: number }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   useLayoutEffect(() => {
     const dialog = ref.current!;
     if (!dialog.open) dialog.showModal();
+    const field = focus && dialog.querySelector<HTMLElement>(focus);
+    if (field) {
+      field.focus({ preventScroll: true });
+      if (field instanceof HTMLInputElement && field.type === "text") field.select();
+      if (field.getBoundingClientRect().bottom > window.innerHeight - 48) field.scrollIntoView({ block: "center" });
+    }
     return () => dialog.close();
   }, []);
   return (
@@ -21,12 +27,33 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
       <div className="sheet-body">
         <header className="sheet-head">
           <h2 id={id}>{title}</h2>
+          {remaining !== undefined && <strong role="status">{remaining}건 남음</strong>}
           <button type="button" className="icon-button" onClick={onClose} aria-label="닫기"><X size={22} /></button>
         </header>
         {children}
       </div>
     </dialog>
   );
+}
+
+/** 입력 중에도 쉼표를 표시하고, 가운데 숫자를 고칠 때 커서의 오른쪽 자릿수를 유지한다. */
+export function WonInput({ name, value, signed, zero, onValue }: {
+  name: string; value?: number; signed?: boolean; zero?: boolean; onValue?: (value: number) => void;
+}) {
+  return <input name={name} inputMode="numeric" required defaultValue={value == null ? "" : comma(value)} autoComplete="off"
+    onInput={e => {
+      const input = e.currentTarget;
+      const raw = input.value.replaceAll(",", "");
+      const valid = (signed ? /^-?\d+$/ : /^\d+$/).test(raw) && Math.abs(Number(raw)) <= 1e12 && (zero || Number(raw) !== 0);
+      input.setCustomValidity(!raw || valid ? "" : "원 단위 금액을 확인해 주세요.");
+      if (!valid) return;
+      const right = input.value.slice(input.selectionStart ?? input.value.length).replaceAll(",", "").length;
+      input.value = comma(Number(raw));
+      let pos = input.value.length;
+      for (let n = right; n > 0 && pos; ) if (input.value[--pos] !== ",") n--;
+      input.setSelectionRange(pos, pos);
+      onValue?.(Number(raw));
+    }} />;
 }
 
 interface SegmentedProps<T extends string> {
