@@ -6,6 +6,7 @@ import type {
   LawDefinition,
   PlanningInputs,
   TaxOpportunity,
+  TreatmentLine,
   TaxType,
   TemporalRule,
 } from "@taxflow/tax-core";
@@ -138,6 +139,23 @@ export interface OptimizationPayload {
   planning: PlanningInputs;
   credits: CreditCalculation;
   opportunities: EnrichedOpportunity[];
+  treatments: Omit<
+    import("@taxflow/tax-core").TreatmentSummary,
+    "lines"
+  > & {
+    lines: Array<
+      TreatmentLine & {
+        qa: {
+          docNo: string;
+          title: string;
+          registeredAt: string;
+          summary: string;
+          relatedLaws: string[];
+          sourceUrl: string;
+        } | null;
+      }
+    >;
+  };
   qa: NtsQaMetadata | null;
   generatedAt: string;
 }

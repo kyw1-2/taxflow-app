@@ -1,4 +1,5 @@
 import type { CaseState } from "./types";
+import { DEFAULT_PLANNING } from "./credits";
 
 export const DEMO_CASE_ID = "case_2026_h2";
 
@@ -199,10 +200,14 @@ export function createDemoState(
     ],
     exports: [],
     planning: {
-      pensionSavings: 0,
-      retirementPension: 0,
-      incomeBand: "over45",
-      children: 0,
+      ...DEFAULT_PLANNING,
+      treatments: {
+        businessGift: { ...DEFAULT_PLANNING.treatments.businessGift },
+        buyerInvoice: { ...DEFAULT_PLANNING.treatments.buyerInvoice },
+        vehicleCarryforward: {
+          ...DEFAULT_PLANNING.treatments.vehicleCarryforward,
+        },
+      },
     },
     createdAt: now,
     updatedAt: now,

@@ -113,10 +113,14 @@ export interface ExportRecord {
 }
 
 export interface PlanningInputs {
+  taxYear: import("./tax-year-rules").TaxYear;
   pensionSavings: number;
   retirementPension: number;
   incomeBand: "over45" | "under45";
+  youth: boolean;
+  birthOrder: "none" | "first" | "second" | "third";
   children: number;
+  treatments: import("./treatments").TreatmentInputs;
 }
 
 export interface CaseState {

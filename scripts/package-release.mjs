@@ -27,6 +27,8 @@ const corpusGzName = `taxflow-${version}-law-corpus.json.gz`;
 const corpusGzPath = path.join(releaseDir, corpusGzName);
 const qaGzName = `taxflow-${version}-nts-qa.json.gz`;
 const qaGzPath = path.join(releaseDir, qaGzName);
+const yearsGzName = `taxflow-${version}-tax-year-versions.json.gz`;
+const yearsGzPath = path.join(releaseDir, yearsGzName);
 
 function run(command, args, options = {}) {
   execFileSync(command, args, { cwd: ROOT, stdio: "inherit", ...options });
@@ -49,6 +51,9 @@ const corpus = JSON.parse(
 );
 const ntsQa = JSON.parse(
   readFileSync(path.join(ROOT, "data", "nts-qa.json"), "utf8"),
+);
+const taxYearVersions = JSON.parse(
+  readFileSync(path.join(ROOT, "data", "tax-year-versions.json"), "utf8"),
 );
 
 rmSync(releaseDir, { recursive: true, force: true });
@@ -82,6 +87,10 @@ cpSync(
   path.join(ROOT, "data", "nts-qa.json"),
   path.join(appDir, "data", "nts-qa.json"),
 );
+cpSync(
+  path.join(ROOT, "data", "tax-year-versions.json"),
+  path.join(appDir, "data", "tax-year-versions.json"),
+);
 cpSync(path.join(ROOT, "README.md"), path.join(appDir, "README.md"));
 cpSync(
   path.join(ROOT, "docs", "THIRD_PARTY_NOTICES.md"),
@@ -107,7 +116,7 @@ chmodSync(path.join(appDir, "start.command"), 0o755);
 
 writeFileSync(
   path.join(appDir, "DATA_SOURCES.md"),
-  `# Data sources\n\n- Korean law corpus: ${corpus.source}\n- Corpus version: ${corpus.corpusVersion}\n- Synced at: ${corpus.syncedAt}\n- ${corpus.baseLawCount} laws, ${corpus.decreeCount} decrees, ${corpus.ruleCount} rules, ${corpus.articleCount} articles\n- NTS Q&A: ${ntsQa.source}\n- Q&A version: ${ntsQa.qaVersion}\n- Synced at: ${ntsQa.syncedAt}\n- ${ntsQa.documentCount} Q&As selected from ${ntsQa.scannedCount} recent list entries\n\nTaxFlow is a tax-preparation workspace, not an official filing service or tax advice.\n`,
+  `# Data sources\n\n- Korean law corpus: ${corpus.source}\n- Corpus version: ${corpus.corpusVersion}\n- Synced at: ${corpus.syncedAt}\n- ${corpus.baseLawCount} laws, ${corpus.decreeCount} decrees, ${corpus.ruleCount} rules, ${corpus.articleCount} articles\n- NTS Q&A: ${ntsQa.source}\n- Q&A version: ${ntsQa.qaVersion}\n- Synced at: ${ntsQa.syncedAt}\n- ${ntsQa.documentCount} Q&As selected from ${ntsQa.scannedCount} recent list entries\n- Tax year versions verified at: ${taxYearVersions.verifiedAt}\n\nTaxFlow is a tax-preparation workspace, not an official filing service or tax advice.\n`,
   "utf8",
 );
 
@@ -117,10 +126,12 @@ const corpusBuffer = readFileSync(path.join(ROOT, "data", "law-corpus.json"));
 writeFileSync(corpusGzPath, gzipSync(corpusBuffer, { level: 9 }));
 const qaBuffer = readFileSync(path.join(ROOT, "data", "nts-qa.json"));
 writeFileSync(qaGzPath, gzipSync(qaBuffer, { level: 9 }));
+const yearsBuffer = readFileSync(path.join(ROOT, "data", "tax-year-versions.json"));
+writeFileSync(yearsGzPath, gzipSync(yearsBuffer, { level: 9 }));
 rmSync(stagingRoot, { recursive: true, force: true });
 
 console.log("5/5 checksums");
-const assets = [tarPath, corpusGzPath, qaGzPath];
+const assets = [tarPath, corpusGzPath, qaGzPath, yearsGzPath];
 const lines = assets.map((asset) => `${sha256(asset)}  ${path.basename(asset)}`);
 writeFileSync(path.join(releaseDir, "SHA256SUMS.txt"), `${lines.join("\n")}\n`);
 for (const asset of assets) {

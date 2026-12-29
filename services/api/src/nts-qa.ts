@@ -81,6 +81,31 @@ export function formatNtsDate(value: string): string {
   return value;
 }
 
+export interface NtsQaTreatmentRef {
+  docNo: string;
+  title: string;
+  registeredAt: string;
+  summary: string;
+  relatedLaws: string[];
+  sourceUrl: string;
+}
+
+export async function getNtsQaByDocNo(
+  docNo: string,
+): Promise<NtsQaTreatmentRef | null> {
+  const qa = await loadNtsQa();
+  const doc = qa?.documents.find((item) => item.docNo === docNo);
+  if (!doc) return null;
+  return {
+    docNo: doc.docNo,
+    title: doc.title,
+    registeredAt: formatNtsDate(doc.registeredAt),
+    summary: doc.summary,
+    relatedLaws: doc.relatedLaws,
+    sourceUrl: doc.sourceUrl,
+  };
+}
+
 export function snippet(text: string, tokens: string[]): string {
   const lower = text.toLowerCase();
   let index = -1;

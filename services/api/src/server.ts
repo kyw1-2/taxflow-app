@@ -76,10 +76,37 @@ const factSchema = z.object({
   value: z.union([z.string(), z.boolean()]),
 });
 const planningSchema = z.object({
+  taxYear: z
+    .preprocess((value) => Number(value), z.union([z.literal(2026), z.literal(2027)]))
+    .default(2026),
   pensionSavings: z.coerce.number().min(0).max(100_000_000),
   retirementPension: z.coerce.number().min(0).max(100_000_000),
   incomeBand: z.enum(["over45", "under45"]),
+  youth: z.boolean().optional().default(false),
+  birthOrder: z.enum(["none", "first", "second", "third"]).optional().default("none"),
   children: z.coerce.number().int().min(0).max(10),
+  treatments: z
+    .object({
+      businessGift: z.object({
+        enabled: z.boolean(),
+        deemedSupply: z.boolean(),
+        inputVatDeducted: z.boolean(),
+        marketValue: z.coerce.number().min(0).max(100_000_000),
+      }),
+      buyerInvoice: z.object({
+        enabled: z.boolean(),
+        invoiceObtained: z.boolean(),
+        withinWindow: z.boolean(),
+        supplyAmount: z.coerce.number().min(0).max(100_000_000),
+      }),
+      vehicleCarryforward: z.object({
+        enabled: z.boolean(),
+        carryforwardAmount: z.coerce.number().min(0).max(100_000_000),
+        stillBusinessUse: z.boolean(),
+        specialInsurance: z.boolean(),
+      }),
+    })
+    .optional(),
 });
 
 function sha256(buffer: Buffer | string): string {

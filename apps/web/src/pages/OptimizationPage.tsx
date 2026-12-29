@@ -1,4 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import type { Dispatch, ReactNode, SetStateAction } from "react";
 import clsx from "clsx";
 import {
   ArrowRight,
@@ -17,7 +18,10 @@ import {
 import { toast } from "sonner";
 import {
   calculateCredits,
+  calculateTaxTreatments,
+  TAX_YEAR_RULES,
   type PlanningInputs,
+  type TreatmentLine,
 } from "@taxflow/tax-core";
 import {
   getOptimization,
@@ -37,11 +41,308 @@ import {
 import { useTaxFlow } from "../state";
 
 const EMPTY_PLANNING: PlanningInputs = {
+  taxYear: 2026,
   pensionSavings: 0,
   retirementPension: 0,
   incomeBand: "over45",
+  youth: false,
+  birthOrder: "none",
   children: 0,
+  treatments: {
+    businessGift: {
+      enabled: false,
+      deemedSupply: false,
+      inputVatDeducted: false,
+      marketValue: 0,
+    },
+    buyerInvoice: {
+      enabled: false,
+      invoiceObtained: false,
+      withinWindow: true,
+      supplyAmount: 0,
+    },
+    vehicleCarryforward: {
+      enabled: false,
+      carryforwardAmount: 0,
+      stillBusinessUse: false,
+      specialInsurance: false,
+    },
+  },
 };
+
+type QaRef = NonNullable<OptimizationPayload["treatments"]["lines"][number]["qa"]>;
+
+function TreatmentFactCheck({
+  checked,
+  onChange,
+  children,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  children: ReactNode;
+}) {
+  return (
+    <label className="treatment-check">
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+      <span>{children}</span>
+    </label>
+  );
+}
+
+function TreatmentAmount({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <label className="treatment-amount">
+      <span>{label}</span>
+      <span className="money-input">
+        <input
+          type="number"
+          min={0}
+          max={100_000_000}
+          step={100_000}
+          value={value === 0 ? "" : value}
+          placeholder="0"
+          aria-label={label}
+          onChange={(event) =>
+            onChange(
+              Math.max(0, Math.min(100_000_000, Number(event.target.value) || 0)),
+            )
+          }
+        />
+        <span>원</span>
+      </span>
+    </label>
+  );
+}
+
+function TreatmentEditor({
+  line,
+  qa,
+  draft,
+  setDraft,
+}: {
+  line: TreatmentLine;
+  qa: QaRef | null | undefined;
+  draft: PlanningInputs;
+  setDraft: Dispatch<SetStateAction<PlanningInputs>>;
+}) {
+  const statusLabel =
+    line.status === "applied"
+      ? "적용됨"
+      : line.status === "needs_review"
+        ? "조건 확인 필요"
+        : "상황 미적용";
+  const tone =
+    line.status === "applied" ? "good" : line.status === "needs_review" ? "warn" : "neutral";
+  const setTreatment = (
+    id: TreatmentLine["id"],
+    updater: (current: any) => any,
+  ) => {
+    setDraft((current) => ({
+      ...current,
+      treatments: {
+        ...current.treatments,
+        [id === "business-gift"
+          ? "businessGift"
+          : id === "buyer-invoice"
+            ? "buyerInvoice"
+            : "vehicleCarryforward"]: updater(
+          id === "business-gift"
+            ? current.treatments.businessGift
+            : id === "buyer-invoice"
+              ? current.treatments.buyerInvoice
+              : current.treatments.vehicleCarryforward,
+        ),
+      },
+    }));
+  };
+
+  return (
+    <article className={clsx("treatment-card", `treatment-${line.status}`)}>
+      <header className="treatment-head">
+        <div>
+          <div className="opportunity-meta-line">
+            <span>{line.taxType === "VAT" ? "부가가치세" : "종합소득세"}</span>
+            <StatusChip tone={tone} dot>{statusLabel}</StatusChip>
+          </div>
+          <h3>{line.title}</h3>
+        </div>
+        <label className="treatment-enable">
+          <input
+            type="checkbox"
+            checked={line.enabled}
+            onChange={(event) => {
+              const enabled = event.target.checked;
+              setTreatment(line.id, (current: any) => ({ ...current, enabled }));
+            }}
+          />
+          <span>이 상황 적용</span>
+        </label>
+      </header>
+      <div className="treatment-body">
+        {line.id === "business-gift" ? (
+          <>
+            <TreatmentAmount
+              label="사업상 증여 재화의 시가"
+              value={draft.treatments.businessGift.marketValue}
+              onChange={(marketValue) =>
+                setTreatment("business-gift", (current) => ({
+                  ...current,
+                  marketValue,
+                }))
+              }
+            />
+            <TreatmentFactCheck
+              checked={draft.treatments.businessGift.deemedSupply}
+              onChange={(deemedSupply) =>
+                setTreatment("business-gift", (current) => ({
+                  ...current,
+                  deemedSupply,
+                }))
+              }
+            >
+              부가가치세법 제10조 제4항·제5항의 ‘재화의 공급으로 보는 경우’에 해당
+            </TreatmentFactCheck>
+            <TreatmentFactCheck
+              checked={draft.treatments.businessGift.inputVatDeducted}
+              onChange={(inputVatDeducted) =>
+                setTreatment("business-gift", (current) => ({
+                  ...current,
+                  inputVatDeducted,
+                }))
+              }
+            >
+              이 재화의 매입세액을 당초 공제받았음
+            </TreatmentFactCheck>
+          </>
+        ) : null}
+        {line.id === "buyer-invoice" ? (
+          <>
+            <TreatmentAmount
+              label="매입자발행세금계산서 공급가액"
+              value={draft.treatments.buyerInvoice.supplyAmount}
+              onChange={(supplyAmount) =>
+                setTreatment("buyer-invoice", (current) => ({
+                  ...current,
+                  supplyAmount,
+                }))
+              }
+            />
+            <TreatmentFactCheck
+              checked={draft.treatments.buyerInvoice.invoiceObtained}
+              onChange={(invoiceObtained) =>
+                setTreatment("buyer-invoice", (current) => ({
+                  ...current,
+                  invoiceObtained,
+                }))
+              }
+            >
+              거래사실 확인 후 매입자발행세금계산서를 실제 발급받았음
+            </TreatmentFactCheck>
+            <TreatmentFactCheck
+              checked={draft.treatments.buyerInvoice.withinWindow}
+              onChange={(withinWindow) =>
+                setTreatment("buyer-invoice", (current) => ({
+                  ...current,
+                  withinWindow,
+                }))
+              }
+            >
+              공급시기가 속하는 과세기간 종료일부터 1년 이내에 신청
+            </TreatmentFactCheck>
+          </>
+        ) : null}
+        {line.id === "vehicle-carryforward" ? (
+          <>
+            <TreatmentAmount
+              label="직전 과세기간까지의 감가상각비 이월액"
+              value={draft.treatments.vehicleCarryforward.carryforwardAmount}
+              onChange={(carryforwardAmount) =>
+                setTreatment("vehicle-carryforward", (current) => ({
+                  ...current,
+                  carryforwardAmount,
+                }))
+              }
+            />
+            <TreatmentFactCheck
+              checked={draft.treatments.vehicleCarryforward.stillBusinessUse}
+              onChange={(stillBusinessUse) =>
+                setTreatment("vehicle-carryforward", (current) => ({
+                  ...current,
+                  stillBusinessUse,
+                }))
+              }
+            >
+              당해연도에도 시행령 제78조의3 제4항 제2호 가목의 업무용승용차에 해당
+            </TreatmentFactCheck>
+            <TreatmentFactCheck
+              checked={draft.treatments.vehicleCarryforward.specialInsurance}
+              onChange={(specialInsurance) =>
+                setTreatment("vehicle-carryforward", (current) => ({
+                  ...current,
+                  specialInsurance,
+                }))
+              }
+            >
+              업무전용자동차보험에 가입
+            </TreatmentFactCheck>
+          </>
+        ) : null}
+        <div className="treatment-result">
+          <span>세액·소득금액 영향</span>
+          <strong>{line.effectLabel}</strong>
+          <p>{line.explanation}</p>
+        </div>
+        {line.status === "applied" ? (
+          <div className="treatment-applied-note">
+            <CheckCircle2 size={14} aria-hidden="true" />
+            계산에 반영됨 · 부가세 조정 {line.vatDelta > 0 ? "+" : ""}
+            {formatWon(line.vatDelta)}
+            {line.carryforwardReconfirmed > 0
+              ? ` · 재이월 ${formatWon(line.carryforwardReconfirmed)}`
+              : ""}
+          </div>
+        ) : null}
+        {qa ? (
+          <details className="opportunity-qa treatment-qa">
+            <summary>
+              <span>
+                <FileText size={14} aria-hidden="true" />
+                근거 질의회신 {qa.docNo} · {qa.registeredAt}
+              </span>
+              <span>펼쳐보기</span>
+            </summary>
+            <div className="opp-qa-list">
+              <a href={qa.sourceUrl} target="_blank" rel="noreferrer" className="opp-qa-item">
+                <span className="opp-qa-title">{qa.title}</span>
+                <span className="opp-qa-summary">{qa.summary}</span>
+                <span className="opp-qa-link">
+                  국세법령정보시스템에서 보기
+                  <ExternalLink size={12} aria-hidden="true" />
+                </span>
+              </a>
+            </div>
+          </details>
+        ) : null}
+        <div className="opportunity-caution">
+          <Info size={14} aria-hidden="true" />
+          <span>{line.caution}</span>
+        </div>
+      </div>
+    </article>
+  );
+}
 
 const CATEGORY_LABELS: Record<EnrichedOpportunity["category"], string> = {
   credit: "세액공제",
@@ -295,6 +596,22 @@ export function OptimizationPage() {
   }, [deferredQaQuery]);
 
   const preview = useMemo(() => calculateCredits(draft), [draft]);
+  const treatmentPreview = useMemo(
+    () =>
+      calculateTaxTreatments(
+        draft.treatments,
+        draft.taxYear,
+        data.summary.vat.netVat,
+      ),
+    [draft.treatments, draft.taxYear, data.summary.vat.netVat],
+  );
+  const treatmentQaMap = useMemo(
+    () =>
+      new Map(
+        (payload?.treatments.lines ?? []).map((line) => [line.id, line.qa]),
+      ),
+    [payload],
+  );
   const dirty = JSON.stringify(preview.input) !== JSON.stringify(payload?.planning);
   const pensionLine = preview.lines.find((line) => line.code === "pension")!;
   const childLine = preview.lines.find((line) => line.code === "child")!;
@@ -337,6 +654,49 @@ export function OptimizationPage() {
           납부세액에서 빼지 않습니다. 실제 적용하려면 해당 과세기간의 요건과
           산출세액 한도를 확인해야 합니다.
         </p>
+      </div>
+
+      <div className="year-rule-grid" aria-label="귀속연도별 적용 규칙">
+        {([2026, 2027] as const).map((year) => {
+          const rule = TAX_YEAR_RULES[year];
+          const active = draft.taxYear === year;
+          return (
+            <button
+              key={year}
+              type="button"
+              className={clsx("year-rule-card", active && "active")}
+              onClick={() =>
+                setDraft((current) => ({ ...current, taxYear: year }))
+              }
+            >
+              <span className="year-rule-head">
+                <strong>{year}년 귀속</strong>
+                <StatusChip tone={active ? "good" : "neutral"} dot={active}>
+                  {active ? "적용 중" : "선택"}
+                </StatusChip>
+              </span>
+              <span className="year-rule-version">
+                소득세법 {rule.incomeTax.effectiveLabel} 시행본
+              </span>
+              <span className="year-rule-points">
+                <span>자녀 {rule.childCredit.eligibleAge}세 이상</span>
+                <span>
+                  출산·입양 공제 {rule.childCredit.birthAdoptionCredit ? "유지" : "삭제"}
+                </span>
+                <span>
+                  연금계좌 {rule.pensionCredit.baseRatePercent}% / 저소득 {rule.pensionCredit.lowIncomeRatePercent}%
+                </span>
+                <span>
+                  청년 퇴직연금 {rule.pensionCredit.youthRetirementRatePercent === null ? "특례 없음" : "15% 신설*"}
+                </span>
+              </span>
+              <small>
+                공식 버전 검증 {rule.incomeTax.verifiedAt}
+                {year === 2027 ? " · * 대통령령상 청년 범위 미확인" : ""}
+              </small>
+            </button>
+          );
+        })}
       </div>
 
       <section className="credit-calculator-grid" aria-label="공제세액 계산">
@@ -412,7 +772,7 @@ export function OptimizationPage() {
             </div>
             <div className="credit-field">
               <div className="credit-field-head">
-                <label>13세 이상 기본공제대상 자녀·손자녀 수</label>
+                <label>{preview.ruleSummary.childEligibleAge}세 이상 기본공제대상 자녀·손자녀 수</label>
               </div>
               <div className="children-stepper">
                 <button
@@ -445,6 +805,54 @@ export function OptimizationPage() {
               </div>
               <p>1명 25만원 · 2명 55만원 · 3명 이상은 2명 초과 1명당 40만원을 더합니다.</p>
             </div>
+            {draft.taxYear === 2026 ? (
+              <div className="credit-field credit-field-wide">
+                <div className="credit-field-head">
+                  <label>해당 과세기간 출산·입양 신고 자녀 순위</label>
+                  <span className="field-year-tag">2026년 시행본 · 8세 미만 신생아 포함 별도 공제</span>
+                </div>
+                <div className="birth-order-toggle" role="group" aria-label="출산·입양 신고 자녀 순위">
+                  {([
+                    ["none", "없음"],
+                    ["first", "첫째 30만원"],
+                    ["second", "둘째 50만원"],
+                    ["third", "셋째 이상 70만원"],
+                  ] as const).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      className={clsx(draft.birthOrder === value && "active")}
+                      onClick={() =>
+                        setDraft((current) => ({ ...current, birthOrder: value }))
+                      }
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <p>2026년 시행본 제59조의2 제3항에 따른 출산·입양 세액공제입니다. 2027년 시행본에서는 삭제됩니다.</p>
+              </div>
+            ) : (
+              <div className="credit-field credit-field-wide">
+                <div className="credit-field-head">
+                  <label>2027년 청년 퇴직연금 15% 가정</label>
+                  <span className="field-year-tag is-warn">시행령 확인 전</span>
+                </div>
+                <label className="youth-check">
+                  <input
+                    type="checkbox"
+                    checked={draft.youth}
+                    onChange={(event) =>
+                      setDraft((current) => ({ ...current, youth: event.target.checked }))
+                    }
+                  />
+                  <span>
+                    대통령령으로 정하는 청년 요건을 충족한다고 가정합니다. 청년 범위를 정하는 시행령은 2026-12-29 기준 공식 확인되지 않아 검토용 가정으로만 반영합니다.
+                  </span>
+                </label>
+                <p>2027년 시행본에서 출산·입양 세액공제는 삭제되었고, 자녀세액공제 대상 연령은 13세 이상으로 변경되었습니다.</p>
+              </div>
+            )}
           </div>
           <div className="credit-form-foot">
             {dirty ? (
@@ -486,7 +894,7 @@ export function OptimizationPage() {
               <div>
                 <span>연금계좌 세액공제</span>
                 <small>
-                  대상 {formatWon(pensionLine.eligibleBase)} × {pensionLine.ratePercent}%
+                  대상 {formatWon(pensionLine.eligibleBase)} × {pensionLine.rateLabel}
                 </small>
               </div>
               <strong>{formatWon(pensionLine.credit)}</strong>
@@ -494,7 +902,12 @@ export function OptimizationPage() {
             <div className="credit-line">
               <div>
                 <span>자녀세액공제</span>
-                <small>{draft.children}명 기준 정액 공제</small>
+                <small>
+                  {preview.ruleSummary.childEligibleAge}세 이상 {draft.children}명
+                  {preview.ruleSummary.birthAdoptionCredit && draft.birthOrder !== "none"
+                    ? ` + 출산·입양 ${draft.birthOrder === "first" ? "첫째" : draft.birthOrder === "second" ? "둘째" : "셋째 이상"}`
+                    : ""}
+                </small>
               </div>
               <strong>{formatWon(childLine.credit)}</strong>
             </div>
@@ -503,11 +916,64 @@ export function OptimizationPage() {
             <ShieldCheck size={15} aria-hidden="true" />
             <p>
               근거: 소득세법 제59조의3(연금계좌세액공제), 제59조의2(자녀세액공제)
+              · {preview.taxYear}년 귀속 {preview.ruleSummary.incomeTaxEffectiveLabel} 시행본
               · 계산 규칙 {preview.ruleVersion}
             </p>
           </div>
           <p className="credit-result-disclaimer">{preview.notice}</p>
         </aside>
+      </section>
+
+      <section className="treatment-section" aria-labelledby="treatment-title">
+        <SectionTitle
+          eyebrow="Q&A-DRIVEN TREATMENTS"
+          title="질의회신이 세액에 반영되는 상황별 처리"
+          description="공식 질의회신 중 사실관계와 세액 효과가 명확한 3건만 계산 어댑터로 연결했습니다. 조건을 충족하면 부가세·소득금액 조정에 반영되고, 조건이 불충분하면 계산하지 않고 ‘조건 확인 필요’로 표시합니다."
+          action={
+            <StatusChip
+              tone={treatmentPreview.lines.some((line) => line.status === "applied") ? "good" : "neutral"}
+              dot
+            >
+              부가세 조정 {formatWon(treatmentPreview.adjustedNetVat - treatmentPreview.baseNetVat)}
+            </StatusChip>
+          }
+        />
+        <div className="treatment-grid">
+          {treatmentPreview.lines.map((line) => (
+            <TreatmentEditor
+              key={line.id}
+              line={line}
+              qa={treatmentQaMap.get(line.id)}
+              draft={draft}
+              setDraft={setDraft}
+            />
+          ))}
+        </div>
+        <div className="treatment-summary-bar">
+          <div className="treatment-summary-main">
+            <span>기준 부가세</span>
+            <strong>{formatWon(treatmentPreview.baseNetVat)}</strong>
+            <span>+ 매출세액</span>
+            <strong>{formatWon(treatmentPreview.extraOutputVat)}</strong>
+            <span>− 매입세액</span>
+            <strong>{formatWon(treatmentPreview.extraInputVat)}</strong>
+            <span>= 조정 후 예상 납부세액</span>
+            <strong className="treatment-summary-total">
+              {formatWon(treatmentPreview.adjustedNetVat)}
+            </strong>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => void save()}
+            disabled={saving || loading}
+          >
+            {saving ? <InlineSpinner label="저장 중" /> : "처리 상황 저장하고 세액 갱신"}
+          </button>
+        </div>
+        <p className="treatment-footnote">
+          {treatmentPreview.incomeTaxNote} 질의회신은 회신 당시 사실관계에 대한 해석이므로, 실제 적용 전 원문과 관련 법령을 함께 확인해야 합니다.
+        </p>
       </section>
 
       <section className="opportunity-section">

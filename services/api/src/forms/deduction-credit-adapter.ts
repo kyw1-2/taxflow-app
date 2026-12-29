@@ -3,12 +3,12 @@ import type { CreditCalculation } from "@taxflow/tax-core";
 
 export const DEDUCTION_CREDIT_FORM = {
   formId: "deduction-credit-worksheet",
-  formVersion: "kr-dc-2026.12.29",
+  formVersion: "kr-dc-2026.12.29-v2",
   sheetName: "11_공제세액계산",
   title: "공제세액 계산 검토서",
   description:
     "소득세법 제59조의2(자녀세액공제)·제59조의3(연금계좌세액공제)의 일반 요율로 계산한 검토용 워크시트입니다. 공식 신고서식이 아닙니다.",
-  legalSource: "소득세법 제59조의2, 제59조의3 (2026. 7. 1. 시행 기준)",
+  legalSource: "소득세법 제59조의2, 제59조의3 (귀속연도별 시행본 기준)",
 } as const;
 
 const C = {
@@ -131,6 +131,15 @@ export function addDeductionCreditWorksheet(
     DEDUCTION_CREDIT_FORM.title,
     DEDUCTION_CREDIT_FORM.description,
   );
+  worksheet.mergeCells("A3:F3");
+  worksheet.getCell("A3").value =
+    `${calculation.taxYear}년 귀속 · 소득세법 ${calculation.ruleSummary.incomeTaxEffectiveLabel} 시행본` +
+    ` (${calculation.ruleSummary.incomeTaxPromulgationLabel})`;
+  paint(worksheet.getCell("A3"), {
+    bg: C.tealSoft,
+    fg: C.teal,
+    bold: true,
+  });
 
   worksheet.mergeCells("A4:F4");
   worksheet.getCell("A4").value = "입력 조건";
@@ -142,8 +151,8 @@ export function addDeductionCreditWorksheet(
   const inputs: Array<[string, number, string]> = [
     ["연금저축계좌 연간 납입액", calculation.input.pensionSavings, "연 600만원까지 한도 대상"],
     ["퇴직연금·IRP 연간 납입액", calculation.input.retirementPension, "연금저축과 합산 연 900만원 한도"],
-    ["종합소득금액 구간", calculation.input.incomeBand === "under45" ? 15 : 12, calculation.input.incomeBand === "under45" ? "4,500만원 이하 · 15% 적용" : "4,500만원 초과 · 12% 적용"],
-    ["13세 이상 기본공제대상 자녀·손자녀 수", calculation.input.children, "명"],
+    ["종합소득금액 구간", calculation.input.incomeBand === "under45" ? 15 : 12, `${calculation.taxYear}년 · ${calculation.input.incomeBand === "under45" ? "4,500만원 이하 · 15% 적용" : "4,500만원 초과 · 12% 적용"}`],
+    [`${calculation.ruleSummary.childEligibleAge}세 이상 기본공제대상 자녀·손자녀 수`, calculation.input.children, `명 · ${calculation.taxYear === 2026 ? `출산·입양 신고 ${calculation.input.birthOrder === "none" ? "없음" : calculation.input.birthOrder === "first" ? "첫째" : calculation.input.birthOrder === "second" ? "둘째" : "셋째 이상"} 공제 반영` : "출산·입양 세액공제 삭제"}`],
   ];
   inputs.forEach(([label, value, note], index) => {
     const row = 5 + index;
@@ -186,7 +195,7 @@ export function addDeductionCreditWorksheet(
       numFmt: line.code === "child" ? undefined : "#,##0",
     });
     worksheet.getCell(row, 3).value =
-      line.ratePercent === null ? "정액" : `${line.ratePercent}%`;
+      line.rateLabel;
     paint(worksheet.getCell(row, 3), { align: "center" });
     worksheet.getCell(row, 4).value = line.credit;
     paint(worksheet.getCell(row, 4), {
@@ -239,8 +248,13 @@ export function addDeductionCreditWorksheet(
   worksheet.getCell("A20").value = `서식 ID ${DEDUCTION_CREDIT_FORM.formId} · 서식 버전 ${DEDUCTION_CREDIT_FORM.formVersion} · 계산 규칙 ${calculation.ruleVersion}`;
   paint(worksheet.getCell("A20"), { fg: C.slate, size: 9 });
   worksheet.mergeCells("A21:F21");
-  worksheet.getCell("A21").value = `근거 법령: ${DEDUCTION_CREDIT_FORM.legalSource}`;
+  worksheet.getCell("A21").value = `근거 법령: ${DEDUCTION_CREDIT_FORM.legalSource} · ${calculation.ruleSummary.incomeTaxEffectiveLabel} 시행본`;
   paint(worksheet.getCell("A21"), { fg: C.slate, size: 9 });
+  worksheet.mergeCells("A22:F22");
+  worksheet.getCell("A22").value =
+    `공식 버전 검증일 ${calculation.ruleSummary.verifiedAt} · 자녀 연령 기준 ${calculation.ruleSummary.childEligibleAge}세 · ` +
+    `청년 퇴직연금 특례 ${calculation.ruleSummary.youthRetirementRatePercent === null ? "없음" : `15%${calculation.ruleSummary.youthDefinitionConfirmed ? "" : " (시행령 확인 전 가정)"}`} · ISA 만기 전환금 ${calculation.ruleSummary.isaConversionIncluded ? "포함" : "제외"}`;
+  paint(worksheet.getCell("A22"), { fg: C.slate, size: 9 });
 
   worksheet.views = [{ showGridLines: false }];
   const namedRanges = [

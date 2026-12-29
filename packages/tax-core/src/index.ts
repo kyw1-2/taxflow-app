@@ -6,3 +6,5 @@ export * from "./rules";
 export * from "./updates";
 export * from "./seed";
 export * from "./credits";
+export * from "./tax-year-rules";
+export * from "./treatments";
