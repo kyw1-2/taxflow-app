@@ -44,7 +44,10 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
   if (tables.length === 0) {
     return failure("날짜와 금액이 있는 표를 찾지 못했어요. 홈택스나 카드사에서 받은 파일 그대로 올려 주세요.");
   }
+  const issue = [...new Set(tables.flatMap(t => t.issue ? [t.issue] : []))].join(" ");
+  if (issue && !tables.some(t => t.rows.length)) return failure(issue);
   if (workspace.mode === "personal") {
+    if (issue) return failure(issue + " 표 전체를 반영하지 않았어요.");
     // 한 시트의 실패를 다른 시트의 성공으로 가리지 않는다. 같은 파일의 여러 연도를 한 번에 분리한다.
     const rows = tables.flatMap(table => table.rows);
     const years = new Set(rows.filter(row => row.direction === "purchase").map(row => Number(row.date.slice(0, 4))));
@@ -67,11 +70,12 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
   const pending = business.entries.filter((e) => e.check && e.docIds.includes(docId)).length;
   return {
     type: "table",
-    status: pending ? "check" : "done",
+    status: pending || issue ? "check" : "done",
     message: [
       tables.map((table) => table.title).join(", "),
       pending ? `원본 확인 전 ${pending}건을 계산에서 제외했어요` : "",
       duplicates ? `이미 있던 ${duplicates}건은 한 번만 셈했어요` : "",
+      issue,
       skipped ? `날짜나 금액이 없는 ${skipped}줄은 뺐어요` : "",
     ].filter(Boolean).join(" · "),
     fields: [],

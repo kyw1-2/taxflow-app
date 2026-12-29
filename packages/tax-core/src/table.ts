@@ -27,6 +27,7 @@ export interface TableResult {
   title: string;
   rows: TableRow[];
   skipped: number;
+  issue?: string;
   /** 매출인지 매입인지 파일만으로 알 수 없었던 경우 */
   unsure: boolean;
 }
@@ -74,7 +75,8 @@ interface Header {
 function findHeader(rows: Cell[][]): Header | null {
   let best: Header | null = null;
   let bestScore = 2;
-  rows.slice(0, 20).forEach((row, index) => {
+  rows.forEach((row, index) => {
+    if (best && index >= 20) return;
     const columns = new Map<Column, number[]>();
     row.forEach((cell, column) => {
       const text = key(cell);
@@ -115,10 +117,20 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
   if (/매입|사용내역|이용내역|지출/.test(label)) fileDirection = "purchase";
 
   const result: TableRow[] = [];
+  const years = new Set(label.match(/(?<!\d)20\d{2}(?=\d{4}(?!\d)|\D|$)/g));
+  const issues = new Set<string>();
+  function dateOf(cell: Cell) {
+    const text = String(cell ?? "").trim();
+    const md = text.match(/^(\d{1,2})([./-])(\d{1,2})(\s+[\d:]+)?$/);
+    if (!md) return parseDate(cell);
+    if (years.size === 1) return parseDate([...years][0] + "." + md[1] + "." + md[3] + (md[4] ?? ""));
+    issues.add("연도를 정할 수 없어요. 거래일에 연도까지 적어 주세요.");
+    return null;
+  }
   let skipped = 0;
   for (const row of body) {
     if (!row || row.every((cell) => key(cell) === "")) continue;
-    const date = parseDate(at(row, "date"));
+    const date = dateOf(at(row, "date"));
     if (!date) {
       if (!/합계|소계|총계/.test(row.map(key).join(""))) skipped += 1;
       continue;
@@ -130,7 +142,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
       (vat === null && !!key(at(row, "vat"))) || (total === null && !!key(at(row, "total")));
     const competing = (["date", "supply", "vat", "total"] as const).some((column) =>
       columns.get(column)?.slice(1).some((index) => key(row[index]) && (column === "date"
-        ? parseDate(row[index]) !== date
+        ? dateOf(row[index]) !== date
         : parseWon(row[index]) === null || parseWon(row[index]) !== parseWon(at(row, column)))));
     if (total === null && supply !== null) total = supply + (vat ?? 0);
     if (total === null || total === 0 || !Number.isSafeInteger(total)) {
@@ -195,13 +207,14 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
       debit: isDebit || undefined,
     });
   }
-  if (result.length === 0) return null;
-  const direction = result[0]!.direction === "sale" ? "매출" : "매입";
+  if (!result.length && !issues.size) return null;
+  const direction = result[0]?.direction === "sale" ? "매출" : "매입";
   const kind = isInvoice ? (isFreeInvoice ? "계산서" : "세금계산서") : isCash ? "현금영수증" : "카드";
   return {
     title: `${kind} ${direction} ${result.length}건`,
     rows: result,
     skipped,
+    issue: [...issues].join(" ") || undefined,
     unsure: fileDirection === null && !(own && isInvoice),
   };
 }

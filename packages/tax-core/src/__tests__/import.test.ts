@@ -18,3 +18,12 @@ describe("표 날짜", () => {
     expect(parseTable([["이용일","가맹점","이용금액"],["8/3/26","가게",11000]], "이용내역.csv")?.rows.length ?? 0).toBe(0);
   });
 });
+
+it("깊은 머리글과 조회기간 연도", () => {
+  const rows = [["이용일","가맹점","금액"],["08.02","가게",11000]];
+  const read = (title: string) => parseTable([...Array(25).fill(["안내"]), [title], ...rows], "이용내역.csv");
+  expect(read("조회기간 2026.01.01~2026.12.31")?.rows[0]?.date).toBe("2026-08-02");
+  expect(read("조회기간 2025.12~2026.01")?.issue).toContain("연도");
+  expect(read("")?.issue).toContain("연도");
+  expect(parseTable([...rows,["2026-07-21","가게",22]],"이용내역.csv")).toMatchObject({ skipped: 1, issue: expect.stringContaining("연도") });
+});
