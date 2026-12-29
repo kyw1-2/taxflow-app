@@ -33,3 +33,27 @@ it("서로 다른 근로 결정세액은 원본 대조 후 사용", () => {
   removePersonalDoc(book,"c");
   expect(calculatePersonal(book)).toEqual(calculatePersonal(payroll(["b","f"])));
 });
+
+import { addEntries, calculateVat, createBook, entriesFromTable, type TableRow } from "../index";
+function cards(order: Partial<TableRow>[]) {
+  const book = createBook(today);
+  const row: TableRow = { date: today, merchant: "합성문구", evidence: "card", direction: "purchase",
+    supply: 10000, vat: 1000, total: 11000, hint: "" };
+  order.forEach((p,i) => addEntries(book,entriesFromTable(book,[{ ...row, ...p }],"d"+i)));
+  return book;
+}
+it("길이가 다른 승인번호도 순서에 무관하게 구별", () => {
+  for (const ids of [["1234","123456"],["123456","1234"]]) {
+    const book = cards(ids.map(approvalNo => ({ approvalNo })));
+    expect(book.entries).toHaveLength(2);
+    expect(calculateVat(book).inputVat).toBe(2000);
+  }
+});
+it("세 원본 중 세액 충돌 한 건이면 순서에 관계없이 한 번만 보류", () => {
+  const other = { supply: 10500, vat: 500 };
+  for (const order of [[{},other,{}],[{},{},other],[other,{},{}]]) {
+    const book = cards(order);
+    expect(book.entries).toHaveLength(1);
+    expect(calculateVat(book).inputVat).toBe(0);
+  }
+});

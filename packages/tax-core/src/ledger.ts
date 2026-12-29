@@ -60,10 +60,12 @@ function toEntry(book: Book, draft: Draft, docId: string): Entry {
 /** 같은 거래가 카드 영수증 사진과 홈택스 목록에 둘 다 있어도 한 번만 넣는다. */
 export function isSame(a: Entry, b: Entry): boolean {
   if (a.date !== b.date || a.direction !== b.direction || a.total !== b.total) return false;
-  if ((a.check && a.check !== REFUND_CHECK) || (b.check && b.check !== REFUND_CHECK)) return false;
+  if ([a,b].some(row => row.check && row.check !== REFUND_CHECK && row.check !== CONFLICT)) return false;
   if (a.cardNo && b.cardNo && a.cardNo !== b.cardNo) return false;
-  if (a.approvalNo && b.approvalNo && digits(a.approvalNo).length >= 6) {
-    return digits(a.approvalNo) === digits(b.approvalNo);
+  if (a.approvalNo && b.approvalNo) {
+    const clean = (id: string) => id.replace(/[\s-]/g, "").toUpperCase();
+    if (clean(a.approvalNo) !== clean(b.approvalNo)) return false;
+    if (digits(a.approvalNo).length >= 6) return true;
   }
   if (a.merchantNo && b.merchantNo) return digits(a.merchantNo) === digits(b.merchantNo);
   const x = merchantKey(a.merchant);
