@@ -1,0 +1,48 @@
+import { expect, it } from "vitest";
+import ExcelJS from "exceljs";
+import { renderExcel } from "../../../../services/api/src/excel";
+import { createBook, createPersonalBook, type Entry } from "../index";
+
+const date = "2026-05-12";
+const fresh = () => ({ version: 2 as const, business: createBook(date), personal: createPersonalBook(date) });
+
+it("엑셀은 반기 부가세와 연간 매출을 구분하고 보류·문자열을 보존한다", async () => {
+  const s = fresh();
+  s.business.period = { year: 2026, half: 1 };
+  const sale: Entry = { date, id: "a", docIds: [], merchant: "=1+2", reason: "", use: "business", account: "sales", direction: "sale", supply: 20000, vat: 2000, total: 22000, evidence: "card" };
+  s.business.entries.push(sale, { ...sale, id: "b", date: "2026-09-01" }, { ...sale, id: "c", check: "금액 확인" }, { ...sale, id: "d", check: "날짜 확인", dateMissing: true });
+  const { name, buffer } = await renderExcel({ ...s, mode: "business" });
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buffer);
+  expect.soft(name).toMatch(/1기 부가세.*연간/);
+  const ledger = wb.getWorksheet("장부")!;
+  expect.soft(ledger.getCell("C2").text).toBe("=1+2");
+  expect(ledger.getCell("C2").type).toBe(ExcelJS.ValueType.String);
+  expect(ledger.rowCount).toBe(3);
+  expect(wb.getWorksheet("원본 확인 전 제외")!.rowCount).toBe(3);
+  const forms = wb.getWorksheet("신고서에 적을 값")!;
+  const values = (no: string, period: string) => {
+    let result: ExcelJS.CellValue | undefined;
+    forms.eachRow(row => { if (row.getCell(2).text === no && row.getCell(6).text === period) result = row.getCell(4).value; });
+    return result;
+  };
+  const sum = (column: string) => [2, 3].reduce((a, i) => a + Number(ledger.getCell(column + i).value), 0);
+  expect(sum("N")).toBe(20000);
+  expect(sum("N")).toBe(values("9", "2026년 1기"));
+  expect(sum("O")).toBe(40000);
+  expect(sum("O")).toBe(values("19", "2026년 연간"));
+});
+
+it("개인 합산 신고는 월급 중복과 보류 급여를 구분하고 사업자 자료를 담지 않는다", async () => {
+  const s = fresh();
+  s.personal.year = 2026;
+  const pay = { id: "a", docIds: [], date, payer: "합성", gross: 2000000, tax: 50000, pension: 0, health: 0, employment: 0 };
+  s.personal.pays.push({ ...pay, kind: "payslip" }, { ...pay, kind: "yearly", gross: 24000000 }, { ...pay, kind: "freelance" }, { ...pay, kind: "yearly", check: "보류" });
+  const { name, buffer } = await renderExcel({ ...s, mode: "personal" });
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buffer);
+  expect.soft(name).toContain("종합소득세");
+  expect(wb.getWorksheet("장부")).toBeUndefined();
+  expect.soft(wb.getWorksheet("받은 돈")!.getCell("J2").text).toContain("제외");
+  expect(wb.getWorksheet("원본 확인 전 제외")?.rowCount).toBe(2);
+});

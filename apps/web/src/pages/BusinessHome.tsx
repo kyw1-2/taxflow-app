@@ -39,7 +39,10 @@ export function BusinessHome() {
   const { vat, income, questions, savings } = view;
   const checks = [...new Set([...vat.review, ...income.gifts.review])];
   const general = book.profile.taxpayer === "general";
-  const { start, end } = periodRange(book.period);
+  const range = periodRange(book.period);
+  const { end } = range;
+  const start = book.profile.openDate > range.start && book.profile.openDate <= end ? book.profile.openDate : range.start;
+  const pending = book.entries.some(e => e.check && (e.dateMissing || (e.date >= range.start && e.date <= end)));
   const due = vatDue(book.period);
   const owed = vat.payable;
   const asks: Ask[] = questions.map((question) => ({
@@ -51,14 +54,15 @@ export function BusinessHome() {
   return (
     <div className="page">
       <UploadReportCard />
-      <ReviewNotice />
+      {!general && <ReviewNotice />}
       {checks.length > 0 && <details className="more"><summary>검토 필요 · 추정 근거 {checks.length}건</summary>
         <ul className="notes">{checks.map(reason => <li key={reason}>{reason}</li>)}</ul>
         <Link className="text-link" to="/files">거래·증빙 확인</Link></details>}
       {general && (
         <section className="hero">
           <p>{book.period.year}년 {halfLabel(book.period.half)} 부가세 <span>{day(start)}~{day(end)}</span></p>
-          <h1><small>{owed >= 0 ? "예상 납부액" : "예상 환급액"}</small><b><Rolling value={Math.abs(owed)} /></b>원</h1>
+          <h1><small>{pending && "확인 전 거래 제외 · "}{owed >= 0 ? "예상 납부액" : "예상 환급액"}</small><b><Rolling value={Math.abs(owed)} /></b>원</h1>
+          <ReviewNotice />
           <p className="hero-due">{day(due)}까지 신고 · <strong>{dday(daysUntil(due, today))}</strong></p>
           {vat.lines["9"]!.count === 0 && <p className="hero-note">아직 판 돈 자료가 없어요. 카드 매출이나 세금계산서를 올리면 낼 세금이 정확해져요.</p>}
         </section>
@@ -73,7 +77,7 @@ export function BusinessHome() {
         {general && <div><dt>전자신고 공제 <Link className="text-link" to="/settings">{vat.filingDate} 기준</Link></dt><dd>{comma(vat.lines["19"]!.vat)}원</dd></div>}
         {general && <div><dt>카드 매출 공제</dt><dd>{comma(vat.lines["20"]!.vat)}원</dd></div>}
         {general && <div><dt>예정고지 세액</dt><dd>{comma(vat.lines["24"]!.vat)}원</dd></div>}
-        <div><dt>{income.year}년 소득세 예상</dt><dd>{income.payable >= 0 ? "" : "환급 "}{about(Math.abs(income.payable))}</dd></div>
+        <div><dt>{income.year}년 소득세 예상{book.entries.some(e => e.check && (e.dateMissing || e.date.startsWith(`${income.year}-`))) && " (확인 전 거래 제외)"}</dt><dd>{income.payable >= 0 ? "" : "환급 "}{about(Math.abs(income.payable))}</dd></div>
         {income.gifts.revenue > 0 && <div><dt>재고 사용·증여 총수입 산입</dt><dd>{comma(income.gifts.revenue)}원</dd></div>}
         <div><dt>소득세 신고</dt><dd>{income.year + 1}년 {day(incomeDue(income.year))}까지</dd></div>
       </dl>

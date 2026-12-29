@@ -1,0 +1,175 @@
+import { expect, it, vi } from "vitest";
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { PDFFont } from "pdf-lib";
+import { renderForm } from "../../../../services/api/src/forms-pdf";
+import type { Workspace } from "../../../../services/api/src/store";
+import { businessForms, createBook, createPersonalBook, personalForms, type Entry, type FormId } from "../index";
+
+const date = "2026-09-21";
+const fresh = (): Workspace => ({ version: 2, mode: "business", business: createBook(date), personal: createPersonalBook(date) });
+function entry(i: number, patch: Partial<Entry> = {}): Entry {
+  const vat = 10_000 - i;
+  return { id: String(i), docIds: [], date, direction: "purchase", merchant: `합성${i}`, merchantNo: `000-00-${String(i).padStart(5, "0")}`,
+    evidence: "tax_invoice", electronic: false, account: "goods", use: "business", reason: "", supply: vat * 10, vat, total: vat * 11, ...patch };
+}
+
+// 저장된 PDF의 마지막 글꼴(서식 위에 쓴 값)만 읽고 원본 그림의 좌표로 환산한다.
+async function read(id: FormId, state: Workspace) {
+  const { bytes } = await renderForm(id, state, "2027-01-20");
+  const task = getDocument({ data: bytes, verbosity: 0 });
+  try {
+    const doc = await task.promise;
+    const pages = [];
+    for (let n = 1; n <= doc.numPages; n++) {
+      const page = await doc.getPage(n);
+      const scale = id === "income" ? (n === 1 ? 1.4 : 1.5) : id === "ledger" ? 1.5 : 1.7;
+      const text = (await page.getTextContent()).items.filter(t => "str" in t).filter(t => t.str.trim());
+      const cells = text.filter(t => t.fontName === text.at(-1)?.fontName).map(t => ({
+        value: t.str.replace(/[ ,]/g, ""), left: t.transform[4] * scale, right: (t.transform[4] + t.width) * scale,
+        y: (page.view[3]! - t.transform[5] - t.height * 0.35) * scale, size: t.height,
+      }));
+      const at = (y: number, left = 0, right = 1000) => cells.filter(c => Math.abs(c.y - y) < 4 && c.left >= left && c.right <= right).map(c => c.value).join("");
+      pages.push({ cells, at });
+    }
+    return pages;
+  } finally { await task.destroy(); }
+}
+
+it("개업일과 12자리 부가세 금액, 긴 이름을 원본 칸 안에 찍는다", async () => {
+  const state = fresh();
+  Object.assign(state.business.profile, { name: "아주긴합성상호".repeat(4) + "🌼끝", owner: "Example Long English Family Name", openDate: "2026-08-19", industryCode: "123456" });
+  state.business.entries.push(entry(1, { direction: "sale", supply: 888_888_888_888, vat: 88_888_888_888 }));
+  const [vat] = await read("vat", state);
+  expect.soft(vat!.at(181)).toBe("202628191231");
+  expect.soft(vat!.at(1227, 372, 449)).toBe("888888888888");
+  expect.soft(vat!.cells.every(c => c.size >= 5.99 && c.right < 915)).toBe(true);
+  expect(vat!.cells.filter(c => c.left >= 235 && c.right <= 393 && Math.abs(c.y - 206) < 10).map(c => c.value).join("")).toMatch(/^아주긴.*끝$/);
+});
+
+it.each([1, 5, 6, 15, 16, 21, 42])("%i건의 매입처·카드 명세와 표지 합계, 연속 번호가 화면과 같다", async count => {
+  const state = fresh();
+  for (let i = 1; i <= count; i++) state.business.entries.push(entry(i), entry(i, { evidence: "card" }));
+  const forms = businessForms(state.business);
+  const spy = vi.spyOn(PDFFont.prototype, "getCharacterSet");
+  try {
+    for (const id of ["purchase-invoices", "card-slips"] as const) {
+      const card = id === "card-slips";
+      const pages = await read(id, state);
+      const [first, rest] = card ? [15, 26] : [5, 15];
+      expect(pages).toHaveLength(1 + Math.ceil(Math.max(0, count - first) / rest));
+      const lines = forms.find(f => f.id === id)!.lines;
+      const total = lines.at(-1)!;
+      const cover = pages[0]!.at;
+      expect(cover(card ? 493 : 584, card ? 513 : 418, card ? 694 : 668)).toBe(String(total.amount));
+      expect(cover(card ? 493 : 584, card ? 694 : 668)).toBe(String(total.tax));
+      let sum = 0, tax = 0;
+      for (let i = 0; i < count; i++) {
+        const back = i >= first;
+        const page = pages[back ? 1 + Math.floor((i - first) / rest) : 0]!;
+        const y = back ? (card ? 458 : 404) + (i - first) % rest * (card ? 29.95 : 45.4) : (card ? 805 : 1068) + i * (card ? 34.8 : 34.75);
+        if (back) expect(page.at(y, 98, 143)).toBe(String(i + 1));
+        const middle = card ? (back ? 790 : 783) : (back ? 616 : 626);
+        const amount = Number(page.at(y, card ? 610 : 407, middle));
+        const vat = Number(page.at(y, middle, card ? 915 : 835));
+        expect([amount, vat]).toEqual([entry(i + 1).supply, entry(i + 1).vat]);
+        if (!card) expect.soft(lines[i]).toMatchObject({ no: String(i + 1), amount, tax: vat });
+        sum += amount;
+        tax += vat;
+      }
+      expect([sum, tax]).toEqual([total.amount, total.tax]);
+    }
+    expect(spy).toHaveBeenCalledTimes(2);
+  } finally { spy.mockRestore(); }
+}, 15000);
+
+it("일반과세·단순경비율 대상이 아니거나 다른 장부이면 PDF를 만들지 않는다", async () => {
+  const state = fresh();
+  for (const taxpayer of ["simplified", "exempt"] as const) {
+    state.business.profile.taxpayer = taxpayer;
+    await expect(renderForm("vat", state)).rejects.toMatchObject({ statusCode: 400 });
+  }
+  await expect(renderForm("deduction", state)).rejects.toMatchObject({ statusCode: 400 });
+  state.mode = "personal";
+  state.personal.answers.job = "freelancer";
+  state.personal.answers.bigFreelance = true;
+  await expect(renderForm("income-simple", state)).rejects.toMatchObject({ statusCode: 400 });
+  await expect(renderForm("income", state)).rejects.toMatchObject({ statusCode: 400 });
+});
+
+it.each([0, 100_000_000, 100_000])("매출 %i원: 부가세·매출처·간편장부·소득세 서식 줄을 화면과 대조한다", async supply => {
+  const state = fresh();
+  state.business.period.half = 1;
+  state.business.entries.push(entry(1, { direction: "sale", date: "2026-03-10", supply, vat: supply / 10, total: supply * 1.1 }));
+  if (supply) state.business.entries.push(entry(2, { date: "2026-04-10", supply: 200000, vat: 20000, total: 220000 }));
+  for (const form of businessForms(state.business)) {
+    if (form.id === "purchase-invoices") continue;
+    const [one, two] = await read(form.id, state);
+    const line = (no: string) => form.lines.find(l => l.no === no);
+    if (form.id === "vat") {
+      expect(one!.at(181)).toBe("2026111630");
+      for (const [no, y] of [[9, 519], [16, 659], [18, 699], [30, 962]] as const) {
+        expect.soft(one!.at(y, 695)).toBe(String(line(String(no))?.tax));
+      }
+    } else if (form.id === "sales-invoices") {
+      expect(Number(one!.at(598, 423, 673))).toBe(form.result!.amount);
+    } else if (form.id === "ledger") {
+      expect.soft(two!.at(495)).toBe(String(line("13")?.amount));
+      expect.soft(two!.at(1151)).toBe(String(line("41")?.amount));
+      expect.soft(one!.at(851)).toBe(String(line("22")?.amount));
+    } else if (form.id === "income") {
+      for (const [no, y] of [[19, 440], [23, 529], [37, 855]] as const) expect(one!.at(y)).toBe(String(line(String(no))?.amount));
+    }
+  }
+});
+
+it("공제신고서의 연금·보험료와 합산 신고서의 감면·공제·환급을 화면과 대조한다", async () => {
+  const state = fresh();
+  state.mode = "personal";
+  const p = state.personal;
+  p.answers.smallCompany = "youth";
+  const pay = { id: "w", docIds: [], date, payer: "합성", gross: 68000000, tax: 8000000, pension: 1350000, health: 650000, employment: 55000 };
+  p.pays.push({ ...pay, kind: "yearly" });
+  const deduction = personalForms(p)[0]!;
+  const [, second] = await read(deduction.id, state);
+  for (const [label, y] of [["국민연금", 257], ["건강·고용보험", 375]] as const) {
+    const value = deduction.lines.find(l => l.label === label)!.amount;
+    expect.soft(second!.at(y, 636, 744)).toBe(String(value));
+    expect.soft(second!.at(y, 842)).toBe(String(value));
+  }
+  p.pays.push({ ...pay, id: "f", kind: "freelance", gross: 4000000, tax: 120000 });
+  const simple = personalForms(p)[0]!;
+  const [one, two, three] = await read(simple.id, state);
+  for (const [no, page, y] of [[13, one, 311], [35, one, 817], [36, one, 833], [48, one, 1322], [60, two, 747], [63, two, 841], [100, three, 559]] as const) {
+    expect.soft(page!.at(y, 724), `${no}번`).toBe(String(simple.lines.find(l => l.no === String(no))?.amount));
+  }
+});
+
+it("공제신고서의 붙여 쓴 사업자번호와 12자리 지출, 기부금별 공제를 원본 칸에서 읽을 수 있다", async () => {
+  const state = fresh();
+  state.mode = "personal";
+  const p = state.personal;
+  p.answers.gross = 888_888_888_888;
+  p.person.companyNo = "0000012345";
+  for (const category of ["educationSelf", "political", "hometown", "donation"] as const) {
+    p.items.push({ category, date, amount: category === "educationSelf" ? 222_222_222_222 : 300000, source: "manual", pay: null, name: "합성", reason: "", docIds: [], id: category });
+  }
+  const form = personalForms(p)[0]!;
+  const [one, , three] = await read(form.id, state);
+  expect.soft(one!.at(231, 790, 880)).toBe("12345");
+  expect.soft(three!.at(612, 548, 637)).toBe(String(form.lines.find(l => l.label === "교육비")!.amount));
+  for (const [label, ys] of [["정치후원금", [717, 734]], ["고향사랑기부", [752, 778, 802]], ["기부금", [886]]] as const) {
+    expect.soft(ys.reduce((n, y) => n + Number(three!.at(y, 877)), 0)).toBe(form.lines.find(l => l.label === label)!.tax);
+  }
+});
+
+it("면세 계산서 발급·수취액은 부가세 89·90번에만 넣고 보류분을 뺀다", async () => {
+  const state = fresh();
+  state.business.entries.push(entry(1, { evidence: "invoice", direction: "sale", vat: 0 }), entry(2, { evidence: "invoice", vat: 0 }), entry(3, { evidence: "invoice", check: "보류" }));
+  const vat = businessForms(state.business)[0]!;
+  const [one, two] = await read("vat", state);
+  expect(one!.at(519, 447, 644)).toBe("0");
+  for (const [no, y, i] of [["89", 1315, 1], ["90", 1338, 2]] as const) {
+    expect.soft(vat.lines.find(l => l.no === no)?.amount).toBe(entry(i).supply);
+    expect.soft(two!.at(y, 756)).toBe(String(entry(i).supply));
+  }
+});

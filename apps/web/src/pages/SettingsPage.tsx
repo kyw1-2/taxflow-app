@@ -52,8 +52,8 @@ function BusinessSettings() {
       <section className="block">
         <h2>신고할 기간</h2>
         <div className="grid">
-          <Choice label="연도" value={String(period.year)} options={years.map((year) => [String(year), `${year}년`])} onChange={(year) => void act("PATCH", "/api/period", { ...period, year: Number(year) })} />
-          <Choice label="부가세 기간" value={String(period.half)} options={[["1", "상반기 (1~6월)"], ["2", "하반기 (7~12월)"]]} onChange={(half) => void act("PATCH", "/api/period", { ...period, half: Number(half) })} />
+          <Choice label="연도" value={String(period.year)} options={years.map((year) => [String(year), `${year}년`])} onChange={(year) => void act("PATCH", "/api/period", { year: Number(year) })} />
+          <Choice label="부가세 기간" value={String(period.half)} options={[["1", "상반기 (1~6월)"], ["2", "하반기 (7~12월)"]]} onChange={(half) => void act("PATCH", "/api/period", { half: Number(half) })} />
           <Choice label="과세유형" value={profile.taxpayer} options={[["general", "일반과세자"], ["simplified", "간이과세자"], ["exempt", "면세사업자"]]} onChange={(taxpayer) => void act("PATCH", "/api/profile", { taxpayer })} />
           {profile.taxpayer === "general" && <Field key={periodLabel(period)} label="부가세 확정 전자신고일" type="date" value={filingDate ?? ""}
             hint="비우면 정기 기한 기준입니다. 기한을 넘긴 날짜는 개별 연장 승인 건만 입력하세요. 기한후·수정신고는 제외합니다."
@@ -72,7 +72,7 @@ function BusinessSettings() {
       <section className="block">
         <h2>세금 계산에 쓰는 값</h2>
         <p className="note">예정고지 부가세는 선택한 반기, 나머지는 연도별로 저장해요. 전자신고 공제는 직접 신고할 때만 적용하세요.</p>
-        <div className="grid">
+        <div className="grid" key={periodLabel(period)}>
           <Count label="부양가족 수(나 빼고)" value={answers.dependents} onChange={(dependents) => answer({ dependents })} />
           <Count label={`${childCutoff(period.year)}년까지 태어난 기본공제 대상 자녀`} value={answers.children} onChange={(children) => answer({ children })} />
           {MONEY.map(({ key, label }) => <Field key={key} label={label} money value={answers[key] === null ? "" : comma(answers[key] as number)} onSave={(value) => act("PATCH", "/api/answers", { [key]: toNumber(value) })} />)}

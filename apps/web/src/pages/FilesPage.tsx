@@ -2,6 +2,7 @@ import { type FormEvent, useMemo, useState } from "react";
 import { ChevronRight, CircleAlert, FileSpreadsheet, FileText, Image, Plus, Search, Trash2 } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import clsx from "clsx";
+import { toast } from "sonner";
 import {
   type DeductCategory, type DeductItem, type Doc, type Entry, type Pay,
   ACCOUNTS, DEDUCT_CATEGORIES, DEDUCT_LABEL, DOC_LABEL, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, itemLabel, itemStatus, vatStatus,
@@ -13,6 +14,21 @@ import { Field, MoneyForm, Segmented, Sheet } from "../ui/base";
 import { UploadButton, UploadReportCard } from "../ui/upload";
 
 const PREVIEW = new Set(["jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "pdf"]);
+
+// 서버는 원본과 연결된 거래를 함께 지운다. 취소 시간 동안은 장부와 신고서 모두 그대로 둔다.
+function useDelete(onClose: () => void) {
+  const { act, box } = useBox();
+  return (url: string, label: string) => {
+    onClose();
+    const id = `delete:${url}`;
+    let cancelled = false;
+    toast(`${box.mode === "personal" ? "개인" : "사업자"} 장부에서 ${label} 잠시 뒤 지워요.`, {
+      id, duration: 10000, dismissible: false,
+      action: { label: "되돌리기", onClick: () => { cancelled = true; } },
+      onAutoClose: () => { if (!cancelled) void act("DELETE", url, undefined, `${label} 지웠어요`); },
+    });
+  };
+}
 
 /** 올린 원본. 예시 자료와 표 파일은 그림이 없다. */
 function Original({ docs }: { docs: Doc[] }) {
@@ -30,6 +46,7 @@ function Original({ docs }: { docs: Doc[] }) {
 /** 검토 중인 값은 한 번에 저장해야 일부만 수정된 채 계산되는 일이 없다. */
 function ReviewSheet({ row, docs, onClose }: { row: Entry | Pay | DeductItem; docs: Doc[]; onClose: () => void }) {
   const { act } = useBox();
+  const remove = useDelete(onClose);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [supply, setSupply] = useState("supply" in row ? row.supply : 0);
@@ -84,9 +101,7 @@ function ReviewSheet({ row, docs, onClose }: { row: Entry | Pay | DeductItem; do
         <p className="note">확인 후 해당 연도 계산에 사용해요. 분류와 공제 요건은 별도로 확인하세요.</p>
         {error && <p role="alert" className="alert">{error}</p>}
         <button type="submit" className="button" disabled={busy}>원본과 대조했어요</button>
-        <button type="button" className="button danger" disabled={busy} onClick={async () => {
-          if (window.confirm("이 내역을 삭제할까요? 원본 파일은 남아요.") && await act("DELETE", url)) onClose();
-        }}>이 내역 삭제</button>
+        <button type="button" className="button danger" disabled={busy} onClick={() => remove(url, "이 내역을")}>이 내역 삭제</button>
       </form>
     </Sheet>
   );
@@ -129,6 +144,7 @@ function InventoryForm({ entry }: { entry: Entry }) {
 
 function EntrySheet({ entry, onClose }: { entry: Entry; onClose: () => void }) {
   const { box, act } = useBox();
+  const remove = useDelete(onClose);
   const { business: book } = box;
   const status = vatStatus(entry, book);
   const otherYear = !entry.date.startsWith(`${book.period.year}-`);
@@ -169,7 +185,7 @@ function EntrySheet({ entry, onClose }: { entry: Entry; onClose: () => void }) {
         </label>
         <Segmented label="판 돈인가요, 쓴 돈인가요" value={entry.direction} onChange={(direction) => void patch({ direction })} options={[{ value: "purchase", label: "쓴 돈" }, { value: "sale", label: "판 돈" }]} />
       </details>
-      <button type="button" className="button danger" onClick={() => { onClose(); void act("DELETE", `/api/entries/${entry.id}`, undefined, "거래를 지웠어요"); }}><Trash2 size={18} aria-hidden /> 이 거래 지우기</button>
+      <button type="button" className="button danger" onClick={() => remove(`/api/entries/${entry.id}`, "거래를")}><Trash2 size={18} aria-hidden /> 이 거래 지우기</button>
     </Sheet>
   );
 }
@@ -252,6 +268,7 @@ function Entries() {
 
 function ItemSheet({ item, onClose }: { item: DeductItem; onClose: () => void }) {
   const { box, act } = useBox();
+  const remove = useDelete(onClose);
   const { personal: book } = box;
   const status = itemStatus(item, book);
   if (item.check) return <ReviewSheet row={item} docs={book.docs} onClose={onClose} />;
@@ -273,13 +290,14 @@ function ItemSheet({ item, onClose }: { item: DeductItem; onClose: () => void })
       <Field label="금액" money value={comma(item.amount)} onSave={(value) => patch({ amount: toNumber(value) })} />
       <Field label="날짜" type="date" value={item.date} onSave={(date) => patch({ date })} />
       <Original docs={book.docs.filter((doc) => item.docIds.includes(doc.id))} />
-      <button type="button" className="button danger" onClick={() => { onClose(); void act("DELETE", `/api/items/${item.id}`, undefined, "항목을 지웠어요"); }}><Trash2 size={18} aria-hidden /> 이 항목 지우기</button>
+      <button type="button" className="button danger" onClick={() => remove(`/api/items/${item.id}`, "공제 항목을")}><Trash2 size={18} aria-hidden /> 이 항목 지우기</button>
     </Sheet>
   );
 }
 
 function PaySheet({ pay, onClose }: { pay: Pay; onClose: () => void }) {
   const { act, box } = useBox();
+  const remove = useDelete(onClose);
   if (pay.check) return <ReviewSheet row={pay} docs={box.personal.docs} onClose={onClose} />;
   const money = (key: "gross" | "tax" | "pension" | "health" | "employment", label: string) =>
     <Field label={label} money value={comma(pay[key])} onSave={(value) => act("PATCH", `/api/pays/${pay.id}`, { [key]: toNumber(value) })} />;
@@ -293,7 +311,7 @@ function PaySheet({ pay, onClose }: { pay: Pay; onClose: () => void }) {
         onSave={(value) => act("PATCH", `/api/pays/${pay.id}`, { settledTax: toNumber(value) })} />}
       {pay.kind !== "freelance" && <>{money("pension", "국민연금")}{money("health", "건강보험(장기요양 포함)")}{money("employment", "고용보험")}</>}
       <Original docs={box.personal.docs.filter((doc) => pay.docIds.includes(doc.id))} />
-      <button type="button" className="button danger" onClick={() => { onClose(); void act("DELETE", `/api/pays/${pay.id}`, undefined, "급여 자료를 지웠어요"); }}><Trash2 size={18} aria-hidden /> 이 자료 지우기</button>
+      <button type="button" className="button danger" onClick={() => remove(`/api/pays/${pay.id}`, "소득 자료를")}><Trash2 size={18} aria-hidden /> 이 자료 지우기</button>
     </Sheet>
   );
 }
@@ -375,14 +393,14 @@ function PersonalItems() {
 }
 
 function DocSheet({ doc, onClose }: { doc: Doc; onClose: () => void }) {
-  const { act } = useBox();
+  const remove = useDelete(onClose);
   return (
     <Sheet title={doc.name} onClose={onClose}>
       <p className="note">처음 읽은 값이에요. 수정한 값은 정리된 내역에서 확인하세요.</p>
       <p className={clsx("vat-line", doc.status === "done" && "ok")}>{doc.message}</p>
       {doc.fields.length > 0 && <dl className="read">{doc.fields.map((field) => <div key={field.label}><dt>{field.label}</dt><dd>{field.value}</dd></div>)}</dl>}
       <Original docs={[doc]} />
-      <button type="button" className="button danger" onClick={() => { onClose(); void act("DELETE", `/api/documents/${doc.id}`, undefined, "파일과 거기서 읽은 내용을 지웠어요"); }}><Trash2 size={18} aria-hidden /> 파일과 읽은 내용 지우기</button>
+      <button type="button" className="button danger" onClick={() => remove(`/api/documents/${doc.id}`, "파일과 읽은 내용을")}><Trash2 size={18} aria-hidden /> 파일과 읽은 내용 지우기</button>
     </Sheet>
   );
 }

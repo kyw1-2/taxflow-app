@@ -6,11 +6,11 @@ import { useUpload } from "../lib/upload";
 
 /** 처음 화면의 큰 올리기 단추 */
 export function UploadHero({ title, hint }: { title: string; hint: string }) {
-  const { pick, busy } = useUpload();
+  const { pick, busy, progress } = useUpload();
   return (
     <button type="button" className="upload-hero" onClick={pick} disabled={busy > 0}>
       <span className="upload-icon"><Camera size={34} strokeWidth={1.8} aria-hidden /></span>
-      <strong>{busy ? `${busy}개 읽는 중` : title}</strong>
+      <strong role="status">{progress || title}</strong>
       <span>{busy ? "글자를 읽고 있어요. 사진은 한 장에 몇 초 걸려요." : hint}</span>
       {busy > 0 && <span className="progress" aria-hidden />}
     </button>
@@ -18,11 +18,11 @@ export function UploadHero({ title, hint }: { title: string; hint: string }) {
 }
 
 export function UploadButton() {
-  const { pick, busy } = useUpload();
+  const { pick, busy, progress } = useUpload();
   return (
     <button type="button" className="upload-bar" onClick={pick} disabled={busy > 0}>
       <Plus size={24} aria-hidden />
-      <strong>{busy ? `${busy}개 읽는 중` : "영수증·자료 올리기"}</strong>
+      <strong role="status">{progress || "영수증·자료 올리기"}</strong>
       <span>{busy ? "" : "사진, PDF, 엑셀을 끌어다 놓아도 돼요"}</span>
       {busy > 0 && <span className="progress" aria-hidden />}
     </button>
@@ -31,7 +31,7 @@ export function UploadButton() {
 
 /** 방금 올린 것의 결과. 잘 된 건 한 줄로, 못 읽은 것만 이름을 밝힌다. */
 export function UploadReportCard() {
-  const { report, dismiss } = useUpload();
+  const { report, dismiss, send } = useUpload();
   const { box } = useBox();
   if (!report) return null;
   const { results, gain } = report;
@@ -47,7 +47,7 @@ export function UploadReportCard() {
           <CheckCircle2 size={22} aria-hidden />
           <span>
             <strong>{good.length === 1 ? good[0]!.message || "읽었어요" : `${good.length}개를 읽어서 넣었어요`}</strong>
-            {gain >= 1 && <em>{box.mode === "personal" ? "돌려받을 돈" : "부가세"} {won(gain)} {box.mode === "personal" ? "늘었어요" : "줄었어요"}</em>}
+            {gain >= 1 && <em>예상 {box.mode === "personal" ? "소득세" : "부가세"} 부담이 {won(gain)} 줄었어요</em>}
           </span>
         </p>
       )}
@@ -64,7 +64,8 @@ export function UploadReportCard() {
           <span><strong>{item.name}</strong>{item.message}</span>
         </p>
       ))}
-      {bad.length > 0 && <Link className="text-link" to="/files?show=docs" onClick={dismiss}>읽지 못한 파일 확인</Link>}
+      {report.retry.length > 0 && <button type="button" className="button quiet" onClick={() => void send(report.retry)}>실패한 {report.retry.length}개 다시 올리기</button>}
+      {bad.some(item => item.docId) && <Link className="text-link" to="/files?show=docs">읽지 못한 파일 확인</Link>}
       {good.length > 0 && !review.length && <Link className="text-link" to="/files">넣은 자료 보기</Link>}
     </section>
   );
@@ -82,7 +83,7 @@ export function ReviewNotice() {
   return (
     <Link className="review-link" to={pending ? "/files?show=review" : "/files?show=docs"}>
       <CircleAlert size={21} aria-hidden />
-      <span>{pending ? `원본 확인 전 ${pending}건을 계산에서 제외했어요` : `파일 ${docs.length}개의 인식 결과를 확인해 주세요`}</span>
+      <span>{pending ? `원본과 대조할 자료 ${pending}건이 있어요` : `파일 ${docs.length}개의 인식 결과를 확인해 주세요`}</span>
       <b>확인하기</b>
     </Link>
   );

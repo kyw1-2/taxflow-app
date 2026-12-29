@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import clsx from "clsx";
 import { comma, toNumber } from "../lib/format";
@@ -7,7 +7,7 @@ import { comma, toNumber } from "../lib/format";
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current!;
     if (!dialog.open) dialog.showModal();
     return () => dialog.close();
@@ -113,20 +113,32 @@ export function Field({ label, value, onSave, type = "text", hint, money }: {
   const [text, setText] = useState(value);
   const [error, setError] = useState("");
   const hintId = useId();
-  useEffect(() => { setText(value); setError(""); }, [value]);
+  const draft = useRef(0);
+  const dirty = useRef(false);
+  useEffect(() => { if (!dirty.current) { setText(value); setError(""); } }, [value]);
   return (
     <label className="field">
       <span>{label}</span>
       <input
         type={type} value={text} inputMode={money ? "numeric" : undefined}
-        onChange={(event) => setText(money && event.target.value ? comma(toNumber(event.target.value)) : event.target.value)}
+        onChange={(event) => {
+          draft.current++;
+          dirty.current = true;
+          setText(money && event.target.value ? comma(toNumber(event.target.value)) : event.target.value);
+        }}
         onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
         aria-invalid={!!error} aria-describedby={error || hint ? hintId : undefined}
         onBlur={async (event) => {
-          if (text === value) { setError(""); return; }
+          if (!dirty.current) return;
           if (!event.currentTarget.validity.valid || (type === "date" && !text && value)) {
             setError("형식을 확인해 주세요. 변경 내용이 저장되지 않았어요.");
-          } else setError((await onSave(text)) === false ? "저장하지 못했어요. 값을 확인한 뒤 다시 시도해 주세요." : "");
+          } else {
+            const version = draft.current;
+            const ok = (await onSave(text)) !== false;
+            if (version !== draft.current) return;
+            dirty.current = !ok;
+            setError(ok ? "" : "저장하지 못했어요. 값을 확인한 뒤 다시 시도해 주세요.");
+          }
         }}
       />
       {error ? <small id={hintId} role="alert">{error}</small> : hint && <small id={hintId}>{hint}</small>}
