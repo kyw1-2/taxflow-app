@@ -207,11 +207,20 @@ function readTable(buffer: Buffer, ext: string): Cell[][][] {
       }
       book = XLSX.read(text.replace(/^\uFEFF/, ""), { type: "string", raw: true });
     } else {
-      book = XLSX.read(buffer, { type: "buffer", cellDates: false, dense: true });
+      book = XLSX.read(buffer, { type: "buffer", cellDates: false, cellNF: true, dense: true });
     }
-    return book.SheetNames.map((name) =>
-      XLSX.utils.sheet_to_json<Cell[]>(book.Sheets[name]!, { header: 1, raw: false, defval: "" }),
-    );
+    const offset = book.Workbook?.WBProps?.date1904 ? 1462 : 0;
+    return book.SheetNames.map((name) => {
+      const sheet = book.Sheets[name]!;
+      // 날짜만 표준 일련번호로 바꾼다. 승인번호 등의 앞자리 0은 표시 형식을 유지한다.
+      const data = sheet["!data"] as XLSX.CellObject[][] | undefined;
+      data?.forEach(row => row.forEach(cell => {
+        if (cell?.t === "n" && typeof cell.z === "string" && XLSX.SSF.is_date(cell.z)) {
+          cell.w = String(Math.floor(Number(cell.v)) + offset);
+        }
+      }));
+      return XLSX.utils.sheet_to_json<Cell[]>(sheet, { header: 1, raw: false, defval: "" });
+    });
   } catch (error) {
     throw new ReadError(
       /password|encrypt/i.test(String(error))
