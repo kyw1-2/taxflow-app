@@ -173,7 +173,7 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
   let read: ReadResult | null = null;
   let problem = "";
   try {
-    read = await readDocument(file.buffer, name);
+    read = await readDocument(file.buffer, name, { owner: visitor });
   } catch (error) {
     if (!(error instanceof ReadError)) console.error(error);
     problem = error instanceof ReadError ? error.message : "파일을 읽는 중에 문제가 생겼어요. 다시 올려 주세요.";

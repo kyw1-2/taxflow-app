@@ -38,3 +38,9 @@ it("거대한 PDF 페이지 제외", async () => {
   pdf.addPage([20000,20000]).drawText("synthetic statement for testing");
   await expect(readDocument(Buffer.from(await pdf.save()),"내역.pdf")).rejects.toThrow(/크기/);
 });
+
+it("시간 초과 격리와 다음 방문자의 표 읽기", async () => {
+  const data = workbook("A1");
+  await expect(readDocument(data,"표.xlsx", { timeoutMs: 1 })).rejects.toThrow(/시간/);
+  expect((await readDocument(data,"표.xlsx")).kind).toBe("table");
+});

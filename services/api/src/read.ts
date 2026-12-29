@@ -1,9 +1,9 @@
-import { execFile } from "node:child_process";
+import { execFile, fork } from "node:child_process";
 import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { inflateRawSync } from "node:zlib";
 import * as XLSX from "xlsx";
 import type { Cell } from "@taxflow/tax-core";
@@ -75,7 +75,7 @@ async function readWithVision(buffer: Buffer, ext: string): Promise<string[][]> 
       execFile(
         "/usr/bin/osascript",
         ["-l", "JavaScript", "-e", VISION, file, ext],
-        { timeout: 90_000, maxBuffer: 32 * 1024 * 1024 },
+        { timeout: 80_000, killSignal: "SIGKILL", maxBuffer: 12 * 1024 * 1024 },
         (error, stdout) => (error ? reject(error) : resolve(stdout)),
       );
     });
@@ -339,7 +339,7 @@ const startsWith = (buffer: Buffer, ...bytes: number[]) => bytes.every((byte, in
 export function sniff(buffer: Buffer, name: string): string {
   if (buffer.subarray(0, 1024).includes("%PDF-")) return "pdf";
   if (startsWith(buffer, 0x47,0x49,0x46,0x38)) return "gif";
-  if (startsWith(buffer, 0x42,0x4d) && buffer[2] !== 44 && buffer[2] !== 9) return "bmp";
+  if (startsWith(buffer, 0x42,0x4d) && buffer.length >= 26 && buffer.readUInt32LE(2) === buffer.length) return "bmp";
   if (startsWith(buffer, 73,73,42,0) || startsWith(buffer,77,77,0,42)) return "tiff";
   if (startsWith(buffer, 0xff, 0xd8, 0xff)) return "jpg";
   if (startsWith(buffer, 0x89, 0x50, 0x4e, 0x47)) return "png";
@@ -348,7 +348,7 @@ export function sniff(buffer: Buffer, name: string): string {
   return path.extname(name).slice(1).toLowerCase();
 }
 
-export async function readDocument(buffer: Buffer, name: string): Promise<ReadResult> {
+async function decode(buffer: Buffer, name: string): Promise<ReadResult> {
   const ext = sniff(buffer, name);
   if (buffer.length === 0) throw new ReadError("빈 파일이에요.");
   if (ext === "pdf") return { kind: "pages", pages: await readPdf(buffer) };
@@ -364,3 +364,84 @@ export async function readDocument(buffer: Buffer, name: string): Promise<ReadRe
 }
 
 export const ocrName = isMac ? "macOS Vision" : "Tesseract";
+
+// 동기식 엑셀 파서나 OCR이 멈춰도 API 이벤트 루프와 다른 방문자의 작업은 계속된다.
+type ReaderReply = { result: ReadResult } | { error: string };
+const tooLarge = "파일이 너무 크거나 복잡해요. 나눠서 올려 주세요.";
+if (process.env.TAXFLOW_READER === "1" && process.send) {
+  process.once("message", async ({ buffer, name }: { buffer: Buffer; name: string }) => {
+    let reply: ReaderReply;
+    try {
+      const result = await decode(buffer, name);
+      if (Buffer.byteLength(JSON.stringify(result)) > 16 * 1024 * 1024) throw new ReadError(tooLarge);
+      reply = { result };
+    } catch (error) {
+      reply = { error: error instanceof ReadError ? error.message : "파일을 열지 못했어요. 원본을 확인해 주세요." };
+    }
+    process.send!(reply, () => process.exit(0));
+  });
+}
+
+interface ReaderOptions { timeoutMs?: number; owner?: string | null }
+const active = new Set<string>();
+const waiting: { owner: string; run: () => void }[] = [];
+function schedule() {
+  while (active.size < 2) {
+    const index = waiting.findIndex(job => !active.has(job.owner));
+    if (index < 0) break;
+    const job = waiting.splice(index,1)[0]!;
+    active.add(job.owner);
+    job.run();
+  }
+}
+
+export async function readDocument(buffer: Buffer, name: string, options: ReaderOptions = {}): Promise<ReadResult> {
+  if (buffer.length > 25 * 1024 * 1024) throw new ReadError(tooLarge);
+  const owner = options.owner ?? "local";
+  if (waiting.length >= 6 || waiting.filter(job => job.owner === owner).length >= 2) {
+    throw new ReadError("먼저 올린 파일을 읽고 있어요. 잠시 뒤 다시 올려 주세요.");
+  }
+  await new Promise<void>(run => {
+    waiting.push({ owner, run });
+    schedule();
+  });
+  let temp: string | undefined;
+  try {
+    const ext = sniff(buffer, name);
+    const table = TABLE_EXT.includes(ext);
+    if (!table) temp = await mkdtemp(path.join(os.tmpdir(),"taxflow-reader-"));
+    // 개발용 TS와 단일 파일로 묶은 데스크톱 서버 모두 같은 읽기 코드를 실행한다.
+    const entry = typeof __filename === "string" && __filename.endsWith(".cjs")
+      ? __filename : fileURLToPath(import.meta.url);
+    return await new Promise<ReadResult>((resolve, reject) => {
+      const child = fork(entry, [], {
+        serialization: "advanced", silent: true,
+        execArgv: ["--max-old-space-size=256", ...(entry.endsWith(".ts") ? ["--import", "tsx"] : [])],
+        env: {
+          PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
+          TMPDIR: temp ?? os.tmpdir(), TEMP: temp, TMP: temp,
+          TAXFLOW_ROOT: REPO_ROOT, TAXFLOW_OCR: process.env.TAXFLOW_OCR,
+          TAXFLOW_NO_AUTOSTART: "1", TAXFLOW_READER: "1",
+        },
+      });
+      child.stdout?.resume();
+      child.stderr?.resume();
+      const timer = setTimeout(() => finish({ error: "읽는 시간이 너무 길어요. 나눠서 올려 주세요." }),
+        options.timeoutMs ?? (table ? 15_000 : 90_000));
+      function finish(reply: ReaderReply) {
+        clearTimeout(timer);
+        if (child.exitCode === null && !child.killed) child.kill("SIGKILL");
+        if ("error" in reply) reject(new ReadError(reply.error));
+        else resolve(reply.result);
+      }
+      child.once("message", finish);
+      child.once("error", () => finish({ error: "파일 읽기를 시작하지 못했어요." }));
+      child.once("exit", () => finish({ error: tooLarge }));
+      child.send({ buffer, name }, error => { if (error) finish({ error: tooLarge }); });
+    });
+  } finally {
+    if (temp) await rm(temp,{ force: true, recursive: true, maxRetries: 2 }).catch(() => undefined);
+    active.delete(owner);
+    schedule();
+  }
+}
