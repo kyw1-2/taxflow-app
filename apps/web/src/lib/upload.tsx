@@ -15,6 +15,8 @@ export interface UploadReport {
   mode: Box["mode"];
   results: UploadResult[];
   retry: File[];
+  locked: File[];
+  failures: Map<File, UploadResult[]>;
   /** 이번에 올린 자료로 세금이 얼마나 달라졌는지. 양수면 그만큼 이득 */
   gain: number;
 }
@@ -24,11 +26,37 @@ interface UploadContext {
   report: UploadReport | null;
   dragging: boolean;
   pick: () => void;
-  send: (files: File[]) => Promise<void>;
+  send: (files: File[], password?: string) => Promise<void>;
   dismiss: () => void;
 }
 const Context = createContext<UploadContext | null>(null);
-const ACCEPT = "image/*,.heic,.pdf,.xlsx,.xls,.csv";
+const ACCEPT = "image/*,.heic,.pdf,.xlsx,.xls,.csv,.zip";
+
+async function droppedFiles(transfer: DataTransfer) {
+  // 드롭이 끝나기 전에 모든 항목의 핸들을 확보한다. Chrome은 한 번에 최대 100개만 준다.
+  const items = [...transfer.items].filter(item => item.kind === "file");
+  const entries = items.map(item => item.webkitGetAsEntry?.() ?? item.getAsFile());
+  if (!entries.length) return [...transfer.files];
+  const files: File[] = [];
+  async function visit(entry: FileSystemEntry | File) {
+    if (entry.name.startsWith(".") || entry.name === "__MACOSX") return;
+    if (entry instanceof File) files.push(entry);
+    else if (entry.isFile) {
+      if (/\.(jpe?g|png|webp|gif|bmp|heic|pdf|xlsx?|csv|zip)$/i.test(entry.name)) {
+        files.push(await new Promise<File>((ok, fail) => (entry as FileSystemFileEntry).file(ok, fail)));
+      }
+    } else if (entry.isDirectory) {
+      const reader = (entry as FileSystemDirectoryEntry).createReader();
+      while (true) {
+        const children = await new Promise<FileSystemEntry[]>((ok, fail) => reader.readEntries(ok, fail));
+        if (!children.length) break;
+        for (const child of children) await visit(child);
+      }
+    }
+  }
+  for (const entry of entries) if (entry) await visit(entry);
+  return files;
+}
 
 /** 좋아진 만큼. 예시 자료를 보던 중이면 비교할 값이 없다. */
 function gainOf(before: Box, after: Box): number {
@@ -56,12 +84,10 @@ export function UploadProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("online", refresh);
   }, [refresh]);
 
-  const send = useCallback(async (files: File[]) => {
+  const send = useCallback(async (files: File[], password?: string) => {
     if (!mode || files.length === 0) return;
-    if (batch.current.length + files.length > 50) {
-      toast.error("한 번에 50개까지 올릴 수 있어요.");
-      return;
-    }
+    const retrying = report && (files === report.retry || files === report.locked);
+    if (retrying && batch.current.length) return;
     const work = batch.current;
     work.push(...files);
     if (work.length > files.length) return; // 읽는 중에 놓은 파일도 같은 목록 끝에 추가한다.
@@ -69,46 +95,54 @@ export function UploadProvider({ children }: { children: ReactNode }) {
     setReports(previous => ({ ...previous, [mode]: undefined }));
     let finish = () => {};
     reading.current = new Promise((resolve) => { finish = resolve; });
-    const results: UploadResult[] = [];
-    const retry: File[] = [];
-    let gain = 0;
+    const failures = new Map(retrying ? report.failures : []);
+    const replaced = new Set(files.flatMap(file => failures.get(file) ?? []));
+    for (const file of files) failures.delete(file);
+    const results = retrying ? report.results.filter(r => !replaced.has(r)) : [];
+    let gain = retrying ? report.gain : 0;
+    const record = (file: File, rows: UploadResult[]) => {
+      results.push(...rows);
+      if (rows.some(r => r.status === "failed" || r.reason === "password")) failures.set(file, rows);
+    };
     try {
       let connected = true;
       for (const [index, file] of work.entries()) {
         setProgress(`${work.length}개 중 ${index + 1}번째 읽는 중`);
         // 파일마다 줄을 다시 서서, 읽는 동안 고친 값도 파일 사이에 바로 저장된다.
         await enqueue(async (before, publish) => {
+          if (before.mode !== mode) return;
           const form = new FormData();
+          // 재시도 도중 새로 놓은 파일에는 암호를 보내지 않는다.
+          if (password && index < files.length) form.append("password", password);
           form.append("files", file, file.name);
           try {
-            const { results: [result], state } = await call<{ results: UploadResult[]; state: Box }>("POST", "/api/documents", form);
-            if (!result || state.mode !== mode) throw new ConnectionError();
+            const { results: rows, state } = await call<{ results: UploadResult[]; state: Box }>("POST", "/api/documents", form);
+            if (!rows.length || state.mode !== mode) throw new ConnectionError();
             publish(state);
             gain += gainOf(before, state);
-            results.push(result);
-            if (result.status === "failed") retry.push(file);
+            record(file, rows);
           } catch (error) {
-            retry.push(file);
             connected = !(error instanceof ConnectionError);
-            results.push({ name: file.name, docId: null, status: "failed", message: connected
-              ? (error as Error).message : "연결이 끊겨 저장 여부를 확인하지 못했어요. 다시 올려도 한 번만 계산해요." });
+            record(file, [{ name: file.name, docId: null, status: "failed", message: connected
+              ? (error as Error).message : "연결이 끊겨 저장 여부를 확인하지 못했어요. 다시 올려도 한 번만 계산해요." }]);
           }
         });
         if (connected) continue;
         for (const pending of work.slice(index + 1)) {
-          retry.push(pending);
-          results.push({ name: pending.name, docId: null, status: "failed", message: "아직 보내지 못했어요." });
+          record(pending, [{ name: pending.name, docId: null, status: "failed", message: "아직 보내지 못했어요." }]);
         }
         if (navigator.onLine) void refresh();
         break;
       }
-      setReports(previous => ({ ...previous, [mode]: { mode, results, retry, gain } }));
+      const locked: File[] = [], retry: File[] = [];
+      for (const [file, rows] of failures) (rows.some(r => r.reason === "password") ? locked : retry).push(file);
+      setReports(previous => ({ ...previous, [mode]: { mode, results, retry, locked, failures, gain } }));
     } finally {
       batch.current = [];
       setProgress("");
       finish();
     }
-  }, [enqueue, mode, reading, refresh]);
+  }, [enqueue, mode, reading, refresh, report]);
 
   // 화면 어디에 놓아도 올라간다.
   const ready = box.mode !== null;
@@ -124,7 +158,10 @@ export function UploadProvider({ children }: { children: ReactNode }) {
       event.preventDefault();
       depth = 0;
       setDragging(false);
-      void send([...(event.dataTransfer?.files ?? [])]);
+      if (event.dataTransfer) void droppedFiles(event.dataTransfer).then(files => {
+        if (!files.length) toast.error("올릴 수 있는 파일이 없어요.");
+        else void send(files);
+      }, () => toast.error("폴더를 읽지 못했어요. 파일을 골라 주세요."));
     };
     const paste = (event: ClipboardEvent) => {
       const files = [...(event.clipboardData?.files ?? [])];

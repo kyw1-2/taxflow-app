@@ -1,5 +1,48 @@
 import assert from "node:assert/strict";
 
+export async function lockedFiles({ page, base, state, look }) {
+  const sent = [];
+  await page.route("**/api/documents", route => {
+    const body = route.request().postDataBuffer().toString();
+    const name = body.match(/filename="([^"]+)"/)[1];
+    const password = body.indexOf('name="password"');
+    assert.ok(password < body.indexOf('name="files"'));
+    assert.equal(body.match(/filename=/g).length, 1);
+    sent.push([name, password >= 0]);
+    const done = name => ({ name, status: "done", message: name });
+    const results = name === "all.zip" ? [done("one.csv"), done("two.csv")]
+      : !name.endsWith(".pdf") || body.includes("synthetic-ok") ? [done(name)]
+      : [{ name, status: "failed", reason: "password", message: password >= 0 ? "암호가 맞지 않아요" : "암호 필요" }];
+    return route.fulfill({ json: { results, state } });
+  });
+  await page.goto(`${base}/files`);
+  const input = page.getByTestId("file-input");
+  assert.match(await input.getAttribute("accept"), /\.zip/);
+  await input.setInputFiles(["a.pdf", "b.pdf", "all.zip"].map(name => ({ name, mimeType: "application/octet-stream", buffer: Buffer.from(name) })));
+  await page.getByText("2개를 읽어서 넣었어요").waitFor();
+  await look("locked", page.locator(".report"));
+  const field = page.getByLabel("파일 암호");
+  await field.fill("synthetic-wrong");
+  await field.press("Enter");
+  await page.getByText("암호가 맞지 않아요").waitFor();
+  assert.equal(await field.inputValue(), "");
+  await field.fill("synthetic-ok");
+  await field.press("Enter");
+  await page.getByText("4개를 읽어서 넣었어요").waitFor();
+  assert.deepEqual(sent, [["a.pdf", false], ["b.pdf", false], ["all.zip", false], ["a.pdf", true], ["b.pdf", true], ["a.pdf", true], ["b.pdf", true]]);
+  assert.equal(await page.evaluate(() => /synthetic-/.test(JSON.stringify([localStorage, sessionStorage]))), false);
+  await page.evaluate(() => {
+    const file = name => ({ name, isFile: true, file: ok => ok(new File([name], name)) });
+    const folder = batches => ({ name: "folder", isDirectory: true, createReader: () => ({ readEntries: ok => ok(batches.shift() ?? []) }) });
+    const root = folder([[file("first.csv"), file(".hidden.pdf")], [folder([[file("second.csv")]])]]);
+    const event = new Event("drop");
+    Object.defineProperty(event, "dataTransfer", { value: { types: ["Files"], items: [{ kind: "file", webkitGetAsEntry: () => root }] } });
+    window.dispatchEvent(event);
+  });
+  await page.getByText("2개를 읽어서 넣었어요").waitFor();
+  assert.deepEqual(sent.slice(7), [["first.csv", false], ["second.csv", false]]);
+}
+
 export async function reviews({ page, base, state, look }) {
   const sample = state.business.entries[0];
   const rows = state.business.entries = ["금액 확인", "구분 확인"].map((check, i) => ({

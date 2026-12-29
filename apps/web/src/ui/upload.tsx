@@ -23,7 +23,7 @@ export function UploadButton() {
     <button type="button" className="upload-bar" onClick={pick} disabled={busy > 0}>
       <Plus size={24} aria-hidden />
       <strong role="status">{progress || "영수증·자료 올리기"}</strong>
-      <span>{busy ? "" : "사진, PDF, 엑셀을 끌어다 놓아도 돼요"}</span>
+      <span>{busy ? "" : "사진, PDF, 엑셀, ZIP이나 폴더를 끌어다 놓으세요"}</span>
       {busy > 0 && <span className="progress" aria-hidden />}
     </button>
   );
@@ -35,13 +35,28 @@ export function UploadReportCard() {
   const { box } = useBox();
   if (!report) return null;
   const { results, gain } = report;
-  const bad = results.filter((item) => item.status === "failed");
+  const bad = results.filter((item) => item.status === "failed" && !item.reason);
+  const locked = results.filter(item => item.reason === "password");
   const review = results.filter((item) => item.status === "check");
   const good = results.filter((item) => item.status === "done");
   const same = results.filter((item) => item.status === "same").length;
   return (
     <section className="report" aria-live="polite">
       <button type="button" className="icon-button" onClick={dismiss} aria-label="결과 닫기"><X size={20} /></button>
+      {locked.length > 0 && <div className="block">
+        <strong>{locked.some(item => item.message.includes("맞지 않아요")) ? "암호가 맞지 않아요" : `암호가 필요한 파일 ${locked.length}개`}</strong>
+        <p>{locked.map(item => item.name).join(", ")}</p>
+        <form className="inline-form" autoComplete="off" onSubmit={event => {
+          event.preventDefault();
+          const field = event.currentTarget.querySelector("input")!;
+          void send(report.locked, field.value);
+          field.value = "";
+        }}>
+          <input type="password" aria-label="파일 암호" placeholder="파일 암호" autoComplete="off" required />
+          <button className="button" type="submit">모두 다시 읽기</button>
+        </form>
+        <p className="note">보통 생년월일 6자리예요.</p>
+      </div>}
       {good.length > 0 && (
         <p className="report-line good">
           <CheckCircle2 size={22} aria-hidden />
