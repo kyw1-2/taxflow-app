@@ -102,7 +102,7 @@ it("고정 씨앗 사업자 1000건 · 순서, 반기, 환급, 절세, 신고서
     const half = forms.find(x => x.id === "vat")!;
     assert.equal(annual.result!.amount,Math.abs(income.payable),msg);
     assert.equal(half.result!.amount,Math.abs(vat.payable),msg);
-    for (const line of half.lines) assert.equal(line.tax,vat.lines[line.no]!.vat,msg);
+    for (const line of half.lines) assert.equal(line.tax,vat.lines[line.no === "다" ? "net" : line.no]!.vat,msg);
     for (const [no,value] of Object.entries({19:income.income,20:income.deductions.total,21:income.base,23:income.tax,
       25:income.credits.total,32:income.prepaid,37:income.payable})) {
       assert.equal(annual.lines.find(l => l.no === no)?.amount ?? 0,value,msg);
@@ -150,7 +150,7 @@ it("고정 씨앗 개인 1000건 · 소득 1원, 공제, 순서, 연도, 환급,
     const form = personalForms(book)[0]!;
     assert.equal(form.result!.amount,Math.abs(r.refund),msg);
     const fields = form.id === "income-simple"
-      ? { "과세표준": r.base, "산출세액": r.tax, "세액감면·공제": r.reduction+r.credits.total, "이미 뗀 세금": r.withheld }
+      ? { "과세표준": r.base, "산출세액": r.tax, "근로소득자 감면 합계": r.reduction, "세액공제 합계": r.credits.total, "결정세액": r.finalTax, "이미 뗀 세금": r.withheld }
       : { "국민연금": r.deductions.pension, "건강·고용보험": r.deductions.health, "카드·현금영수증": r.card.total };
     for (const [label,value] of Object.entries(fields)) {
       assert.equal(form.lines.find(l => l.label === label)?.amount ?? 0,value,msg);
