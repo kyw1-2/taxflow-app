@@ -51,3 +51,13 @@ it("같은 파일에서 삭제한 줄만 복구", async () => {
   expect(again.state.business.docs).toHaveLength(1);
   expect((await upload(file)).json().results[0].status).toBe("same");
 });
+
+it("25MB 초과 파일 앞뒤 모두 처리", async () => {
+  await mode("business");
+  const response = await upload(header+"2025-06-01,앞,11000,001234",Buffer.alloc(25*1024*1024+1),header+"2025-06-02,뒤,22000,005678");
+  expect(response.statusCode).toBe(200);
+  const { state, results } = response.json();
+  expect(results.map((r: any) => r.status)).toEqual(["done","failed","done"]);
+  expect(results[1].message).toContain("25MB");
+  expect(state.business.entries.map((e: any) => e.merchant)).toEqual(expect.arrayContaining(["앞","뒤"]));
+});

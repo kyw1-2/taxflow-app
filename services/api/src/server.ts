@@ -116,7 +116,7 @@ const clean = <T extends object>(value: T) =>
 
 export async function buildServer(): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "warn" }, bodyLimit: 1024 * 1024, trustProxy: SHARED ? "127.0.0.1" : false });
-  await app.register(fastifyMultipart, { limits: { fileSize: 25 * 1024 * 1024, files: 50 } });
+  await app.register(fastifyMultipart, { throwFileSizeLimit: false, limits: { fileSize: 25 * 1024 * 1024 + 1, files: 50 } });
   app.addHook("onClose", closeOcr);
 
   app.addHook("onRequest", async (request, reply) => {
@@ -183,17 +183,26 @@ export async function buildServer(): Promise<FastifyInstance> {
       return workspace.mode;
     });
     const results: UploadResult[] = [];
-    const running = new Set<Promise<void>>();
-    let order = 0;
-    for await (const part of request.files()) {
-      const buffer = await part.toBuffer();
-      const index = order;
-      order += 1;
-      const job: Promise<void> = ingestFile(visitor, { name: part.filename, buffer }, mode).then((result) => { results[index] = result; }).finally(() => running.delete(job));
-      running.add(job);
-      if (running.size >= 3) await Promise.race(running);
+    // 한 요청은 한 번에 한 파일만 읽어 다른 방문자의 처리 공간을 남긴다.
+    try {
+      for await (const part of request.files()) {
+        const name = part.filename;
+        const buffer = await part.toBuffer();
+        if (part.file.truncated || buffer.length > 25 * 1024 * 1024) {
+          results.push({ docId: null, name, status: "failed", message: "파일 하나는 25MB까지 올릴 수 있어요." });
+          continue;
+        }
+        try {
+          results.push(await ingestFile(visitor, { name, buffer }, mode));
+        } catch {
+          results.push({ docId: null, name, status: "failed", message: "파일을 저장하지 못했어요. 저장 공간을 확인해 주세요." });
+        }
+      }
+    } catch (error) {
+      if (!results.length) throw error;
+      results.push({ docId: null, name: "남은 파일", status: "failed",
+        message: (error as FastifyError).code === "FST_FILES_LIMIT" ? "한 번에 50개까지 올릴 수 있어요." : "나머지 파일을 받지 못했어요." });
     }
-    await Promise.all(running);
     if (results.length === 0) throw new UserError("올린 파일이 없어요.");
     return { results, state: view(await loadWorkspace(visitor)) };
   });
