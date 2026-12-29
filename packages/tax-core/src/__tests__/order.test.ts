@@ -102,3 +102,22 @@ it("두 줄의 합계가 안전 정수를 넘으면 큰 금액을 추측하지 �
   expect(outcome.doc.status).toBe("failed");
   expect(person.items).toHaveLength(0);
 });
+
+import { selectPeriod, settlePeriod } from "../index";
+
+it("다년 자료의 자동 선택은 최신 거래 기준, 직접 선택한 반기는 유지", () => {
+  for (const years of [[2025,2026],[2026,2025]]) {
+    const book = createBook(today);
+    for (const year of years) {
+      const supply = year === 2025 ? 10000 : 20000;
+      addEntries(book,entriesFromTable(book,[{ merchant: "합성", date: year+"-10-01", supply, vat: supply/10,
+        total: supply+supply/10, direction: "sale", evidence: "tax_invoice", hint: "" }],String(year)));
+      settlePeriod(book);
+    }
+    expect(book.period).toEqual({year:2026,half:2});
+    expect(calculateVat(book).outputVat).toBe(2000);
+    selectPeriod(book,{year:2025,half:2});
+    expect(settlePeriod(book)).toBe(false);
+    expect(calculateVat(book).outputVat).toBe(1000);
+  }
+});

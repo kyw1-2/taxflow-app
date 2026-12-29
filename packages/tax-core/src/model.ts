@@ -185,6 +185,7 @@ export interface Book {
   version: 2;
   demo: boolean;
   period: Period;
+  autoPeriod?: boolean;
   pastAnswers?: Record<number, Answers>;
   pastVat?: Record<string, number | null>;
   vatFilingDates?: Record<string, string>;
@@ -277,7 +278,8 @@ export function filingDay(date: string): string {
   return d.toISOString().slice(0, 10);
 }
 
-export function selectPeriod(book: Book, next: Period) {
+export function selectPeriod(book: Book, next: Period, automatic = false) {
+  book.autoPeriod = automatic;
   const { year, half } = book.period;
   if (year === next.year && half === next.half) return;
   book.pastVat ??= {};
@@ -312,6 +314,7 @@ export function createBook(today: string): Book {
     version: 2,
     demo: false,
     period: defaultPeriod(today),
+    autoPeriod: true,
     profile: { ...EMPTY_PROFILE },
     answers: { ...EMPTY_ANSWERS },
     docs: [],

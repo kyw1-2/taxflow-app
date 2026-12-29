@@ -397,12 +397,15 @@ export const inPeriod = (entry: Entry, period: Period) => {
 };
 export const inYear = (entry: Entry, year: number) => !entry.check && entry.date.startsWith(String(year));
 
-/** 올린 자료가 전부 다른 과세기간이면 그 기간으로 자동으로 옮긴다. */
+/** 자동 선택은 업로드 순서와 무관하게 최신 거래를 따른다. 직접 고른 기간은 유지한다. */
 export function settlePeriod(book: Book): boolean {
   const ready = book.entries.filter((entry) => !entry.check);
-  if (!ready.length || ready.some((entry) => inPeriod(entry, book.period))) return false;
+  if (!ready.length || book.autoPeriod === false) return false;
+  // 기존 장부에서 직접 선택 여부를 알 수 없으면 표시 중인 거래를 우선한다.
+  if (book.autoPeriod === undefined && ready.some(entry => inPeriod(entry, book.period))) return false;
   const latest = ready.reduce((a, b) => (a.date > b.date ? a : b));
-  selectPeriod(book, periodOf(latest.date));
+  if (inPeriod(latest, book.period)) return false;
+  selectPeriod(book, periodOf(latest.date), true);
   return true;
 }
 
