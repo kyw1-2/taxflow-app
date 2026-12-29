@@ -9,7 +9,6 @@ import {
   childCutoff,
   basis,
   cardIssueRule,
-  incomeTaxOn,
   yellowUmbrellaCap,
 } from "./rates";
 import { calculateIncome, calculateVat, costOf, daysUntil, vatStatus } from "./tax";
@@ -146,21 +145,21 @@ export function buildSavings(book: Book, today: string): Saving[] {
   const answerGain = (patch: Partial<Answers>) =>
     income.finalTax - calculateIncome({ ...book, answers: { ...answers, ...patch } }).finalTax;
   const general = profile.taxpayer === "general";
-  /** 과세표준을 이만큼 줄이면 줄어드는 세금 */
-  const taxCut = (amount: number) =>
-    Math.max(0, Math.min(income.finalTax, incomeTaxOn(income.base) - incomeTaxOn(Math.max(0, income.base - amount))));
+  // 매입세액을 돌려받으면 필요경비도 바뀐다. 홈에 표시한 반기 부가세와 연간 소득세를 함께 비교한다.
+  const purchaseGain = (rows: Entry[], patch: Partial<Entry>) => {
+    const targets = new Set(rows);
+    const changed = { ...book, entries: book.entries.map(e => targets.has(e) ? { ...e, ...patch } : e) };
+    return income.finalTax - calculateIncome(changed).finalTax
+      + (general ? vat.payable - calculateVat(changed).payable : 0);
+  };
 
-  const asks = purchases.filter((entry) => entry.use === "ask" && inYear(entry, year));
+  const asks = purchases.filter(entry => entry.use === "ask");
   if (asks.length > 0) {
-    const back = general
-      ? asks.filter((entry) => inPeriod(entry, book.period) && !entry.vatBlocked && (entry.evidence === "card" || entry.evidence === "cash_receipt"))
-          .reduce((acc, entry) => acc + entry.vat, 0)
-      : 0;
     list.push({
       id: "review",
       title: `업무용인지 고르기 · ${asks.length}건`,
-      why: "식당·마트처럼 이름만으로 알 수 없는 지출이에요. 업무용으로 확인된 만큼만 세금이 줄어요.",
-      amount: back + taxCut(asks.reduce((acc, entry) => acc + entry.supply, 0)),
+      why: "식당·마트처럼 이름만으로 알 수 없는 지출이에요. 현재 분류 그대로 모두 업무용일 때의 연간 소득세와 이번 기 부가세 차액이에요.",
+      amount: purchaseGain(asks, { use: "business" }),
       state: "todo",
       action: { type: "review" },
       steps: ["홈의 '확인할 것'에서 업무용인지 개인용인지 누르세요.", "한 번 고르면 같은 가게는 다음부터 자동으로 들어가요."],
@@ -170,12 +169,12 @@ export function buildSavings(book: Book, today: string): Saving[] {
 
   if (general) {
     const personalCash = inScope.filter((entry) => entry.evidence === "cash_receipt_personal" && entry.use === "business");
-    const swap = personalCash.reduce((acc, entry) => acc + entry.vat, 0);
+    const swap = personalCash.length ? purchaseGain(personalCash, { evidence: "cash_receipt" }) : 0;
     if (swap > 0) {
       list.push({
         id: "cash-receipt-switch",
         title: `현금영수증 ${personalCash.length}건을 지출증빙용으로 바꾸기`,
-        why: "소득공제용으로 끊어서 부가세를 못 돌려받고 있어요. 홈택스에서 용도만 바꾸면 돼요.",
+        why: "소득공제용으로 끊어서 부가세를 못 돌려받고 있어요. 지출증빙용으로 바꿨을 때 소득세까지 반영한 차액이에요.",
         amount: swap,
         state: "todo",
         action: { type: "guide" },
@@ -186,12 +185,11 @@ export function buildSavings(book: Book, today: string): Saving[] {
 
     const missing = inScope.filter((entry) => entry.vatMissing && entry.use === "business" && entry.evidence === "card" && !entry.vatBlocked && entry.account !== "entertain" && entry.account !== "vehicle");
     if (missing.length > 0) {
-      const back = missing.reduce((acc, entry) => acc + Math.floor(entry.total / 11), 0);
       list.push({
         id: "card-vat-missing",
-        title: `카드 ${missing.length}건의 부가세 되찾기`,
+        title: `카드 ${missing.length}건의 부가세 확인하기`,
         why: "카드사 내역에는 부가세가 안 적혀 있어요. 홈택스 사업용카드 파일을 올리면 부가세가 자동으로 채워져요.",
-        amount: back,
+        amount: null,
         state: "todo",
         action: { type: "upload" },
         steps: ["홈택스 → 전자(세금)계산서·현금영수증·신용카드 → 사업용 신용카드 사용내역", "매입세액 공제 확인/변경에서 기간을 고르고 엑셀로 내려받으세요.", "그 파일을 여기에 올리면 끝이에요. 같은 거래는 한 번만 셈해요."],
@@ -205,7 +203,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
         id: "simple-receipt",
         title: `간이영수증 ${simple.length}건을 카드·세금계산서로`,
         why: "3만원이 넘는데 간이영수증만 있으면 부가세를 못 돌려받고, 2% 가산세가 붙을 수 있어요.",
-        amount: simple.reduce((acc, entry) => acc + Math.floor(entry.total / 11), 0),
+        amount: null,
         state: "todo",
         action: { type: "entries", filter: "simple_receipt" },
         steps: ["가게에 연락해 세금계산서나 지출증빙 현금영수증으로 다시 받아 주세요.", "다음부터는 사업자번호로 현금영수증을 받거나 카드로 결제하세요."],
@@ -219,7 +217,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
       id: `gap:${gap.key}`,
       title: `${gap.merchant} ${gap.months.map((month) => `${month}월`).join("·")} 영수증 찾기`,
       why: `매달 나가던 ${ACCOUNTS[gap.account].label}인데 이 달만 없어요.`,
-      amount: gap.vat * gap.months.length + taxCut(gap.supply * gap.months.length),
+      amount: null,
       state: "todo",
       action: { type: "upload" },
       steps: ["빠진 달의 영수증이나 세금계산서를 올려 주세요."],
@@ -373,7 +371,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
 
   const order = { todo: 0, check: 1, done: 2 };
   return list
-    .filter((item) => item.amount !== 0)
+    .filter((item) => item.amount === null || item.amount > 0)
     .sort((a, b) => order[a.state] - order[b.state] || (b.amount ?? 1) - (a.amount ?? 1));
 }
 

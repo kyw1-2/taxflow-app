@@ -44,3 +44,38 @@ it("자녀 답변의 기본공제와 IRP 잔액의 끝수", () => {
   book.answers.retirementPension = 3000000;
   expect(find(book,"pension")).toBeUndefined();
 });
+
+it("증빙 전환은 비용 감소와 불공제까지 반영", () => {
+  const book = business();
+  const buy = entry(10000,{ evidence: "cash_receipt_personal" });
+  book.entries.push(buy);
+  const before = burden(book);
+  const proposed = find(book,"cash-receipt-switch");
+  buy.evidence = "cash_receipt";
+  expect(proposed?.amount).toBe(before - burden(book));
+  buy.evidence = "cash_receipt_personal";
+  buy.vatBlocked = "불공제";
+  expect(find(book,"cash-receipt-switch")).toBeUndefined();
+});
+
+it("업무용 전환은 한도와 실제 공제 여부로 계산", () => {
+  const book = business();
+  const buy = entry(10000,{ use: "ask", account: "vehicle" });
+  book.entries.push(buy);
+  const before = burden(book);
+  const proposed = find(book,"review");
+  buy.use = "business";
+  expect(proposed?.amount).toBe(before - burden(book));
+  buy.use = "ask";
+  buy.account = "asset";
+  buy.vatBlocked = "불공제";
+  expect(find(book,"review")).toBeUndefined();
+});
+
+it("미확인 증빙의 부가세는 임의 추산하지 않는다", () => {
+  const book = business();
+  book.entries.push(entry(11000,{ vatMissing: true, vat: 0, total: 11000 }));
+  expect(find(book,"card-vat-missing")?.amount).toBeNull();
+  book.entries.push(entry(44000,{ vat: 0, total: 44000, evidence: "simple_receipt" }));
+  expect(find(book,"simple-receipt")?.amount).toBeNull();
+});
