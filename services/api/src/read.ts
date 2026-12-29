@@ -1,4 +1,4 @@
-import { execFile, fork } from "node:child_process";
+import { execFile, fork, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -66,12 +66,54 @@ function run(a){
     pages.push(read($.VNImageRequestHandler.alloc.initWithDataOptions(img.TIFFRepresentation,none)))}
   return JSON.stringify(pages)}`;
 
+// 같은 보관함의 사진을 연달아 읽을 때 Vision 초기화도 한 번만 한다.
+let vision: ChildProcessWithoutNullStreams | undefined;
+const visionLoop = VISION + String.raw`
+const input=$.NSFileHandle.fileHandleWithStandardInput, output=$.NSFileHandle.fileHandleWithStandardOutput;
+let pending='';
+for (;;) {
+  const data=input.availableData;
+  if (!data.length) break;
+  pending+=ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data,4));
+  if (!pending.endsWith('\n')) continue;
+  let result;
+  try { result=run(JSON.parse(pending)); } catch(e) { result='null'; }
+  output.writeData($(result+'\n').dataUsingEncoding(4));
+  pending='';
+}`;
+function visionImage(file: string, ext: string): Promise<string> {
+  if (!vision) {
+    vision = spawn("/usr/bin/osascript", ["-l","JavaScript","-e",visionLoop]);
+    vision.stderr.resume();
+    vision.stdin.on("error", () => vision?.kill("SIGKILL"));
+  }
+  const proc = vision;
+  return new Promise((resolve, reject) => {
+    let output = "";
+    const timer = setTimeout(() => proc.kill("SIGKILL"), 80_000);
+    function cleanup() {
+      clearTimeout(timer);
+      proc.stdout.off("data", receive);
+      proc.off("exit", failed).off("error", failed);
+    }
+    function failed() { cleanup(); reject(new Error("vision")); }
+    function receive(chunk: string) {
+      output += chunk;
+      if (output.length > 12 * 1024 * 1024) { proc.kill("SIGKILL"); return; }
+      if (output.endsWith("\n")) { cleanup(); resolve(output); }
+    }
+    proc.once("exit", failed).once("error", failed);
+    proc.stdout.setEncoding("utf8").on("data", receive);
+    proc.stdin.write(JSON.stringify([file,ext]) + "\n");
+  });
+}
+
 async function readWithVision(buffer: Buffer, ext: string): Promise<string[][]> {
   const dir = await mkdtemp(path.join(os.tmpdir(), "taxflow-"));
   try {
     const file = path.join(dir, `in.${ext}`);
     await writeFile(file, buffer, { mode: 0o600 });
-    const output = await new Promise<string>((resolve, reject) => {
+    const output = ext !== "pdf" ? await visionImage(file, ext) : await new Promise<string>((resolve, reject) => {
       execFile(
         "/usr/bin/osascript",
         ["-l", "JavaScript", "-e", VISION, file, ext],
@@ -92,6 +134,7 @@ let worker: Promise<TesseractWorker> | null = null;
 let turn: Promise<unknown> = Promise.resolve();
 
 export async function closeOcr() {
+  await Promise.all([...readers.values()].map(dispose));
   if (!worker) return;
   const ready = await worker.catch(() => null);
   worker = null;
@@ -369,7 +412,8 @@ export const ocrName = isMac ? "macOS Vision" : "Tesseract";
 type ReaderReply = { result: ReadResult } | { error: string };
 const tooLarge = "파일이 너무 크거나 복잡해요. 나눠서 올려 주세요.";
 if (process.env.TAXFLOW_READER === "1" && process.send) {
-  process.once("message", async ({ buffer, name }: { buffer: Buffer; name: string }) => {
+  process.on("disconnect", () => process.exit(0));
+  process.on("message", async ({ buffer, name }: { buffer: Buffer; name: string }) => {
     let reply: ReaderReply;
     try {
       const result = await decode(buffer, name);
@@ -378,7 +422,8 @@ if (process.env.TAXFLOW_READER === "1" && process.send) {
     } catch (error) {
       reply = { error: error instanceof ReadError ? error.message : "파일을 열지 못했어요. 원본을 확인해 주세요." };
     }
-    process.send!(reply, () => process.exit(0));
+    buffer.fill(0);
+    process.send!(reply);
   });
 }
 
@@ -405,43 +450,93 @@ export async function readDocument(buffer: Buffer, name: string, options: Reader
     waiting.push({ owner, run });
     schedule();
   });
-  let temp: string | undefined;
   try {
     const ext = sniff(buffer, name);
-    const table = TABLE_EXT.includes(ext);
-    if (!table) temp = await mkdtemp(path.join(os.tmpdir(),"taxflow-reader-"));
-    // 개발용 TS와 단일 파일로 묶은 데스크톱 서버 모두 같은 읽기 코드를 실행한다.
-    const entry = typeof __filename === "string" && __filename.endsWith(".cjs")
-      ? __filename : fileURLToPath(import.meta.url);
+    const reader = await acquire(owner);
+    const child = reader.child;
+    clearTimeout(reader.timer);
+    child.ref();
+    child.channel?.ref();
     return await new Promise<ReadResult>((resolve, reject) => {
-      const child = fork(entry, [], {
-        serialization: "advanced", silent: true,
-        execArgv: ["--max-old-space-size=256", ...(entry.endsWith(".ts") ? ["--import", "tsx"] : [])],
-        env: {
-          PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
-          TMPDIR: temp ?? os.tmpdir(), TEMP: temp, TMP: temp,
-          TAXFLOW_ROOT: REPO_ROOT, TAXFLOW_OCR: process.env.TAXFLOW_OCR,
-          TAXFLOW_NO_AUTOSTART: "1", TAXFLOW_READER: "1",
-        },
-      });
-      child.stdout?.resume();
-      child.stderr?.resume();
       const timer = setTimeout(() => finish({ error: "읽는 시간이 너무 길어요. 나눠서 올려 주세요." }),
-        options.timeoutMs ?? (table ? 15_000 : 90_000));
+        options.timeoutMs ?? (TABLE_EXT.includes(ext) ? 15_000 : 90_000));
+      let settled = false;
+      const failed = () => finish({ error: tooLarge });
       function finish(reply: ReaderReply) {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
-        if (child.exitCode === null && !child.killed) child.kill("SIGKILL");
-        if ("error" in reply) reject(new ReadError(reply.error));
-        else resolve(reply.result);
+        child.off("message", finish).off("exit", failed).off("error", failed);
+        if ("error" in reply) {
+          void dispose(reader);
+          reject(new ReadError(reply.error));
+          return;
+        }
+        if (++reader.jobs >= 24) void dispose(reader);
+        else {
+          reader.timer = setTimeout(() => void dispose(reader), 12_000).unref();
+          child.channel?.unref();
+          child.unref();
+        }
+        resolve(reply.result);
       }
-      child.once("message", finish);
-      child.once("error", () => finish({ error: "파일 읽기를 시작하지 못했어요." }));
-      child.once("exit", () => finish({ error: tooLarge }));
-      child.send({ buffer, name }, error => { if (error) finish({ error: tooLarge }); });
+      child.once("message", finish).once("exit", failed).once("error", failed);
+      child.send({ buffer, name }, error => { if (error) failed(); });
     });
   } finally {
-    if (temp) await rm(temp,{ force: true, recursive: true, maxRetries: 2 }).catch(() => undefined);
     active.delete(owner);
     schedule();
+  }
+}
+
+// 프로세스는 한 보관함에서만 재사용한다. 방문자가 바뀌면 유휴 프로세스 자체를 폐기한다.
+interface Reader {
+  owner: string;
+  child: ReturnType<typeof fork>;
+  dir: string;
+  jobs: number;
+  timer?: NodeJS.Timeout;
+}
+const readers = new Map<string, Reader>();
+async function dispose(reader: Reader) {
+  if (readers.get(reader.owner) !== reader) return;
+  readers.delete(reader.owner);
+  clearTimeout(reader.timer);
+  if (reader.child.exitCode === null && reader.child.signalCode === null && !reader.child.killed) {
+    if (reader.child.pid && process.platform !== "win32") {
+      try { process.kill(-reader.child.pid, "SIGKILL"); } catch { reader.child.kill("SIGKILL"); }
+    } else reader.child.kill("SIGKILL");
+  }
+  await rm(reader.dir, { recursive: true, force: true, maxRetries: 2 }).catch(() => undefined);
+}
+
+async function acquire(owner: string): Promise<Reader> {
+  const cached = readers.get(owner);
+  if (cached?.child.connected) return cached;
+  if (cached) await dispose(cached);
+  for (const reader of readers.values()) {
+    if (!active.has(reader.owner) && readers.size + [...active].filter(id => !readers.has(id)).length > 2) await dispose(reader);
+  }
+  const dir = await mkdtemp(path.join(os.tmpdir(), "taxflow-reader-"));
+  try {
+    const entry = typeof __filename === "string" && __filename.endsWith(".cjs")
+      ? __filename : fileURLToPath(import.meta.url);
+    const child = fork(entry, [], {
+      detached: process.platform !== "win32", serialization: "advanced", stdio: ["ignore","ignore","ignore","ipc"],
+      execArgv: ["--max-old-space-size=256", ...(entry.endsWith(".ts") ? ["--import","tsx"] : [])],
+      env: {
+        PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
+        TMPDIR: dir, TEMP: dir, TMP: dir,
+        TAXFLOW_ROOT: REPO_ROOT, TAXFLOW_OCR: process.env.TAXFLOW_OCR,
+        TAXFLOW_NO_AUTOSTART: "1", TAXFLOW_READER: "1",
+      },
+    });
+    const reader: Reader = { child, owner, dir, jobs: 0 };
+    readers.set(owner, reader);
+    child.once("exit", () => void dispose(reader));
+    return reader;
+  } catch {
+    await rm(dir, { force: true, recursive: true });
+    throw new ReadError("파일 읽기를 시작하지 못했어요.");
   }
 }
