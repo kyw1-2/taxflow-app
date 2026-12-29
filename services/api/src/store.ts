@@ -125,7 +125,7 @@ async function syncDirectory(dir: string) {
   try { await handle.sync(); } finally { await handle.close(); }
 }
 
-const originalIds = (ws: Workspace) => new Set([ws, ...(ws.before ? [ws.before] : [])].flatMap(({ business, personal }) => [...business.docs, ...personal.docs]).map(d => d.id));
+const originalIds = (ws: Workspace) => new Set([ws, ...(ws.before ? [ws.before] : [])].flatMap(({ business, personal }) => [...business.docs, ...personal.docs]).flatMap(d => d.previewId ? [d.id,d.previewId] : [d.id]));
 
 // 장부가 확정된 뒤에만 참조되지 않는 원본을 지운다. 중단된 저장도 다음 저장 때 회수한다.
 async function cleanup(visitor: string | null, keep: Set<string>) {

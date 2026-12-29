@@ -17,10 +17,11 @@ import {
   REFUND_CHECK,
   settlePeriod,
 } from "@taxflow/tax-core";
-import { type ReadResult, ReadError, readDocument, sniff } from "./read";
+import { type ReadResult, ReadError, PasswordError, readDocument, sniff } from "./read";
 import { type Mode, type Workspace, saveOriginal, todayKst, withWorkspace } from "./store";
 
 export interface UploadFile {
+  password?: string;
   name: string;
   buffer: Buffer;
 }
@@ -176,8 +177,15 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
   const name = file.name.normalize("NFC").replace(/[\\/\u0000-\u001f]/g, " ").slice(0, 160) || "이름 없는 파일";
   const sha256 = createHash("sha256").update(file.buffer).digest("hex");
   const bookOf = (workspace: Workspace) => (mode === "personal" ? workspace.personal : workspace.business);
+  const passwords = new Set<string>();
   const known = await withWorkspace(visitor, (workspace) => {
     const { docs } = bookOf(workspace);
+    const birth = (mode === "business" ? workspace.business.profile.birth : workspace.personal.person.birth)?.replace(/\D/g,"");
+    if (birth?.length === 8) passwords.add(birth.slice(2)).add(birth);
+    if (birth?.length === 6) passwords.add(birth);
+    const bizNo = mode === "business" ? workspace.business.profile.bizNo.replace(/\D/g,"") : "";
+    if (bizNo.length === 10) passwords.add(bizNo);
+    if (file.password) passwords.add(file.password);
     const prior: IndexedDoc | undefined = docs.find(doc => doc.sha256 === sha256 && doc.status !== "failed");
     if (prior) return prior;
     return docs.length >= (visitor ? MAX_SHARED_DOCS : MAX_DOCS) ? "full" as const : null;
@@ -189,9 +197,10 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
   let read: ReadResult | null = null;
   let problem = "";
   try {
-    read = await readDocument(file.buffer, name, { owner: (visitor ?? "local") + "/" + mode });
+    read = await readDocument(file.buffer, name, { owner: (visitor ?? "local") + "/" + mode, passwords: [...passwords] });
   } catch (error) {
-    if (!(error instanceof ReadError)) console.error(error);
+    if (error instanceof PasswordError) return { docId: null, name, status: "failed", reason:"password",
+      message: file.password ? "암호가 맞지 않아요" : "파일 암호를 입력해 주세요." };
     problem = error instanceof ReadError ? error.message : "파일을 읽는 중에 문제가 생겼어요. 다시 올려 주세요.";
   }
   const saved = await withWorkspace(visitor, async (workspace) => {
@@ -240,6 +249,10 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
       settlePeriod(workspace.business, todayKst());
     }
     await saveOriginal(visitor, docId, file.buffer);
+    if (read?.kind === "pages" && read.preview) {
+      doc.previewId = randomUUID();
+      await saveOriginal(visitor, doc.previewId, read.preview);
+    }
     return doc;
   });
   if (saved === null) return { docId: null, name, status: "same", message: "이미 올린 파일이에요." };

@@ -118,6 +118,7 @@ export interface DocField {
 }
 
 export interface Doc {
+  previewId?: string;
   id: string;
   name: string;
   ext: string;

@@ -89,7 +89,7 @@ const profileSchema = z.object({
 const periodSchema = z.object({ year: z.number().int().min(2020).max(2035), half: z.union([z.literal(1), z.literal(2)]) });
 const personalSchema = z.object({
   year: z.number().int().min(2020).max(2035),
-  person: z.object({ name: text, company: text, companyNo: text, mobile: text, address: text }).partial(),
+  person: z.object({ birth: text, name: text, company: text, companyNo: text, mobile: text, address: text }).partial(),
   answers: z.object({
     selfFiling: z.boolean(), job: z.enum(["employee", "freelancer", "both"]).nullable(), gross: money.nullable(), withheld: money.nullable(), spouse: z.boolean().nullable(),
     olderChildren: count.nullable(), youngerChildren: count.nullable(), newborn: count.nullable(), parents: count.nullable(), seniors: count.nullable(),
@@ -209,7 +209,12 @@ export async function buildServer(): Promise<FastifyInstance> {
     const results: UploadResult[] = [];
     // 한 요청은 한 번에 한 파일만 읽어 다른 방문자의 처리 공간을 남긴다.
     try {
-      for await (const part of request.files()) {
+      let password: string | undefined;
+      for await (const part of request.parts({ limits: { fieldSize: 1024, fields: 4 } })) {
+        if (part.type === "field") {
+          if (part.fieldname === "password" && typeof part.value === "string" && !part.valueTruncated) password = part.value;
+          continue;
+        }
         const name = part.filename;
         const buffer = await part.toBuffer();
         if (part.file.truncated || buffer.length > 25 * 1024 * 1024) {
@@ -217,9 +222,9 @@ export async function buildServer(): Promise<FastifyInstance> {
           continue;
         }
         try {
-          results.push(await ingestFile(visitor, { name, buffer }, mode));
+          results.push(await ingestFile(visitor, { name, buffer, password }, mode));
         } catch (error) {
-          if (!(error instanceof CapacityError)) request.log.error(error);
+          if (!(error instanceof CapacityError)) request.log.error("upload failed");
           results.push({ docId: null, name, status: "failed", message: error instanceof CapacityError ? error.message : "파일을 저장하지 못했어요. 저장 공간을 확인해 주세요." });
         }
       }
@@ -237,7 +242,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     const workspace = await loadWorkspace(visitor);
     const doc = [...workspace.business.docs, ...workspace.personal.docs].find((item) => item.id === idOf(request));
     if (!doc) throw new UserError("원본을 찾지 못했어요.", 404);
-    const buffer = await readOriginal(visitor, doc.id).catch(() => null);
+    const buffer = await readOriginal(visitor, doc.previewId ?? doc.id).catch(() => null);
     if (!buffer) throw new UserError("예시 자료에는 원본이 없어요.", 404);
     const inline: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", bmp: "image/bmp", heic: "image/heic", pdf: "application/pdf" };
     const type = inline[doc.ext];
@@ -246,7 +251,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       .header("Content-Disposition", `${type ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(doc.name)}`)
       .header("X-Frame-Options", "SAMEORIGIN")
       .header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'")
-      .header("Cache-Control", "private, max-age=3600")
+      .header("Cache-Control", "no-store")
       .send(buffer);
   });
   app.delete("/api/documents/:id", (request, reply) =>

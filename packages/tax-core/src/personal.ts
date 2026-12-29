@@ -36,6 +36,7 @@ export interface PersonalBook {
 }
 
 export interface Person {
+  birth?: string;
   name: string;
   company: string;
   companyNo: string;
