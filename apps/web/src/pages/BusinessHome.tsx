@@ -37,6 +37,7 @@ export function BusinessHome() {
   }
 
   const { vat, income, questions, savings } = view;
+  const checks = [...new Set([...vat.review, ...income.gifts.review])];
   const general = book.profile.taxpayer === "general";
   const { start, end } = periodRange(book.period);
   const due = vatDue(book.period);
@@ -51,6 +52,9 @@ export function BusinessHome() {
     <div className="page">
       <UploadReportCard />
       <ReviewNotice />
+      {checks.length > 0 && <details className="more"><summary>검토 필요 · 추정 근거 {checks.length}건</summary>
+        <ul className="notes">{checks.map(reason => <li key={reason}>{reason}</li>)}</ul>
+        <Link className="text-link" to="/files">거래·증빙 확인</Link></details>}
       {general && (
         <section className="hero">
           <p>{book.period.year}년 {halfLabel(book.period.half)} 부가세 <span>{day(start)}~{day(end)}</span></p>
@@ -64,11 +68,13 @@ export function BusinessHome() {
 
       <dl className="facts">
         {general && <div><dt>판 돈에 붙은 부가세</dt><dd>{comma(vat.outputVat)}원</dd></div>}
+        {vat.gifts.count > 0 && <div><dt>그중 재고 사용·증여 매출세액</dt><dd>{comma(vat.gifts.vat)}원</dd></div>}
         {general && <div><dt>산 돈에서 돌려받는 부가세</dt><dd>{comma(vat.inputVat)}원</dd></div>}
-        {general && <div><dt>전자신고 공제 <Link className="text-link" to="/settings">변경</Link></dt><dd>{comma(vat.lines["19"]!.vat)}원</dd></div>}
+        {general && <div><dt>전자신고 공제 <Link className="text-link" to="/settings">{vat.filingDate} 기준</Link></dt><dd>{comma(vat.lines["19"]!.vat)}원</dd></div>}
         {general && <div><dt>카드 매출 공제</dt><dd>{comma(vat.lines["20"]!.vat)}원</dd></div>}
         {general && <div><dt>예정고지 세액</dt><dd>{comma(vat.lines["24"]!.vat)}원</dd></div>}
         <div><dt>{income.year}년 소득세 예상</dt><dd>{income.payable >= 0 ? "" : "환급 "}{about(Math.abs(income.payable))}</dd></div>
+        {income.gifts.revenue > 0 && <div><dt>재고 사용·증여 총수입 산입</dt><dd>{comma(income.gifts.revenue)}원</dd></div>}
         <div><dt>소득세 신고</dt><dd>{income.year + 1}년 {day(incomeDue(income.year))}까지</dd></div>
       </dl>
 

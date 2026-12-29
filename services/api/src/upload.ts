@@ -40,19 +40,31 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
       ? ingestPersonal(personal, found, docId, today).doc
       : ingestExtraction(business, found, docId, today).doc;
   }
-  const tables = read.sheets.flatMap((sheet) => parseTable(sheet, name, business.profile.bizNo) ?? []);
+  const tables = read.sheets.flatMap((sheet) => parseTable(sheet, name, workspace.mode === "personal" ? "" : business.profile.bizNo) ?? []);
   if (tables.length === 0) {
     return failure("날짜와 금액이 있는 표를 찾지 못했어요. 홈택스나 카드사에서 받은 파일 그대로 올려 주세요.");
   }
   if (workspace.mode === "personal") {
-    const parts = tables.map((table) => ingestPersonalTable(personal, table, docId).doc);
-    return parts.find((part) => part.status === "done") ?? parts[0]!;
+    // 한 시트의 실패를 다른 시트의 성공으로 가리지 않는다. 같은 파일의 여러 연도를 한 번에 분리한다.
+    const rows = tables.flatMap(table => table.rows);
+    const years = new Set(rows.filter(row => row.direction === "purchase").map(row => Number(row.date.slice(0, 4))));
+    if (!years.size) return failure("개인 지출 내역이 없어요.");
+    const table = { ...tables[0]!, rows, skipped: tables.reduce((n, t) => n + t.skipped, 0) };
+    const parts = [...years].map(year => ingestPersonalTable({ ...personal, year }, table, docId).doc);
+    return {
+      ...parts[0]!, message: parts.map(part => part.message).join(" · "),
+      fields: parts.flatMap((part, i) => part.fields.map(field => ({ ...field, label: `${[...years][i]}년 ${field.label}` }))),
+      entryCount: parts.reduce((n, part) => n + part.entryCount, 0),
+    };
   }
-  const entries: Entry[] = tables.flatMap((table) => entriesFromTable(business, table.rows, docId));
+  const entries: Entry[] = tables.flatMap((table) => entriesFromTable(business, table.rows, docId).map(entry => {
+    if (table.unsure) entry.check ??= "매출·매입 방향이 불분명해요. 원본의 거래처와 거래 구분을 확인해 주세요.";
+    if (entry.date > today) entry.check ??= "앞날의 날짜로 읽혔어요. 원본의 거래일을 확인해 주세요.";
+    return entry;
+  }));
   const { added, duplicates } = addEntries(business, entries);
   const skipped = tables.reduce((acc, table) => acc + table.skipped, 0);
-  const unsure = tables.some((table) => table.unsure) && added.length > 0;
-  const pending = added.filter((e) => e.check).length;
+  const pending = business.entries.filter((e) => e.check && e.docIds.includes(docId)).length;
   return {
     type: "table",
     status: pending ? "check" : "done",
@@ -65,7 +77,6 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
     fields: [],
     entryCount: added.length,
     duplicateCount: duplicates,
-    ...(unsure ? { unsure } : {}),
   };
 }
 

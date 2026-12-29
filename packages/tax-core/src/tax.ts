@@ -1,6 +1,8 @@
 import type { AccountCode, Book, Entry, Period } from "./model";
 import { filingDay, periodRange, selectPeriod } from "./model";
 import { inPeriod, inYear } from "./ledger";
+import { giftAdjustment, giftIncome } from "./gift";
+import { parseDate } from "./parse";
 import {
   BASIC_DEDUCTION,
   incomeFilingCredit,
@@ -55,6 +57,9 @@ export interface Money2 {
 
 export interface VatReturn {
   period: Period;
+  filingDate: string;
+  review: string[];
+  gifts: Money2;
   /** 신고서 줄 번호 → 금액·세액. 화면과 PDF가 같은 값을 쓴다. */
   lines: Record<string, Money2>;
   /** 양수면 낼 세금, 음수면 돌려받을 세금 */
@@ -75,8 +80,52 @@ const plus = (...items: Money2[]): Money2 => ({
   count: items.reduce((acc, item) => acc + item.count, 0),
 });
 
-const cardSales = (entries: Entry[]) =>
-  entries.filter((entry) => entry.direction === "sale" && (entry.evidence === "card" || entry.evidence === "cash_receipt"));
+// 부가가치세법 제46조①: 판매자가 발급한 현금영수증은 구매자의 소득공제용도 포함한다.
+const isSlip = (entry: Entry) => entry.evidence === "card" || entry.evidence === "cash_receipt" || entry.evidence === "cash_receipt_personal";
+// 공급가액 × 10%와 세액 차이가 1원을 넘으면 혼합결제 또는 오인식 가능성. 법정 허용오차가 아니다.
+const mixedSlip = (entry: Entry) => entry.vatMissing || Math.abs(entry.supply - entry.vat * 10) > 10;
+
+/** 제46조①·②, 시행령 제88조②·③. 사업장 하나의 연간 한도를 반기별로 배분한다. */
+function issueCredit(book: Book, slips: Entry[], limit: number, review: string[]): Money2 {
+  const { year, half } = book.period;
+  if (book.profile.taxpayer !== "general" || !slips.length || book.answers.consumerFacing === false) return only(0);
+  if (!book.answers.consumerFacing) {
+    review.push("발행공제 보류: 부가가치세법 시행령 제73조의 대상 업종인지 확인해 주세요.");
+    return only(0);
+  }
+  const prior = year - 1;
+  const priorSales = book.entries.filter(e => e.direction === "sale" && e.date.startsWith(`${prior}-`));
+  const priorGifts = ([1, 2] as const).map(h => giftAdjustment(book, { year: prior, half: h }));
+  if (priorSales.some(e => e.check || (isSlip(e) && (e.vat === 0 || mixedSlip(e)))) || priorGifts.some(g => g.review.length)) {
+    review.push(`발행공제 보류: ${prior}년 매출·증여를 검토한 뒤 사업장별 공급가액 10억원 기준을 확인해 주세요.`);
+    return only(0);
+  }
+  // 제21호서식 3쪽 (20): 직전 연도 과세공급가액. 면세 계산서는 빼고 영세율 세금계산서는 포함한다.
+  const priorSupply = plus(sum(priorSales.filter(e => e.evidence !== "invoice")), ...priorGifts).supply;
+  if (priorSupply > 1_000_000_000) return only(0);
+  if (!priorSales.length && !book.profile.openDate.startsWith(`${year}-`)) {
+    review.push(`발행공제 추정: ${prior}년 매출 자료가 없어요. 해당 사업장의 직전 연도 공급가액이 10억원 이하인지 확인해 주세요.`);
+  }
+  const issued = slips.reduce((total, e) => total + e.total, 0);
+  const { rate, cap } = cardIssueRule(year);
+  let used = 0;
+  if (half === 2) {
+    const first = { year, half: 1 } as const;
+    const { start, end } = periodRange(first);
+    const rows = book.entries.filter(e => e.date >= start && e.date <= end);
+    if (rows.some(e => e.check || (e.direction === "sale" && isSlip(e) && mixedSlip(e))) || giftAdjustment(book, first).review.length) {
+      review.push(`발행공제 보류: ${year}년 1기 미확정 거래를 검토하고 이미 사용한 공제액을 확인해 주세요.`);
+      return only(0);
+    }
+    if (!rows.some(e => e.direction === "sale") && book.profile.openDate <= end) {
+      review.push(`발행공제 추정: ${year}년 1기 매출 자료가 없어요. 1기 신고서의 발행공제 사용액을 확인해 주세요.`);
+    }
+    // 상반기 납부세액 부족으로 적용하지 못한 공제액은 한도를 소진하지 않는다.
+    used = calculateVat(book, first).lines["20"]!.vat;
+  }
+  const calculated = Math.floor(issued * Math.round(rate * 1000) / 1000);
+  return only(Math.max(0, Math.min(calculated, cap - used, limit)), issued);
+}
 
 export function calculateVat(book: Book, period: Period = book.period): VatReturn {
   if (period.year !== book.period.year || period.half !== book.period.half) {
@@ -92,9 +141,22 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   );
   const isAsset = (entry: Entry) => entry.account === "asset";
 
+  const { review, ...gifts } = giftAdjustment(book, period);
+  const slips = sales.filter(isSlip);
+  const taxableSlips = slips.filter(e => e.vat !== 0);
+  if (slips.length !== taxableSlips.length) {
+    review.push("세액이 0원인 카드·현금영수증 매출은 과세분(3)과 발행공제에서 제외했어요. 면세·영세율 여부와 신고서 반영 위치를 확인해 주세요.");
+  }
   const line1 = sum(sales.filter((entry) => entry.evidence === "tax_invoice" && entry.vat !== 0));
-  const line3 = sum(cardSales(sales));
-  const line4 = sum(sales.filter((entry) => ["simple_receipt", "etc", "cash_receipt_personal"].includes(entry.evidence)));
+  const line3 = sum(taxableSlips);
+  const mixed = taxableSlips.some(mixedSlip);
+  if (mixed) {
+    review.push("발행공제 보류: 카드·현금영수증의 과세분과 면세분, 부가세를 원본과 대조해 주세요. (3) 세액은 전표 합계로 추정했어요.");
+  } else {
+    // 별지 제21호서식 2쪽: 개별 전표의 끝수 오차를 누적하지 않고 (3) 금액에 세율을 곱한다.
+    line3.vat = Math.trunc(line3.supply / 10);
+  }
+  const line4 = plus(sum(sales.filter((entry) => entry.evidence === "simple_receipt" || entry.evidence === "etc")), gifts);
   const line5 = sum(sales.filter((entry) => entry.evidence === "tax_invoice" && entry.vat === 0));
   const line9 = plus(line1, line3, line4, line5);
 
@@ -109,27 +171,28 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   const net = line9.vat - line18.vat;
 
   const active = line9.supply !== 0 || line16.supply !== 0;
-  const efile = active && book.answers.selfFiling !== false && book.profile.taxpayer === "general"
-    ? vatFilingCredit(period.year) : 0;
-  let cardCredit = 0;
-  const priorSupply = sum(book.entries.filter((e) => e.direction === "sale" && inYear(e, period.year - 1))).supply;
-  const eligible = book.profile.taxpayer === "general" && book.answers.consumerFacing && priorSupply <= 1_000_000_000;
-  const issued = cardSales(sales).filter((e) => e.vat !== 0 && !e.vatMissing).reduce((acc, e) => acc + e.total, 0);
-  if (eligible) {
-    const { rate, cap } = cardIssueRule(period.year);
-    // 상반기 납부세액 부족으로 공제받지 못한 금액은 연간 한도를 소진하지 않는다.
-    const used = period.half === 2 ? calculateVat(book, { year: period.year, half: 1 }).lines["20"]!.vat : 0;
-    const calculated = Math.floor(issued * Math.round(rate * 1000) / 1000);
-    cardCredit = Math.max(0, Math.min(calculated, cap - used, net - efile));
+  const { due, end } = periodRange(period);
+  const filingDate = book.vatFilingDates?.[`${period.year}-${period.half}`] ?? due;
+  let efile = 0;
+  if (active && book.answers.selfFiling !== false && book.profile.taxpayer === "general") {
+    if (parseDate(filingDate) !== filingDate || filingDate <= end) {
+      review.push("전자신고 공제 보류: 과세기간 종료 후의 확정신고일을 확인해 주세요.");
+    } else {
+      if (filingDate > due) review.push("전자신고 공제 추정: 기한 연장을 받은 정기 확정신고인지 확인해 주세요. 기한후·수정신고는 지원하지 않아요.");
+      efile = vatFilingCredit(period.year, filingDate);
+    }
   }
   const line19 = only(efile);
-  const line20 = only(cardCredit, eligible ? issued : 0);
-  const line21 = only(efile + cardCredit);
+  const line20 = mixed ? only(0) : issueCredit(book, taxableSlips, net - efile, review);
+  const line21 = only(efile + line20.vat);
   const line24 = only(book.answers.vatPrepaid ?? 0);
   const payable = net - line21.vat - line24.vat;
 
   return {
     period,
+    filingDate,
+    review,
+    gifts,
     lines: {
       "1": line1, "3": line3, "4": line4, "5": line5, "9": line9,
       "10": line10, "12": line12, "15": line15, "16": line16, "17": line17, "18": line18,
@@ -146,6 +209,7 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
 export interface IncomeReturn {
   year: number;
   revenue: number;
+  gifts: { revenue: number; review: string[] };
   /** 분류별 비용 */
   expenses: Partial<Record<AccountCode, number>>;
   expenseTotal: number;
@@ -185,9 +249,11 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
   }
   const entries = book.entries.filter((entry) => inYear(entry, year));
   const simplified = book.profile.taxpayer !== "general";
-  const revenue = entries
+  const salesRevenue = entries
     .filter((entry) => entry.direction === "sale")
     .reduce((acc, entry) => acc + (simplified ? entry.total : entry.supply), 0);
+  const gifts = giftIncome(book, year);
+  const revenue = salesRevenue + gifts.revenue;
   const expenses: Partial<Record<AccountCode, number>> = {};
   let assets = 0;
   for (const entry of entries.filter(isDirectCost)) {
@@ -200,7 +266,7 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
     expenses.insurance = (expenses.insurance ?? 0) + book.answers.healthInsurance;
   }
   const opened = book.profile.openDate.startsWith(String(year)) ? 13 - Number(book.profile.openDate.slice(5, 7)) : 12;
-  const entertainOver = Math.max(0, (expenses.entertain ?? 0) - entertainCap(revenue, opened));
+  const entertainOver = Math.max(0, (expenses.entertain ?? 0) - entertainCap(salesRevenue, opened));
   const expenseTotal = Object.values(expenses).reduce((acc, value) => acc + value, 0) - entertainOver;
   const income = Math.max(0, revenue - expenseTotal);
 
@@ -231,6 +297,7 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
   return {
     year,
     revenue,
+    gifts,
     expenses,
     expenseTotal,
     entertainOver,

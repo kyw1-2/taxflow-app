@@ -11,6 +11,8 @@ import {
   EXPENSE_ACCOUNTS,
   type DeductCategory,
   type Evidence,
+  changeAnswers,
+  periodRange,
   createBook,
   selectPersonalYear,
   selectPeriod,
@@ -30,7 +32,7 @@ import { renderExcel } from "./excel";
 import { type FormId, FORM_FILES, renderForm } from "./forms-pdf";
 import { getArticle, getCorpusMetadata, searchLawCorpus } from "./law-corpus";
 import { getNtsQaMetadata, searchNtsQa } from "./nts-qa";
-import { ocrName } from "./read";
+import { closeOcr, ocrName } from "./read";
 import {
   REPO_ROOT,
   SHARED,
@@ -62,6 +64,10 @@ const modeSchema = z.object({ mode: z.enum(["business", "personal"]) });
 const evidence = z.enum(Object.keys(EVIDENCE_LABEL) as [Evidence, ...Evidence[]]);
 
 const entrySchema = z.object({
+  gift: z.object({
+    date, kind: z.enum(["private", "customer", "rental", "unknown"]), market: money, incomeValue: money,
+    basis: text, deducted: z.boolean(), ordinary: z.boolean(), ownRisk: z.boolean(),
+  }).nullable(),
   confirm: z.boolean(), date, merchant: text.min(1), supply: signed, vat: signed, evidence,
   account: z.enum(["sales", ...EXPENSE_ACCOUNTS]),
   use: z.enum(["business", "personal"]), direction: z.enum(["sale", "purchase"]),
@@ -110,6 +116,7 @@ const clean = <T extends object>(value: T) =>
 export async function buildServer(): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "warn" }, bodyLimit: 1024 * 1024, trustProxy: SHARED ? "127.0.0.1" : false });
   await app.register(fastifyMultipart, { limits: { fileSize: 25 * 1024 * 1024, files: 50 } });
+  app.addHook("onClose", closeOcr);
 
   app.addHook("onRequest", async (request, reply) => {
     reply.headers({
@@ -229,9 +236,18 @@ export async function buildServer(): Promise<FastifyInstance> {
     change(request, reply, ({ business }) => {
       const patch = clean(parse(entrySchema, request.body)) as Parameters<typeof patchEntry>[2];
       const original = business.entries.find((e) => e.id === idOf(request));
-      if (original?.check && patch.confirm && (!patch.date || !patch.supply || patch.vat === undefined ||
-          (patch.vat && (Math.sign(patch.vat) !== Math.sign(patch.supply) || Math.abs(patch.vat) > Math.abs(patch.supply) / 10 + 1)))) {
-        throw new UserError("날짜·공급가액·부가세를 확인해 주세요.");
+      if (original) {
+        const { supply, vat, date, direction, merchant } = { ...original, ...patch };
+        if (original.check && patch.confirm && (!patch.date || !patch.direction || !patch.merchant || !patch.supply || patch.vat === undefined)) {
+          throw new UserError("원본의 날짜·거래처·구분·금액을 함께 확인해 주세요.");
+        }
+        if ((!original.check || patch.confirm) && (!merchant || !supply || (patch.date && date > todayKst()) ||
+            (vat && (Math.sign(vat) !== Math.sign(supply) || Math.abs(vat) > Math.abs(supply) / 10 + 1)))) {
+          throw new UserError("날짜·공급가액·부가세를 확인해 주세요.");
+        }
+        if (patch.gift && (direction !== "purchase" || patch.gift.date < date || patch.gift.date > todayKst())) {
+          throw new UserError("매입일 이후 실제 사용·증여일을 입력해 주세요.");
+        }
       }
       if (!patchEntry(business, idOf(request), patch)) throw new UserError("이미 지워진 거래예요.", 404);
       if (patch.confirm) settlePeriod(business);
@@ -239,7 +255,16 @@ export async function buildServer(): Promise<FastifyInstance> {
   app.delete("/api/entries/:id", (request, reply) =>
     change(request, reply, ({ business }) => { business.entries = business.entries.filter((entry) => entry.id !== idOf(request)); }));
   app.patch("/api/answers", (request, reply) =>
-    change(request, reply, ({ business }) => { Object.assign(business.answers, clean(parse(answersSchema, request.body))); }));
+    change(request, reply, ({ business }) => { changeAnswers(business, clean(parse(answersSchema, request.body))); }));
+  app.patch("/api/vat-filing-date", (request, reply) =>
+    change(request, reply, ({ business }) => {
+      const body = parse(periodSchema.extend({ date: date.nullable() }), request.body);
+      if (body.date && body.date <= periodRange(body).end) throw new UserError("해당 반기가 끝난 뒤의 신고일을 입력해 주세요.");
+      const key = `${body.year}-${body.half}`;
+      business.vatFilingDates ??= {};
+      if (body.date) business.vatFilingDates[key] = body.date;
+      else delete business.vatFilingDates[key];
+    }));
   app.patch("/api/profile", (request, reply) =>
     change(request, reply, ({ business }) => {
       const patch = clean(parse(profileSchema, request.body));
@@ -264,6 +289,11 @@ export async function buildServer(): Promise<FastifyInstance> {
       const pay = personal.pays.find((item) => item.id === idOf(request));
       if (!pay) throw new UserError("이미 지워진 자료예요.", 404);
       const { confirm, ...values } = parse(paySchema, request.body);
+      if (confirm && pay.check && (!values.date || !values.gross || values.tax === undefined)) throw new UserError("귀속일과 급여·소득세를 원본과 대조해 주세요.");
+      const next = { ...pay, ...clean(values) };
+      if (!next.gross || next.tax + next.health + next.pension + next.employment > next.gross || (next.settledTax ?? 0) > next.gross) {
+        throw new UserError("급여와 세금·보험료 합계를 확인해 주세요.");
+      }
       Object.assign(pay, clean(values));
       if (confirm) delete pay.check;
     }));
@@ -283,6 +313,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       const item = personal.items.find((other) => other.id === idOf(request));
       if (!item) throw new UserError("이미 지워진 항목이에요.", 404);
       const { confirm, ...values } = parse(itemSchema, request.body);
+      if (confirm && item.check && (!values.date || !values.amount)) throw new UserError("거래일과 금액을 원본과 대조해 주세요.");
       Object.assign(item, clean(values));
       if (confirm) delete item.check;
     }));

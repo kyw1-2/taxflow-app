@@ -1,7 +1,6 @@
 // 실제 화면으로 전체 흐름을 확인한다. TAXFLOW_URL을 주지 않으면 임시 보관함으로 서버를 직접 띄운다.
 // CAPTURE=1 이면 README에 쓰는 화면을 docs/screenshots에 남긴다.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -19,21 +18,18 @@ let server;
 let dataDir;
 if (!base) {
   dataDir = mkdtempSync(path.join(os.tmpdir(), "taxflow-smoke-"));
-  base = "http://127.0.0.1:8797";
-  server = spawn(path.join(ROOT, "node_modules/.bin/tsx"), ["src/server.ts"], {
-    cwd: path.join(ROOT, "services/api"),
-    env: { ...process.env, PORT: "8797", TAXFLOW_DATA_DIR: dataDir },
-    stdio: ["ignore", "ignore", "inherit"],
-  });
-  for (let tries = 0; ; tries += 1) {
-    if (await fetch(`${base}/api/health`).then((r) => r.ok, () => false)) break;
-    assert.ok(tries < 80, "서버가 켜지지 않았어요");
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
+  // 고정 포트에 이미 켜져 있는 다른 장부에 시험 요청을 보내지 않는다.
+  Object.assign(process.env, { TAXFLOW_NO_AUTOSTART: "1", TAXFLOW_DATA_DIR: dataDir, TAXFLOW_SHARED: "0", TAXFLOW_ROOT: ROOT, TAXFLOW_WEB_DIST: path.join(ROOT, "apps/web/dist") });
+  const { register } = await import("tsx/esm/api");
+  register();
+  const { buildServer } = await import("../services/api/src/server.ts");
+  server = await buildServer();
+  base = await server.listen({ host: "127.0.0.1", port: 0 });
+  assert.ok((await fetch(`${base}/api/health`)).ok);
 }
 
 const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find((file) => file && existsSync(file));
-const browser = await chromium.launch({ executablePath });
+let browser;
 const problems = [];
 
 const receipt = (lines) => `<meta charset=utf8><body style="margin:0;background:#fff"><pre style="font:22px 'Apple SD Gothic Neo','Noto Sans CJK KR',sans-serif;width:520px;padding:28px;line-height:1.6;margin:0">${lines}</pre>`;
@@ -60,6 +56,7 @@ const PAYSLIP = `<meta charset=utf8><body style="font:15px 'Apple SD Gothic Neo'
 <tr><td></td><td></td><td>고용보험</td><td>31,500</td></tr><tr><td></td><td></td><td>소득세</td><td>112,340</td></tr><tr><td>지급합계</td><td>3,700,000</td><td>공제합계</td><td>436,644</td></tr></table></body>`;
 
 try {
+  browser = await chromium.launch({ executablePath });
   const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: "ko-KR", acceptDownloads: true });
   context.setDefaultTimeout(8_000);
   const page = await context.newPage();
@@ -86,6 +83,7 @@ ${year} 07 20,000,000 3 600,000 60,000 660,000`));
 
   const api = (url, init) => page.evaluate(async ([target, options]) => (await fetch(target, options)).json(), [url, init]);
   const post = (url, body) => api(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const patch = (url, body) => api(url, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const shot = async (name, target = page) => {
     if (!CAPTURE) return;
     mkdirSync(SHOTS, { recursive: true });
@@ -111,6 +109,7 @@ ${year} 07 20,000,000 3 600,000 60,000 660,000`));
   assert.ok(cafe, "영수증 사진에서 거래를 만들어야 한다");
   assert.deepEqual([cafe.supply, cafe.vat, cafe.total, cafe.date], [12727, 1273, 14000, `${year}-10-14`]);
   assert.equal(state.business.entries.filter((entry) => entry.merchant.includes("한빛상사")).length, 2);
+  assert.ok(state.business.entries.filter(e => e.merchant.includes("한빛상사")).every(e => e.check), "미확인 방향의 매입세액은 보류한다");
   step("사진과 표를 한 번에 올리면 거래 3건이 생긴다");
   await upload(["커피 복사본.png", "image/png", coffee]);
   await page.getByText("한 번만 셈했어요").waitFor();
@@ -119,7 +118,7 @@ ${year} 07 20,000,000 3 600,000 60,000 660,000`));
 
   await upload(["금액검토.png", "image/png", mismatch]);
   await page.getByRole("link", { name: "원본 확인하기" }).click();
-  const pending = (await api("/api/state")).business.entries.find((e) => e.check);
+  const pending = (await api("/api/state")).business.entries.find((e) => e.check && e.total === 15000);
   assert.equal(pending?.total, 15000);
   await page.locator(".rows button").filter({ hasText: "15,000" }).first().click();
   await page.getByLabel("공급가액 등 (원)").fill("14000");
@@ -129,6 +128,38 @@ ${year} 07 20,000,000 3 600,000 60,000 660,000`));
   const corrected = (await api("/api/state")).business.entries.find((e) => e.id === pending.id);
   assert.deepEqual([corrected.check, corrected.supply, corrected.vat], [undefined, 14000, 1000]);
   step("OCR 합계 불일치를 검토하고 수정한 금액을 저장한다");
+
+  if (server) {
+    const doc = "작성일자,상호,공급가액,세액,합계금액,품목명\n2026-06-30,합성유통,80000,8000,88000,상품";
+    await upload(["매입세금계산서.csv", "text/csv", doc]);
+    await patch("/api/period", { year: 2026, half: 2 });
+    await page.goto(`${base}/files`);
+    await page.locator(".rows button").filter({ hasText: "합성유통" }).click();
+    await page.getByText("매입한 재고를 가사 사용·무상 증여했나요?").click();
+    await page.getByLabel("사용 유형").selectOption("rental");
+    await page.getByLabel("실제 사용·증여일").fill("2026-07-01");
+    await page.getByLabel("시가 · 부가세 제외").fill("100000");
+    await page.getByLabel("소득세용 소비").fill("95000");
+    await page.getByLabel("시가·가액 근거").fill("합성 비교거래");
+    await page.getByLabel(/과세사업용으로 취득/).check();
+    await page.getByLabel(/일반 과세 재고/).check();
+    await page.getByRole("button", { name: "사용·증여 기록 저장" }).click();
+    await page.locator("dialog [role=status]").filter({ hasText: "검토 필요" }).waitFor();
+    await page.getByLabel(/렌탈 모집인인 경우/).check();
+    await page.getByRole("button", { name: "사용·증여 기록 저장" }).click();
+    await page.locator("dialog [role=status]").filter({ hasText: "매출세액 10,000원" }).waitFor();
+    await page.goto(`${base}/forms/vat`);
+    await page.locator("tr").filter({ hasText: "재고 사용·증여 포함" }).filter({ hasText: "10,000" }).waitFor();
+    await page.goto(`${base}/forms/income`);
+    await page.getByText(/재고 소비·지급 가액 95,000원/).waitFor();
+    await patch("/api/period", { year: 2025, half: 2 });
+    await page.goto(`${base}/settings`);
+    await page.getByLabel("부가세 확정 전자신고일").fill("2026-02-27");
+    await page.getByLabel("부가세 확정 전자신고일").blur();
+    await page.getByText("정기 기한 기준으로 되돌리기").waitFor();
+    assert.equal((await api("/api/state")).business.vatFilingDates["2025-2"], "2026-02-27");
+    step("렌탈 사은품 계약 조건·별도 귀속일·신고일 설정과 두 세목의 서식 반영을 확인한다");
+  }
 
   // ── 사업자 예시: 숫자·질문·절세·신고서
   assert.match((await post("/api/demo", { mode: "business" })).message ?? "", /내 자료/, "내 자료를 예시로 덮으면 안 된다");
@@ -187,6 +218,12 @@ ${year} 07 20,000,000 3 600,000 60,000 660,000`));
   assert.equal(state.business.demo, true, "개인에 올려도 사업자 장부는 그대로다");
   step("개인은 급여명세서와 간소화 PDF만 올리면 된다");
   await upload(["날짜확인.pdf", "application/pdf", undated]);
+  const held = (await api("/api/state")).personal.items.find(i => i.check);
+  assert.ok(held);
+  const rejected = await context.request.patch(`${base}/api/items/${held.id}`, { data: { confirm: true } });
+  assert.equal(rejected.status(), 400);
+  assert.match((await rejected.json()).message, /대조/);
+  assert.ok((await api("/api/state")).personal.items.find(i => i.id === held.id).check);
   await page.getByRole("link", { name: "원본 확인하기" }).click();
   await page.locator(".rows button").filter({ hasText: "30,000" }).click();
   await page.getByLabel("거래일").fill(`${year}-03-15`);
@@ -234,7 +271,7 @@ ${year} 07 20,000,000 3 600,000 60,000 660,000`));
   assert.deepEqual(problems, [], "화면 오류");
   console.log("전체 흐름 통과");
 } finally {
-  await browser.close();
-  server?.kill();
-  if (dataDir) rmSync(dataDir, { recursive: true, force: true });
+  await browser?.close();
+  await server?.close();
+  if (dataDir && path.dirname(dataDir) === path.resolve(os.tmpdir()) && /^taxflow-smoke-\w{6}$/.test(path.basename(dataDir))) rmSync(dataDir, { recursive: true, force: true });
 }

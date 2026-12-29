@@ -84,7 +84,9 @@ export const E_FILING_VAT = 5_000;
 
 // 정기 확정신고를 직접 전자신고하는 경우. 2026년 2월 개정 전후의 신고 시점을 구분한다.
 export const incomeFilingCredit = (year: number) => year < 2025 ? 20_000 : E_FILING_INCOME;
-export const vatFilingCredit = (year: number) => year < 2026 ? 10_000 : E_FILING_VAT;
+// 대통령령 제36127호 부칙 제25조. 신고일이 없는 기존 호출만 정기신고 연도 기준을 쓴다.
+export const vatFilingCredit = (year: number, filingDate?: string) =>
+  (filingDate ? filingDate < "2026-02-27" : year < 2026) ? 10_000 : E_FILING_VAT;
 
 export interface Basis {
   law: string;

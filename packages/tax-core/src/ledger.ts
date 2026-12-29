@@ -12,8 +12,9 @@ export const nextId = (prefix: string) =>
 
 const digits = (value = "") => value.replace(/\D/g, "");
 
-export function learnedKey(entry: Pick<Entry, "merchant" | "merchantNo">): string {
-  return digits(entry.merchantNo) || merchantKey(entry.merchant);
+export function learnedKey(entry: Pick<Entry, "merchant" | "merchantNo" | "date">): string {
+  const key = digits(entry.merchantNo) || merchantKey(entry.merchant);
+  return key ? `${entry.date.slice(0, 4)}:${key}` : "";
 }
 
 interface Draft {
@@ -86,7 +87,9 @@ export function addEntries(book: Book, entries: Entry[]): AddResult {
       matched.add(twin.id);
       duplicates += 1;
       twin.docIds = [...new Set([...twin.docIds, ...entry.docIds])];
-      if (twin.vatMissing && !entry.vatMissing && !entry.check) {
+      if (!twin.vatMissing && !entry.vatMissing && (entry.vat !== twin.vat || entry.supply !== twin.supply)) {
+        twin.check = "같은 거래의 원본마다 공급가액이나 부가세가 달라요. 연결된 원본을 모두 대조해 주세요.";
+      } else if (twin.vatMissing && !entry.vatMissing && !entry.check) {
         twin.supply = entry.supply;
         twin.vat = entry.vat;
         delete twin.vatMissing;
@@ -108,7 +111,7 @@ export const entriesFromTable = (book: Book, rows: TableRow[], docId: string): E
   rows.map(({ debit: _debit, ...row }) => toEntry(book, row, docId));
 
 export interface Ingested {
-  doc: Pick<Doc, "type" | "status" | "message" | "fields" | "entryCount" | "duplicateCount">;
+  doc: Pick<Doc, "type" | "status" | "message" | "fields" | "entryCount" | "duplicateCount" | "applied">;
   entries: Entry[];
 }
 
@@ -140,9 +143,18 @@ export function ingestExtraction(book: Book, found: Extraction, docId: string, t
     return failed(found, `${found.taxYear}년 자료예요. 설정에서 신고 연도를 바꾼 뒤 다시 올려 주세요.`);
   }
   const answer = (key: keyof Book["answers"], text: string): Ingested => {
-    if (amount <= 0 || found.check) return failed(found, `${label}의 금액을 확인할 수 없어요. 설정에 직접 적어 주세요.`);
+    if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 1e12 || found.check) return failed(found, found.check ?? `${label}의 금액을 확인할 수 없어요. 설정에 직접 적어 주세요.`);
+    if (!found.taxYear || (key === "vatPrepaid" && found.taxHalf !== book.period.half)) {
+      return failed(found, "귀속연도나 과세기간을 대조하지 못했어요. 원본 확인 후 해당 기간 설정에 직접 적어 주세요.");
+    }
+    if (book.answers[key] != null) return failed(found, `${text}이 이미 있어 덮어쓰지 않았어요. 원본과 합계를 확인해 주세요.`);
     (book.answers as unknown as Record<string, unknown>)[key] = amount;
-    return done(`${text} ${won(amount)}을 넣었어요.`, field("금액", won(amount)));
+    const half = key === "vatPrepaid" ? found.taxHalf : undefined;
+    const result = done(`${text} ${won(amount)}을 넣었어요.`, [
+      ...field("귀속", `${found.taxYear}년${half ? ` ${half}기` : ""}`), ...field("금액", won(amount)),
+    ]);
+    result.doc.applied = { key, year: found.taxYear, half, amount };
+    return result;
   };
   switch (found.type) {
     case "yellow_umbrella": return answer("yellowUmbrella", "노란우산 납입액");
@@ -183,6 +195,7 @@ export function ingestExtraction(book: Book, found: Extraction, docId: string, t
     const entry: Entry = {
       ...toEntry(book, { ...found, date: found.date ?? today, direction: "purchase", evidence: "etc", supply: amount, vat: 0, total: amount, vatMissing: undefined, hint: "" }, docId),
       account: "donation", use: "business", reason: "기부금 영수증",
+      check: found.check ?? (!found.date ? "기부일과 금액을 확인해 주세요." : undefined),
     };
     return finish(book, found, entry, today);
   }
@@ -226,6 +239,7 @@ export function ingestExtraction(book: Book, found: Extraction, docId: string, t
 function finish(book: Book, found: Extraction, entry: Entry, today: string): Ingested {
   if (entry.date > today && !book.demo) entry.check ??= "앞날의 날짜로 읽혔어요. 날짜를 확인해 주세요.";
   const { added, duplicates } = addEntries(book, [entry]);
+  const conflict = duplicates ? book.entries.find((row) => row.docIds.includes(entry.docIds[0]!) && row.check)?.check : undefined;
   const fields: DocField[] = [
     ...field("사용처", entry.merchant),
     ...field("날짜", entry.date),
@@ -236,10 +250,10 @@ function finish(book: Book, found: Extraction, entry: Entry, today: string): Ing
   return {
     doc: {
       type: found.type,
-      status: entry.check && added.length ? "check" : "done",
-      message: duplicates
+      status: conflict || (entry.check && added.length) ? "check" : "done",
+      message: conflict ?? (duplicates
         ? "이미 있는 거래라 원본만 연결했어요."
-        : entry.check ?? `${entry.merchant} ${won(entry.total)}`,
+        : entry.check ?? `${entry.merchant} ${won(entry.total)}`),
       fields,
       entryCount: added.length,
       duplicateCount: duplicates,
@@ -265,6 +279,7 @@ export interface EntryPatch {
   confirm?: boolean;
   direction?: Entry["direction"];
   evidence?: Evidence;
+  gift?: Entry["gift"];
 }
 
 /** 사용자가 고친 내용을 반영하고, 같은 가게의 아직 안 고친 거래에도 똑같이 적용한다. */
@@ -272,6 +287,7 @@ export function patchEntry(book: Book, id: string, patch: EntryPatch): { entry: 
   const entry = book.entries.find((item) => item.id === id);
   if (!entry) return null;
   const { confirm, ...fields } = patch;
+  if (entry.gift && patch.gift === undefined && Object.keys(fields).length) entry.gift.deducted = false;
   Object.assign(entry, fields);
   if (patch.supply !== undefined || patch.vat !== undefined) {
     entry.total = entry.supply + entry.vat;
@@ -286,14 +302,14 @@ export function patchEntry(book: Book, id: string, patch: EntryPatch): { entry: 
   if (confirm) delete entry.check;
   entry.edited = true;
   let also = 0;
-  if ((patch.account || patch.use) && entry.direction === "purchase") {
+  if ((patch.account || patch.use) && entry.direction === "purchase" && !entry.check) {
     if (entry.use === "ask") entry.use = "business";
     entry.reason = "직접 고른 분류예요.";
     const key = learnedKey(entry);
     if (key) {
       book.learned[key] = { account: entry.account, use: entry.use };
       for (const other of book.entries) {
-        if (other.id === id || other.edited || other.direction !== "purchase") continue;
+        if (other.id === id || other.edited || other.check || other.gift || other.direction !== "purchase") continue;
         if (learnedKey(other) !== key) continue;
         Object.assign(other, book.learned[key], { reason: `${entry.merchant}에서 고른 대로 넣었어요.` });
         also += 1;
@@ -318,7 +334,23 @@ export function settlePeriod(book: Book): boolean {
   return true;
 }
 
+export function changeAnswers(book: Book, patch: Partial<Book["answers"]>) {
+  for (const doc of book.docs) {
+    const a = doc.applied;
+    if (a && a.year === book.period.year && (!a.half || a.half === book.period.half) && Object.hasOwn(patch, a.key)) delete doc.applied;
+  }
+  Object.assign(book.answers, patch);
+}
+
 export function removeDoc(book: Book, docId: string): void {
+  const source = book.docs.find((doc) => doc.id === docId)?.applied;
+  if (source) {
+    const { key, year, half, amount } = source;
+    const answers = year === book.period.year ? book.answers : book.pastAnswers?.[year];
+    if (half && (year !== book.period.year || half !== book.period.half)) {
+      if (book.pastVat?.[`${year}-${half}`] === amount) book.pastVat[`${year}-${half}`] = null;
+    } else if (answers?.[key] === amount) Object.assign(answers, { [key]: null });
+  }
   book.docs = book.docs.filter((doc) => doc.id !== docId);
   book.entries = book.entries
     .map((entry) => ({ ...entry, docIds: entry.docIds.filter((id) => id !== docId) }))

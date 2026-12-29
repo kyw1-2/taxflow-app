@@ -89,6 +89,14 @@ type TesseractWorker = import("tesseract.js").Worker;
 let worker: Promise<TesseractWorker> | null = null;
 let turn: Promise<unknown> = Promise.resolve();
 
+export async function closeOcr() {
+  if (!worker) return;
+  const ready = await worker.catch(() => null);
+  worker = null;
+  await turn.catch(() => undefined);
+  await ready?.terminate();
+}
+
 /** 한국어·영어 자료를 한 폴더에 모은다. */
 async function languageFolder(): Promise<string> {
   const folder = await mkdtemp(path.join(os.tmpdir(), "taxflow-ocr-"));

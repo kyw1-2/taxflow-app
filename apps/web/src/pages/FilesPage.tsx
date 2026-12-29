@@ -5,6 +5,7 @@ import clsx from "clsx";
 import {
   type DeductCategory, type DeductItem, type Doc, type Entry, type Pay,
   ACCOUNTS, DEDUCT_CATEGORIES, DEDUCT_LABEL, DOC_LABEL, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, itemLabel, itemStatus, vatStatus,
+  giftDecision, GIFT_SOURCE, RENTAL_CASE,
 } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { comma, day, monthOf, toNumber, won } from "../lib/format";
@@ -15,14 +16,15 @@ const PREVIEW = new Set(["jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "pd
 
 /** 올린 원본. 예시 자료와 표 파일은 그림이 없다. */
 function Original({ docs }: { docs: Doc[] }) {
-  const doc = docs.find((item) => PREVIEW.has(item.ext) && item.size > 0);
-  if (!doc) return null;
-  const url = `/api/documents/${doc.id}/file`;
-  return (
-    <figure className="original">
-      {doc.ext === "pdf" ? <iframe src={url} title={doc.name} /> : <a href={url} target="_blank" rel="noreferrer"><img src={url} alt={`${doc.name} 원본`} /></a>}
-    </figure>
-  );
+  return <>{docs.filter(item => item.size > 0).map(doc => {
+    const url = `/api/documents/${doc.id}/file`;
+    return <div key={doc.id}>
+      <a className="text-link" href={url} target="_blank" rel="noreferrer">원본 · {doc.name}</a>
+      {PREVIEW.has(doc.ext) && <figure className="original">
+        {doc.ext === "pdf" ? <iframe src={url} title={doc.name} /> : <a href={url} target="_blank" rel="noreferrer"><img src={url} alt={`${doc.name} 원본`} /></a>}
+      </figure>}
+    </div>;
+  })}</>;
 }
 
 /** 검토 중인 값은 한 번에 저장해야 일부만 수정된 채 계산되는 일이 없다. */
@@ -55,14 +57,12 @@ function ReviewSheet({ row, docs, onClose }: { row: Entry | Pay | DeductItem; do
   const number = (key: string, label: string, value: number, change?: (next: number) => void) =>
     <label className="field"><span>{label} (원)</span>
       <input type="number" name={key} defaultValue={value} onChange={(e) => change?.(Number(e.target.value))}
-        required inputMode="numeric" min={change ? -1e12 : key === "tax" ? 0 : 1} max={1e12} step="1" />
+        required inputMode="numeric" min={change ? -1e12 : key === "gross" || key === "amount" ? 1 : 0} max={1e12} step="1" />
     </label>;
   return (
     <Sheet title={name || "원본 확인"} onClose={onClose}>
       <p className="alert"><CircleAlert size={20} aria-hidden />{row.check}</p>
       <Original docs={docs.filter((doc) => row.docIds.includes(doc.id))} />
-      {docs.filter((doc) => row.docIds.includes(doc.id) && !PREVIEW.has(doc.ext)).map((doc) =>
-        <a key={doc.id} className="text-link" href={`/api/documents/${doc.id}/file`}>원본 받기 · {doc.name}</a>)}
       <form onSubmit={save} className="review-form">
         <label className="field"><span>{"gross" in row ? "소득 귀속일" : "거래일"}</span><input type="date" name="date" defaultValue={row.date} required /></label>
         {"merchant" in row ? <>
@@ -76,6 +76,10 @@ function ReviewSheet({ row, docs, onClose }: { row: Entry | Pay | DeductItem; do
         </> : "gross" in row ? <>
           {number("gross", "세전 금액", row.gross)}
           {number("tax", "기납부 소득세 · 지방세 제외", row.tax)}
+          {row.settledTax !== undefined && number("settledTax", "결정 소득세", row.settledTax)}
+          {number("pension", "국민연금", row.pension)}
+          {number("health", "건강보험", row.health)}
+          {number("employment", "고용보험", row.employment)}
         </> : number("amount", "금액", row.amount)}
         <p className="note">확인 후 해당 연도 계산에 사용해요. 분류와 공제 요건은 별도로 확인하세요.</p>
         {error && <p role="alert" className="alert">{error}</p>}
@@ -88,10 +92,46 @@ function ReviewSheet({ row, docs, onClose }: { row: Entry | Pay | DeductItem; do
   );
 }
 
+function InventoryForm({ entry }: { entry: Entry }) {
+  const { act, box } = useBox();
+  const gift = entry.gift;
+  const decision = giftDecision(box.business, entry);
+  const save = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    void act("PATCH", `/api/entries/${entry.id}`, { gift: {
+      kind: data.get("kind"), date: data.get("date"), market: Number(data.get("market")), incomeValue: Number(data.get("incomeValue")),
+      basis: data.get("basis"), deducted: data.has("deducted"), ordinary: data.has("ordinary"), ownRisk: data.has("ownRisk"),
+    } }, "사용·증여 사실을 기록했어요");
+  };
+  return <details className="more">
+    <summary>매입한 재고를 가사 사용·무상 증여했나요?</summary>
+    <p className="note">한 매입에 한 번만 기록하세요. 별도 매출로 중복 입력하지 마세요. 사용·증여일의 부가세와 해당 연도 총수입을 따로 계산해요.</p>
+    <form className="review-form" onSubmit={save} key={JSON.stringify(gift)}>
+      <label className="field"><span>사용 유형</span><select name="kind" defaultValue={gift?.kind ?? "unknown"}>
+        <option value="unknown">확인 중</option><option value="private">사업자 본인 가사 소비</option>
+        <option value="customer">일반 고객 무상 증여</option><option value="rental">렌탈 가입 모집 수탁자 사은품</option>
+      </select></label>
+      <label className="field"><span>실제 사용·증여일</span><input type="date" required min={entry.date} max={box.today} name="date" defaultValue={gift?.date} /></label>
+      <label className="field"><span>시가 · 부가세 제외 (원)</span><input type="number" name="market" min="0" max="1000000000000" defaultValue={gift?.market} /></label>
+      <label className="field"><span>소득세용 소비·지급 당시 가액 (원)</span><input type="number" name="incomeValue" min="0" max="1000000000000" defaultValue={gift?.incomeValue} /></label>
+      <label className="field"><span>시가·가액 근거 (비교 거래 등)</span><input name="basis" maxLength={120} defaultValue={gift?.basis} /></label>
+      <label><input name="deducted" type="checkbox" defaultChecked={gift?.deducted} /> 과세사업용으로 취득해 매입세액을 공제받았어요.</label>
+      <label><input name="ordinary" type="checkbox" defaultChecked={gift?.ordinary} /> 일반 과세 재고이며 주된 거래 대가에 포함되지 않았고, 견본품·재난물품·마일리지·감가상각자산 등 예외가 없어요.</label>
+      <label><input name="ownRisk" type="checkbox" defaultChecked={gift?.ownRisk} /> 렌탈 모집인인 경우: 지급 의무·비용 보전 없이 자기 책임과 계산으로 구입·지급하고 렌탈료에 포함하지 않았어요.</label>
+      <button className="button" type="submit">사용·증여 기록 저장</button>
+      {gift && <button className="text-link" type="button" onClick={() => void act("PATCH", `/api/entries/${entry.id}`, { gift: null })}>사용·증여 기록 해제</button>}
+    </form>
+    {decision && <p role="status">{!decision.supply && "검토 필요 · "}{decision.why} · 매출세액 {won(decision.vat)} · 총수입 산입 {won(decision.revenue)} {decision.incomeReview}</p>}
+    <p className="note">부가가치세법 제10·29·30조, 소득세법 제25조②<br />{[GIFT_SOURCE, RENTAL_CASE].map(ref => <a className="text-link" key={ref.url} href={ref.url} target="_blank" rel="noreferrer">{ref.name} </a>)}</p>
+  </details>;
+}
+
 function EntrySheet({ entry, onClose }: { entry: Entry; onClose: () => void }) {
   const { box, act } = useBox();
   const { business: book } = box;
   const status = vatStatus(entry, book);
+  const otherYear = !entry.date.startsWith(`${book.period.year}-`);
   const patch = (body: object) => act("PATCH", `/api/entries/${entry.id}`, body);
   const sale = entry.direction === "sale";
   if (entry.check) return <ReviewSheet row={entry} docs={book.docs} onClose={onClose} />;
@@ -109,11 +149,12 @@ function EntrySheet({ entry, onClose }: { entry: Entry; onClose: () => void }) {
             </select>
           </label>
           <p className={clsx("vat-line", status.ok && "ok")}>
-            {status.ok ? `부가세 ${won(entry.vat)}을 돌려받아요.` : status.why}
+            {otherYear ? "다른 연도 자료예요. 해당 연도로 바꿔 공제 여부를 확인하세요." : status.ok ? `매입세액 ${won(entry.vat)} 공제 추정` : status.why}
           </p>
         </>
       )}
       <Original docs={book.docs.filter((doc) => entry.docIds.includes(doc.id))} />
+      {(entry.gift || (!sale && entry.account === "goods")) && <InventoryForm entry={entry} />}
       <details className="more">
         <summary>읽은 값 고치기</summary>
         <Field label="거래처" value={entry.merchant} onSave={(merchant) => patch({ merchant })} />
@@ -153,6 +194,7 @@ function Entries() {
       .filter((entry) => {
         if (word && !`${entry.merchant} ${ACCOUNTS[entry.account].label} ${entry.total}`.toLowerCase().includes(word.replaceAll(",", ""))) return false;
         if (show === "review") return entry.use === "ask" || Boolean(entry.check);
+        if (show !== "all" && !entry.date.startsWith(`${book.period.year}-`)) return false;
         if (show === "sale") return entry.direction === "sale";
         if (show === "deduct") return vatStatus(entry, book).ok;
         if (show === "blocked") return entry.direction === "purchase" && !vatStatus(entry, book).ok;
@@ -190,7 +232,7 @@ function Entries() {
                     <span className="row-main"><b>{entry.merchant}</b><span>{day(entry.date)} · {entry.use === "personal" ? "개인" : ACCOUNTS[entry.account].label}</span></span>
                     <span className="row-side">
                       <b className={entry.direction === "sale" ? "plus" : undefined}>{entry.direction === "sale" ? "+" : ""}{won(entry.total)}</b>
-                      {entry.use === "ask" || entry.check ? <span className="tag warn">확인해 주세요</span> : entry.direction === "sale" ? null : <span className={status.ok ? "ok" : undefined}>{status.ok ? `부가세 ${won(entry.vat)} 공제` : "부가세 공제 안 됨"}</span>}
+                      {entry.use === "ask" || entry.check ? <span className="tag warn">확인해 주세요</span> : !entry.date.startsWith(`${book.period.year}-`) ? <span>다른 연도 · 제외</span> : entry.direction === "sale" ? null : <span className={status.ok ? "ok" : undefined}>{status.ok ? `부가세 ${won(entry.vat)} 공제` : "부가세 공제 안 됨"}</span>}
                     </span>
                   </button>
                 </li>
@@ -337,7 +379,6 @@ function DocSheet({ doc, onClose }: { doc: Doc; onClose: () => void }) {
       <p className={clsx("vat-line", doc.status === "done" && "ok")}>{doc.message}</p>
       {doc.fields.length > 0 && <dl className="read">{doc.fields.map((field) => <div key={field.label}><dt>{field.label}</dt><dd>{field.value}</dd></div>)}</dl>}
       <Original docs={[doc]} />
-      {doc.size > 0 && <a className="button quiet" href={`/api/documents/${doc.id}/file`} target="_blank" rel="noreferrer">원본 열기</a>}
       <button type="button" className="button danger" onClick={() => { onClose(); void act("DELETE", `/api/documents/${doc.id}`, undefined, "파일과 거기서 읽은 내용을 지웠어요"); }}><Trash2 size={18} aria-hidden /> 파일과 읽은 내용 지우기</button>
     </Sheet>
   );

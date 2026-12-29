@@ -5,6 +5,7 @@ export * from "./extract";
 export * from "./table";
 export * from "./ledger";
 export * from "./tax";
+export * from "./gift";
 export * from "./savings";
 export * from "./forms";
 export * from "./demo";

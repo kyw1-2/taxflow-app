@@ -35,6 +35,18 @@ export type AccountCode =
   | "asset"
   | "sales";
 
+/** 과세사업용 재고를 취득한 뒤 별도로 발생한 사용·증여 사실. OCR로 만들지 않는다. */
+export interface InventoryUse {
+  date: string;
+  kind: "private" | "customer" | "rental" | "unknown";
+  ownRisk: boolean;
+  market: number;
+  incomeValue: number;
+  basis: string;
+  deducted: boolean;
+  ordinary: boolean;
+}
+
 export interface Entry {
   id: string;
   docIds: string[];
@@ -64,6 +76,7 @@ export interface Entry {
   check?: string;
   /** 사용자가 고친 항목은 다시 자동 분류하지 않는다. */
   edited?: boolean;
+  gift?: InventoryUse | null;
 }
 
 export type DocType =
@@ -112,6 +125,8 @@ export interface Doc {
   duplicateCount: number;
   /** 매출인지 매입인지 파일만으로 알 수 없어 매입으로 넣은 경우 */
   unsure?: boolean;
+  /** 설정에 자동 반영한 단일 금액의 출처. 직접 수정 시 연결을 해제한다. */
+  applied?: { key: keyof Answers; year: number; half?: 1 | 2; amount: number };
 }
 
 export interface Profile {
@@ -165,6 +180,7 @@ export interface Book {
   period: Period;
   pastAnswers?: Record<number, Answers>;
   pastVat?: Record<string, number | null>;
+  vatFilingDates?: Record<string, string>;
   profile: Profile;
   answers: Answers;
   docs: Doc[];

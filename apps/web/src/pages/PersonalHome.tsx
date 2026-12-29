@@ -49,6 +49,8 @@ export function PersonalHome() {
     <div className="page">
       <UploadReportCard />
       <ReviewNotice />
+      {result.reviewReasons.length > 0 && <details className="more"><summary>검토 필요 · 추정 근거 {result.reviewReasons.length}건</summary>
+        <ul className="notes">{result.reviewReasons.map(reason => <li key={reason}>{reason}</li>)}</ul></details>}
       <section className="hero">
         <p>{result.year}년 {may ? "종합소득세" : "연말정산"}</p>
         {result.ready ? (
@@ -71,7 +73,9 @@ export function PersonalHome() {
                 <div><dt>소득공제</dt><dd>{won(result.deductions.total)}</dd></div>
                 <div><dt>과세표준</dt><dd>{won(result.base)}</dd></div>
                 <div><dt>산출세액</dt><dd>{won(result.tax)}</dd></div>
-                <div><dt>감면·세액공제</dt><dd>{won(result.reduction + result.credits.total)}</dd></div>
+                {result.gross > 0 && <div><dt>그중 근로소득분 (소득세법 §61)</dt><dd>{won(result.wageTax)}</dd></div>}
+                <div><dt>세액감면</dt><dd>{won(result.reduction)}</dd></div>
+                <div><dt>세액공제</dt><dd>{won(result.credits.total)}</dd></div>
                 <div><dt>결정세액</dt><dd>{won(result.finalTax)}</dd></div>
                 <div><dt>이미 낸 소득세</dt><dd>{won(result.withheld)}</dd></div>
               </dl>

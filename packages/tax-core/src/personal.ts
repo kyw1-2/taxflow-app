@@ -103,6 +103,8 @@ export type PayMethod = "card" | "debit" | "cash";
 export interface DeductItem {
   id: string;
   docIds: string[];
+  /** 상호로만 추정한 체육시설. 지정 사업자·시설이용분 확인 전에는 일반 결제로 분류한다. */
+  sportsCandidate?: boolean;
   category: DeductCategory;
   /** 무엇으로 냈는지. 의료비를 카드로 내면 의료비와 카드 공제를 둘 다 받는다. */
   pay: PayMethod | null;
@@ -216,7 +218,7 @@ export function wageDeduction(gross: number): number {
 
 /** 소득세법 제59조 */
 export function wageCredit(tax: number, gross: number): number {
-  const credit = tax <= 1_300_000 ? tax * 0.55 : 715_000 + (tax - 1_300_000) * 0.3;
+  const credit = tax <= 1_300_000 ? tax * 55 / 100 : 715_000 + (tax - 1_300_000) * 30 / 100;
   const cap =
     gross <= 33_000_000 ? 740_000
       : gross <= 70_000_000 ? Math.max(660_000, 740_000 - (gross - 33_000_000) * 0.008)
@@ -278,8 +280,15 @@ const RULES: { category: DeductCategory; words: RegExp }[] = [
   { category: "uniform", words: /교복|학생복|스마트학생복|엘리트학생복|아이비클럽/ },
   { category: "market", words: /전통시장|재래시장|[가-힣]{2,}시장(?!조사)/ },
   { category: "transit", words: /코레일|한국철도|KTX|SRT|지하철|교통공사|시내버스|고속버스|시외버스|티머니|캐시비|후불교통/i },
-  { category: "culture", words: /서점|교보문고|영풍문고|알라딘|YES24|예스24|CGV|롯데시네마|메가박스|영화|공연|뮤지컬|박물관|미술관|헬스|피트니스|수영장|스포츠센터/i },
+  { category: "culture", words: /서점|교보문고|영풍문고|알라딘|YES24|예스24|CGV|롯데시네마|메가박스|영화|공연|뮤지컬|박물관|미술관/i },
 ];
+
+// 조특법 제20617호 부칙 제23조: 시설을 이용하기 위해 지급한 날짜로 판단한다.
+const SPORTS_START = "2025-07-01";
+const SPORTS = /헬스(?!케어)|피트니스|휘트니스|수영장|스포츠센터|체력단련장/;
+const sportsTooEarly = (item: DeductItem) => item.category === "culture" &&
+  (item.sportsCandidate || SPORTS.test(item.name)) && item.date < SPORTS_START;
+const sportsReview = "체육시설은 일반 결제로 계산했어요. 지정 수영장·체력단련장의 시설이용분만 원본과 대조한 뒤 문화체육으로 바꿔 주세요. 개인강습비·입회금은 제외해요.";
 
 /** 카드로 내도 카드공제에서 빠지는 지출 (조특법 시행령 제121조의2 제6항) */
 const NOT_COUNTED = /보험료|국세|지방세|세무서|구청|시청|전기요금|한국전력|수도|도시가스|통신|SK텔레콤|SKT|\bKT\b|LG\s?U|관리비|하이패스|도로공사|상품권|면세점|자동차판매/i;
@@ -287,10 +296,14 @@ const NOT_COUNTED = /보험료|국세|지방세|세무서|구청|시청|전기�
 const methodOf = (evidence: string, debit?: boolean): PayMethod | null =>
   evidence === "card" ? (debit ? "debit" : "card") : evidence.startsWith("cash_receipt") ? "cash" : null;
 
-export function classifyPersonal(name: string, evidence: string, debit?: boolean): Pick<DeductItem, "category" | "pay" | "reason"> {
+export function classifyPersonal(name: string, evidence: string, debit?: boolean, date?: string | null): Pick<DeductItem, "category" | "pay" | "reason" | "sportsCandidate"> {
   const pay = methodOf(evidence, debit);
   const blocked = name.match(NOT_COUNTED)?.[0];
   if (blocked) return { category: "none", pay: null, reason: `'${blocked}'은 공제에서 빠지는 지출이에요.` };
+  if (pay && SPORTS.test(name)) {
+    return { category: "usage", pay, sportsCandidate: true, reason: date && date < SPORTS_START
+      ? "2025년 7월 1일 전 체육시설 지출은 일반 결제로 계산해요." : sportsReview };
+  }
   for (const rule of RULES) {
     const hit = name.match(rule.words)?.[0];
     if (!hit) continue;
@@ -364,7 +377,7 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
     }
     const pay: Pay = { id: nextId("p"), docIds: [docId], kind, date, check, ...found.pay };
     book.pays.push(pay);
-    if (kind !== "freelance" && date.startsWith(String(book.year))) {
+    if (!check && kind !== "freelance" && date.startsWith(String(book.year))) {
       book.person.company ||= found.pay.payer;
       book.person.companyNo ||= found.pay.payerNo ?? "";
     }
@@ -389,8 +402,11 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
   }
 
   if (found.bundle) {
+    if (found.check) return failDoc(found.type, found.check);
     if (found.bundle.length === 0) return failDoc(found.type, "간소화 자료인데 항목을 읽지 못했어요. 홈택스에서 받은 PDF 그대로 올려 주세요.");
-    const year = found.taxYear ?? book.year;
+    const year = found.taxYear;
+    if (!year || !Number.isInteger(year) || year < 2000 || year > 2099) return failDoc(found.type, "간소화 자료의 귀속연도를 확인할 수 없어 반영하지 않았어요. 원본을 확인해 주세요.");
+    if (found.bundle.some(({ amount }) => !Number.isSafeInteger(amount) || amount < 0)) return failDoc(found.type, "간소화 금액을 확인할 수 없어 반영하지 않았어요. 원본을 확인해 주세요.");
     // 간소화 자료를 항목별로 받는 경우 다른 항목과 다른 연도는 유지한다.
     const keys = found.bundle.map(({ category }) => BUNDLE_MAP[category]);
     book.items = book.items.filter((item) => item.source !== "hometax" || !item.date.startsWith(String(year)) ||
@@ -422,7 +438,7 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
   if (found.type === "income_notice" || found.type === "invoice") return failDoc(found.type, `${label}은 개인 공제에 쓰이지 않아요.`);
   const picked = category
     ? { category, pay: methodOf(found.evidence, found.debit), reason: label }
-    : classifyPersonal(found.merchant.trim(), found.evidence, found.debit);
+    : classifyPersonal(found.merchant.trim(), found.evidence, found.debit, found.date);
   const item: DeductItem = {
     id: nextId("i"), docIds: [docId], ...picked,
     date: found.date ?? today, name: found.merchant || label, amount, source: "receipt",
@@ -455,24 +471,29 @@ export const itemLabel = (item: Pick<DeductItem, "category" | "pay">) =>
 
 /** 카드 내역 파일은 줄마다 넣지 않고 공제 종류별 합계로 묶는다. */
 export function ingestPersonalTable(book: PersonalBook, table: TableResult, docId: string): PersonalIngest {
+  const pending = table.rows.find((row) => row.check);
+  if (pending || table.skipped) return failDoc("table", `${pending?.check ?? `읽지 못한 행이 ${table.skipped}건 있어요.`} 표 전체를 반영하지 않았어요. 원본을 고쳐 다시 올려 주세요.`);
   const groups = new Map<string, DeductItem & { count: number }>();
+  let count = 0;
   for (const row of table.rows) {
     if (row.direction === "sale" || !row.date.startsWith(String(book.year))) continue;
-    const picked = classifyPersonal(`${row.merchant} ${row.hint}`, row.evidence, row.debit);
-    const key = `${picked.category}:${picked.pay}`;
+    count += 1;
+    const picked = classifyPersonal(`${row.merchant} ${row.hint}`, row.evidence, row.debit, row.date);
+    // 상호별 자격과 지급일이 다르므로 체육시설 후보는 한 행씩 원본과 대조한다.
+    const key = picked.sportsCandidate ? `sports:${count}` : `${picked.category}:${picked.pay}`;
     const group = groups.get(key) ?? {
-      id: nextId("i"), docIds: [docId], ...picked, date: row.date, name: "", amount: 0, source: "receipt" as const, count: 0,
+      id: nextId("i"), docIds: [docId], ...picked, date: row.date, name: picked.sportsCandidate ? row.merchant : "", amount: 0, source: "receipt" as const, count: 0,
     };
     group.amount += row.total;
     group.count += 1;
     if (row.date > group.date) group.date = row.date;
     groups.set(key, group);
   }
-  const items = [...groups.values()].map(({ count, ...item }) => ({ ...item, name: `카드 내역 ${count}건` }));
+  const items = [...groups.values()].map(({ count, ...item }) => ({ ...item, name: item.name || `카드 내역 ${count}건` }));
   if (items.length === 0) return failDoc("table", `${book.year}년에 쓴 내역이 없어요.`);
   book.items.push(...items);
   return {
-    doc: okDoc("table", `${table.rows.length}건을 공제 종류별로 나눴어요.`, items.map((item) => ({ label: itemLabel(item), value: won(item.amount) })), items.length),
+    doc: okDoc("table", `${book.year}년 지출 ${count}건을 공제 종류별로 나눴어요.`, items.map((item) => ({ label: itemLabel(item), value: won(item.amount) })), items.length),
     itemIds: items.map((item) => item.id),
   };
 }
@@ -480,7 +501,7 @@ export function ingestPersonalTable(book: PersonalBook, table: TableResult, docI
 /** 안경·교복의 별도 공제와 간소화 카드 사용액이 겹치지 않게 한다. */
 export function countCardPayment(item: DeductItem, book: PersonalBook): boolean {
   if (!item.pay || !["usage", "medicalSelf", "medicalFamily", "glasses", "uniform"].includes(item.category)) return false;
-  return item.category === "usage" || !book.items.some((other) => other.source === "hometax" &&
+  return item.category === "usage" || !book.items.some((other) => other.source === "hometax" && !other.check &&
     other.category === "usage" && other.pay === item.pay && other.date.startsWith(String(book.year)));
 }
 
@@ -489,17 +510,24 @@ export function itemStatus(item: DeductItem, book: PersonalBook): { ok: boolean;
   if (item.check) return { ok: false, why: item.check };
   if (item.category === "none") return { ok: false, why: item.reason };
   if (!item.date.startsWith(String(book.year))) return { ok: false, why: `${book.year}년 지출이 아니에요.` };
+  if (sportsTooEarly(item)) {
+    return { ok: false, why: "체육시설 우대는 2025년 7월 1일 지급분부터예요. 일반 카드·현금영수증으로 바꿔 주세요." };
+  }
   if (item.source !== "receipt" || item.keep) return { ok: true, why: item.reason };
   const medical = ["medicalSelf", "medicalFamily"];
-  const has = book.items.some((other) => other.source === "hometax" && other.date.startsWith(String(book.year)) && (
+  const has = book.items.some((other) => other.source === "hometax" && !other.check && other.date.startsWith(String(book.year)) && (
+    (item.sportsCandidate && item.category === "usage" && other.category === "culture" && item.date >= SPORTS_START) ||
     (other.category === item.category && (item.category !== "usage" || item.pay === other.pay)) ||
     (medical.includes(item.category) && medical.includes(other.category))
   ));
-  return has ? { ok: false, why: "같은 항목의 간소화 자료가 있어 중복 방지를 위해 뺐어요." } : { ok: true, why: item.reason };
+  if (has) return { ok: false, why: "같은 항목의 간소화 자료가 있어 중복 방지를 위해 뺐어요." };
+  if (item.sportsCandidate && item.category === "culture") return { ok: true, why: "직접 선택한 문화체육 사용분이에요. 지정 사업자와 시설이용분을 확인해 주세요." };
+  return { ok: true, why: item.reason };
 }
 
 export interface PersonalReturn {
   year: number;
+  reviewReasons: string[];
   /** 5월 종합소득세 신고 대상인지, 회사 연말정산인지 */
   filing: "year_end" | "income_tax";
   gross: number;
@@ -520,6 +548,8 @@ export interface PersonalReturn {
   rate: number;
   minus: number;
   tax: number;
+  /** 소득세법 제61조 제1항: 보험료·의료비·교육비·월세 세액공제의 합산 한도 */
+  wageTax: number;
   reduction: number;
   credits: {
     wage: number; child: number; birth: number; marriage: number; pension: number; insurance: number; medical: number;
@@ -545,18 +575,8 @@ export function calculatePersonal(book: PersonalBook): PersonalReturn {
 
 function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const { answers, year } = book;
-  const sums: Partial<Record<DeductCategory, number>> = {};
-  const usage: CardUsage = { card: 0, debit: 0, cash: 0, culture: 0, market: 0, transit: 0 };
-  for (const item of book.items) {
-    if (!itemStatus(item, book).ok) continue;
-    sums[item.category] = (sums[item.category] ?? 0) + item.amount;
-    if (item.category === "market" || item.category === "transit" || item.category === "culture") usage[item.category] += item.amount;
-    else if (item.pay && countCardPayment(item, book)) usage[item.pay] += item.amount;
-  }
-  // 카드 취소가 한 해 사용액보다 크더라도 음수 공제는 만들지 않는다.
-  for (const key of Object.keys(usage) as (keyof CardUsage)[]) usage[key] = Math.max(0, usage[key]);
-  const of = (category: DeductCategory) => Math.max(0, sums[category] ?? 0);
-
+  const reviewReasons = new Set<string>();
+  if (year < 2025 || year > 2026) reviewReasons.add(`${year}년 귀속은 전체 공제·감면 규정을 검증하지 않았어요. 해당 연도 법령을 확인해 주세요.`);
   const pays = yearPays(book);
   const yearly = pays.filter((pay) => pay.kind === "yearly");
   const slips = pays.filter((pay) => pay.kind === "payslip");
@@ -566,6 +586,8 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const add = (key: "gross" | "tax" | "pension" | "health" | "employment") =>
     Math.round(wages.reduce((acc, pay) => acc + pay[key], 0) * scale);
   const gross = yearly.length ? add("gross") : answers.gross ?? add("gross");
+  if (!yearly.length && months > 0 && months < 12) reviewReasons.add(`급여명세서 ${months}개월분을 연환산했어요. 연간 원천징수영수증과 대조해 주세요.`);
+  if (yearly.length > 1) reviewReasons.add("근무처별 원천징수영수증에 전 직장 소득이 중복 합산됐는지 확인해 주세요.");
   const free = pays.filter((pay) => pay.kind === "freelance");
   const freelance = free.reduce((acc, pay) => acc + pay.gross, 0);
   const paidAtWork = yearly.length
@@ -575,10 +597,39 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
 
   const wageIncome = gross - wageDeduction(gross);
   const simpleOk = answers.bigFreelance !== true && freelance < 75_000_000;
+  if (freelance > 0) {
+    if (!simpleOk) reviewReasons.add("단순경비율 대상이 아니어서 경비를 반영하지 않았어요. 장부 또는 기준경비율을 확인해 주세요.");
+    else {
+      if (!FREELANCE_CODES.some(({ code }) => code === answers.freelanceCode) || answers.bigFreelance == null) reviewReasons.add("업종과 직전 연도 수입을 확인하기 전까지 단순경비율 적용은 추정이에요.");
+      if (year !== RATE_NOTICE.year) reviewReasons.add(`${year}년 귀속 경비율 대신 ${RATE_NOTICE.year}년 경비율로 추정했어요.`);
+    }
+    if (gross > 0 && (!yearly.length || yearly.some((pay) => pay.settledTax == null))) reviewReasons.add("합산 신고의 기납부세액은 연말정산한 근로소득 결정세액과 대조해 주세요.");
+  }
   const freelanceExpense = simpleOk ? simpleExpense(freelance, answers.freelanceCode) : 0;
   const freelanceIncome = freelance - freelanceExpense;
   const income = wageIncome + freelanceIncome;
   const filing = freelance > 0 || (!gross && (answers.job === "freelancer" || answers.job === "both")) ? "income_tax" : "year_end";
+
+  const sums: Partial<Record<DeductCategory, number>> = {};
+  const usage: CardUsage = { card: 0, debit: 0, cash: 0, culture: 0, market: 0, transit: 0 };
+  for (const item of book.items) {
+    const status = itemStatus(item, book);
+    if (!status.ok) {
+      if (item.date.startsWith(String(year)) && sportsTooEarly(item)) reviewReasons.add(status.why);
+      continue;
+    }
+    if (item.sportsCandidate && item.date >= SPORTS_START && item.category === "usage" && gross <= 70_000_000) reviewReasons.add(sportsReview);
+    sums[item.category] = (sums[item.category] ?? 0) + item.amount;
+    if (item.category === "culture" && gross > 70_000_000) {
+      // 고소득자는 문화체육 우대 없이 원래 결제수단의 공제율로 계산한다.
+      if (!item.pay || item.source === "hometax") reviewReasons.add("문화체육 합계의 결제수단을 확인할 수 없어 일반 신용카드로 추정했어요.");
+      usage[item.pay ?? "card"] += item.amount;
+    } else if (item.category === "market" || item.category === "transit" || item.category === "culture") usage[item.category] += item.amount;
+    else if (item.pay && countCardPayment(item, book)) usage[item.pay] += item.amount;
+  }
+  // 카드 취소가 한 해 사용액보다 크더라도 음수 공제는 만들지 않는다.
+  for (const key of Object.keys(usage) as (keyof CardUsage)[]) usage[key] = Math.max(0, usage[key]);
+  const of = (category: DeductCategory) => Math.max(0, sums[category] ?? 0);
 
   const older = answers.olderChildren ?? 0;
   const younger = answers.youngerChildren ?? 0;
@@ -588,9 +639,11 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const extra = Math.min(answers.seniors ?? 0, answers.parents ?? 0) * 1_000_000 + Math.min(answers.disabled ?? 0, people) * 2_000_000;
   const pension = Math.max(add("pension"), of("publicPension"));
   const hasWage = gross > 0;
-  const health = itemized && hasWage ? Math.max(add("health") + add("employment"), of("healthInsurance")) : 0;
-  const housing = hasWage && gross <= 70_000_000 && answers.noHouse === true ? Math.floor(Math.min(of("housingSavings"), year < 2024 ? 2_400_000 : 3_000_000) * 0.4) : 0;
+  // 소득세법 제52조, 조특법 제87조·제126조의2: 근로소득에서만 차감한다.
+  const health = itemized && hasWage ? Math.min(wageIncome, Math.max(add("health") + add("employment"), of("healthInsurance"))) : 0;
+  const housing = hasWage && gross <= 70_000_000 && answers.noHouse === true ? Math.min(wageIncome - health, Math.floor(Math.min(of("housingSavings"), year < 2024 ? 2_400_000 : 3_000_000) * 0.4)) : 0;
   const card = cardDeduction(usage, gross, kids, year);
+  card.deduction = Math.min(wageIncome - health - housing, card.deduction);
   const yellow = freelance > 0 ? Math.min(freelanceIncome, of("yellowUmbrella"), yellowUmbrellaCap(freelanceIncome, year)) : 0;
   // 그 밖의 소득공제는 합쳐서 연 2,500만원까지 (조특법 제132조의2)
   const others = Math.min(25_000_000, housing + (hasWage ? card.deduction : 0) + yellow);
@@ -599,9 +652,13 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const { rate, minus } = bracketOf(base);
   const tax = incomeTaxOn(base);
 
-  const wageShare = income > 0 ? wageIncome / income : 0;
-  const reductionRate = answers.smallCompany === "youth" ? 0.9 : answers.smallCompany === "other" ? 0.7 : 0;
-  const reduction = Math.min(2_000_000, Math.floor(tax * wageShare * reductionRate));
+  // 원 단위로 한 번만 절사한다. 비율을 먼저 실수로 만들면 경계에서 1원이 달라진다.
+  const wagePortion = (percent: number) => income > 0
+    ? Number(BigInt(tax) * BigInt(wageIncome) * BigInt(percent) / (BigInt(income) * 100n)) : 0;
+  const wageTax = wagePortion(100);
+  const reductionRate = answers.smallCompany === "youth" ? 90 : answers.smallCompany === "other" ? 70 : 0;
+  const reduction = Math.min(2_000_000, wagePortion(reductionRate));
+  if (reduction > 0) reviewReasons.add("근로소득 전액을 감면 대상으로 가정했어요. 중소기업 업종·감면기간과 대상 급여를 확인해 주세요.");
 
   let left = tax - reduction;
   const take = (value: number) => {
@@ -609,16 +666,22 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
     left -= used;
     return used;
   };
-  const wageTax = Math.floor(tax * wageShare);
-  const wage = hasWage && tax > 0 ? take(wageCredit(wageTax, gross) * (wageTax > 0 ? 1 - reduction / wageTax : 1)) : 0;
+  const wage = wageTax > 0 ? take(wageCredit(wageTax, gross) * (wageTax - reduction) / wageTax) : 0;
   const marriage = answers.married && year >= 2024 && year <= 2026 ? take(500_000) : 0;
+  if (marriage > 0) reviewReasons.add("혼인신고 연도와 생애 1회 공제 여부를 확인해 주세요. 혼인무효 후 수정신고 등은 별도 검토가 필요해요.");
   const child = take(childCredit(older, year));
   const birth = take(birthCredit(answers.newborn ?? 0, year));
   const onlyWage = freelance === 0;
   const pensionRate = (onlyWage ? gross <= 55_000_000 : income <= 45_000_000) ? 0.15 : 0.12;
-  const pensionCredit = take(pensionCreditBase(of("pensionSavings"), of("retirementPension")) * pensionRate);
   const wants = itemized && hasWage;
-  const insurance = wants ? take(Math.min(of("insurance"), 1_000_000) * 0.12) : 0;
+  // 제61조①·시행령 제119조의3①: 아래 네 항목만 공유하는 한도. 제59조 근로소득세액공제는 별도다.
+  let specialLeft = wageTax;
+  const takeSpecial = (value: number) => {
+    const used = wants ? take(Math.min(value, specialLeft)) : 0;
+    specialLeft -= used;
+    return used;
+  };
+  const insurance = takeSpecial(Math.min(of("insurance"), 1_000_000) * 12 / 100);
 
   // 총급여 3%를 넘는 의료비만. 문턱은 가족 의료비에서 먼저 깎는다 (제59조의4 제2항)
   const floor = gross * 0.03;
@@ -627,17 +690,18 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const family = Math.max(0, of("medicalFamily") - Math.max(0, refunded - of("medicalSelf") - of("glasses")));
   const familyOver = Math.min(7_000_000, Math.max(0, family - floor));
   const selfOver = Math.max(0, self - Math.max(0, floor - family));
-  const medical = wants ? take((familyOver + selfOver) * 0.15) : 0;
+  const medical = takeSpecial((familyOver + selfOver) * 15 / 100);
 
   const seats = Math.max(1, kids);
   const educationBase = of("educationSelf")
     + Math.min(of("educationChild") + Math.min(of("uniform"), 500_000 * seats), 3_000_000 * seats)
     + Math.min(of("educationUniv"), 9_000_000 * seats);
-  const education = wants ? take(educationBase * 0.15) : 0;
+  const education = takeSpecial(educationBase * 15 / 100);
   const rentOk = answers.noHouse === true && gross <= (year < 2024 ? 70_000_000 : 80_000_000) && income <= (year < 2024 ? 60_000_000 : 70_000_000);
   const rentBase = Math.min(of("rent"), year < 2024 ? 7_500_000 : 10_000_000);
   const rentRate = gross <= 55_000_000 && income <= 45_000_000 ? 0.17 : 0.15;
-  const rent = wants && rentOk ? take(rentBase * rentRate) : 0;
+  const rent = rentOk ? takeSpecial(rentBase * Math.round(rentRate * 100) / 100) : 0;
+  if (of("rent")) reviewReasons.add("월세는 무주택 요건, 임대차계약·전입 주소, 지급액과 배우자 중복 신청 여부를 확인해 주세요.");
   const tenth = (value: number) => (Math.min(value, 100_000) * 100) / 110;
   // 조특법 제76조·제58조. 사업자의 10만원 초과분은 필요경비 검토 대상이다.
   const politicalSum = Math.min(of("political"), onlyWage ? income : 100_000);
@@ -646,10 +710,15 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const homeSum = Math.min(of("hometown"), !onlyWage ? 100_000 : year < 2025 ? 5_000_000 : 20_000_000);
   const hometown = take(tenth(homeSum) + Math.min(Math.max(0, homeSum - 100_000), 100_000) * (year >= 2026 ? 0.4 : 0.15)
     + Math.max(0, homeSum - 200_000) * 0.15);
-  const gift = Math.min(of("donation"), income * 0.3);
-  const donation = wants ? take(Math.min(gift, 10_000_000) * 0.15 + Math.max(0, gift - 10_000_000) * 0.3) : 0;
   const standard = itemized && hasWage ? 0 : take(hasWage ? 130_000 : 70_000);
   const efile = freelance > 0 && answers.selfFiling !== false ? take(incomeFilingCredit(year)) : 0;
+  // 제61조②의 공제군 한도를 먼저 적용하고, ③의 전체 초과액만큼 연금계좌 미공제로 본다.
+  const pensionRequested = Math.floor(pensionCreditBase(of("pensionSavings"), of("retirementPension")) * Math.round(pensionRate * 100) / 100);
+  const donationRoom = Math.max(0, tax - child - birth - pensionRequested - insurance - medical - education - political - hometown - standard);
+  const gift = Math.min(of("donation"), Math.floor(income * 30 / 100));
+  const donation = wants ? take(Math.min(donationRoom, (Math.min(gift, 10_000_000) * 15 + Math.max(0, gift - 10_000_000) * 30) / 100)) : 0;
+  if (of("donation")) reviewReasons.add("일반 기부금은 비종교단체 기부로 추정해요. 기부금 유형·필요경비 산입·이월액을 확인해 주세요.");
+  const pensionCredit = take(pensionRequested);
   const credits = {
     wage, child, birth, marriage, pension: pensionCredit, insurance, medical, education, donation, political, hometown, rent, standard, efile,
     total: wage + child + birth + marriage + pensionCredit + insurance + medical + education + donation + political + hometown + rent + standard + efile,
@@ -662,7 +731,7 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   };
   const finalTax = tax - reduction - credits.total;
   return {
-    year, filing, gross, payMonths: yearly.length || answers.gross !== null || months === 0 ? 12 : months,
+    year, wageTax, reviewReasons: [...reviewReasons], filing, gross, payMonths: yearly.length || answers.gross !== null || months === 0 ? 12 : months,
     wageIncome, freelance, freelanceExpense, freelanceIncome, simpleOk, income, people, sums, card,
     deductions: { basic, extra, pension, health, housing, card: hasWage ? card.deduction : 0, yellowUmbrella: yellow, total },
     base, rate, minus, tax, reduction, credits, bases, pensionRate, rentRate, finalTax, withheld,
@@ -713,7 +782,7 @@ export function personalQuestions(book: PersonalBook): PersonalQuestion[] {
   });
   ask(true, { key: "parents", type: "count", title: "60세 이상이고 소득이 거의 없는 부모님은요?", detail: "따로 살아도 생활비를 드리면 돼요. 형제가 이미 공제받으면 빼 주세요." });
   ask((answers.parents ?? 0) > 0, { key: "seniors", type: "count", title: "그중 70세 이상은 몇 분인가요?", detail: "한 분마다 100만원을 더 공제받아요." });
-  ask(year >= 2024 && year <= 2026, { key: "married", type: "choice", title: "올해 혼인신고를 하셨나요?", detail: "평생 한 번 50만원을 돌려받아요.", options: yesNo("했어요", "아니요") });
+  ask(year >= 2024 && year <= 2026, { key: "married", type: "choice", title: `${year}년에 혼인신고하고 처음으로 혼인공제를 받으시나요?`, detail: "혼인신고한 해에 생애 한 번, 산출세액에서 최대 50만원을 공제해요.", options: yesNo("네", "아니요") });
   ask(wage, { key: "noHouse", type: "choice", title: "집이 없는 세대의 세대주인가요?", detail: "월세와 주택청약 공제를 받을 수 있는지 확인해요.", options: yesNo("네", "아니요") });
   ask(wage, {
     key: "smallCompany", type: "choice", title: "중소기업 취업자 감면 대상인가요?", detail: "회사에서 대상 업종과 감면 기간을 확인해 주세요. 급여 전액이 감면 대상이라고 가정해요.",
@@ -773,7 +842,9 @@ export function personalSavings(book: PersonalBook, today: string): Saving[] {
       push({
         id: "hometown", title: "고향사랑기부 10만원", why: "지방소득세까지 합치면 거의 전액을 돌려받고, 답례품도 받아요.",
         amount: gain(addItem("hometown", 100_000)), state: "todo", action: { type: "answer", key: "item:hometown" },
-        steps: [`${due}이에요. '고향사랑e음'에서 기부하면 돼요.`, "10만원을 넘으면 20만원까지는 40%를 돌려받아요."],
+        steps: [`${due}이에요. '고향사랑e음'에서 기부하면 돼요.`, result.freelance > 0
+          ? "사업소득이 있으면 10만원 초과분은 필요경비 여부를 확인해 주세요."
+          : `일반 지역 기부금 10만원 초과 20만원 이하 구간의 국세 공제율은 ${year >= 2026 ? 40 : 15}%예요.`],
         basis: law(basis(SPECIAL, "제58조")), deadline: yearEnd,
       });
     }

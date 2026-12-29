@@ -2,7 +2,7 @@ import { childCutoff } from "./rates";
 import { ACCOUNTS } from "./accounts";
 import { inPeriod } from "./ledger";
 import type { Book, Entry } from "./model";
-import { periodLabel } from "./model";
+import { periodLabel, periodRange } from "./model";
 import { type PersonalBook, calculatePersonal, itemStatus, personalQuestions } from "./personal";
 import { won } from "./parse";
 import { calculateIncome, calculateVat, incomeDue, vatDue, vatStatus } from "./tax";
@@ -163,7 +163,7 @@ export function businessForms(book: Book): FormView[] {
     .map((key) => ({ key, label: PROFILE_LABEL[key], kind: "profile" as const }));
   const asks = book.entries.filter((entry) => entry.use === "ask" && inPeriod(entry, book.period)).length;
   const review: Missing[] = asks ? [{ key: "review", label: `업무용인지 고를 지출 ${asks}건`, kind: "review" }] : [];
-  const sales = book.entries.some((entry) => entry.direction === "sale" && inPeriod(entry, book.period));
+  const sales = vat.gifts.count > 0 || book.entries.some((entry) => entry.direction === "sale" && inPeriod(entry, book.period));
   const noSales: Missing[] = sales ? [] : [{ key: "sales", label: "매출 자료(카드 매출, 세금계산서)", kind: "upload" }];
   const forms: FormView[] = [];
 
@@ -178,7 +178,7 @@ export function businessForms(book: Book): FormView[] {
       lines: keep([
         { no: "1", label: "세금계산서로 판 돈", amount: at("1").supply, tax: at("1").vat },
         { no: "3", label: "카드·현금영수증으로 판 돈", amount: at("3").supply, tax: at("3").vat },
-        { no: "4", label: "그 밖에 판 돈", amount: at("4").supply, tax: at("4").vat },
+        { no: "4", label: vat.gifts.count ? "기타 매출 (재고 사용·증여 포함)" : "그 밖에 판 돈", amount: at("4").supply, tax: at("4").vat },
         { no: "5", label: "영세율 세금계산서", amount: at("5").supply, tax: 0 },
         { no: "9", label: "판 돈 합계", amount: at("9").supply, tax: at("9").vat, strong: true },
         { no: "10", label: "세금계산서로 산 것", amount: at("10").supply, tax: at("10").vat },
@@ -192,7 +192,9 @@ export function businessForms(book: Book): FormView[] {
         { no: "30", label: vat.payable >= 0 ? "낼 세금" : "돌려받을 세금", tax: vat.payable, strong: true },
       ]),
       missing: [...identity, ...noSales, ...review, ...(book.answers.vatPrepaid === null ? [{ key: "vatPrepaid", label: `${year}년 ${book.period.half === 1 ? 4 : 10}월에 고지서로 낸 부가세`, kind: "answer" as const, optional: true }] : [])],
-      notes: [`${periodLabel(book.period)} (${book.period.half === 1 ? "1~6월" : "7~12월"}) 확정신고 기준이에요.`],
+      notes: [`${periodLabel(book.period)} (${book.period.half === 1 ? "1~6월" : "7~12월"}) 확정신고 · 전자신고 공제 판단일 ${vat.filingDate} (조특령 제104조의5).`,
+        ...(vat.gifts.count ? [`(4) 중 재고 사용·증여 시가 ${won(vat.gifts.supply)}, 세액 ${won(vat.gifts.vat)}. 부가가치세법 제10·29조, 서면-2024-부가-4931.`] : []),
+        ...vat.review.map(reason => `검토 필요: ${reason}`)],
     });
 
     const slips = cardSlips(book);
@@ -237,7 +239,7 @@ export function businessForms(book: Book): FormView[] {
   }
 
   const ledger = ledgerLines(book);
-  const yearAsks = book.entries.filter((entry) => entry.use === "ask" && entry.date.startsWith(String(year))).length;
+  const yearAsks = book.entries.filter((entry) => !entry.check && entry.use === "ask" && entry.date.startsWith(`${year}-`)).length;
   const yearReview: Missing[] = yearAsks ? [{ key: "review", label: `업무용인지 고를 지출 ${yearAsks}건`, kind: "review" }] : [];
   forms.push({
     id: "ledger",
@@ -293,8 +295,16 @@ export function businessForms(book: Book): FormView[] {
     ],
     notes: ["지방소득세(소득세의 10%)는 위택스에서 따로 신고해요."],
   });
-  const pending = book.entries.filter((entry) => entry.check).length;
-  if (pending) for (const form of forms) form.missing.unshift({ kind: "review", key: "ocr", label: `원본 확인 전 계산에서 제외한 거래 ${pending}건` });
+  const range = periodRange(book.period);
+  for (const form of forms) {
+    const annual = form.id === "income" || form.id === "ledger";
+    if (annual) {
+      if (income.gifts.revenue) form.notes.push(`소득세법 제25조②에 따라 총수입에 재고 소비·지급 가액 ${won(income.gifts.revenue)}을 포함했어요.`);
+      form.notes.push(...income.gifts.review.map(reason => `검토 필요: ${reason}`));
+    }
+    const pending = book.entries.filter(e => e.check && (annual ? e.date.startsWith(`${year}-`) : e.date >= range.start && e.date <= range.end)).length;
+    if (pending) form.missing.unshift({ kind: "review", key: "ocr", label: `원본 확인 전 계산에서 제외한 거래 ${pending}건` });
+  }
   return forms;
 }
 
@@ -302,7 +312,8 @@ export function personalForms(book: PersonalBook): FormView[] {
   const result = calculatePersonal(book);
   const { sums, credits, deductions, year } = result;
   const { person } = book;
-  const pending = [...book.pays, ...book.items].filter((item) => item.check).length;
+  const pending = [...book.pays, ...book.items].filter((item) => item.check && item.date.startsWith(`${year}-`)).length;
+  const reviews = result.reviewReasons.map(reason => `검토 필요: ${reason}`);
   const open: Missing[] = [
     ...(pending ? [{ kind: "review" as const, key: "ocr", label: `원본 확인 전 계산에서 제외한 자료 ${pending}건` }] : []),
     ...(person.name ? [] : [{ key: "name", label: "이름", kind: "person" as const }]),
@@ -342,6 +353,7 @@ export function personalForms(book: PersonalBook): FormView[] {
       lines: keep(itemLines),
       missing: open,
       notes: [
+        ...reviews,
         "회사마다 내는 날이 달라요. 보통 1월 말~2월 초예요.",
         "주민등록번호는 출력한 뒤 직접 적어 주세요. 업로드 원본에는 남아 있어요.",
       ],
@@ -363,6 +375,7 @@ export function personalForms(book: PersonalBook): FormView[] {
       { no: "", label: "과세표준", amount: result.base },
       { no: "", label: "세율", text: `${Math.round(result.rate * 100)}%` },
       { no: "", label: "산출세액", amount: result.tax, strong: true },
+      { no: "", label: "산출세액 중 근로소득분", amount: result.wageTax },
       { no: "", label: "세액감면·공제", amount: result.reduction + credits.total },
       { no: "", label: "이미 뗀 세금", amount: result.withheld },
       { no: "", label: refund.label, amount: refund.amount, strong: true },
@@ -370,6 +383,7 @@ export function personalForms(book: PersonalBook): FormView[] {
     missing: open,
     notes: [
       ...(result.simpleOk ? [] : ["단순경비율을 쓸 수 없는 수입이라 '사업자' 모드에서 비용 영수증을 모아 장부로 신고하는 편이 유리해요."]),
+      ...reviews,
       ...((of("political") > 100_000 || of("hometown") > 100_000) ? ["사업자의 정치·고향사랑기부금은 종류별 10만원까지만 세액공제했어요. 초과분의 필요경비 처리는 별도로 확인하세요."] : []),
       ...(year > 2025 ? [`${year}년 경비율은 아직 고시 전이라 2025년 비율로 어림했어요.`] : []),
       "주민등록번호는 출력한 뒤 직접 적어 주세요. 업로드 원본에는 남아 있어요.",

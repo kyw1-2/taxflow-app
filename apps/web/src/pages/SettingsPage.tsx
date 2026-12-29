@@ -44,6 +44,7 @@ const YES: [string, string][] = [["true", "네"], ["false", "아니요"]];
 function BusinessSettings() {
   const { box, act } = useBox();
   const { profile, answers, period } = box.business;
+  const filingDate = box.business.vatFilingDates?.[`${period.year}-${period.half}`];
   const years = [0, 1, 2, 3].map((back) => Number(box.today.slice(0, 4)) - back);
   const answer = (patch: Partial<Answers>) => void act("PATCH", "/api/answers", patch);
   return (
@@ -54,7 +55,11 @@ function BusinessSettings() {
           <Choice label="연도" value={String(period.year)} options={years.map((year) => [String(year), `${year}년`])} onChange={(year) => void act("PATCH", "/api/period", { ...period, year: Number(year) })} />
           <Choice label="부가세 기간" value={String(period.half)} options={[["1", "상반기 (1~6월)"], ["2", "하반기 (7~12월)"]]} onChange={(half) => void act("PATCH", "/api/period", { ...period, half: Number(half) })} />
           <Choice label="과세유형" value={profile.taxpayer} options={[["general", "일반과세자"], ["simplified", "간이과세자"], ["exempt", "면세사업자"]]} onChange={(taxpayer) => void act("PATCH", "/api/profile", { taxpayer })} />
+          {profile.taxpayer === "general" && <Field key={periodLabel(period)} label="부가세 확정 전자신고일" type="date" value={filingDate ?? ""}
+            hint="비우면 정기 기한 기준입니다. 기한을 넘긴 날짜는 개별 연장 승인 건만 입력하세요. 기한후·수정신고는 제외합니다."
+            onSave={(date) => act("PATCH", "/api/vat-filing-date", { ...period, date })} />}
         </div>
+        {filingDate && <button type="button" className="text-link" onClick={() => void act("PATCH", "/api/vat-filing-date", { ...period, date: null })}>정기 기한 기준으로 되돌리기</button>}
         {profile.taxpayer !== "general" && <p className="note">간이과세자·면세사업자의 부가세 서식은 아직 없어요. 종합소득세 서식은 똑같이 채워 드려요.</p>}
       </section>
       <section className="block">
