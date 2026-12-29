@@ -53,3 +53,9 @@ it("청구 명세서 방향과 원화 단위의 할부 열", () => {
   expect(result.unsure).toBe(false);
   expect(parseTable([["이용일","가맹점","이용금액","승인금액(원)"],["2026-04-05","가게",33000,11000]], "카드사용내역.csv")?.rows[0]?.check).toBeTruthy();
 });
+
+it("발급일을 거래연도로 쓰지 않고 조회기간을 우선", () => {
+  const read = (title: string) => parseTable([["출력일 2026-01-05"],[title],["이용일","가맹점","금액"],["12.23","가게",33000]],"카드이용내역.csv");
+  expect(read("")?.rows.length).toBe(0);
+  expect(read("조회기간 2025.12.01~2025.12.31")?.rows[0]?.date).toBe("2025-12-23");
+});

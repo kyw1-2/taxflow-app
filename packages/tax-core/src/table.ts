@@ -139,12 +139,17 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
   if (/매입|사용내역|이용내역|지출|이용대금명세서|카드청구명세서|카드이용명세서/.test(key(label))) fileDirection = "purchase";
 
   const result: TableRow[] = [];
-  const years = new Set(label.match(/(?<!\d)20\d{2}(?=\d{4}(?!\d)|\D|$)/g));
+  const headingLines = rows.slice(0, header.index).map(row => row.map(key).join(" "));
+  const periods = headingLines.filter(line => /(?:조회|사용|이용|거래|대상|승인)\s*기간/.test(line));
+  const titles = headingLines.filter(line => !/(출력|발급|인쇄|작성|조회|발행|결제|다운로드)(일|시)|카드번호|계좌번호/.test(line));
+  const yearText = periods.length ? periods.join(" ") : [fileName, ...titles].join(" ");
+  const years = new Set(yearText.match(/(?<!\d)20\d{2}(?=\d{4}(?!\d)|\D|$)/g));
+  const shortDate = /^(\d{1,2})([./-])(\d{1,2})(\s+[\d:]+)?$/;
   const issues = new Set<string>();
   let explained = 0;
   function dateOf(cell: Cell) {
     const text = String(cell ?? "").trim();
-    const md = text.match(/^(\d{1,2})([./-])(\d{1,2})(\s+[\d:]+)?$/);
+    const md = text.match(shortDate);
     if (!md) return parseDate(cell);
     if (years.size === 1) return parseDate([...years][0] + "." + md[1] + "." + md[3] + (md[4] ?? ""));
     issues.add("연도를 정할 수 없어요. 거래일에 연도까지 적어 주세요.");
@@ -157,7 +162,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
     if (!date) {
       if (!/합계|소계|총계/.test(row.map(key).join(""))) {
         skipped++;
-        if (/^\d{1,2}[./-]\d{1,2}(?:\s+[\d:]+)?$/.test(String(at(row, "date")).trim()) && years.size !== 1) explained++;
+        if (shortDate.test(String(at(row, "date")).trim()) && years.size !== 1) explained++;
       }
       continue;
     }
