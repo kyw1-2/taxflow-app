@@ -7,7 +7,7 @@ import { day, dday, won } from "../lib/format";
 import { Rolling } from "../ui/base";
 import { type Ask, Questions } from "../ui/questions";
 import { SavingList } from "../ui/savings";
-import { UploadButton, UploadHero, UploadReportCard } from "../ui/upload";
+import { ReviewNotice, UploadButton, UploadHero, UploadReportCard } from "../ui/upload";
 
 export function PersonalHome() {
   const { box, act } = useBox();
@@ -16,7 +16,7 @@ export function PersonalHome() {
     result: calculatePersonal(book), questions: personalQuestions(book), savings: personalSavings(book, today),
   }), [book, today]);
 
-  if (book.docs.length === 0 && !result.ready) {
+  if (book.docs.length === 0 && !book.items.length && !result.ready) {
     return (
       <div className="page empty">
         <UploadReportCard />
@@ -48,15 +48,36 @@ export function PersonalHome() {
   return (
     <div className="page">
       <UploadReportCard />
+      <ReviewNotice />
       <section className="hero">
         <p>{result.year}년 {may ? "종합소득세" : "연말정산"}</p>
         {result.ready ? (
           <>
-            <h1><small>{back ? "돌려받을 돈" : "더 낼 돈"}</small><b><Rolling value={Math.abs(result.refund)} /></b>원</h1>
+            <h1><small>{back ? "예상 환급액" : "예상 추가 납부액"}</small><b><Rolling value={Math.abs(result.refund)} /></b>원</h1>
             <p className="hero-due">
-              {may ? <>{day(incomeDue(result.year))}까지 신고 · <strong>{dday(daysUntil(incomeDue(result.year), today))}</strong></> : "내년 1~2월 회사에 내면 돼요"}
-              {" · "}지방소득세 {won(Math.floor(Math.abs(result.refund) / 10))} 별도
+              {may ? <>{day(incomeDue(result.year))}까지 신고 · <strong>{dday(daysUntil(incomeDue(result.year), today))}</strong></> : `${result.year + 1}년 1~2월 회사 연말정산 기준`}
+              {" · "}지방소득세 별도
             </p>
+            {result.payMonths < 12 && <p className="hero-note">급여 {result.payMonths}개월치를 1년으로 환산했어요. <Link className="text-link" to="/settings">실제 연봉 입력</Link></p>}
+            {result.freelance > 0 && (!result.simpleOk || result.year !== 2025 || !book.answers.freelanceCode || book.answers.bigFreelance === null) &&
+              <p className="hero-note">{result.simpleOk ? "2025년 단순경비율로 추정했어요. 업종과 적용 요건을 확인해 주세요." : "단순경비율 대상이 아니어서 사업 경비를 반영하지 않았어요. 장부 확인이 필요해요."}</p>}
+            {result.freelance > 0 && result.gross > 0 && <p className="hero-note">근로소득은 연말정산 결정세액으로 합산해요. 결정세액이 없으면 원천징수액으로 추정해요. <Link className="text-link" to="/files">급여 자료 확인</Link></p>}
+            <details className="breakdown">
+              <summary>소득세 계산 내역</summary>
+              <dl className="facts">
+                <div><dt>총급여</dt><dd>{won(result.gross)}</dd></div>
+                {result.freelance > 0 && <div><dt>3.3% 수입</dt><dd>{won(result.freelance)}</dd></div>}
+                <div><dt>근로소득공제·경비 차감 후 소득</dt><dd>{won(result.income)}</dd></div>
+                <div><dt>소득공제</dt><dd>{won(result.deductions.total)}</dd></div>
+                <div><dt>과세표준</dt><dd>{won(result.base)}</dd></div>
+                <div><dt>산출세액</dt><dd>{won(result.tax)}</dd></div>
+                <div><dt>감면·세액공제</dt><dd>{won(result.reduction + result.credits.total)}</dd></div>
+                <div><dt>결정세액</dt><dd>{won(result.finalTax)}</dd></div>
+                <div><dt>이미 낸 소득세</dt><dd>{won(result.withheld)}</dd></div>
+              </dl>
+              <p className="note">이미 낸 소득세에서 결정세액을 빼면 환급액이에요. 음수면 그만큼 더 내요.</p>
+              {result.credits.efile > 0 && <Link className="text-link" to="/settings">직접 전자신고 공제 {won(result.credits.efile)} 적용 중 · 변경</Link>}
+            </details>
           </>
         ) : (
           <h1 className="hero-wait">급여 자료를 올리면<br />환급액이 나와요</h1>

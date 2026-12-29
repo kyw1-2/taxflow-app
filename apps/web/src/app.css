@@ -326,3 +326,21 @@ svg { flex: none; }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+/* 원본 대조와 계산 내역 */
+.review-link, .review-total { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: var(--r-m); }
+.review-link, .report-line.pending, .report-line.pending svg { color: var(--warn); }
+.review-link { background: var(--warn-wash); }
+.review-link b, .review-total strong { margin-left: auto; flex: none; }
+.review-link:hover b { text-decoration: underline; }
+.review-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.review-total { background: var(--wash); font-variant-numeric: tabular-nums; }
+.review-total strong { font-size: 1.25rem; }
+.field input[aria-invalid="true"] { border-color: var(--bad); }
+.field [role="alert"] { color: var(--bad); }
+.breakdown { margin-top: 8px; border-radius: var(--r-m); background: var(--wash); padding: 0 16px; }
+.breakdown summary { cursor: pointer; font-weight: 600; padding: 12px 0; min-height: 48px; }
+.breakdown[open] { padding-bottom: 16px; }
+.breakdown .note { margin-top: 12px; }
+.breakdown .facts dd { flex: none; }
+.segmented.small button { min-height: 44px; }

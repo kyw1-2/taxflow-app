@@ -12,7 +12,7 @@ import {
   settlePeriod,
 } from "@taxflow/tax-core";
 import { type ReadResult, ReadError, readDocument, sniff } from "./read";
-import { type Workspace, saveOriginal, todayKst, withWorkspace } from "./store";
+import { type Mode, type Workspace, saveOriginal, todayKst, withWorkspace } from "./store";
 
 export interface UploadFile {
   name: string;
@@ -52,11 +52,13 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
   const { added, duplicates } = addEntries(business, entries);
   const skipped = tables.reduce((acc, table) => acc + table.skipped, 0);
   const unsure = tables.some((table) => table.unsure) && added.length > 0;
+  const pending = added.filter((e) => e.check).length;
   return {
     type: "table",
-    status: "done",
+    status: pending ? "check" : "done",
     message: [
       tables.map((table) => table.title).join(", "),
+      pending ? `원본 확인 전 ${pending}건을 계산에서 제외했어요` : "",
       duplicates ? `이미 있던 ${duplicates}건은 한 번만 셈했어요` : "",
       skipped ? `날짜나 금액이 없는 ${skipped}줄은 뺐어요` : "",
     ].filter(Boolean).join(" · "),
@@ -68,10 +70,10 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
 }
 
 /** 파일을 읽는 일(느림)은 동시에, 장부에 넣는 일(빠름)은 한 줄로 한다. */
-export async function ingestFile(visitor: string | null, file: UploadFile): Promise<UploadResult> {
+export async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode): Promise<UploadResult> {
   const name = file.name.normalize("NFC").replace(/[\\/\u0000-\u001f]/g, " ").slice(0, 160) || "이름 없는 파일";
   const sha256 = createHash("sha256").update(file.buffer).digest("hex");
-  const bookOf = (workspace: Workspace) => (workspace.mode === "personal" ? workspace.personal : workspace.business);
+  const bookOf = (workspace: Workspace) => (mode === "personal" ? workspace.personal : workspace.business);
   const known = await withWorkspace(visitor, (workspace) => {
     const { docs } = bookOf(workspace);
     if (docs.length >= (visitor ? MAX_SHARED_DOCS : MAX_DOCS)) return "full" as const;
@@ -93,7 +95,7 @@ export async function ingestFile(visitor: string | null, file: UploadFile): Prom
     const book = bookOf(workspace);
     if (book.docs.some((doc) => doc.sha256 === sha256 && doc.status !== "failed")) return null;
     // 예시를 보다가 내 자료를 올리면 예시는 치운다.
-    if (book.demo) return "demo" as const;
+    if (book.demo || workspace.mode !== mode) return "changed" as const;
     book.docs = book.docs.filter((doc) => doc.sha256 !== sha256);
     const outcome = read ? apply(workspace, read, name, docId) : failure(problem);
     const doc: Doc = {
@@ -105,6 +107,6 @@ export async function ingestFile(visitor: string | null, file: UploadFile): Prom
     return doc;
   });
   if (saved === null) return { docId: null, name, status: "same", message: "이미 올린 파일이에요." };
-  if (saved === "demo") throw new Error("demo workspace must be cleared before upload");
+  if (saved === "changed") return { docId: null, name, status: "failed", message: "장부가 바뀌어 저장하지 않았어요. 원래 장부에 다시 올려 주세요." };
   return { docId, name, status: saved.status, message: saved.message };
 }

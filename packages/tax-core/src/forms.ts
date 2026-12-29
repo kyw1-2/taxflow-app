@@ -1,3 +1,4 @@
+import { childCutoff } from "./rates";
 import { ACCOUNTS } from "./accounts";
 import { inPeriod } from "./ledger";
 import type { Book, Entry } from "./model";
@@ -286,12 +287,14 @@ export function businessForms(book: Book): FormView[] {
     ]),
     missing: [
       ...identity, ...yearReview,
-      ...ask("dependents", "부양가족 수(나 빼고)"), ...ask("children", "2016년까지 태어난 자녀 수"),
+      ...ask("dependents", "부양가족 수(나 빼고)"), ...ask("children", `${childCutoff(year)}년까지 태어난 기본공제 대상 자녀 수`),
       ...ask("nationalPension", "올해 낸 국민연금"), ...ask("healthInsurance", "올해 낸 건강보험료"),
       ...ask("yellowUmbrella", "올해 낸 노란우산"), ...ask("pensionSavings", "올해 넣은 연금저축"), ...ask("incomePrepaid", "11월에 낸 중간예납"),
     ],
     notes: ["지방소득세(소득세의 10%)는 위택스에서 따로 신고해요."],
   });
+  const pending = book.entries.filter((entry) => entry.check).length;
+  if (pending) for (const form of forms) form.missing.unshift({ kind: "review", key: "ocr", label: `원본 확인 전 계산에서 제외한 거래 ${pending}건` });
   return forms;
 }
 
@@ -299,7 +302,9 @@ export function personalForms(book: PersonalBook): FormView[] {
   const result = calculatePersonal(book);
   const { sums, credits, deductions, year } = result;
   const { person } = book;
+  const pending = [...book.pays, ...book.items].filter((item) => item.check).length;
   const open: Missing[] = [
+    ...(pending ? [{ kind: "review" as const, key: "ocr", label: `원본 확인 전 계산에서 제외한 자료 ${pending}건` }] : []),
     ...(person.name ? [] : [{ key: "name", label: "이름", kind: "person" as const }]),
     ...(result.ready ? [] : [{ key: "income", label: "급여명세서나 원천징수영수증", kind: "upload" as const }]),
     ...(personalQuestions(book).length ? [{ key: "review", label: `답하지 않은 질문 ${personalQuestions(book).length}개`, kind: "review" as const }] : []),
@@ -338,7 +343,7 @@ export function personalForms(book: PersonalBook): FormView[] {
       missing: open,
       notes: [
         "회사마다 내는 날이 달라요. 보통 1월 말~2월 초예요.",
-        "주민등록번호는 저장하지 않아요. 출력한 뒤 직접 적어 주세요.",
+        "주민등록번호는 출력한 뒤 직접 적어 주세요. 업로드 원본에는 남아 있어요.",
       ],
     }];
   }
@@ -365,8 +370,9 @@ export function personalForms(book: PersonalBook): FormView[] {
     missing: open,
     notes: [
       ...(result.simpleOk ? [] : ["단순경비율을 쓸 수 없는 수입이라 '사업자' 모드에서 비용 영수증을 모아 장부로 신고하는 편이 유리해요."]),
+      ...((of("political") > 100_000 || of("hometown") > 100_000) ? ["사업자의 정치·고향사랑기부금은 종류별 10만원까지만 세액공제했어요. 초과분의 필요경비 처리는 별도로 확인하세요."] : []),
       ...(year > 2025 ? [`${year}년 경비율은 아직 고시 전이라 2025년 비율로 어림했어요.`] : []),
-      "주민등록번호는 저장하지 않아요. 출력한 뒤 직접 적어 주세요.",
+      "주민등록번호는 출력한 뒤 직접 적어 주세요. 업로드 원본에는 남아 있어요.",
     ],
   }];
 }

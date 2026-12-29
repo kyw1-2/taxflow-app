@@ -6,7 +6,7 @@ import {
   PENSION_SAVINGS_CAP,
   PENSION_TOTAL_CAP,
   type Basis,
-  CHILD_CREDIT_BORN_BY,
+  childCutoff,
   basis,
   bracketOf,
   cardIssueRule,
@@ -58,7 +58,7 @@ export interface Question {
 export function buildQuestions(book: Book): Question[] {
   const groups = new Map<string, Entry[]>();
   for (const entry of book.entries) {
-    if (entry.direction !== "purchase" || entry.use !== "ask") continue;
+    if (!inYear(entry, book.period.year) || entry.direction !== "purchase" || entry.use !== "ask") continue;
     const key = learnedKey(entry) || entry.id;
     groups.set(key, [...(groups.get(key) ?? []), entry]);
   }
@@ -91,7 +91,7 @@ export function buildQuestions(book: Book): Question[] {
     .sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
 
   const { answers } = book;
-  const vehicles = book.entries.filter((entry) => entry.account === "vehicle" && entry.use === "business" && entry.vat > 0);
+  const vehicles = book.entries.filter((entry) => inYear(entry, book.period.year) && entry.account === "vehicle" && entry.use === "business" && entry.vat > 0);
   if (answers.vehicle === null && vehicles.length > 0) {
     questions.unshift({
       id: "answer:vehicle",
@@ -107,18 +107,18 @@ export function buildQuestions(book: Book): Question[] {
       ],
     });
   }
-  if (answers.consumerFacing === null && book.entries.some((entry) => entry.direction === "sale" && (entry.evidence === "card" || entry.evidence === "cash_receipt"))) {
+  if (answers.consumerFacing === null && book.entries.some((entry) => inYear(entry, book.period.year) && entry.direction === "sale" && (entry.evidence === "card" || entry.evidence === "cash_receipt"))) {
     questions.unshift({
       id: "answer:consumerFacing",
       kind: "answer",
       answerKey: "consumerFacing",
-      title: "손님이 주로 일반 소비자인가요?",
-      detail: "식당·카페·소매점·미용실처럼 소비자 상대 업종이면 세금을 더 깎아요.",
+      title: "카드 매출 공제 대상인가요?",
+      detail: "식당·소매점 등 소비자 상대 대상 업종이고, 이 사업장의 직전 연도 공급가액이 10억원 이하여야 해요.",
       count: 1,
       amount: 0,
       options: [
         { label: "네", value: "true" },
-        { label: "아니요, 회사 상대", value: "false" },
+        { label: "아니요", value: "false" },
       ],
     });
   }
@@ -143,7 +143,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
   const income = calculateIncome(book, year);
   const vat = calculateVat(book);
   const { answers, profile } = book;
-  const purchases = book.entries.filter((entry) => entry.direction === "purchase");
+  const purchases = book.entries.filter((entry) => inYear(entry, year) && entry.direction === "purchase");
   const inScope = purchases.filter((entry) => inPeriod(entry, book.period));
   const marginal = income.base > 0 ? bracketOf(income.base).rate : 0;
   const general = profile.taxpayer === "general";
@@ -246,7 +246,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
   if (income.finalTax > 0) {
     const yearEnd = `${year}-12-31`;
     const left = daysUntil(yearEnd, today);
-    const cap = yellowUmbrellaCap(income.income);
+    const cap = yellowUmbrellaCap(income.income, year);
     const room = Math.max(0, cap - (answers.yellowUmbrella ?? 0));
     const cut = taxCut(room);
     if (room > 0 && cut > 0 && left >= 0) {
@@ -319,11 +319,11 @@ export function buildSavings(book: Book, today: string): Saving[] {
       list.push({
         id: "children",
         title: "자녀 세액공제",
-        why: `${CHILD_CREDIT_BORN_BY}까지 태어난 20세 이하 자녀가 있으면 세금을 바로 빼 줘요.`,
-        amount: Math.min(income.finalTax, childCredit(1)),
+        why: `${childCutoff(year)}년 12월 31일까지 태어난 20세 이하 자녀가 있으면 세금을 바로 빼 줘요.`,
+        amount: Math.min(income.finalTax, childCredit(1, year)),
         state: "todo",
         action: { type: "answer", key: "children" },
-        steps: ["1명 25만원, 2명 55만원, 3명부터는 1명마다 40만원이 더해져요."],
+        steps: ["기본공제 대상에 포함한 자녀와 손자녀만 세어 주세요."],
         basis: [basis(INCOME, "제59조의2")],
       });
     }

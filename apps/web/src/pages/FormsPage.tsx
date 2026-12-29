@@ -30,7 +30,7 @@ function MissingItem({ item }: { item: Missing }) {
   return (
     <li>
       <span>{item.label}</span>
-      {item.kind === "upload"
+      {item.key === "ocr" ? <Link className="button" to="/files?show=review">원본 확인</Link> : item.kind === "upload"
         ? <button type="button" className="button" onClick={pick}>올리기</button>
         : <button type="button" className="button" onClick={() => navigate("/#questions")}>답하러 가기</button>}
     </li>
@@ -67,8 +67,10 @@ function Detail({ form, stamp }: { form: FormView; stamp: string }) {
         <header>
           <h1>{form.title}</h1>
           {form.result && <p className="form-result">{form.result.label} <b>{won(form.result.amount)}</b></p>}
-          <p className="note">{day(form.due)}까지 · {form.where}</p>
+          <p className="note">{form.due.slice(0, 4)}년 {day(form.due)}까지 · {form.where}</p>
         </header>
+        {form.id === "income-simple" && form.notes.some((note) => note.includes("단순경비율을 쓸 수 없는")) && <p className="alert">단순경비율 적용 대상이 아니에요. 이 서식은 신고용으로 사용할 수 없어요.</p>}
+        {form.missing.some((item) => item.key === "ocr") && <p className="alert">확인 전 자료가 빠진 임시 계산이에요. 인쇄·다운로드 전에 원본을 확인해 주세요.</p>}
         <div className="form-actions">
           <button type="button" className="button big" onClick={print}><Printer size={20} aria-hidden /> 인쇄</button>
           <a className="button big quiet" href={`${url}?download=1`}><Download size={20} aria-hidden /> PDF 받기</a>

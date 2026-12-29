@@ -1,7 +1,7 @@
 import { ACCOUNTS, classify, isVatExcludedMerchant } from "./accounts";
 import type { Extraction } from "./extract";
 import type { AccountCode, Book, Doc, DocField, Entry, Evidence, Period, Profile, Use } from "./model";
-import { DOC_LABEL, periodOf, periodRange } from "./model";
+import { DOC_LABEL, periodOf, periodRange, selectPeriod } from "./model";
 import { merchantKey, won } from "./parse";
 import type { TableRow } from "./table";
 
@@ -42,8 +42,10 @@ function toEntry(book: Book, draft: Draft, docId: string): Entry {
     return { ...base, account: "sales", use: "business", reason: "번 돈" };
   }
   const rule = book.learned[learnedKey(base)];
+  const blocked = draft.vatBlocked ?? (draft.evidence !== "tax_invoice" && isVatExcludedMerchant(draft.merchant)
+    ? "교통·미용·입장권처럼 부가세 공제가 안 되는 업종이에요." : undefined);
   if (rule) {
-    return { ...base, ...rule, reason: "지난번에 고른 대로 넣었어요." };
+    return { ...base, ...rule, vatBlocked: blocked, reason: "지난번에 고른 대로 넣었어요." };
   }
   const picked = classify({
     merchant: draft.merchant,
@@ -51,21 +53,16 @@ function toEntry(book: Book, draft: Draft, docId: string): Entry {
     supply: Math.abs(draft.supply),
     evidence: draft.evidence,
   });
-  const blocked =
-    draft.vatBlocked ??
-    (draft.evidence !== "tax_invoice" && isVatExcludedMerchant(draft.merchant)
-      ? "교통·미용·입장권처럼 부가세 공제가 안 되는 업종이에요."
-      : undefined);
   return { ...base, ...picked, ...(blocked ? { vatBlocked: blocked } : {}) };
 }
 
 /** 같은 거래가 카드 영수증 사진과 홈택스 목록에 둘 다 있어도 한 번만 넣는다. */
 export function isSame(a: Entry, b: Entry): boolean {
-  if (a.direction !== b.direction || a.total !== b.total) return false;
+  if (a.date !== b.date || a.direction !== b.direction || a.total !== b.total) return false;
+  if (a.check || b.check) return false;
   if (a.approvalNo && b.approvalNo && digits(a.approvalNo).length >= 6) {
     return digits(a.approvalNo) === digits(b.approvalNo);
   }
-  if (a.date !== b.date) return false;
   if (a.merchantNo && b.merchantNo) return digits(a.merchantNo) === digits(b.merchantNo);
   const x = merchantKey(a.merchant);
   const y = merchantKey(b.merchant);
@@ -89,7 +86,7 @@ export function addEntries(book: Book, entries: Entry[]): AddResult {
       matched.add(twin.id);
       duplicates += 1;
       twin.docIds = [...new Set([...twin.docIds, ...entry.docIds])];
-      if (twin.vatMissing && !entry.vatMissing) {
+      if (twin.vatMissing && !entry.vatMissing && !entry.check) {
         twin.supply = entry.supply;
         twin.vat = entry.vat;
         delete twin.vatMissing;
@@ -98,6 +95,7 @@ export function addEntries(book: Book, entries: Entry[]): AddResult {
       twin.approvalNo ??= entry.approvalNo;
       twin.cardNo ??= entry.cardNo;
       twin.registered ??= entry.registered;
+      twin.vatBlocked ??= entry.vatBlocked;
       continue;
     }
     book.entries.push(entry);
@@ -138,14 +136,17 @@ export function ingestExtraction(book: Book, found: Extraction, docId: string, t
   }
 
   const amount = found.amount ?? 0;
+  if (amount && found.taxYear && found.taxYear !== book.period.year) {
+    return failed(found, `${found.taxYear}년 자료예요. 설정에서 신고 연도를 바꾼 뒤 다시 올려 주세요.`);
+  }
   const answer = (key: keyof Book["answers"], text: string): Ingested => {
-    if (amount <= 0) return failed(found, `${label}인데 금액을 읽지 못했어요.`);
+    if (amount <= 0 || found.check) return failed(found, `${label}의 금액을 확인할 수 없어요. 설정에 직접 적어 주세요.`);
     (book.answers as unknown as Record<string, unknown>)[key] = amount;
     return done(`${text} ${won(amount)}을 넣었어요.`, field("금액", won(amount)));
   };
   switch (found.type) {
     case "yellow_umbrella": return answer("yellowUmbrella", "노란우산 납입액");
-    case "pension_savings": return answer("pensionSavings", "연금 납입액");
+    case "pension_savings": return answer(/IRP|퇴직연금/i.test(found.hint) ? "retirementPension" : "pensionSavings", "연금 납입액");
     case "pension_statement": return answer("nationalPension", "국민연금 납부액");
     case "health_statement": return answer("healthInsurance", "건강보험료");
     case "vat_notice": return answer("vatPrepaid", "이미 고지된 부가세");
@@ -163,6 +164,7 @@ export function ingestExtraction(book: Book, found: Extraction, docId: string, t
     draft = {
       date: found.date ?? today,
       merchant: "직원 급여",
+      check: found.check ?? (found.date ? undefined : "급여 귀속일을 확인해 주세요."),
       direction: "purchase",
       evidence: "etc",
       supply: found.pay.gross,
@@ -198,17 +200,15 @@ export function ingestExtraction(book: Book, found: Extraction, docId: string, t
     } else {
       merchant = supplierName ?? merchant;
       merchantNo = supplierNo;
-      if (!ownNo && buyerNo) {
-        // 사업자등록증보다 세금계산서를 먼저 올려도 공급받는 자가 본인이다.
-        book.profile.bizNo ||= buyerNo;
-        book.profile.name ||= buyerName ?? "";
+      if (!ownNo || digits(buyerNo) !== ownNo) {
+        found.check ??= "본인 사업자번호를 대조하지 못했어요. 매출·매입 방향과 거래처를 확인해 주세요.";
       }
     }
   } else if (ownNo && digits(merchantNo) === ownNo) {
     // 내 가게에서 끊은 전표
     direction = "sale";
   }
-  if (found.total <= 0) return failed(found, "금액을 읽지 못했어요. 합계가 보이게 다시 찍어 주세요.");
+  if (found.total <= 0) return failed(found, found.check ?? "금액을 읽지 못했어요. 합계가 보이게 다시 찍어 주세요.");
   const { type: _type, registration: _r, amount: _a, pay: _p, bundle: _b, debit: _d, invoice, check, ...rest } = found;
   draft = {
     ...rest,
@@ -217,7 +217,8 @@ export function ingestExtraction(book: Book, found: Extraction, docId: string, t
     direction,
     date: found.date ?? today,
     electronic: invoice?.electronic,
-    check: check ?? (found.date ? undefined : "날짜를 못 읽어 오늘 날짜로 넣었어요."),
+    check: check ?? (found.date ? undefined : "날짜를 못 읽어 오늘 날짜로 넣었어요.") ??
+      (direction === "sale" && found.vatMissing ? "매출 부가세가 보이지 않아요. 과세 여부와 세액을 확인해 주세요." : undefined),
   };
   return finish(book, found, toEntry(book, draft, docId), today);
 }
@@ -261,6 +262,7 @@ export interface EntryPatch {
   vat?: number;
   account?: AccountCode;
   use?: Use;
+  confirm?: boolean;
   direction?: Entry["direction"];
   evidence?: Evidence;
 }
@@ -269,14 +271,19 @@ export interface EntryPatch {
 export function patchEntry(book: Book, id: string, patch: EntryPatch): { entry: Entry; also: number } | null {
   const entry = book.entries.find((item) => item.id === id);
   if (!entry) return null;
-  Object.assign(entry, patch);
+  const { confirm, ...fields } = patch;
+  Object.assign(entry, fields);
   if (patch.supply !== undefined || patch.vat !== undefined) {
     entry.total = entry.supply + entry.vat;
     delete entry.vatMissing;
   }
-  if (patch.direction === "sale") entry.account = "sales";
+  if (patch.direction === "sale") {
+    entry.account = "sales";
+    entry.use = "business";
+    entry.reason = "매출로 확인했어요.";
+  }
   if (patch.direction === "purchase" && entry.account === "sales") entry.account = "etc";
-  delete entry.check;
+  if (confirm) delete entry.check;
   entry.edited = true;
   let also = 0;
   if ((patch.account || patch.use) && entry.direction === "purchase") {
@@ -298,15 +305,16 @@ export function patchEntry(book: Book, id: string, patch: EntryPatch): { entry: 
 
 export const inPeriod = (entry: Entry, period: Period) => {
   const { start, end } = periodRange(period);
-  return entry.date >= start && entry.date <= end;
+  return !entry.check && entry.date >= start && entry.date <= end;
 };
-export const inYear = (entry: Entry, year: number) => entry.date.startsWith(String(year));
+export const inYear = (entry: Entry, year: number) => !entry.check && entry.date.startsWith(String(year));
 
 /** 올린 자료가 전부 다른 과세기간이면 그 기간으로 자동으로 옮긴다. */
 export function settlePeriod(book: Book): boolean {
-  if (book.entries.length === 0 || book.entries.some((entry) => inPeriod(entry, book.period))) return false;
-  const latest = book.entries.reduce((a, b) => (a.date > b.date ? a : b));
-  book.period = periodOf(latest.date);
+  const ready = book.entries.filter((entry) => !entry.check);
+  if (!ready.length || ready.some((entry) => inPeriod(entry, book.period))) return false;
+  const latest = ready.reduce((a, b) => (a.date > b.date ? a : b));
+  selectPeriod(book, periodOf(latest.date));
   return true;
 }
 
@@ -328,6 +336,7 @@ export function flipDoc(book: Book, docId: string): number {
     const direction = entry.direction === "sale" ? "purchase" : "sale";
     const next = toEntry(book, { ...rest, direction, hint: "" }, docId);
     Object.assign(entry, next, { id, docIds });
+    if (direction === "sale" && entry.vatMissing) entry.check ??= "매출 부가세를 확인해 주세요.";
     count += 1;
   }
   return count;

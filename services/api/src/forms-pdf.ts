@@ -14,6 +14,8 @@ import {
   calculateVat,
   cardSlips,
   countedItems,
+  yearPays,
+  countCardPayment,
   groupInvoices,
   ledgerLines,
   periodRange,
@@ -424,7 +426,7 @@ async function income(book: Book, { add }: Draft): Promise<void> {
 
   const four = await add(3);
   if (r.credits.child) {
-    four.text(309, 415, answers.children, { align: "center" });
+    four.text(309, 415, Math.min(answers.children ?? 0, r.deductions.people - 1), { align: "center" });
     four.money(679, 415, r.credits.child);
   }
   const saving = Math.min(answers.pensionSavings ?? 0, 6_000_000);
@@ -451,7 +453,7 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
     return [pick(true), pick(false)] as const;
   };
   const of = (...categories: string[]) => sum((item) => categories.includes(item.category));
-  const paid = (pay: string) => sum((item) => item.pay === pay && ["usage", "medicalSelf", "medicalFamily", "glasses", "uniform"].includes(item.category));
+  const paid = (pay: string) => sum((item) => item.pay === pay && countCardPayment(item, book));
   const all = (...categories: string[]) => of(...categories).reduce((acc, value) => acc + value, 0);
   const one = await add(0);
   one.text(754, 138, String(r.year), { align: "right", size: 6.5 });
@@ -463,8 +465,8 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
   one.tick(298, 291);
   const total = { align: "center", size: 8 } as const;
   one.text(351, 514, r.people, total);
-  one.text(397, 514, answers.seniors || null, total);
-  one.text(397, 546, answers.disabled || null, total);
+  one.text(397, 514, Math.min(answers.seniors ?? 0, answers.parents ?? 0) || null, total);
+  one.text(397, 546, Math.min(answers.disabled ?? 0, r.people) || null, total);
   one.text(433, 530, r.credits.marriage ? "1" : null, total);
   one.text(463, 514, answers.newborn ? "1" : null, total);
   one.text(463, 546, answers.olderChildren || null, total);
@@ -575,8 +577,8 @@ async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
   head(401, 1, 1_500_000);
   head(417, answers.spouse ? 1 : 0, 1_500_000);
   head(434, r.people - 1 - (answers.spouse ? 1 : 0), 1_500_000);
-  head(450, Math.min(answers.seniors ?? 0, r.people), 1_000_000);
-  head(466, answers.disabled ?? 0, 2_000_000);
+  head(450, Math.min(answers.seniors ?? 0, answers.parents ?? 0), 1_000_000);
+  head(466, Math.min(answers.disabled ?? 0, r.people), 2_000_000);
   amount(549, deductions.pension);
   amount(667, deductions.yellowUmbrella);
   const wageDeductions = deductions.health + deductions.housing + deductions.card;
@@ -623,7 +625,7 @@ async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
   total(791, r.finalTax - r.withheld, true);
   total(841, r.finalTax - r.withheld, true);
   const rate = FREELANCE_CODES.find((item) => item.code === answers.freelanceCode) ?? FREELANCE_CODES[1]!;
-  const jobs = book.pays.filter((pay) => pay.kind === "freelance");
+  const jobs = yearPays(book).filter((pay) => pay.kind === "freelance");
   // 경비율은 합계로 계산하므로, 소득금액 합이 맞도록 마지막 줄에서 끝수를 맞춘다.
   let used = 0;
   const shown = jobs.length <= 6 ? jobs : [...jobs.slice(0, 5), jobs.slice(5).reduce((a, b) => ({ ...a, payer: "그 밖", payerNo: undefined, gross: a.gross + b.gross, tax: a.tax + b.tax }))];
@@ -648,7 +650,7 @@ async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
   const three = await add(2);
   const cell = (y: number, value: number) => three.money(918, y, value);
   if (r.gross > 0) {
-    const wages = book.pays.filter((pay) => pay.kind !== "freelance");
+    const wages = yearPays(book).filter((pay) => pay.kind !== "freelance");
     three.text(119, 192, "50", { align: "center" });
     three.text(176, 192, "1", { align: "center" });
     three.text(244, 192, wages[0]?.payer || person.company, { align: "center", width: 78 });

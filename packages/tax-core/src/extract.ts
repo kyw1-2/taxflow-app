@@ -7,6 +7,7 @@ import { findBizNos, findDates, formatBizNo, isBizNo, parseWon } from "./parse";
  */
 export interface Extraction {
   type: DocType;
+  taxYear?: number;
   evidence: Evidence;
   merchant: string;
   merchantNo?: string;
@@ -40,6 +41,7 @@ export interface PayInfo {
   payerNo?: string;
   gross: number;
   tax: number;
+  settledTax?: number;
   pension: number;
   health: number;
   employment: number;
@@ -75,6 +77,8 @@ const compact = (text: string) => text.replace(/\s+/g, "");
 /** OCR이 흔히 틀리는 숫자 표기를 바로잡는다: "12. 727" → "12,727" */
 export function tidyLine(line: string): string {
   let text = line
+    .replace(/[０-９]/g, (digit) => String(digit.charCodeAt(0) - 0xff10))
+    .replace(/[．]/g, ".")
     .replace(/[：]/g, ":")
     .replace(/[，]/g, ",")
     .replace(/[￦₩]/g, " ")
@@ -88,6 +92,10 @@ export function tidyLine(line: string): string {
 /** 금액으로 볼 수 있는 숫자만 고른다. 날짜·전화·사업자번호·승인번호는 뺀다. */
 export function amountsIn(line: string): number[] {
   const cleaned = line
+    .replace(/(?:승\s*인|주문|가맹점|단말기?|거래|전표|카드|사업자|등록|회원)\s*(?:번\s*호|NO\.?)\s*[:#]?\s*[\d*X-]+/gi, " ")
+    .replace(/(?<!\d)\d{4}-[\d*X]{2,4}-[\d*X]{2,4}-[\d*X]{3,4}(?!\d)/gi, " ")
+    .replace(/(?:19|20)\d{2}\s*년(?:\s*\d{1,2}\s*월(?:\s*\d{1,2}\s*일)?)?/g, " ")
+    .replace(/(?<!\d)20[1-4]\d(?:0[1-9]|1[012])(?:0[1-9]|[12]\d|3[01])(?!\d)/g, " ")
     .replace(/\d{3}-\d{2}-\d{5}/g, " ")
     .replace(/\d{2,4}\s*[-)]\s*\d{3,4}\s*-\s*\d{4}/g, " ")
     .replace(/(20)?\d{2}\s*[./-]\s*\d{1,2}\s*[./-]\s*\d{1,2}/g, " ")
@@ -119,7 +127,7 @@ function labelled(lines: string[], label: RegExp, avoid?: RegExp): number | null
     if (!label.test(packed) || (avoid && avoid.test(packed))) continue;
     // 라벨 뒤에 있는 숫자만 본다. 띄어쓰기가 끼어 있어도 찾도록 글자 단위로 맞춘다.
     const after = sliceAfter(lines[i]!, label);
-    const here = amountsIn(after).filter((value) => Math.abs(value) >= 1);
+    const here = amountsIn(after);
     if (here.length > 0) return here[here.length - 1]!;
     // 제목 줄 아래에 값이 따로 있는 영수증
     const next = lines[i + 1];
@@ -156,26 +164,34 @@ interface Money {
 const nearVat = (vat: number, base: number) => Math.abs(vat - base) <= Math.max(1, base * 0.002);
 
 export function reconcileMoney(lines: string[]): Money {
-  const total = labelled(lines, LABELS.total, /부가세|세액|공급가|과세물품|면세|할인|소계$/);
-  let supply = labelled(lines, LABELS.supply);
+  // 한 줄에 나란히 인쇄된 금액, 승인번호, 잔액을 별개의 칸으로 읽는다.
+  lines = lines.flatMap((line) => line.split(/(?<=\d원?)\s*(?=(?:공급가|부\s*가|세액|면세|봉사료|합\s*계|총액|결제|승인|카드번호|잔액|포인트|거스름돈|VAT))/i));
+  const total = labelled(lines, /총결제금액|결제금액|승인금액|받을금액|최종합계/, /할인|취소전/) ??
+    labelled(lines, LABELS.total, /세액|공급가|과세물품|면세|할인|소계|중간합계|포인트|누적|받은금액|SUBTOTAL/i);
+  const supply = labelled(lines, LABELS.supply);
   const vat = labelled(lines, LABELS.vat, /포함|합계금액/);
   const free = labelled(lines, LABELS.free) ?? 0;
   const tip = labelled(lines, LABELS.tip) ?? 0;
-  const every = lines.flatMap(amountsIn).filter((value) => value >= 100);
+  const every = lines.filter((line) => !/번호|카드No|포인트|마일리지|잔액|거스름|전화|TEL|일시|일자|단말/i.test(compact(line)))
+    .flatMap(amountsIn).filter((value) => value >= 100);
+  const conflict = "공급가액·부가세와 합계가 맞지 않아요. 원본과 비교해 주세요.";
+  if (total !== null && total <= 0) return { supply: 0, vat: 0, total: 0, check: "취소·0원 거래는 자동 반영하지 않아요." };
+  if (total !== null && vat !== null && (vat < 0 || vat > total / 11 + 1)) {
+    return { total, vat: 0, supply: total, vatMissing: true, check: conflict };
+  }
 
   if (total !== null && supply !== null && vat !== null) {
     if (Math.abs(supply + vat + free + tip - total) <= 1) {
-      return { supply: supply + free + tip, vat, total };
+      return { supply: total - vat, vat, total };
     }
-    if (nearVat(vat, total / 11)) return { supply: total - vat, vat, total };
-    if (nearVat(vat, supply / 10)) return { supply, vat, total: supply + vat };
+    return { supply: total - vat, vat, total, check: conflict };
   }
   if (total !== null && vat !== null && vat > 0 && vat < total / 5) {
     // 면세 물건이 섞이면 부가세가 총액의 1/11보다 작을 수 있다.
     if (vat <= total / 11 + 1) return { supply: total - vat, vat, total };
   }
-  if (supply !== null && vat !== null && nearVat(vat, supply / 10)) {
-    return { supply, vat, total: supply + vat };
+  if (total === null && supply !== null && vat !== null && nearVat(vat, supply / 10)) {
+    return { supply: supply + free + tip, vat, total: supply + vat + free + tip };
   }
 
   // 라벨을 못 읽었을 때: 서로 맞아떨어지는 세 숫자(공급가+세액=합계)를 찾는다.
@@ -183,11 +199,10 @@ export function reconcileMoney(lines: string[]): Money {
   for (const sum of sorted) {
     if (total !== null && sum !== total) continue;
     const tax = sorted.find((value) => nearVat(value, sum / 11) && sorted.includes(sum - value));
-    if (tax) return { supply: sum - tax, vat: tax, total: sum };
+    if (tax && vat !== 0) return { supply: sum - tax, vat: tax, total: sum, check: "숫자 조합으로 금액을 추정했어요. 원본과 비교해 주세요." };
   }
   if (total !== null && total > 0) {
-    supply = total;
-    return { supply, vat: 0, total, vatMissing: free !== total };
+    return { supply: total, vat: 0, total, vatMissing: free !== total && vat !== 0 };
   }
   const largest = sorted.find((value) => value % 10 === 0) ?? sorted[0] ?? 0;
   return {
@@ -290,6 +305,8 @@ function extractInvoice(lines: string[], base: Extraction): Extraction {
   let vat = 0;
   let total = 0;
   let date = base.date;
+  let check: string | undefined;
+  let missing = false;
   for (let i = 0; i < lines.length; i += 1) {
     const packed = compact(lines[i]!);
     if (/작성일자?|작성/.test(packed) && /공급가액/.test(packed)) {
@@ -301,6 +318,7 @@ function extractInvoice(lines: string[], base: Extraction): Extraction {
           supply = values[0]!;
           vat = base.type === "invoice" ? 0 : (values[1] ?? 0);
           total = supply + vat;
+          missing = base.type === "tax_invoice" && values[1] === undefined;
           break;
         }
       }
@@ -309,7 +327,12 @@ function extractInvoice(lines: string[], base: Extraction): Extraction {
   }
   if (!total) {
     const money = reconcileMoney(lines);
-    ({ supply, vat, total } = money);
+    ({ supply, vat, total, check } = money);
+    missing = base.type === "tax_invoice" && !!money.vatMissing;
+  }
+  const printed = labelled(lines, /합계금액|총합계/);
+  if (missing || (printed !== null && printed !== total) || (vat !== 0 && !nearVat(vat, supply / 10))) {
+    check = "세금계산서의 공급가액·세액·합계를 확인해 주세요.";
   }
   const itemLine = lines.find((line) => /품\s*목/.test(line));
   const item = itemLine ? (lines[lines.indexOf(itemLine) + 1] ?? "") : "";
@@ -320,8 +343,8 @@ function extractInvoice(lines: string[], base: Extraction): Extraction {
     supply,
     vat,
     total,
-    vatMissing: undefined,
-    check: total > 0 ? undefined : "금액을 읽지 못했어요.",
+    vatMissing: missing || undefined,
+    check: total > 0 ? check : "금액을 읽지 못했어요.",
     approvalNo: compact(text).match(/승인번호:?(\d{8}-?[\da-zA-Z]{8}-?[\da-zA-Z]{8})/)?.[1],
     hint: item.replace(/[\d,]+/g, " ").trim(),
     merchant: names[0] ?? base.merchant,
@@ -390,6 +413,21 @@ function payCells(lines: string[]): string[] {
   return cells;
 }
 
+/** 원천징수영수증의 세액명세는 소득세, 지방소득세, 농특세 순이다. */
+function withholdingTax(lines: string[]): number {
+  const workplace = /(?:종|주)\((?:전|현)\)근무지/;
+  const first = (line: string, label: RegExp) => amountsIn(sliceAfter(line, label))[0];
+  const amounts = lines.filter((line) => workplace.test(compact(line)))
+    .map((line) => first(line, workplace)).filter((v): v is number => v !== undefined);
+  if (amounts.length) return amounts.reduce((a, b) => a + b, 0);
+  for (const line of lines) {
+    if (!/기납부세액/.test(compact(line))) continue;
+    const value = first(line, /기납부세액/);
+    if (value !== undefined) return value;
+  }
+  return 0;
+}
+
 function extractPay(source: string[], type: DocType): PayInfo {
   const text = source.join("\n");
   const lines = type === "payroll" ? payCells(source) : source;
@@ -410,10 +448,14 @@ function extractPay(source: string[], type: DocType): PayInfo {
     return { ...base, gross: total, tax, pension: 0, health: 0, employment: 0 };
   }
   if (type === "wage_statement") {
+    const gross = lines.filter((line) => /총급여/.test(compact(line)))
+      .map((line) => amountsIn(sliceAfter(line, /총급여/)).find((value) => value > 1000)).find((n) => n !== undefined);
     return {
       ...base,
-      gross: pick(/총급여|근무처별소득명세.*계|⑯계|계\(⑬/),
-      tax: pick(/기납부세액|주\(현\)근무지|결정세액/, /지방/),
+      gross: gross ?? pick(/총급여|근무처별소득명세.*계|⑯계|계\(⑬/),
+      tax: withholdingTax(lines),
+      settledTax: lines.filter((line) => /결정세액/.test(compact(line)))
+        .map((line) => amountsIn(sliceAfter(line, /결정세액/))[0]).find((n) => n !== undefined),
       pension: pick(/국민연금/),
       health: pick(/건강보험/),
       employment: pick(/고용보험/),
@@ -494,6 +536,8 @@ export function extractDocument(pages: string[][]): Extraction {
   const text = lines.join("\n");
   const packed = compact(text);
   const type = detectType(text);
+  const year = packed.match(/(20\d{2})년?(?:도)?귀속|귀속(?:연도|년도|년월)?[:：]?(20\d{2})/);
+  const taxYear = year ? Number(year[1] ?? year[2]) : undefined;
   const money: Money =
     lines.length > 0 ? reconcileMoney(lines) : { supply: 0, vat: 0, total: 0, check: "글자를 찾지 못했어요." };
   const personalCash = /소득공제/.test(packed) && !/지출증빙/.test(packed);
@@ -512,6 +556,7 @@ export function extractDocument(pages: string[][]): Extraction {
   const base: Extraction = {
     type,
     evidence,
+    taxYear,
     merchant: findMerchant(lines),
     merchantNo: findBizNos(text)[0],
     date: findOnlyDate(lines),
@@ -529,8 +574,21 @@ export function extractDocument(pages: string[][]): Extraction {
       return { ...base, registration: extractRegistration(lines), check: undefined };
     case "wage_statement":
     case "freelance_statement":
-    case "payroll":
-      return { ...base, pay: extractPay(lines, type), check: undefined };
+    case "payroll": {
+      const pay = extractPay(lines, type);
+      const month = packed.match(/(20\d{2})년(0?[1-9]|1[012])월/);
+      const statementMonth = type === "freelance_statement" ? text.match(/(?:^|\n)\s*(20\d{2})\s+(0?[1-9]|1[012])\s+\d/) : null;
+      const period = lines.find((line) => /근무기간|귀속기간|지급일|귀속일/.test(compact(line)));
+      const day = period ? findDates(period)[0] : undefined;
+      const date = type === "payroll" && month
+        ? (day?.startsWith(`${month[1]}-${month[2]!.padStart(2, "0")}`) ? day : `${month[1]}-${month[2]!.padStart(2, "0")}-01`)
+        : statementMonth ? `${statementMonth[1]}-${statementMonth[2]!.padStart(2, "0")}-01`
+        : taxYear && type !== "payroll" ? `${taxYear}-12-31` : day ?? base.date;
+      const check = type === "wage_statement" && !pay.tax
+        ? "기납부 소득세가 0원으로 읽혔어요. 결정세액과 구분해 확인해 주세요."
+        : pay.tax > pay.gross ? "소득세가 급여보다 커요. 원본을 확인해 주세요." : undefined;
+      return { ...base, pay, date, check };
+    }
     case "year_end_bundle":
       return { ...base, bundle: extractBundle(pages), check: undefined };
     case "medical_receipt":
@@ -546,13 +604,17 @@ export function extractDocument(pages: string[][]): Extraction {
     case "education_receipt":
     case "vat_notice":
     case "income_notice":
-      return {
-        ...base,
-        amount:
-          labelled(lines, /납입금액합계|납입합계|납부합계|총납입액|총납부액|납부할세액|고지세액|기부금액|총합계|합계|납입금액|납부금액|금액/) ??
-          base.total,
-      };
+      {
+        const amount = labelled(lines, /납입금액합계|납입합계|납부합계|총납입액|총납부액|납부할세액|고지세액|기부금액|총합계|합계|납입금액|납부금액|금액/);
+        return { ...base, amount: amount ?? base.total, check: amount === null ? base.check : undefined };
+      }
     default:
+      if (/승인취소|취소전표|매출취소|결제취소|취소금액|반품영수증/.test(packed)) {
+        return { ...base, total: 0, supply: 0, vat: 0, check: "취소 영수증은 자동 반영하지 않아요. 카드사 내역 파일을 올려 주세요." };
+      }
+      if (pages.filter((page) => /합계|결제금액|승인금액/.test(compact(page.join("")))).length > 1) {
+        return { ...base, total: 0, check: "여러 장의 영수증이 보여요. 거래별로 나눠 올려 주세요." };
+      }
       return base;
   }
 }

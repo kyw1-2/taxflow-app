@@ -17,6 +17,7 @@ export interface TableRow {
   hint: string;
   electronic?: boolean;
   registered?: boolean;
+  check?: string;
   vatMissing?: boolean;
   vatBlocked?: string;
   debit?: boolean;
@@ -182,6 +183,9 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
       hint: (columns.get("item") ?? []).map((index) => String(row[index] ?? "")).join(" ").trim(),
       electronic: isInvoice ? !/종이/.test(label) : undefined,
       registered: !isInvoice && !isCash && columns.has("deduct") ? true : undefined,
+      check: Math.abs(total - supply - vat) > 1 || (vat !== 0 && (Math.sign(vat) !== Math.sign(total) || Math.abs(vat) > Math.abs(total) / 11 + 1))
+        ? "공급가액·부가세와 합계를 원본에서 확인해 주세요."
+        : resolved === "sale" && vatMissing && !isFreeInvoice ? "매출 세액이 비어 있어요. 과세 여부와 부가세를 확인해 주세요." : undefined,
       vatMissing: vatMissing && !isFreeInvoice ? true : undefined,
       vatBlocked: /불공제|선택불가|공제불가/.test(deduct) ? "홈택스에서 공제 대상이 아니라고 표시된 거래예요." : undefined,
       debit: isDebit || undefined,

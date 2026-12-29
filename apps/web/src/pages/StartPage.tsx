@@ -27,7 +27,7 @@ export function StartPage() {
         <button type="button" className="text-link" onClick={() => demo("personal")}>개인 예시</button>
         <button type="button" className="text-link" onClick={() => demo("business")}>사업자 예시</button>
       </p>
-      {box.shared && <p className="note start-note">여기는 체험용 서버예요. 올린 자료는 하루 뒤 지워져요. 진짜 신고 자료는 내 컴퓨터에 설치해서 쓰세요.</p>}
+      {box.shared && <p className="note start-note">여기는 체험용 서버예요. 하루 동안 사용하지 않으면 올린 자료를 삭제해요. 진짜 신고 자료는 내 컴퓨터에 설치해서 쓰세요.</p>}
     </main>
   );
 }

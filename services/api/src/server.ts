@@ -12,6 +12,9 @@ import {
   type DeductCategory,
   type Evidence,
   createBook,
+  selectPersonalYear,
+  selectPeriod,
+  settlePeriod,
   createDemoBook,
   createDemoPersonal,
   createPersonalBook,
@@ -47,24 +50,24 @@ import { type UploadResult, ingestFile } from "./upload";
 const WEB_DIST = process.env.TAXFLOW_WEB_DIST
   ? path.resolve(process.env.TAXFLOW_WEB_DIST)
   : path.join(REPO_ROOT, "apps/web/dist");
-const VERSION = "2.0.0";
+const VERSION = "2.1.0";
 const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 
 const money = z.number().int().min(0).max(1_000_000_000_000);
 const signed = z.number().int().min(-1_000_000_000_000).max(1_000_000_000_000);
 const text = z.string().trim().max(120);
-const date = z.string().regex(/^20\d{2}-\d{2}-\d{2}$/);
+const date = z.iso.date().regex(/^20/);
 const count = z.number().int().min(0).max(20);
 const modeSchema = z.object({ mode: z.enum(["business", "personal"]) });
 const evidence = z.enum(Object.keys(EVIDENCE_LABEL) as [Evidence, ...Evidence[]]);
 
 const entrySchema = z.object({
-  date, merchant: text.min(1), supply: signed, vat: signed, evidence,
+  confirm: z.boolean(), date, merchant: text.min(1), supply: signed, vat: signed, evidence,
   account: z.enum(["sales", ...EXPENSE_ACCOUNTS]),
   use: z.enum(["business", "personal"]), direction: z.enum(["sale", "purchase"]),
 }).partial();
 const answersSchema = z.object({
-  children: count.nullable(), dependents: count.nullable(), pensionSavings: money.nullable(), retirementPension: money.nullable(),
+  selfFiling: z.boolean(), children: count.nullable(), dependents: count.nullable(), pensionSavings: money.nullable(), retirementPension: money.nullable(),
   yellowUmbrella: money.nullable(), nationalPension: money.nullable(), healthInsurance: money.nullable(), incomePrepaid: money.nullable(),
   vatPrepaid: money.nullable(), consumerFacing: z.boolean().nullable(), vehicle: z.enum(["passenger", "deductible"]).nullable(),
 }).partial();
@@ -77,7 +80,7 @@ const personalSchema = z.object({
   year: z.number().int().min(2020).max(2035),
   person: z.object({ name: text, company: text, companyNo: text, mobile: text, address: text }).partial(),
   answers: z.object({
-    job: z.enum(["employee", "freelancer", "both"]).nullable(), gross: money.nullable(), withheld: money.nullable(), spouse: z.boolean().nullable(),
+    selfFiling: z.boolean(), job: z.enum(["employee", "freelancer", "both"]).nullable(), gross: money.nullable(), withheld: money.nullable(), spouse: z.boolean().nullable(),
     olderChildren: count.nullable(), youngerChildren: count.nullable(), newborn: count.nullable(), parents: count.nullable(), seniors: count.nullable(),
     disabled: count.nullable(), married: z.boolean().nullable(), noHouse: z.boolean().nullable(), smallCompany: z.enum(["youth", "other", "no"]).nullable(),
     freelanceCode: z.string().regex(/^\d{6}$/).nullable(), bigFreelance: z.boolean().nullable(),
@@ -85,9 +88,9 @@ const personalSchema = z.object({
 }).partial();
 const category = z.enum(DEDUCT_CATEGORIES as [DeductCategory, ...DeductCategory[]]);
 const itemSchema = z.object({
-  category, pay: z.enum(["card", "debit", "cash"]).nullable(), date, name: text, amount: money, keep: z.boolean(),
+  confirm: z.boolean(), category, pay: z.enum(["card", "debit", "cash"]).nullable(), date, name: text, amount: money, keep: z.boolean(),
 }).partial();
-const paySchema = z.object({ gross: money, tax: money, pension: money, health: money, employment: money, date, payer: text }).partial();
+const paySchema = z.object({ confirm: z.boolean(), gross: money, tax: money, settledTax: money, pension: money, health: money, employment: money, date, payer: text }).partial();
 
 /** 화면에 그대로 보여줄 오류 */
 class UserError extends Error {
@@ -163,11 +166,13 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   app.post("/api/documents", async (request, reply) => {
     const visitor = visitorOf(request, reply);
-    await withWorkspace(visitor, (workspace) => {
+    const mode = await withWorkspace(visitor, (workspace) => {
       if (!workspace.mode) throw new UserError("먼저 개인인지 사업자인지 골라 주세요.");
-      if (!bookOf(workspace).demo) return;
-      if (workspace.mode === "personal") workspace.personal = createPersonalBook(todayKst());
-      else workspace.business = createBook(todayKst());
+      if (bookOf(workspace).demo) {
+        if (workspace.mode === "personal") workspace.personal = createPersonalBook(todayKst());
+        else workspace.business = createBook(todayKst());
+      }
+      return workspace.mode;
     });
     const results: UploadResult[] = [];
     const running = new Set<Promise<void>>();
@@ -176,7 +181,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       const buffer = await part.toBuffer();
       const index = order;
       order += 1;
-      const job: Promise<void> = ingestFile(visitor, { name: part.filename, buffer }).then((result) => { results[index] = result; }).finally(() => running.delete(job));
+      const job: Promise<void> = ingestFile(visitor, { name: part.filename, buffer }, mode).then((result) => { results[index] = result; }).finally(() => running.delete(job));
       running.add(job);
       if (running.size >= 3) await Promise.race(running);
     }
@@ -223,7 +228,13 @@ export async function buildServer(): Promise<FastifyInstance> {
   app.patch("/api/entries/:id", (request, reply) =>
     change(request, reply, ({ business }) => {
       const patch = clean(parse(entrySchema, request.body)) as Parameters<typeof patchEntry>[2];
+      const original = business.entries.find((e) => e.id === idOf(request));
+      if (original?.check && patch.confirm && (!patch.date || !patch.supply || patch.vat === undefined ||
+          (patch.vat && (Math.sign(patch.vat) !== Math.sign(patch.supply) || Math.abs(patch.vat) > Math.abs(patch.supply) / 10 + 1)))) {
+        throw new UserError("날짜·공급가액·부가세를 확인해 주세요.");
+      }
       if (!patchEntry(business, idOf(request), patch)) throw new UserError("이미 지워진 거래예요.", 404);
+      if (patch.confirm) settlePeriod(business);
     }));
   app.delete("/api/entries/:id", (request, reply) =>
     change(request, reply, ({ business }) => { business.entries = business.entries.filter((entry) => entry.id !== idOf(request)); }));
@@ -239,12 +250,12 @@ export async function buildServer(): Promise<FastifyInstance> {
       Object.assign(business.profile, patch);
     }));
   app.patch("/api/period", (request, reply) =>
-    change(request, reply, ({ business }) => { business.period = parse(periodSchema, request.body); }));
+    change(request, reply, ({ business }) => { selectPeriod(business, parse(periodSchema, request.body)); }));
 
   app.patch("/api/personal", (request, reply) =>
     change(request, reply, ({ personal }) => {
       const patch = parse(personalSchema, request.body);
-      if (patch.year) personal.year = patch.year;
+      if (patch.year) selectPersonalYear(personal, patch.year);
       Object.assign(personal.person, clean(patch.person ?? {}));
       Object.assign(personal.answers, clean(patch.answers ?? {}));
     }));
@@ -252,7 +263,9 @@ export async function buildServer(): Promise<FastifyInstance> {
     change(request, reply, ({ personal }) => {
       const pay = personal.pays.find((item) => item.id === idOf(request));
       if (!pay) throw new UserError("이미 지워진 자료예요.", 404);
-      Object.assign(pay, clean(parse(paySchema, request.body)));
+      const { confirm, ...values } = parse(paySchema, request.body);
+      Object.assign(pay, clean(values));
+      if (confirm) delete pay.check;
     }));
   app.delete("/api/pays/:id", (request, reply) =>
     change(request, reply, ({ personal }) => { personal.pays = personal.pays.filter((item) => item.id !== idOf(request)); }));
@@ -260,7 +273,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   app.post("/api/items", (request, reply) =>
     change(request, reply, ({ personal }) => {
       const body = parse(z.object({ category, amount: money }), request.body);
-      personal.items = personal.items.filter((item) => !(item.source === "manual" && item.category === body.category));
+      personal.items = personal.items.filter((item) => !(item.source === "manual" && item.date.startsWith(String(personal.year)) && item.category === body.category));
       if (body.amount > 0) {
         personal.items.push({ id: nextId("i"), docIds: [], ...body, pay: null, date: `${personal.year}-12-31`, name: "직접 적은 금액", source: "manual", reason: "직접 적은 금액이에요." });
       }
@@ -269,8 +282,9 @@ export async function buildServer(): Promise<FastifyInstance> {
     change(request, reply, ({ personal }) => {
       const item = personal.items.find((other) => other.id === idOf(request));
       if (!item) throw new UserError("이미 지워진 항목이에요.", 404);
-      Object.assign(item, clean(parse(itemSchema, request.body)));
-      delete item.check;
+      const { confirm, ...values } = parse(itemSchema, request.body);
+      Object.assign(item, clean(values));
+      if (confirm) delete item.check;
     }));
   app.delete("/api/items/:id", (request, reply) =>
     change(request, reply, ({ personal }) => { personal.items = personal.items.filter((item) => item.id !== idOf(request)); }));
@@ -279,7 +293,8 @@ export async function buildServer(): Promise<FastifyInstance> {
     change(request, reply, (workspace) => {
       const { mode } = parse(modeSchema, request.body);
       const book = mode === "personal" ? workspace.personal : workspace.business;
-      if (book.docs.length > 0 && !book.demo) throw new UserError("내 자료가 있어서 예시를 열지 않았어요.", 409);
+      const manual = mode === "personal" && (workspace.personal.items.length > 0 || workspace.personal.answers.gross !== null);
+      if ((manual || book.docs.length > 0) && !book.demo) throw new UserError("내 자료가 있어서 예시를 열지 않았어요.", 409);
       workspace.mode = mode;
       if (mode === "personal") workspace.personal = createDemoPersonal(todayKst());
       else workspace.business = createDemoBook(todayKst());

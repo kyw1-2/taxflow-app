@@ -133,6 +133,7 @@ export interface Profile {
 
 /** 영수증만으로는 알 수 없어서 한 번만 물어보는 것들. null = 아직 안 물어봄 */
 export interface Answers {
+  selfFiling?: boolean;
   children: number | null;
   dependents: number | null;
   pensionSavings: number | null;
@@ -162,6 +163,8 @@ export interface Book {
   version: 2;
   demo: boolean;
   period: Period;
+  pastAnswers?: Record<number, Answers>;
+  pastVat?: Record<string, number | null>;
   profile: Profile;
   answers: Answers;
   docs: Doc[];
@@ -243,13 +246,35 @@ export function defaultPeriod(today: string): Period {
   return { year, half: month <= 6 ? 1 : 2 };
 }
 
+/** 국세기본법 제5조. 주말과 설 연휴에 걸린 정기 신고일을 보정한다. */
+export function filingDay(date: string): string {
+  if (date === "2025-01-25") return "2025-01-31";
+  const d = new Date(date + "T00:00:00Z");
+  while ([0, 6].includes(d.getUTCDay())) d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+export function selectPeriod(book: Book, next: Period) {
+  const { year, half } = book.period;
+  if (year === next.year && half === next.half) return;
+  book.pastVat ??= {};
+  book.pastVat[`${year}-${half}`] = book.answers.vatPrepaid;
+  if (year !== next.year) {
+    book.pastAnswers ??= {};
+    book.pastAnswers[year] = book.answers;
+    book.answers = { ...EMPTY_ANSWERS, ...book.pastAnswers[next.year] };
+  }
+  book.answers.vatPrepaid = book.pastVat[`${next.year}-${next.half}`] ?? null;
+  book.period = next;
+}
+
 export function periodRange(period: Period): { start: string; end: string; due: string } {
   return period.half === 1
-    ? { start: `${period.year}-01-01`, end: `${period.year}-06-30`, due: `${period.year}-07-25` }
+    ? { start: `${period.year}-01-01`, end: `${period.year}-06-30`, due: filingDay(`${period.year}-07-25`) }
     : {
         start: `${period.year}-07-01`,
         end: `${period.year}-12-31`,
-        due: `${period.year + 1}-01-25`,
+        due: filingDay(`${period.year + 1}-01-25`),
       };
 }
 

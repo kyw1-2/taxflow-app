@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { Link } from "react-router-dom";
-import { type Answers, type PersonalAnswers, type Profile, FREELANCE_CODES, periodLabel } from "@taxflow/tax-core";
+import { type Answers, type PersonalAnswers, type Profile, childCutoff, FREELANCE_CODES, periodLabel, yearPays } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { comma, toNumber } from "../lib/format";
 import { Field } from "../ui/base";
@@ -66,12 +66,13 @@ function BusinessSettings() {
       </section>
       <section className="block">
         <h2>세금 계산에 쓰는 값</h2>
-        <p className="note">1년 동안 낸 금액이에요.</p>
+        <p className="note">예정고지 부가세는 선택한 반기, 나머지는 연도별로 저장해요. 전자신고 공제는 직접 신고할 때만 적용하세요.</p>
         <div className="grid">
           <Count label="부양가족 수(나 빼고)" value={answers.dependents} onChange={(dependents) => answer({ dependents })} />
-          <Count label="2016년까지 태어난 자녀" value={answers.children} onChange={(children) => answer({ children })} />
+          <Count label={`${childCutoff(period.year)}년까지 태어난 기본공제 대상 자녀`} value={answers.children} onChange={(children) => answer({ children })} />
           {MONEY.map(({ key, label }) => <Field key={key} label={label} money value={answers[key] === null ? "" : comma(answers[key] as number)} onSave={(value) => act("PATCH", "/api/answers", { [key]: toNumber(value) })} />)}
-          <Choice label="손님이 주로 일반 소비자" value={answers.consumerFacing === null ? null : String(answers.consumerFacing)} options={YES} onChange={(value) => answer({ consumerFacing: value === "true" })} />
+          <Choice label="직접 전자신고 예정" value={String(answers.selfFiling !== false)} options={YES} onChange={(value) => answer({ selfFiling: value === "true" })} />
+          <Choice label="카드 공제 대상 업종·직전 연도 공급가액 10억원 이하" value={answers.consumerFacing === null ? null : String(answers.consumerFacing)} options={YES} onChange={(value) => answer({ consumerFacing: value === "true" })} />
           <Choice label="업무에 쓰는 차" value={answers.vehicle} options={[["passenger", "일반 승용차"], ["deductible", "경차·화물차·9인승 이상"]]} onChange={(vehicle) => answer({ vehicle: vehicle as Answers["vehicle"] })} />
         </div>
       </section>
@@ -81,7 +82,8 @@ function BusinessSettings() {
 
 function PersonalSettings() {
   const { box, act } = useBox();
-  const { person, answers, year, pays } = box.personal;
+  const { person, answers, year } = box.personal;
+  const pays = yearPays(box.personal);
   const years = [0, 1, 2, 3].map((back) => Number(box.today.slice(0, 4)) - back);
   const answer = (patch: Partial<PersonalAnswers>) => void act("PATCH", "/api/personal", { answers: patch });
   const text = (key: keyof typeof person, label: string) => <Field label={label} value={person[key]} onSave={(value) => act("PATCH", "/api/personal", { person: { [key]: value } })} />;
@@ -96,6 +98,11 @@ function PersonalSettings() {
         <h2>나에 대해</h2>
         <div className="grid">
           <Choice label="어느 해 소득인가요" value={String(year)} options={years.map((item) => [String(item), `${item}년`])} onChange={(value) => void act("PATCH", "/api/personal", { year: Number(value) })} />
+          {!pays.some((pay) => pay.kind === "yearly") && <>
+            <Field label="연간 총급여 직접 입력" hint="비우면 급여명세서로 추정해요." money value={answers.gross === null ? "" : comma(answers.gross)} onSave={(value) => act("PATCH", "/api/personal", { answers: { gross: value ? toNumber(value) : null } })} />
+            <Field label="연간 기납부 소득세" hint="지방소득세는 빼고 적어 주세요." money value={answers.withheld === null ? "" : comma(answers.withheld)} onSave={(value) => act("PATCH", "/api/personal", { answers: { withheld: value ? toNumber(value) : null } })} />
+          </>}
+          {freelance && <Choice label="직접 전자신고 예정" value={String(answers.selfFiling !== false)} options={YES} onChange={(value) => answer({ selfFiling: value === "true" })} />}
           {text("name", "이름")}{text("company", "회사 이름")}{text("companyNo", "회사 사업자등록번호")}
           {freelance && <>{text("mobile", "휴대전화")}{text("address", "주소")}</>}
         </div>
@@ -103,7 +110,7 @@ function PersonalSettings() {
       <section className="block">
         <h2>가족과 상황</h2>
         <div className="grid">
-          {flag("spouse", "소득이 거의 없는 배우자")}{count("olderChildren", "2016년까지 태어난 자녀")}{count("youngerChildren", "2017년 이후 태어난 자녀")}
+          {flag("spouse", "소득이 거의 없는 배우자")}{count("olderChildren", `${childCutoff(year)}년까지 태어난 자녀`)}{count("youngerChildren", `${childCutoff(year)+1}년부터 태어난 자녀`)}
           <Choice label="올해 태어난 아이" value={answers.newborn === null ? null : String(answers.newborn)} options={[["0", "없음"], ["1", "첫째"], ["2", "둘째"], ["3", "셋째 이상"]]} onChange={(value) => answer({ newborn: Number(value) })} />
           {count("parents", "60세 이상 부모님")}{count("seniors", "그중 70세 이상")}{count("disabled", "가족 중 장애인")}
           {flag("married", "올해 혼인신고")}{flag("noHouse", "집 없는 세대의 세대주")}
@@ -135,9 +142,9 @@ export function SettingsPage() {
         <p className="note">
           {box.shared
             ? "체험용 서버예요. 올린 자료는 이 브라우저에서만 보이고, 하루 동안 쓰지 않으면 지워져요."
-            : "올린 파일과 계산은 이 컴퓨터에만 저장돼요. 바깥으로 보내지 않아요."} 주민등록번호는 읽어도 저장하지 않아요.
+            : "올린 파일과 계산은 이 컴퓨터에만 저장돼요. 바깥으로 보내지 않아요."} 원본 파일에는 주민등록번호도 남을 수 있어요. 민감한 정보는 가리고 올려 주세요.
         </p>
-        {book.docs.length > 0 && (armed ? (
+        {(book.docs.length > 0 || (personal && (box.personal.answers.gross !== null || box.personal.items.length > 0))) && (armed ? (
           <div className="danger-ask">
             <p>{personal ? "개인" : "사업자"} 자료 {book.docs.length}개와 답한 내용이 모두 지워져요. 되돌릴 수 없어요.</p>
             <button type="button" className="button danger solid" onClick={() => { setArmed(false); void act("POST", "/api/clear", { mode }, "모두 지웠어요"); }}>모두 지우기</button>

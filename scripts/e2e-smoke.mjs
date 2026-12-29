@@ -10,7 +10,8 @@ import { chromium } from "playwright-core";
 const ROOT = path.resolve(import.meta.dirname, "..");
 const SHOTS = path.join(ROOT, "docs", "screenshots");
 const CAPTURE = process.env.CAPTURE === "1";
-const year = new Date(Date.now() + 9 * 3_600_000).getUTCFullYear();
+const kst = new Date(Date.now() + 9 * 3_600_000);
+const year = kst.getUTCFullYear() - (kst.getUTCMonth() < 5 ? 1 : 0);
 const step = (text) => console.log(`✓ ${text}`);
 
 let base = process.env.TAXFLOW_URL;
@@ -73,6 +74,14 @@ try {
   const hometax = await paper.pdf();
   await paper.setContent(PAYSLIP);
   const payslip = await paper.pdf();
+  await paper.setContent(COFFEE.replace("14,000", "15,000").replace("30219844", "52348976"));
+  const mismatch = await paper.locator("pre").screenshot();
+  await paper.setContent(receipt(`거주자의 사업소득 원천징수영수증
+법인명(상호) 예시미디어
+${year} 07 20,000,000 3 600,000 60,000 660,000`));
+  const freelance = await paper.pdf();
+  await paper.setContent(receipt("신용카드 매출전표\n다이소\n합계 30,000"));
+  const undated = await paper.pdf();
   await paper.close();
 
   const api = (url, init) => page.evaluate(async ([target, options]) => (await fetch(target, options)).json(), [url, init]);
@@ -84,6 +93,7 @@ try {
     await target.screenshot({ path: path.join(SHOTS, `${name}.png`) });
   };
   const upload = async (...files) => {
+    if (await page.locator(".report").count()) await page.getByRole("button", { name: "결과 닫기" }).click();
     await page.getByTestId("file-input").setInputFiles(files.map(([name, mimeType, buffer]) => ({ name, mimeType, buffer: Buffer.from(buffer) })));
     await page.locator(".report").waitFor({ timeout: 60_000 });
   };
@@ -106,6 +116,19 @@ try {
   await page.getByText("한 번만 셈했어요").waitFor();
   assert.equal((await api("/api/state")).business.entries.length, state.business.entries.length);
   step("같은 파일은 두 번 셈하지 않는다");
+
+  await upload(["금액검토.png", "image/png", mismatch]);
+  await page.getByRole("link", { name: "원본 확인하기" }).click();
+  const pending = (await api("/api/state")).business.entries.find((e) => e.check);
+  assert.equal(pending?.total, 15000);
+  await page.locator(".rows button").filter({ hasText: "15,000" }).first().click();
+  await page.getByLabel("공급가액 등 (원)").fill("14000");
+  await page.getByLabel("부가세 (원)").fill("1000");
+  await page.getByRole("button", { name: "원본과 대조했어요" }).click();
+  await page.locator("dialog").waitFor({ state: "hidden" });
+  const corrected = (await api("/api/state")).business.entries.find((e) => e.id === pending.id);
+  assert.deepEqual([corrected.check, corrected.supply, corrected.vat], [undefined, 14000, 1000]);
+  step("OCR 합계 불일치를 검토하고 수정한 금액을 저장한다");
 
   // ── 사업자 예시: 숫자·질문·절세·신고서
   assert.match((await post("/api/demo", { mode: "business" })).message ?? "", /내 자료/, "내 자료를 예시로 덮으면 안 된다");
@@ -159,14 +182,33 @@ try {
   await upload(["급여.pdf", "application/pdf", payslip], ["간소화.pdf", "application/pdf", hometax]);
   state = await api("/api/state");
   assert.equal(state.personal.pays[0]?.gross, 3_700_000);
+  assert.deepEqual([state.personal.pays[0]?.date, state.personal.pays[0]?.tax], [`${year}-11-01`, 112340]);
   assert.equal(state.personal.items.find((item) => item.category === "insurance")?.amount, 1_180_000);
   assert.equal(state.business.demo, true, "개인에 올려도 사업자 장부는 그대로다");
   step("개인은 급여명세서와 간소화 PDF만 올리면 된다");
+  await upload(["날짜확인.pdf", "application/pdf", undated]);
+  await page.getByRole("link", { name: "원본 확인하기" }).click();
+  await page.locator(".rows button").filter({ hasText: "30,000" }).click();
+  await page.getByLabel("거래일").fill(`${year}-03-15`);
+  await page.getByRole("button", { name: "원본과 대조했어요" }).click();
+  await page.locator("dialog").waitFor({ state: "hidden" });
+  assert.ok((await api("/api/state")).personal.items.some((i) => !i.check && i.date === `${year}-03-15`));
+  await upload(["프리랜서.pdf", "application/pdf", freelance]);
+  assert.ok((await api("/api/state")).personal.pays.some((p) => p.kind === "freelance" && p.tax === 600_000));
+  await checkForms(["income-simple"]);
+  step("개인 원본 확인과 근로·사업소득 합산 서식을 점검한다");
   await post("/api/clear", { mode: "personal" });
   await post("/api/demo", { mode: "personal" });
   await page.goto(base);
   await page.locator(".hero h1").waitFor();
-  await checkForms(["deduction", "income-simple"].filter((id) => id === "deduction"));
+  await checkForms(["deduction"]);
+  await page.goto(base);
+  await page.getByText("소득세 계산 내역").click();
+  await page.getByText("결정세액", { exact: true }).waitFor();
+  for (const [width, height] of [[320, 640], [430, 920], [768, 1024], [1024, 768]]) {
+    await page.setViewportSize({ width, height });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${width}px 계산 내역 넘침`);
+  }
   step("개인 소득·세액공제신고서를 채워서 만든다");
 
   // ── 휴대폰·어두운 화면

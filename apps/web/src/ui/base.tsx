@@ -111,7 +111,9 @@ export function Field({ label, value, onSave, type = "text", hint, money }: {
   money?: boolean;
 }) {
   const [text, setText] = useState(value);
-  useEffect(() => setText(value), [value]);
+  const [error, setError] = useState("");
+  const hintId = useId();
+  useEffect(() => { setText(value); setError(""); }, [value]);
   return (
     <label className="field">
       <span>{label}</span>
@@ -119,9 +121,15 @@ export function Field({ label, value, onSave, type = "text", hint, money }: {
         type={type} value={text} inputMode={money ? "numeric" : undefined}
         onChange={(event) => setText(money && event.target.value ? comma(toNumber(event.target.value)) : event.target.value)}
         onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
-        onBlur={() => { if (text !== value) void onSave(text); }}
+        aria-invalid={!!error} aria-describedby={error || hint ? hintId : undefined}
+        onBlur={async (event) => {
+          if (text === value) { setError(""); return; }
+          if (!event.currentTarget.validity.valid || (type === "date" && !text && value)) {
+            setError("형식을 확인해 주세요. 변경 내용이 저장되지 않았어요.");
+          } else setError((await onSave(text)) === false ? "저장하지 못했어요. 값을 확인한 뒤 다시 시도해 주세요." : "");
+        }}
       />
-      {hint && <small>{hint}</small>}
+      {error ? <small id={hintId} role="alert">{error}</small> : hint && <small id={hintId}>{hint}</small>}
     </label>
   );
 }

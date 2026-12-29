@@ -47,7 +47,7 @@ function ActionArea({ saving, box }: { saving: Saving; box: Box }) {
 
   if (action.key.startsWith("item:")) {
     const category = action.key.slice(5) as DeductCategory;
-    const now = box.personal.items.find((item) => item.source === "manual" && item.category === category)?.amount;
+    const now = box.personal.items.find((item) => item.source === "manual" && item.date.startsWith(String(box.personal.year)) && item.category === category)?.amount;
     return (
       <div className="action-form">
         <span>올해 낸 {DEDUCT_LABEL[category]}</span>

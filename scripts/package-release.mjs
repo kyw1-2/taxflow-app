@@ -121,6 +121,8 @@ writeFileSync(
   `${JSON.stringify({ name: "taxflow", version, private: true, engines: { node: ">=22" } }, null, 2)}\n`,
 );
 cpSync(path.join(ROOT, "README.md"), path.join(appDir, "README.md"));
+cpSync(path.join(ROOT, ".env.example"), path.join(appDir, ".env.example"));
+cpSync(path.join(ROOT, "docs"), path.join(appDir, "docs"), { recursive: true });
 cpSync(
   path.join(ROOT, "docs", "THIRD_PARTY_NOTICES.md"),
   path.join(appDir, "THIRD_PARTY_NOTICES.md"),

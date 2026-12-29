@@ -156,7 +156,11 @@ async function readPdf(buffer: Buffer): Promise<string[][]> {
     );
   });
   const pages: string[][] = [];
-  for (let index = 1; index <= Math.min(document.numPages, 60); index += 1) {
+  if (document.numPages > 60) {
+    await task.destroy();
+    throw new ReadError("60쪽이 넘는 PDF예요. 누락이 없도록 파일을 나눠 올려 주세요.");
+  }
+  for (let index = 1; index <= document.numPages; index += 1) {
     const page = await document.getPage(index);
     const { height } = page.getViewport({ scale: 1 });
     const { items } = await page.getTextContent();
@@ -170,8 +174,16 @@ async function readPdf(buffer: Buffer): Promise<string[][]> {
   }
   await task.destroy();
   const letters = pages.flat().join("").replace(/\s/g, "").length;
-  if (letters >= 20) return pages;
-  if (isMac) return readWithVision(buffer, "pdf");
+  // 짧아도 명확한 금액과 표제가 있는 전표는 스캔 PDF가 아니다.
+  const readable = letters >= 20 || /(?:합계|결제금액|지급합계|총급여)[^0-9]{0,6}[0-9]/.test(pages.flat().join("").replace(/\s/g, ""));
+  const hasBlank = pages.some((lines) => !lines.length);
+  if (readable && !hasBlank) return pages;
+  if (isMac) {
+    if (pages.length > 30) throw new ReadError("스캔 PDF는 30쪽씩 나눠 올려 주세요.");
+    const scans = await readWithVision(buffer, "pdf");
+    return pages.map((lines, i) => readable && lines.length ? lines : scans[i] ?? []);
+  }
+  if (readable && hasBlank) throw new ReadError("글자를 읽지 못한 쪽이 있어요. 빈 쪽은 빼고 스캔한 쪽은 JPG·PNG로 따로 올려 주세요.");
   throw new ReadError("글자가 없는 스캔 PDF예요. 쪽을 사진(JPG·PNG)으로 올려 주세요.");
 }
 

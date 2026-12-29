@@ -1,10 +1,10 @@
 import type { AccountCode, Book, Entry, Period } from "./model";
-import { periodRange } from "./model";
+import { filingDay, periodRange, selectPeriod } from "./model";
 import { inPeriod, inYear } from "./ledger";
 import {
   BASIC_DEDUCTION,
-  E_FILING_INCOME,
-  E_FILING_VAT,
+  incomeFilingCredit,
+  vatFilingCredit,
   bracketOf,
   cardIssueRule,
   childCredit,
@@ -20,6 +20,7 @@ export interface VatStatus {
 
 /** 이 지출의 부가세를 돌려받을 수 있는지와 그 이유 (부가가치세법 제38·39조) */
 export function vatStatus(entry: Entry, book: Pick<Book, "answers" | "profile">): VatStatus {
+  if (entry.check) return { ok: false, why: "원본 확인 전까지 계산에서 제외해요." };
   if (entry.direction === "sale") return { ok: false, why: "" };
   if (book.profile.taxpayer !== "general") return { ok: false, why: "일반과세자만 부가세를 공제받아요." };
   if (entry.use === "personal") return { ok: false, why: "개인 지출은 공제되지 않아요." };
@@ -78,6 +79,10 @@ const cardSales = (entries: Entry[]) =>
   entries.filter((entry) => entry.direction === "sale" && (entry.evidence === "card" || entry.evidence === "cash_receipt"));
 
 export function calculateVat(book: Book, period: Period = book.period): VatReturn {
+  if (period.year !== book.period.year || period.half !== book.period.half) {
+    book = { ...book, answers: { ...book.answers }, pastVat: { ...book.pastVat }, pastAnswers: { ...book.pastAnswers } };
+    selectPeriod(book, period);
+  }
   const entries = book.entries.filter((entry) => inPeriod(entry, period));
   const sales = entries.filter((entry) => entry.direction === "sale");
   const buys = entries.filter((entry) => entry.direction === "purchase" && entry.use !== "personal");
@@ -104,19 +109,21 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   const net = line9.vat - line18.vat;
 
   const active = line9.supply !== 0 || line16.supply !== 0;
-  const efile = active ? E_FILING_VAT : 0;
+  const efile = active && book.answers.selfFiling !== false && book.profile.taxpayer === "general"
+    ? vatFilingCredit(period.year) : 0;
   let cardCredit = 0;
-  const issued = line3.supply + line3.vat;
-  if (book.answers.consumerFacing) {
+  const priorSupply = sum(book.entries.filter((e) => e.direction === "sale" && inYear(e, period.year - 1))).supply;
+  const eligible = book.profile.taxpayer === "general" && book.answers.consumerFacing && priorSupply <= 1_000_000_000;
+  const issued = cardSales(sales).filter((e) => e.vat !== 0 && !e.vatMissing).reduce((acc, e) => acc + e.total, 0);
+  if (eligible) {
     const { rate, cap } = cardIssueRule(period.year);
-    const earlier = period.half === 2
-      ? sum(cardSales(book.entries.filter((entry) => inPeriod(entry, { year: period.year, half: 1 }))))
-      : only(0);
-    const used = Math.min(cap, Math.floor((earlier.supply + earlier.vat) * rate));
-    cardCredit = Math.max(0, Math.min(Math.floor(issued * rate), cap - used, Math.max(0, net - efile)));
+    // 상반기 납부세액 부족으로 공제받지 못한 금액은 연간 한도를 소진하지 않는다.
+    const used = period.half === 2 ? calculateVat(book, { year: period.year, half: 1 }).lines["20"]!.vat : 0;
+    const calculated = Math.floor(issued * Math.round(rate * 1000) / 1000);
+    cardCredit = Math.max(0, Math.min(calculated, cap - used, net - efile));
   }
   const line19 = only(efile);
-  const line20 = only(cardCredit, book.answers.consumerFacing ? issued : 0);
+  const line20 = only(cardCredit, eligible ? issued : 0);
   const line21 = only(efile + cardCredit);
   const line24 = only(book.answers.vatPrepaid ?? 0);
   const payable = net - line21.vat - line24.vat;
@@ -172,6 +179,10 @@ const entertainCap = (revenue: number, months: number) =>
   Math.floor((36_000_000 * months) / 12 + Math.min(revenue, 10_000_000_000) * 0.003);
 
 export function calculateIncome(book: Book, year: number = book.period.year): IncomeReturn {
+  if (year !== book.period.year) {
+    book = { ...book, pastVat: { ...book.pastVat }, pastAnswers: { ...book.pastAnswers } };
+    selectPeriod(book, { year, half: 2 });
+  }
   const entries = book.entries.filter((entry) => inYear(entry, year));
   const simplified = book.profile.taxpayer !== "general";
   const revenue = entries
@@ -194,10 +205,10 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
   const income = Math.max(0, revenue - expenseTotal);
 
   const { answers } = book;
-  const people = 1 + (answers.dependents ?? 0);
+  const people = 1 + (answers.dependents ?? answers.children ?? 0);
   const basic = people * BASIC_DEDUCTION;
   const pension = answers.nationalPension ?? 0;
-  const yellowUmbrella = Math.min(answers.yellowUmbrella ?? 0, yellowUmbrellaCap(income));
+  const yellowUmbrella = Math.min(income, answers.yellowUmbrella ?? 0, yellowUmbrellaCap(income, year));
   const deductionTotal = Math.min(income, basic + pension + yellowUmbrella);
   const base = Math.max(0, income - deductionTotal);
   const { rate, minus } = bracketOf(base);
@@ -206,14 +217,14 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
   const pensionRate = income <= 45_000_000 ? 0.15 : 0.12;
   let left = tax;
   const take = (amount: number) => {
-    const used = Math.min(left, Math.floor(amount));
+    const used = Math.max(0, Math.min(left, Math.floor(amount)));
     left -= used;
     return used;
   };
-  const child = take(childCredit(answers.children ?? 0));
+  const child = take(childCredit(Math.min(answers.children ?? 0, people - 1), year));
   const pensionAccount = take(pensionCreditBase(answers.pensionSavings ?? 0, answers.retirementPension ?? 0) * pensionRate);
   const standard = take(70_000);
-  const efile = take(E_FILING_INCOME);
+  const efile = answers.selfFiling === false ? 0 : take(incomeFilingCredit(year));
   const credits = { child, pensionAccount, pensionRate, standard, efile, total: child + pensionAccount + standard + efile };
   const finalTax = tax - credits.total;
   const prepaid = answers.incomePrepaid ?? 0;
@@ -244,4 +255,4 @@ export function daysUntil(date: string, today: string): number {
 }
 
 export const vatDue = (period: Period) => periodRange(period).due;
-export const incomeDue = (year: number) => `${year + 1}-05-31`;
+export const incomeDue = (year: number) => filingDay(`${year + 1}-05-31`);

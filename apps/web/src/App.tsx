@@ -22,7 +22,7 @@ const TABS = { business: [HOME, FILES, SAVINGS, FORMS], personal: [HOME, FILES, 
 
 export function App() {
   const { box, act } = useBox();
-  const { dismiss } = useUpload();
+  const { dismiss, busy } = useUpload();
   const { pathname, hash } = useLocation();
   useEffect(() => {
     const target = hash ? document.getElementById(decodeURIComponent(hash.slice(1))) : null;
@@ -35,6 +35,7 @@ export function App() {
   const tabs = TABS[mode];
   const book = mode === "personal" ? box.personal : box.business;
   const change = (next: Mode) => {
+    if (busy) return;
     dismiss();
     void act("POST", "/api/mode", { mode: next });
   };
@@ -53,6 +54,7 @@ export function App() {
           <NavLink to="/settings" className="icon-button" aria-label="설정"><Settings size={22} /></NavLink>
         </div>
       </header>
+      {box.shared && !book.demo && <div className="demo-bar"><span>체험 서버 · 개인정보를 가린 예시 파일만 올려 주세요.</span></div>}
       {book.demo && (
         <div className="demo-bar">
           <span>지어낸 예시 자료를 보고 있어요.</span>

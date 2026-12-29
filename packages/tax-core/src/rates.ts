@@ -29,18 +29,24 @@ export function bracketOf(base: number): Bracket {
 export function incomeTaxOn(base: number): number {
   if (base <= 0) return 0;
   const { rate, minus } = bracketOf(base);
-  return Math.floor(base * rate - minus);
+  return Math.floor(base * Math.round(rate * 100) / 100) - minus;
 }
 
 /**
  * 자녀세액공제 대상 나이. 2026~2029년에는 한 살씩 오르고 2017년생은 2030년까지 빠져서
  * 결국 "2016년 12월 31일 이전에 태어난 자녀"가 된다. (소득세법 부칙 제21548호, 2026. 4. 21.)
  */
-export const CHILD_CREDIT_BORN_BY = "2016년 12월 31일";
+export const childCutoff = (year: number) =>
+  year < 2026 ? year - 8 : year < 2030 ? 2016 : year - 13;
+export const CHILD_CREDIT_BORN_BY = `${childCutoff(2026)}년 12월 31일`;
 
 /** 소득세법 제59조의2 */
-export function childCredit(children: number): number {
+export function childCredit(children: number, year = 2026): number {
   if (children <= 0) return 0;
+  if (year < 2025) {
+    if (children === 1) return 150_000;
+    return (year === 2024 ? 350_000 : 300_000) + (children - 2) * 300_000;
+  }
   if (children === 1) return 250_000;
   return 550_000 + Math.max(0, children - 2) * 400_000;
 }
@@ -59,7 +65,8 @@ export function pensionCreditBase(savings: number, retirement: number): number {
 }
 
 /** 노란우산 소득공제 한도 (조세특례제한법 제86조의3). 사업소득금액 기준 */
-export function yellowUmbrellaCap(businessIncome: number): number {
+export function yellowUmbrellaCap(businessIncome: number, year = 2026): number {
+  if (year < 2025) return businessIncome <= 40_000_000 ? 5_000_000 : businessIncome <= 100_000_000 ? 3_000_000 : 2_000_000;
   if (businessIncome <= 40_000_000) return 6_000_000;
   if (businessIncome <= 60_000_000) return 5_000_000;
   if (businessIncome <= 100_000_000) return 4_000_000;
@@ -68,12 +75,16 @@ export function yellowUmbrellaCap(businessIncome: number): number {
 
 /** 신용카드매출전표 발행세액공제 (부가가치세법 제46조, 시행령 제88조) */
 export function cardIssueRule(year: number): { rate: number; cap: number } {
-  return year <= 2026 ? { rate: 0.013, cap: 10_000_000 } : { rate: 0.01, cap: 5_000_000 };
+  return year <= 2027 ? { rate: 0.013, cap: 10_000_000 } : { rate: 0.01, cap: 5_000_000 };
 }
 
 /** 전자신고 세액공제 (조세특례제한법 시행령 제104조의5, 2026. 2. 27. 개정) */
 export const E_FILING_INCOME = 10_000;
 export const E_FILING_VAT = 5_000;
+
+// 정기 확정신고를 직접 전자신고하는 경우. 2026년 2월 개정 전후의 신고 시점을 구분한다.
+export const incomeFilingCredit = (year: number) => year < 2025 ? 20_000 : E_FILING_INCOME;
+export const vatFilingCredit = (year: number) => year < 2026 ? 10_000 : E_FILING_VAT;
 
 export interface Basis {
   law: string;

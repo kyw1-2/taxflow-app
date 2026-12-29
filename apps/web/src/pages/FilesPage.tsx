@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { type FormEvent, useMemo, useState } from "react";
 import { ChevronRight, CircleAlert, FileSpreadsheet, FileText, Image, Plus, Search, Trash2 } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import clsx from "clsx";
@@ -25,17 +25,80 @@ function Original({ docs }: { docs: Doc[] }) {
   );
 }
 
+/** 검토 중인 값은 한 번에 저장해야 일부만 수정된 채 계산되는 일이 없다. */
+function ReviewSheet({ row, docs, onClose }: { row: Entry | Pay | DeductItem; docs: Doc[]; onClose: () => void }) {
+  const { act } = useBox();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [supply, setSupply] = useState("supply" in row ? row.supply : 0);
+  const [vat, setVat] = useState("vat" in row ? row.vat : 0);
+  const name = "merchant" in row ? row.merchant : "payer" in row ? row.payer : row.name;
+  const url = `/api/${"merchant" in row ? "entries" : "payer" in row ? "pays" : "items"}/${row.id}`;
+  const save = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const body = Object.fromEntries(form.entries());
+    const values = Object.fromEntries(Object.entries(body).map(([key, value]) =>
+      [key, ["date", "direction", "merchant"].includes(key) ? value : Number(value)]));
+    if ("supply" in row && (!supply || (vat && (Math.sign(supply) !== Math.sign(vat) || Math.abs(vat) > Math.abs(supply) / 10 + 1)))) {
+      setError("공급가액과 부가세의 부호, 금액을 확인해 주세요.");
+      return;
+    }
+    if ("gross" in row && Number(values.tax) > Number(values.gross)) {
+      setError("기납부 소득세가 급여보다 커요.");
+      return;
+    }
+    setBusy(true);
+    if (await act("PATCH", url, { ...values, confirm: true }, "원본 확인을 마쳤어요")) onClose();
+    else { setBusy(false); setError("저장하지 못했어요. 값을 확인한 뒤 다시 시도해 주세요."); }
+  };
+  const number = (key: string, label: string, value: number, change?: (next: number) => void) =>
+    <label className="field"><span>{label} (원)</span>
+      <input type="number" name={key} defaultValue={value} onChange={(e) => change?.(Number(e.target.value))}
+        required inputMode="numeric" min={change ? -1e12 : key === "tax" ? 0 : 1} max={1e12} step="1" />
+    </label>;
+  return (
+    <Sheet title={name || "원본 확인"} onClose={onClose}>
+      <p className="alert"><CircleAlert size={20} aria-hidden />{row.check}</p>
+      <Original docs={docs.filter((doc) => row.docIds.includes(doc.id))} />
+      {docs.filter((doc) => row.docIds.includes(doc.id) && !PREVIEW.has(doc.ext)).map((doc) =>
+        <a key={doc.id} className="text-link" href={`/api/documents/${doc.id}/file`}>원본 받기 · {doc.name}</a>)}
+      <form onSubmit={save} className="review-form">
+        <label className="field"><span>{"gross" in row ? "소득 귀속일" : "거래일"}</span><input type="date" name="date" defaultValue={row.date} required /></label>
+        {"merchant" in row ? <>
+          <label className="field"><span>거래처</span><input name="merchant" defaultValue={row.merchant} required /></label>
+          <label className="field"><span>거래 구분</span>
+            <select name="direction" defaultValue={row.direction}><option value="purchase">매입 · 쓴 돈</option><option value="sale">매출 · 판 돈</option></select>
+          </label>
+          {number("supply", "공급가액 등", row.supply, setSupply)}
+          {number("vat", "부가세", row.vat, setVat)}
+          <p className="review-total">합계 <strong>{won(supply + vat)}</strong></p>
+        </> : "gross" in row ? <>
+          {number("gross", "세전 금액", row.gross)}
+          {number("tax", "기납부 소득세 · 지방세 제외", row.tax)}
+        </> : number("amount", "금액", row.amount)}
+        <p className="note">확인 후 해당 연도 계산에 사용해요. 분류와 공제 요건은 별도로 확인하세요.</p>
+        {error && <p role="alert" className="alert">{error}</p>}
+        <button type="submit" className="button" disabled={busy}>원본과 대조했어요</button>
+        <button type="button" className="button danger" disabled={busy} onClick={async () => {
+          if (window.confirm("이 내역을 삭제할까요? 원본 파일은 남아요.") && await act("DELETE", url)) onClose();
+        }}>이 내역 삭제</button>
+      </form>
+    </Sheet>
+  );
+}
+
 function EntrySheet({ entry, onClose }: { entry: Entry; onClose: () => void }) {
   const { box, act } = useBox();
   const { business: book } = box;
   const status = vatStatus(entry, book);
   const patch = (body: object) => act("PATCH", `/api/entries/${entry.id}`, body);
   const sale = entry.direction === "sale";
+  if (entry.check) return <ReviewSheet row={entry} docs={book.docs} onClose={onClose} />;
   return (
     <Sheet title={entry.merchant} onClose={onClose}>
       <p className="sheet-amount">{won(entry.total)}</p>
       <p className="note">{entry.reason}</p>
-      {entry.check && <p className="alert"><CircleAlert size={18} aria-hidden />{entry.check}</p>}
       {!sale && (
         <>
           <Segmented label="누가 쓴 돈인가요" value={entry.use === "ask" ? null : entry.use} onChange={(use) => void patch({ use })} options={[{ value: "business", label: "업무용" }, { value: "personal", label: "개인용" }]} />
@@ -146,6 +209,7 @@ function ItemSheet({ item, onClose }: { item: DeductItem; onClose: () => void })
   const { box, act } = useBox();
   const { personal: book } = box;
   const status = itemStatus(item, book);
+  if (item.check) return <ReviewSheet row={item} docs={book.docs} onClose={onClose} />;
   const patch = (body: object) => act("PATCH", `/api/items/${item.id}`, body);
   return (
     <Sheet title={item.name || itemLabel(item)} onClose={onClose}>
@@ -170,14 +234,20 @@ function ItemSheet({ item, onClose }: { item: DeductItem; onClose: () => void })
 }
 
 function PaySheet({ pay, onClose }: { pay: Pay; onClose: () => void }) {
-  const { act } = useBox();
+  const { act, box } = useBox();
+  if (pay.check) return <ReviewSheet row={pay} docs={box.personal.docs} onClose={onClose} />;
   const money = (key: "gross" | "tax" | "pension" | "health" | "employment", label: string) =>
     <Field label={label} money value={comma(pay[key])} onSave={(value) => act("PATCH", `/api/pays/${pay.id}`, { [key]: toNumber(value) })} />;
   return (
     <Sheet title={pay.payer || "급여 자료"} onClose={onClose}>
+      <Field label="소득 귀속일" type="date" value={pay.date} onSave={(date) => act("PATCH", `/api/pays/${pay.id}`, { date })} />
       {money("gross", pay.kind === "freelance" ? "받은 돈(떼기 전)" : "총급여(세전)")}
       {money("tax", "뗀 소득세")}
+      {pay.kind === "yearly" && <Field label="연말정산 결정 소득세" money value={pay.settledTax === undefined ? "" : comma(pay.settledTax)}
+        hint="3.3% 소득과 합산할 때 사용해요. 미입력 시 뗀 소득세로 추정해요."
+        onSave={(value) => act("PATCH", `/api/pays/${pay.id}`, { settledTax: toNumber(value) })} />}
       {pay.kind !== "freelance" && <>{money("pension", "국민연금")}{money("health", "건강보험(장기요양 포함)")}{money("employment", "고용보험")}</>}
+      <Original docs={box.personal.docs.filter((doc) => pay.docIds.includes(doc.id))} />
       <button type="button" className="button danger" onClick={() => { onClose(); void act("DELETE", `/api/pays/${pay.id}`, undefined, "급여 자료를 지웠어요"); }}><Trash2 size={18} aria-hidden /> 이 자료 지우기</button>
     </Sheet>
   );
@@ -205,34 +275,43 @@ const PAY_KIND = { payslip: "급여명세서", yearly: "원천징수영수증", 
 function PersonalItems() {
   const { box } = useBox();
   const { personal: book } = box;
+  const [params, setParams] = useSearchParams();
+  const review = params.get("show") === "review";
+  const pays = book.pays.filter((pay) => !review || pay.check);
+  const items = book.items.filter((item) => !review || item.check);
   const [open, setOpen] = useState<{ type: "item" | "pay"; id: string } | "write" | null>(null);
   const item = open !== null && open !== "write" && open.type === "item" ? book.items.find((other) => other.id === open.id) : undefined;
   const pay = open !== null && open !== "write" && open.type === "pay" ? book.pays.find((other) => other.id === open.id) : undefined;
   return (
     <>
-      {book.pays.length > 0 && (
+      <div className="chips" role="group" aria-label="골라 보기">
+        <button type="button" className="chip" aria-pressed={!review} onClick={() => setParams({})}>전체</button>
+        <button type="button" className="chip" aria-pressed={review} onClick={() => setParams({ show: "review" })}>원본 확인</button>
+      </div>
+      {review && !pays.length && !items.length && <p className="nothing">확인할 자료가 없어요.</p>}
+      {pays.length > 0 && (
         <section className="month">
           <h2>받은 돈</h2>
           <ul className="rows">
-            {[...book.pays].sort((a, b) => b.date.localeCompare(a.date)).map((row) => (
+            {[...pays].sort((a, b) => b.date.localeCompare(a.date)).map((row) => (
               <li key={row.id}>
                 <button type="button" onClick={() => setOpen({ type: "pay", id: row.id })}>
-                  <span className="row-main"><b>{row.payer || PAY_KIND[row.kind]}</b><span>{PAY_KIND[row.kind]}{row.kind === "payslip" ? ` · ${Number(row.date.slice(5, 7))}월` : ""}</span></span>
-                  <span className="row-side"><b>{won(row.gross)}</b><span>뗀 소득세 {won(row.tax)}</span></span>
+                  <span className="row-main"><b>{row.payer || PAY_KIND[row.kind]}</b><span>{PAY_KIND[row.kind]} · {monthOf(row.date)}</span></span>
+                  <span className="row-side"><b>{won(row.gross)}</b>{row.check ? <span className="tag warn">원본 확인</span> : !row.date.startsWith(String(book.year)) ? <span>다른 연도 · 제외</span> : <span>뗀 소득세 {won(row.tax)}</span>}</span>
                 </button>
               </li>
             ))}
           </ul>
         </section>
       )}
-      <section className="month">
+      {(!review || items.length > 0) && <section className="month">
         <h2>공제받을 것</h2>
         {book.items.length === 0 && <p className="nothing">간소화 PDF나 영수증을 올리면 여기에 정리돼요.</p>}
         <ul className="rows">
-          {[...book.items].sort((a, b) => Number(itemStatus(b, book).ok) - Number(itemStatus(a, book).ok) || b.amount - a.amount).map((row) => {
+          {[...items].sort((a, b) => Number(itemStatus(b, book).ok) - Number(itemStatus(a, book).ok) || b.amount - a.amount).map((row) => {
             const status = itemStatus(row, book);
             return (
-              <li key={row.id} className={status.ok ? undefined : "off"}>
+              <li key={row.id} className={status.ok || row.check ? undefined : "off"}>
                 <button type="button" onClick={() => setOpen({ type: "item", id: row.id })}>
                   <span className="row-main"><b>{row.category === "none" ? row.name : itemLabel(row)}</b><span>{row.source === "receipt" ? `${row.name} · ${day(row.date)}` : row.name}</span></span>
                   <span className="row-side"><b>{won(row.amount)}</b>{row.check ? <span className="tag warn">확인해 주세요</span> : <span className={status.ok ? "ok" : undefined}>{status.ok ? "계산에 넣음" : "뺐어요"}</span>}</span>
@@ -242,7 +321,7 @@ function PersonalItems() {
           })}
         </ul>
         <button type="button" className="button quiet wide" onClick={() => setOpen("write")}><Plus size={18} aria-hidden /> 금액 직접 적기</button>
-      </section>
+      </section>}
       {item && <ItemSheet item={item} onClose={() => setOpen(null)} />}
       {pay && <PaySheet pay={pay} onClose={() => setOpen(null)} />}
       {open === "write" && <WriteSheet onClose={() => setOpen(null)} />}
@@ -254,7 +333,8 @@ function DocSheet({ doc, onClose }: { doc: Doc; onClose: () => void }) {
   const { act } = useBox();
   return (
     <Sheet title={doc.name} onClose={onClose}>
-      <p className={clsx("vat-line", doc.status !== "failed" && "ok")}>{doc.message}</p>
+      <p className="note">처음 읽은 값이에요. 수정한 값은 정리된 내역에서 확인하세요.</p>
+      <p className={clsx("vat-line", doc.status === "done" && "ok")}>{doc.message}</p>
       {doc.fields.length > 0 && <dl className="read">{doc.fields.map((field) => <div key={field.label}><dt>{field.label}</dt><dd>{field.value}</dd></div>)}</dl>}
       <Original docs={[doc]} />
       {doc.size > 0 && <a className="button quiet" href={`/api/documents/${doc.id}/file`} target="_blank" rel="noreferrer">원본 열기</a>}
@@ -302,13 +382,14 @@ export function FilesPage() {
   const personal = box.mode === "personal";
   const docs = personal ? box.personal.docs : box.business.docs;
   const wait = docs.some((doc) => doc.unsure || doc.status === "failed");
-  const [tab, setTab] = useState<"read" | "docs">("read");
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("show") === "docs" ? "docs" : "read";
   return (
     <div className="page">
       <header className="page-head"><h1>자료</h1></header>
       <UploadButton />
       <UploadReportCard />
-      <Segmented label="보기" value={tab} onChange={setTab} options={[{ value: "read", label: personal ? "정리된 내용" : "거래" }, { value: "docs", label: `올린 파일 ${docs.length}${wait ? " · 확인 필요" : ""}` }]} />
+      <Segmented label="보기" value={tab} onChange={(next) => setParams(next === "docs" ? { show: "docs" } : {})} options={[{ value: "read", label: personal ? "정리된 내용" : "거래" }, { value: "docs", label: `올린 파일 ${docs.length}${wait ? " · 확인 필요" : ""}` }]} />
       {tab === "docs" ? <Docs docs={docs} /> : personal ? <PersonalItems /> : <Entries />}
     </div>
   );

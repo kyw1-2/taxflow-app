@@ -36,8 +36,9 @@ export function UploadReportCard() {
   if (!report) return null;
   const { results, gain } = report;
   const bad = results.filter((item) => item.status === "failed");
-  const good = results.filter((item) => item.status === "done" || item.status === "check");
-  const same = results.length - bad.length - good.length;
+  const review = results.filter((item) => item.status === "check");
+  const good = results.filter((item) => item.status === "done");
+  const same = results.filter((item) => item.status === "same").length;
   return (
     <section className="report" aria-live="polite">
       <button type="button" className="icon-button" onClick={dismiss} aria-label="결과 닫기"><X size={20} /></button>
@@ -50,6 +51,12 @@ export function UploadReportCard() {
           </span>
         </p>
       )}
+      {review.map((item, index) => (
+        <p className="report-line pending" key={`${item.name}-${index}`}>
+          <CircleAlert size={22} aria-hidden /><span><strong>{item.name} · 확인 필요</strong>{item.message}</span>
+        </p>
+      ))}
+      {review.length > 0 && <Link className="text-link" to="/files?show=review" onClick={dismiss}>원본 확인하기</Link>}
       {same > 0 && <p className="report-line"><Files size={22} aria-hidden /><span>이미 올린 파일 {same}개는 한 번만 셈했어요</span></p>}
       {bad.map((item, index) => (
         <p className="report-line bad" key={`${item.name}-${index}`}>
@@ -57,7 +64,26 @@ export function UploadReportCard() {
           <span><strong>{item.name}</strong>{item.message}</span>
         </p>
       ))}
-      {good.length > 0 && <Link className="text-link" to="/files">넣은 자료 보기</Link>}
+      {bad.length > 0 && <Link className="text-link" to="/files?show=docs" onClick={dismiss}>읽지 못한 파일 확인</Link>}
+      {good.length > 0 && !review.length && <Link className="text-link" to="/files">넣은 자료 보기</Link>}
     </section>
+  );
+}
+
+/** 업로드 알림을 닫아도 검토할 자료가 남아 있으면 다시 찾을 수 있게 한다. */
+export function ReviewNotice() {
+  const { box } = useBox();
+  const personal = box.mode === "personal";
+  const rows = personal ? [...box.personal.pays, ...box.personal.items] : box.business.entries;
+  const pending = rows.filter((row) => row.check).length;
+  const docs = (personal ? box.personal.docs : box.business.docs).filter((doc) => doc.unsure || doc.status === "failed");
+  const { report } = useUpload();
+  if ((!pending && !docs.length) || report?.results.some((item) => item.status === "check")) return null;
+  return (
+    <Link className="review-link" to={pending ? "/files?show=review" : "/files?show=docs"}>
+      <CircleAlert size={21} aria-hidden />
+      <span>{pending ? `원본 확인 전 ${pending}건을 계산에서 제외했어요` : `파일 ${docs.length}개의 인식 결과를 확인해 주세요`}</span>
+      <b>확인하기</b>
+    </Link>
   );
 }
