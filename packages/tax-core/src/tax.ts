@@ -288,9 +288,10 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
     return used;
   };
   const child = take(childCredit(Math.min(answers.children ?? 0, people - 1), year));
-  const pensionAccount = take(pensionCreditBase(answers.pensionSavings ?? 0, answers.retirementPension ?? 0) * pensionRate);
   const standard = take(70_000);
   const efile = answers.selfFiling === false ? 0 : take(incomeFilingCredit(year));
+  // 소득세법 제61조③: 전체 공제 초과액만큼 연금계좌 공제를 받지 않은 것으로 본다.
+  const pensionAccount = take(pensionCreditBase(answers.pensionSavings ?? 0, answers.retirementPension ?? 0) * Math.round(pensionRate * 100) / 100);
   const credits = { child, pensionAccount, pensionRate, standard, efile, total: child + pensionAccount + standard + efile };
   const finalTax = tax - credits.total;
   const prepaid = answers.incomePrepaid ?? 0;

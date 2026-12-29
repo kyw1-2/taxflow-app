@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:f
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright-core";
+import ExcelJS from "exceljs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const SHOTS = path.join(ROOT, "docs", "screenshots");
@@ -14,6 +15,7 @@ const year = kst.getUTCFullYear() - (kst.getUTCMonth() < 5 ? 1 : 0);
 const step = (text) => console.log(`✓ ${text}`);
 
 let base = process.env.TAXFLOW_URL;
+if (base && process.env.TAXFLOW_DISPOSABLE !== "1") throw new Error("초기화가 포함된 검사입니다. 외부 URL 대신 임시 서버를 사용하세요.");
 let server;
 let dataDir;
 if (!base) {
@@ -25,7 +27,10 @@ if (!base) {
   const { buildServer } = await import("../services/api/src/server.ts");
   server = await buildServer();
   base = await server.listen({ host: "127.0.0.1", port: 0 });
-  assert.ok((await fetch(`${base}/api/health`)).ok);
+  const health = await (await fetch(`${base}/api/health`)).json();
+  assert.ok(health.ok);
+  assert.equal(health.version, JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")).version);
+  step(`격리 서버 ${health.version} · OCR ${health.ocr}`);
 }
 
 const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find((file) => file && existsSync(file));
@@ -39,7 +44,7 @@ const COFFEE = receipt(`       신용카드매출전표
 대표 손정현  TEL 1522-3232
 서울 강남구 강남대로 390
 --------------------------------
-거래일시  ${year}-10-14 09:12:33
+거래일시  2026-10-14 09:12:33
 카드번호  5389-20**-****-1234
 승인번호  30219844
 --------------------------------
@@ -107,7 +112,7 @@ ${year} 07 20,000,000 3 600,000 60,000 660,000`));
   let state = await api("/api/state");
   const cafe = state.business.entries.find((entry) => entry.merchant.replace(/\s/g, "").includes("스타벅스"));
   assert.ok(cafe, "영수증 사진에서 거래를 만들어야 한다");
-  assert.deepEqual([cafe.supply, cafe.vat, cafe.total, cafe.date], [12727, 1273, 14000, `${year}-10-14`]);
+  assert.deepEqual([cafe.supply, cafe.vat, cafe.total, cafe.date], [12727, 1273, 14000, "2026-10-14"]);
   assert.equal(state.business.entries.filter((entry) => entry.merchant.includes("한빛상사")).length, 2);
   assert.ok(state.business.entries.filter(e => e.merchant.includes("한빛상사")).every(e => e.check), "미확인 방향의 매입세액은 보류한다");
   step("사진과 표를 한 번에 올리면 거래 3건이 생긴다");
@@ -152,6 +157,11 @@ ${year} 07 20,000,000 3 600,000 60,000 660,000`));
     await page.locator("tr").filter({ hasText: "재고 사용·증여 포함" }).filter({ hasText: "10,000" }).waitFor();
     await page.goto(`${base}/forms/income`);
     await page.getByText(/재고 소비·지급 가액 95,000원/).waitFor();
+    const exported = new ExcelJS.Workbook();
+    await exported.xlsx.load(await (await context.request.get(`${base}/api/export.xlsx`)).body());
+    const row = exported.getWorksheet("재고 사용·증여").getRow(2);
+    assert.deepEqual(row.values.slice(1, 7), ["2026-07-01", "매입세금계산서.csv", "합성 비교거래", 100000, 10000, 95000]);
+    assert.match(row.getCell(8).text, /2024구합53918/);
     await patch("/api/period", { year: 2025, half: 2 });
     await page.goto(`${base}/settings`);
     await page.getByLabel("부가세 확정 전자신고일").fill("2026-02-27");
@@ -226,6 +236,7 @@ ${year} 07 20,000,000 3 600,000 60,000 660,000`));
   assert.ok((await api("/api/state")).personal.items.find(i => i.id === held.id).check);
   await page.getByRole("link", { name: "원본 확인하기" }).click();
   await page.locator(".rows button").filter({ hasText: "30,000" }).click();
+  assert.equal(await page.getByLabel("거래일").inputValue(), "");
   await page.getByLabel("거래일").fill(`${year}-03-15`);
   await page.getByRole("button", { name: "원본과 대조했어요" }).click();
   await page.locator("dialog").waitFor({ state: "hidden" });

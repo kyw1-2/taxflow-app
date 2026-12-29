@@ -52,19 +52,19 @@ export async function renderExcel(workspace: Workspace): Promise<{ name: string;
     const { personal } = workspace;
     exportForms(personalForms(personal));
     sheet(book, "공제 자료", [["날짜", 12], ["어디서", 28], ["공제 종류", 26], ["금액", 16, MONEY], ["계산에 넣음", 12], ["이유", 48], ["원본", 32]],
-      personal.items.filter(item => item.date.startsWith(`${personal.year}-`)).sort((a, b) => a.date.localeCompare(b.date)).map((item) => {
+      personal.items.filter(item => !item.dateMissing && item.date.startsWith(`${personal.year}-`)).sort((a, b) => a.date.localeCompare(b.date)).map((item) => {
         const status = itemStatus(item, personal);
         return [item.date, item.name, item.category === "none" ? DEDUCT_LABEL.none : itemLabel(item), item.amount, status.ok ? "O" : "X", status.why, sources(item.docIds)];
       }));
-    sheet(book, "받은 돈", [["날짜", 12], ["어디서", 28], ["받은 돈", 16, MONEY], ["뗀 소득세", 16, MONEY], ["국민연금", 14, MONEY], ["건강보험", 14, MONEY], ["고용보험", 14, MONEY]],
-      yearPays(personal).map((pay) => [pay.date, pay.payer, pay.gross, pay.tax, pay.pension, pay.health, pay.employment]));
+    sheet(book, "받은 돈", [["날짜", 12], ["어디서", 28], ["받은 돈", 16, MONEY], ["뗀 소득세", 16, MONEY], ["국민연금", 14, MONEY], ["건강보험", 14, MONEY], ["고용보험", 14, MONEY], ["결정 소득세", 16, MONEY], ["원본", 32]],
+      yearPays(personal).map((pay) => [pay.date, pay.payer, pay.gross, pay.tax, pay.pension, pay.health, pay.employment, pay.settledTax ?? "", sources(pay.docIds)]));
     return { name: `${personal.year}년 연말정산 자료.xlsx`, buffer: Buffer.from(await book.xlsx.writeBuffer()) };
   }
   const { business } = workspace;
   exportForms(businessForms(business));
   const year = `${business.period.year}-`;
   sheet(book, "장부", [["날짜", 12], ["매출/비용", 10], ["거래처", 28], ["사업자번호", 15], ["증빙", 20], ["분류", 20], ["공급가액", 15, MONEY], ["부가세", 13, MONEY], ["합계", 15, MONEY], ["부가세 공제", 12], ["이유", 48], ["원본", 32]],
-    business.entries.filter(entry => entry.date.startsWith(year)).sort((a, b) => a.date.localeCompare(b.date)).map((entry) => {
+    business.entries.filter(entry => !entry.dateMissing && entry.date.startsWith(year)).sort((a, b) => a.date.localeCompare(b.date)).map((entry) => {
       const status = vatStatus(entry, business);
       const kind = entry.check ? "확인 전 제외" : entry.direction === "sale" ? "매출" : entry.use === "personal" ? "개인" : entry.use === "ask" ? "확인 필요" : "비용";
       return [entry.date, kind, entry.merchant, entry.merchantNo ?? "", EVIDENCE_LABEL[entry.evidence], ACCOUNTS[entry.account].label, entry.supply, entry.vat, entry.total,

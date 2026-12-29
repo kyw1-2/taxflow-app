@@ -113,7 +113,9 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
       id: docId, name, ext: sniff(file.buffer, name), size: file.buffer.length, sha256, uploadedAt: new Date().toISOString(), ...outcome,
     };
     book.docs.unshift(doc);
-    if (workspace.mode !== "personal") settlePeriod(workspace.business);
+    if (workspace.mode === "business" && doc.entryCount > 0 && workspace.business.entries.some(e => !e.check && e.docIds.includes(docId))) {
+      settlePeriod(workspace.business);
+    }
     await saveOriginal(visitor, docId, file.buffer);
     return doc;
   });

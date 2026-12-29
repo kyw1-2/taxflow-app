@@ -42,7 +42,7 @@ function toEntry(book: Book, draft: Draft, docId: string): Entry {
   if (draft.direction === "sale") {
     return { ...base, account: "sales", use: "business", reason: "번 돈" };
   }
-  const rule = book.learned[learnedKey(base)];
+  const rule = !draft.check && book.learned[learnedKey(base)];
   const blocked = draft.vatBlocked ?? (draft.evidence !== "tax_invoice" && isVatExcludedMerchant(draft.merchant)
     ? "교통·미용·입장권처럼 부가세 공제가 안 되는 업종이에요." : undefined);
   if (rule) {
@@ -230,19 +230,20 @@ export function ingestExtraction(book: Book, found: Extraction, docId: string, t
     direction,
     date: found.date ?? today,
     electronic: invoice?.electronic,
-    check: check ?? (found.date ? undefined : "날짜를 못 읽어 오늘 날짜로 넣었어요.") ??
+    check: check ?? (found.date ? undefined : "거래일을 읽지 못했어요. 원본에서 확인해 주세요.") ??
       (direction === "sale" && found.vatMissing ? "매출 부가세가 보이지 않아요. 과세 여부와 세액을 확인해 주세요." : undefined),
   };
   return finish(book, found, toEntry(book, draft, docId), today);
 }
 
 function finish(book: Book, found: Extraction, entry: Entry, today: string): Ingested {
+  if (!found.date) entry.dateMissing = true;
   if (entry.date > today && !book.demo) entry.check ??= "앞날의 날짜로 읽혔어요. 날짜를 확인해 주세요.";
   const { added, duplicates } = addEntries(book, [entry]);
   const conflict = duplicates ? book.entries.find((row) => row.docIds.includes(entry.docIds[0]!) && row.check)?.check : undefined;
   const fields: DocField[] = [
     ...field("사용처", entry.merchant),
-    ...field("날짜", entry.date),
+    ...field("날짜", found.date ?? "미확인"),
     ...field("금액", won(entry.total)),
     ...field("부가세", entry.vat ? won(entry.vat) : undefined),
     ...field("분류", entry.use === "personal" ? "개인 지출" : ACCOUNTS[entry.account].label),
@@ -299,7 +300,10 @@ export function patchEntry(book: Book, id: string, patch: EntryPatch): { entry: 
     entry.reason = "매출로 확인했어요.";
   }
   if (patch.direction === "purchase" && entry.account === "sales") entry.account = "etc";
-  if (confirm) delete entry.check;
+  if (confirm) {
+    delete entry.check;
+    delete entry.dateMissing;
+  }
   entry.edited = true;
   let also = 0;
   if ((patch.account || patch.use) && entry.direction === "purchase" && !entry.check) {

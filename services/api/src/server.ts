@@ -52,7 +52,7 @@ import { type UploadResult, ingestFile } from "./upload";
 const WEB_DIST = process.env.TAXFLOW_WEB_DIST
   ? path.resolve(process.env.TAXFLOW_WEB_DIST)
   : path.join(REPO_ROOT, "apps/web/dist");
-const VERSION = "2.1.0";
+const VERSION = "2.2.0";
 const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 
 const money = z.number().int().min(0).max(1_000_000_000_000);
@@ -295,7 +295,10 @@ export async function buildServer(): Promise<FastifyInstance> {
         throw new UserError("급여와 세금·보험료 합계를 확인해 주세요.");
       }
       Object.assign(pay, clean(values));
-      if (confirm) delete pay.check;
+      if (confirm) {
+        delete pay.check;
+        delete pay.dateMissing;
+      }
     }));
   app.delete("/api/pays/:id", (request, reply) =>
     change(request, reply, ({ personal }) => { personal.pays = personal.pays.filter((item) => item.id !== idOf(request)); }));
@@ -315,7 +318,10 @@ export async function buildServer(): Promise<FastifyInstance> {
       const { confirm, ...values } = parse(itemSchema, request.body);
       if (confirm && item.check && (!values.date || !values.amount)) throw new UserError("거래일과 금액을 원본과 대조해 주세요.");
       Object.assign(item, clean(values));
-      if (confirm) delete item.check;
+      if (confirm) {
+        delete item.check;
+        delete item.dateMissing;
+      }
     }));
   app.delete("/api/items/:id", (request, reply) =>
     change(request, reply, ({ personal }) => { personal.items = personal.items.filter((item) => item.id !== idOf(request)); }));

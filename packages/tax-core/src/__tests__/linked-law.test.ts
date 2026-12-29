@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   type Book, type Doc, type InventoryUse, type TableRow, addEntries, businessForms, calculateIncome, calculateVat,
   changeAnswers, createBook, entriesFromTable, extractDocument, giftDecision, ingestExtraction, patchEntry,
-  removeDoc, selectPeriod,
+  parseTable, removeDoc, selectPeriod,
 } from "../index";
 
 const today = "2026-12-29";
@@ -55,6 +55,27 @@ describe("서면-2024-부가-4931 · 서울행정법원 2024구합53918 사실 �
 });
 
 describe("증빙과 적용 기간의 분리", () => {
+  it("다른 사업장의 세금계산서와 매출·매입 표시가 충돌하는 행은 자동 반영하지 않는다", () => {
+    const book = createBook(today);
+    const table = parseTable([
+      ["작성일자", "공급자사업자등록번호", "공급받는자사업자등록번호", "공급가액", "세액"],
+      ["2026-11-01", "1234567890", "9876543210", 10000, 1000],
+      ["2026-11-02", "0000000000", "9876543210", 20000, 2000],
+      ["2026-11-03", "1234567890", "0000000000", 30000, 3000],
+    ], "매입세금계산서.csv", "0000000000")!;
+    book.entries = entriesFromTable(book, table.rows, "d");
+    expect(book.entries.map(e => !!e.check)).toEqual([true, true, false]);
+    expect(calculateVat(book)).toMatchObject({ inputVat: 3000, outputVat: 0 });
+  });
+
+  it("제61조③ 사업자: 산출세액 12만원에서 표준 7만원, 전자신고 1만원을 뺀 4만원만 연금 공제", () => {
+    const book = createBook(today);
+    book.entries = entriesFromTable(book, [{ ...purchase, direction: "sale", supply: 3_500_000, vat: 350_000, total: 3_850_000 }], "d");
+    book.answers.pensionSavings = 1_000_000;
+    expect(calculateIncome(book)).toMatchObject({ tax: 120_000, finalTax: 0,
+      credits: { standard: 70_000, efile: 10_000, pensionAccount: 40_000 } });
+  });
+
   const upload = (book: Book, period: string, id: string) => {
     const found = extractDocument([["부가가치세 예정고지", period, "고지세액 123,400"]]);
     const result = ingestExtraction(book, found, id, today);

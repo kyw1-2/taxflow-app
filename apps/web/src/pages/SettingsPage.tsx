@@ -118,7 +118,7 @@ function PersonalSettings() {
           {flag("spouse", "소득이 거의 없는 배우자")}{count("olderChildren", `${childCutoff(year)}년까지 태어난 자녀`)}{count("youngerChildren", `${childCutoff(year)+1}년부터 태어난 자녀`)}
           <Choice label="올해 태어난 아이" value={answers.newborn === null ? null : String(answers.newborn)} options={[["0", "없음"], ["1", "첫째"], ["2", "둘째"], ["3", "셋째 이상"]]} onChange={(value) => answer({ newborn: Number(value) })} />
           {count("parents", "60세 이상 부모님")}{count("seniors", "그중 70세 이상")}{count("disabled", "가족 중 장애인")}
-          {flag("married", "올해 혼인신고")}{flag("noHouse", "집 없는 세대의 세대주")}
+          {year >= 2024 && year <= 2026 && flag("married", `${year}년 혼인신고 · 생애 첫 혼인공제`)}{flag("noHouse", "집 없는 세대의 세대주")}
           <Choice label="중소기업 취업" value={answers.smallCompany} options={[["youth", "34세 이하에 입사"], ["other", "60세↑·장애·경력단절"], ["no", "아니요"]]} onChange={(value) => answer({ smallCompany: value as PersonalAnswers["smallCompany"] })} />
           {freelance && <Choice label="하는 일" value={answers.freelanceCode} options={FREELANCE_CODES.map((item) => [item.code, item.label])} onChange={(freelanceCode) => answer({ freelanceCode })} />}
           {freelance && flag("bigFreelance", "작년 3.3% 수입이 3,600만원 이상")}

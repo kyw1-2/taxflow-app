@@ -29,6 +29,7 @@ export interface PersonalBook {
   person: Person;
   answers: PersonalAnswers;
   pastAnswers?: Record<number, PersonalAnswers>;
+  pastEmployers?: Record<number, Pick<Person, "company" | "companyNo">>;
   pays: Pay[];
   items: DeductItem[];
   docs: Doc[];
@@ -70,6 +71,7 @@ export interface Pay {
   /** 직장 연말정산이 끝난 뒤의 결정 소득세. 5월 합산 신고에 사용한다. */
   settledTax?: number;
   check?: string;
+  dateMissing?: boolean;
   id: string;
   docIds: string[];
   kind: "payslip" | "yearly" | "freelance";
@@ -105,6 +107,7 @@ export interface DeductItem {
   docIds: string[];
   /** 상호로만 추정한 체육시설. 지정 사업자·시설이용분 확인 전에는 일반 결제로 분류한다. */
   sportsCandidate?: boolean;
+  dateMissing?: boolean;
   category: DeductCategory;
   /** 무엇으로 냈는지. 의료비를 카드로 내면 의료비와 카드 공제를 둘 다 받는다. */
   pay: PayMethod | null;
@@ -158,6 +161,10 @@ export function selectPersonalYear(book: PersonalBook, year: number) {
   book.pastAnswers ??= {};
   book.pastAnswers[book.year] = book.answers;
   book.answers = { ...EMPTY, ...book.pastAnswers[year] };
+  book.pastEmployers ??= {};
+  const { company, companyNo } = book.person;
+  book.pastEmployers[book.year] = { company, companyNo };
+  Object.assign(book.person, book.pastEmployers[year] ?? { company: "", companyNo: "" });
   book.year = year;
 }
 
@@ -375,18 +382,17 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
       twin.docIds.push(docId);
       return { doc: { ...okDoc(found.type, "이미 있는 자료라 원본만 연결했어요.", [], 0), duplicateCount: 1 }, itemIds: [] };
     }
-    const pay: Pay = { id: nextId("p"), docIds: [docId], kind, date, check, ...found.pay };
+    const pay: Pay = { id: nextId("p"), docIds: [docId], kind, date, check, dateMissing: !found.date || undefined, ...found.pay };
     book.pays.push(pay);
-    if (!check && kind !== "freelance" && date.startsWith(String(book.year))) {
-      book.person.company ||= found.pay.payer;
-      book.person.companyNo ||= found.pay.payerNo ?? "";
+    if (!check && kind !== "freelance" && date.startsWith(String(book.year)) && !book.person.company && !book.person.companyNo) {
+      Object.assign(book.person, { company: pay.payer, companyNo: pay.payerNo ?? "" });
     }
     const current = yearPays(book);
     const free = current.some((item) => item.kind === "freelance");
     const wage = current.some((item) => item.kind !== "freelance") || !!book.answers.gross;
     if (free || wage) book.answers.job = free && wage ? "both" : free ? "freelancer" : "employee";
     const doc = okDoc(found.type, `${kind === "freelance" ? "3.3% 소득" : kind === "yearly" ? "총급여" : "급여"} ${won(pay.gross)}, 뗀 소득세 ${won(pay.tax)}`, [
-        { label: "귀속일", value: date },
+        { label: "귀속일", value: found.date ?? "미확인" },
         { label: "받은 돈", value: won(pay.gross) },
         { label: "뗀 소득세", value: won(pay.tax) },
         ...(pay.pension ? [{ label: "국민연금", value: won(pay.pension) }] : []),
@@ -442,7 +448,8 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
   const item: DeductItem = {
     id: nextId("i"), docIds: [docId], ...picked,
     date: found.date ?? today, name: found.merchant || label, amount, source: "receipt",
-    check: found.check ?? (found.date ? undefined : "날짜를 못 읽어 오늘 날짜로 넣었어요."),
+    dateMissing: !found.date || undefined,
+    check: found.check ?? (found.date ? undefined : "거래일을 읽지 못했어요. 원본에서 확인해 주세요."),
   };
   const twin = book.items.find((other) => other.source === "receipt" && !other.check && !item.check && sameItem(other, item));
   if (twin) {
@@ -454,7 +461,7 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
     doc: {
       ...okDoc(found.type, item.check ?? `${item.name} ${won(amount)}`, [
         { label: "어디서", value: item.name },
-        { label: "날짜", value: item.date },
+        { label: "날짜", value: found.date ?? "미확인" },
         { label: "금액", value: won(amount) },
         { label: "공제", value: itemLabel(item) },
       ], 1),
@@ -667,7 +674,10 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
     return used;
   };
   const wage = wageTax > 0 ? take(wageCredit(wageTax, gross) * (wageTax - reduction) / wageTax) : 0;
-  const marriage = answers.married && year >= 2024 && year <= 2026 ? take(500_000) : 0;
+  const claimed = answers.married && year >= 2024 && year <= 2026;
+  const conflict = claimed && [2024, 2025, 2026].some(y => y !== year && book.pastAnswers?.[y]?.married);
+  if (conflict) reviewReasons.add("혼인공제 보류: 여러 연도에 생애 1회 공제를 선택했어요. 혼인신고 연도와 기존 신고 내역을 확인해 주세요.");
+  const marriage = claimed && !conflict ? take(500_000) : 0;
   if (marriage > 0) reviewReasons.add("혼인신고 연도와 생애 1회 공제 여부를 확인해 주세요. 혼인무효 후 수정신고 등은 별도 검토가 필요해요.");
   const child = take(childCredit(older, year));
   const birth = take(birthCredit(answers.newborn ?? 0, year));

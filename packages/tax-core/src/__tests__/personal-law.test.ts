@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  calculatePersonal, createPersonalBook, extractDocument, ingestPersonal, ingestPersonalTable, itemStatus,
+  calculatePersonal, createPersonalBook, extractDocument, ingestPersonal, ingestPersonalTable, itemStatus, selectPersonalYear,
   type DeductCategory, type PayMethod, type PersonalBook, type TableRow,
 } from "../index";
 
@@ -84,6 +84,30 @@ const row = (date: string): TableRow => ({ merchant: "예시수영장", date, hi
   supply: 100_000, vat: 10_000, total: 110_000 });
 
 describe("조특법 제20617호 부칙과 증빙 검토", () => {
+  it("회사명과 번호는 함께 연도별로 보존하고, 다른 회사 번호를 섞지 않는다", () => {
+    const book = employee(60_000_000);
+    Object.assign(book.person, { name: "예시", company: "가상회사", companyNo: "" });
+    const found = extractDocument([["2025년 11월 급여명세서", "지급합계 3,000,000"]]);
+    ingestPersonal(book, { ...found, pay: { ...found.pay!, payer: "다른 회사", payerNo: "000-00-00000" } }, "d", "2025-12-31");
+    selectPersonalYear(book, 2026);
+    expect(book.person).toMatchObject({ name: "예시", company: "", companyNo: "" });
+    book.person.company = "새 회사";
+    selectPersonalYear(book, 2025);
+    expect(book.person).toMatchObject({ company: "가상회사", companyNo: "" });
+  });
+
+  it("여러 해에 혼인공제를 선택하면 보류하고 정정한 후에만 반영한다", () => {
+    const book = employee(60_000_000);
+    book.answers.married = true;
+    selectPersonalYear(book, 2026);
+    Object.assign(book.answers, { gross: 60_000_000, married: true });
+    expect(calculatePersonal(book).credits.marriage).toBe(0);
+    expect(calculatePersonal(book).reviewReasons.join()).toContain("혼인공제 보류");
+    book.answers.married = false;
+    selectPersonalYear(book, 2025);
+    expect(calculatePersonal(book).credits.marriage).toBe(500_000);
+  });
+
   it.each([[2023, 0], [2024, 500_000], [2026, 500_000], [2027, 0]])("혼인신고 귀속 %i년", (year, amount) => {
     const book = employee(60_000_000, year);
     book.answers.married = true;

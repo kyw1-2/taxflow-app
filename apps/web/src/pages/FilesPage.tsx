@@ -64,7 +64,7 @@ function ReviewSheet({ row, docs, onClose }: { row: Entry | Pay | DeductItem; do
       <p className="alert"><CircleAlert size={20} aria-hidden />{row.check}</p>
       <Original docs={docs.filter((doc) => row.docIds.includes(doc.id))} />
       <form onSubmit={save} className="review-form">
-        <label className="field"><span>{"gross" in row ? "소득 귀속일" : "거래일"}</span><input type="date" name="date" defaultValue={row.date} required /></label>
+        <label className="field"><span>{"gross" in row ? "소득 귀속일" : "거래일"}</span><input type="date" name="date" defaultValue={row.dateMissing ? "" : row.date} required /></label>
         {"merchant" in row ? <>
           <label className="field"><span>거래처</span><input name="merchant" defaultValue={row.merchant} required /></label>
           <label className="field"><span>거래 구분</span>
@@ -106,7 +106,7 @@ function InventoryForm({ entry }: { entry: Entry }) {
   };
   return <details className="more">
     <summary>매입한 재고를 가사 사용·무상 증여했나요?</summary>
-    <p className="note">한 매입에 한 번만 기록하세요. 별도 매출로 중복 입력하지 마세요. 사용·증여일의 부가세와 해당 연도 총수입을 따로 계산해요.</p>
+    <p className="note">한 매입에 한 번만 기록하세요. 별도 매출로 중복 입력하지 마세요. 확인한 법령 판본에 따라 부가세는 2026년 4~12월, 소득세는 7~12월 사용·증여분만 계산해요.</p>
     <form className="review-form" onSubmit={save} key={JSON.stringify(gift)}>
       <label className="field"><span>사용 유형</span><select name="kind" defaultValue={gift?.kind ?? "unknown"}>
         <option value="unknown">확인 중</option><option value="private">사업자 본인 가사 소비</option>
@@ -205,7 +205,10 @@ function Entries() {
       .sort((a, b) => b.date.localeCompare(a.date));
   }, [book, query, show]);
   const groups = new Map<string, Entry[]>();
-  for (const entry of list.slice(0, limit)) groups.set(monthOf(entry.date), [...(groups.get(monthOf(entry.date)) ?? []), entry]);
+  for (const entry of list.slice(0, limit)) {
+    const month = entry.dateMissing ? "거래일 미확인" : monthOf(entry.date);
+    groups.set(month, [...(groups.get(month) ?? []), entry]);
+  }
   const open = book.entries.find((entry) => entry.id === openId);
   const extra = show === "simple_receipt" ? "간이영수증" : show === "asset" ? "장비·비품" : null;
   return (
@@ -229,7 +232,7 @@ function Entries() {
               return (
                 <li key={entry.id}>
                   <button type="button" onClick={() => setOpenId(entry.id)}>
-                    <span className="row-main"><b>{entry.merchant}</b><span>{day(entry.date)} · {entry.use === "personal" ? "개인" : ACCOUNTS[entry.account].label}</span></span>
+                    <span className="row-main"><b>{entry.merchant}</b><span>{entry.dateMissing ? "날짜 미확인" : day(entry.date)} · {entry.use === "personal" ? "개인" : ACCOUNTS[entry.account].label}</span></span>
                     <span className="row-side">
                       <b className={entry.direction === "sale" ? "plus" : undefined}>{entry.direction === "sale" ? "+" : ""}{won(entry.total)}</b>
                       {entry.use === "ask" || entry.check ? <span className="tag warn">확인해 주세요</span> : !entry.date.startsWith(`${book.period.year}-`) ? <span>다른 연도 · 제외</span> : entry.direction === "sale" ? null : <span className={status.ok ? "ok" : undefined}>{status.ok ? `부가세 ${won(entry.vat)} 공제` : "부가세 공제 안 됨"}</span>}
@@ -338,7 +341,7 @@ function PersonalItems() {
             {[...pays].sort((a, b) => b.date.localeCompare(a.date)).map((row) => (
               <li key={row.id}>
                 <button type="button" onClick={() => setOpen({ type: "pay", id: row.id })}>
-                  <span className="row-main"><b>{row.payer || PAY_KIND[row.kind]}</b><span>{PAY_KIND[row.kind]} · {monthOf(row.date)}</span></span>
+                  <span className="row-main"><b>{row.payer || PAY_KIND[row.kind]}</b><span>{PAY_KIND[row.kind]} · {row.dateMissing ? "귀속일 미확인" : monthOf(row.date)}</span></span>
                   <span className="row-side"><b>{won(row.gross)}</b>{row.check ? <span className="tag warn">원본 확인</span> : !row.date.startsWith(String(book.year)) ? <span>다른 연도 · 제외</span> : <span>뗀 소득세 {won(row.tax)}</span>}</span>
                 </button>
               </li>
@@ -355,7 +358,7 @@ function PersonalItems() {
             return (
               <li key={row.id} className={status.ok || row.check ? undefined : "off"}>
                 <button type="button" onClick={() => setOpen({ type: "item", id: row.id })}>
-                  <span className="row-main"><b>{row.category === "none" ? row.name : itemLabel(row)}</b><span>{row.source === "receipt" ? `${row.name} · ${day(row.date)}` : row.name}</span></span>
+                  <span className="row-main"><b>{row.category === "none" ? row.name : itemLabel(row)}</b><span>{row.source === "receipt" ? `${row.name} · ${row.dateMissing ? "날짜 미확인" : day(row.date)}` : row.name}</span></span>
                   <span className="row-side"><b>{won(row.amount)}</b>{row.check ? <span className="tag warn">확인해 주세요</span> : <span className={status.ok ? "ok" : undefined}>{status.ok ? "계산에 넣음" : "뺐어요"}</span>}</span>
                 </button>
               </li>

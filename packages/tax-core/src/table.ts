@@ -113,15 +113,6 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
   let fileDirection: Direction | null = null;
   if (/매출|판매내역|입금예정/.test(label) || /매출일자|매출금액|입금예정/.test(headerText)) fileDirection = "sale";
   if (/매입|사용내역|이용내역|지출/.test(label)) fileDirection = "purchase";
-  if (fileDirection === null && isInvoice && !own) {
-    // 매번 같은 번호가 나오는 쪽이 본인이다.
-    const uniq = (column: Column) =>
-      new Set(body.map((row) => String(at(row, column) ?? "").replace(/\D/g, "")).filter((no) => no.length === 10)).size;
-    const suppliers = uniq("supplierNo");
-    const buyers = uniq("buyerNo");
-    if (suppliers === 1 && buyers > 1) fileDirection = "sale";
-    if (buyers === 1 && suppliers > 1) fileDirection = "purchase";
-  }
 
   const result: TableRow[] = [];
   let skipped = 0;
@@ -163,6 +154,9 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
     let direction = fileDirection;
     if (own && supplierNo === own) direction = "sale";
     else if (own && buyerNo === own) direction = "purchase";
+    // 파일명이나 한쪽 번호가 반복된다는 사실만으로 제3자 거래를 본인 장부에 넣지 않는다.
+    const unmatched = isInvoice && !!own && ((supplierNo === own) === (buyerNo === own) ||
+      (fileDirection !== null && direction !== fileDirection));
     const resolved: Direction = direction ?? "purchase";
 
     // 전자세금계산서 목록은 상호 열이 공급자·공급받는자 순서로 두 번 나온다.
@@ -189,7 +183,8 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
       hint: (columns.get("item") ?? []).map((index) => String(row[index] ?? "")).join(" ").trim(),
       electronic: isInvoice ? !/종이/.test(label) : undefined,
       registered: !isInvoice && !isCash && columns.has("deduct") ? true : undefined,
-      check: competing ? "같은 종류의 날짜·금액 열이 서로 달라요. 원본에서 거래일과 금액을 확인해 주세요."
+      check: unmatched ? "본인 사업자번호와 매출·매입 구분을 원본에서 대조해 주세요."
+        : competing ? "같은 종류의 날짜·금액 열이 서로 달라요. 원본에서 거래일과 금액을 확인해 주세요."
         : malformed ? "금액 칸에 읽을 수 없는 값이 있어요. 원본에서 확인해 주세요."
         : total !== supply + vat || (vat !== 0 && (Math.sign(vat) !== Math.sign(total) || Math.abs(vat) > Math.abs(total) / 11 + 1))
         ? "공급가액·부가세와 합계를 원본에서 확인해 주세요."

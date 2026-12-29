@@ -302,7 +302,7 @@ export function businessForms(book: Book): FormView[] {
       if (income.gifts.revenue) form.notes.push(`소득세법 제25조②에 따라 총수입에 재고 소비·지급 가액 ${won(income.gifts.revenue)}을 포함했어요.`);
       form.notes.push(...income.gifts.review.map(reason => `검토 필요: ${reason}`));
     }
-    const pending = book.entries.filter(e => e.check && (annual ? e.date.startsWith(`${year}-`) : e.date >= range.start && e.date <= range.end)).length;
+    const pending = book.entries.filter(e => e.check && (e.dateMissing || (annual ? e.date.startsWith(`${year}-`) : e.date >= range.start && e.date <= range.end))).length;
     if (pending) form.missing.unshift({ kind: "review", key: "ocr", label: `원본 확인 전 계산에서 제외한 거래 ${pending}건` });
   }
   return forms;
@@ -312,7 +312,7 @@ export function personalForms(book: PersonalBook): FormView[] {
   const result = calculatePersonal(book);
   const { sums, credits, deductions, year } = result;
   const { person } = book;
-  const pending = [...book.pays, ...book.items].filter((item) => item.check && item.date.startsWith(`${year}-`)).length;
+  const pending = [...book.pays, ...book.items].filter((item) => item.check && (item.dateMissing || item.date.startsWith(`${year}-`))).length;
   const reviews = result.reviewReasons.map(reason => `검토 필요: ${reason}`);
   const open: Missing[] = [
     ...(pending ? [{ kind: "review" as const, key: "ocr", label: `원본 확인 전 계산에서 제외한 자료 ${pending}건` }] : []),
