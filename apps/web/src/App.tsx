@@ -1,6 +1,7 @@
 import { FileText, FolderOpen, House, PiggyBank, Settings } from "lucide-react";
 import { useEffect } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { toast } from "sonner";
 import { Segmented } from "./ui/base";
 import { type Mode, useBox } from "./lib/box";
 import { useUpload } from "./lib/upload";
@@ -35,8 +36,8 @@ export function App() {
   const tabs = TABS[mode];
   const book = mode === "personal" ? box.personal : box.business;
   const change = (next: Mode) => {
-    if (busy) return;
-    dismiss();
+    if (busy) toast("파일을 다 읽은 뒤 장부를 바꿀게요.");
+    else dismiss();
     void act("POST", "/api/mode", { mode: next });
   };
   return (

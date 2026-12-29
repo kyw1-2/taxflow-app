@@ -1,4 +1,4 @@
-import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { Book, PersonalBook } from "@taxflow/tax-core";
 
@@ -13,6 +13,8 @@ export interface Box {
   appVersion: string;
 }
 
+export class ConnectionError extends Error {}
+
 export async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
   let response: Response;
   try {
@@ -21,16 +23,17 @@ export async function call<T>(method: string, url: string, body?: unknown): Prom
       ...(body instanceof FormData ? { body } : body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
     });
   } catch {
-    throw new Error("TaxFlow가 꺼져 있어요. 다시 켠 뒤 눌러 주세요.");
+    throw new ConnectionError("연결이 끊겼어요. 연결 상태를 확인한 뒤 다시 시도해 주세요.");
   }
   const data = (await response.json().catch(() => null)) as (T & { message?: string }) | null;
-  if (!response.ok || !data) throw new Error(data?.message ?? "처리하지 못했어요. 잠시 뒤 다시 해 주세요.");
+  if (!data) throw new ConnectionError("저장 결과를 받지 못했어요. 연결 상태를 확인해 주세요.");
+  if (!response.ok) throw new Error(data.message ?? "처리하지 못했어요. 잠시 뒤 다시 해 주세요.");
   return data;
 }
 
 interface BoxContext {
   box: Box;
-  setBox: (box: Box) => void;
+  enqueue: (work: (current: Box, publish: (next: Box) => void) => Promise<void>) => Promise<void>;
   /** 바꾸고 화면을 새 값으로 갈아 끼운다. 성공하면 true */
   act: (method: "POST" | "PATCH" | "DELETE", url: string, body?: unknown, done?: string) => Promise<boolean>;
 }
@@ -39,23 +42,47 @@ const Context = createContext<BoxContext | null>(null);
 export function BoxProvider({ children }: { children: ReactNode }) {
   const [box, setBox] = useState<Box | null>(null);
   const [problem, setProblem] = useState("");
+  const latest = useRef<Box | null>(null);
+  const queue = useRef(Promise.resolve());
+  const publish = useCallback((next: Box) => { latest.current = next; setBox(next); }, []);
+  // 응답은 변경분이 아니라 장부 전체다. 업로드까지 요청 순서대로 보내야 서버와 화면이 일치한다.
+  const enqueue = useCallback<BoxContext["enqueue"]>(work => {
+    const run = queue.current.then(() => work(latest.current!, publish));
+    queue.current = run.catch(() => undefined);
+    return run;
+  }, [publish]);
+  const attempt = useRef(0);
   const load = useCallback(() => {
+    const ticket = ++attempt.current;
     setProblem("");
-    call<Box>("GET", "/api/state").then(setBox, (error: Error) => setProblem(error.message));
-  }, []);
+    call<Box>("GET", "/api/state").then(next => { if (ticket === attempt.current) publish(next); },
+      (error: Error) => { if (ticket === attempt.current) setProblem(error.message); });
+  }, [publish]);
   useEffect(load, [load]);
 
   const act = useCallback<BoxContext["act"]>(async (method, url, body, done) => {
     try {
-      setBox(await call<Box>(method, url, body));
+      const shown = latest.current!;
+      await enqueue(async (current, update) => {
+        const period = current.business.period;
+        const changed = period.year !== shown.business.period.year || period.half !== shown.business.period.half;
+        if ((url === "/api/answers" && changed) || (["/api/personal", "/api/items"].includes(url) && current.personal.year !== shown.personal.year && !(body && typeof body === "object" && "year" in body))) {
+          throw new Error("신고 기간이 바뀌어 저장하지 않았어요. 연도와 금액을 확인해 주세요.");
+        }
+        if (url === "/api/clear" && shown.mode && shown[shown.mode].demo && !current[shown.mode].demo) {
+          throw new Error("예시 대신 올린 자료가 있어 지우지 않았어요.");
+        }
+        const payload = url === "/api/period" ? { ...period, ...body as Partial<typeof period> } : body;
+        update(await call<Box>(method, url, payload));
+      });
       if (done) toast.success(done);
       return true;
     } catch (error) {
       toast.error((error as Error).message);
       return false;
     }
-  }, []);
-  const value = useMemo(() => (box ? { box, setBox, act } : null), [box, act]);
+  }, [enqueue]);
+  const value = useMemo(() => (box ? { box, enqueue, act } : null), [box, act, enqueue]);
 
   if (!value) {
     return (

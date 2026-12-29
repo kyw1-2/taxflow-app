@@ -6,11 +6,11 @@ import { useUpload } from "../lib/upload";
 
 /** 처음 화면의 큰 올리기 단추 */
 export function UploadHero({ title, hint }: { title: string; hint: string }) {
-  const { pick, busy } = useUpload();
+  const { pick, busy, progress } = useUpload();
   return (
     <button type="button" className="upload-hero" onClick={pick} disabled={busy > 0}>
       <span className="upload-icon"><Camera size={34} strokeWidth={1.8} aria-hidden /></span>
-      <strong>{busy ? `${busy}개 읽는 중` : title}</strong>
+      <strong role="status">{progress || title}</strong>
       <span>{busy ? "글자를 읽고 있어요. 사진은 한 장에 몇 초 걸려요." : hint}</span>
       {busy > 0 && <span className="progress" aria-hidden />}
     </button>
@@ -18,11 +18,11 @@ export function UploadHero({ title, hint }: { title: string; hint: string }) {
 }
 
 export function UploadButton() {
-  const { pick, busy } = useUpload();
+  const { pick, busy, progress } = useUpload();
   return (
     <button type="button" className="upload-bar" onClick={pick} disabled={busy > 0}>
       <Plus size={24} aria-hidden />
-      <strong>{busy ? `${busy}개 읽는 중` : "영수증·자료 올리기"}</strong>
+      <strong role="status">{progress || "영수증·자료 올리기"}</strong>
       <span>{busy ? "" : "사진, PDF, 엑셀을 끌어다 놓아도 돼요"}</span>
       {busy > 0 && <span className="progress" aria-hidden />}
     </button>
@@ -31,7 +31,7 @@ export function UploadButton() {
 
 /** 방금 올린 것의 결과. 잘 된 건 한 줄로, 못 읽은 것만 이름을 밝힌다. */
 export function UploadReportCard() {
-  const { report, dismiss } = useUpload();
+  const { report, dismiss, send } = useUpload();
   const { box } = useBox();
   if (!report) return null;
   const { results, gain } = report;
@@ -64,7 +64,8 @@ export function UploadReportCard() {
           <span><strong>{item.name}</strong>{item.message}</span>
         </p>
       ))}
-      {bad.length > 0 && <Link className="text-link" to="/files?show=docs" onClick={dismiss}>읽지 못한 파일 확인</Link>}
+      {report.retry.length > 0 && <button type="button" className="button quiet" onClick={() => void send(report.retry)}>실패한 {report.retry.length}개 다시 올리기</button>}
+      {bad.some(item => item.docId) && <Link className="text-link" to="/files?show=docs">읽지 못한 파일 확인</Link>}
       {good.length > 0 && !review.length && <Link className="text-link" to="/files">넣은 자료 보기</Link>}
     </section>
   );
