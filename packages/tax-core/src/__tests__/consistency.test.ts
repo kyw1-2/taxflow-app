@@ -21,3 +21,21 @@ it("개업일이 미완성인 동안에도 소득세는 유한한 원 단위", (
 it("큰 과세표준도 곱셈 과정에서 1원을 잃지 않는다", () => {
   expect(incomeTaxOn(Number.MAX_SAFE_INTEGER)).toBe(4053239598693445);
 });
+
+import { calculatePersonal, createPersonalBook } from "../index";
+
+it("합산소득에서 1원 역전은 근로분 안분과 세액공제로 설명된다", () => {
+  // 소득세법 제59조·제61조, 시행령 제119조의3. 총 산출세액은 그대로이고 근로분만 1원 커지는 경우.
+  const book = createPersonalBook("2026-10-01");
+  book.answers.bigFreelance = true;
+  book.pays.push({ id: "p", docIds: [], date: "2026-10-01", kind: "freelance", payer: "합성",
+    gross: 20000000, tax: 0, pension: 0, health: 0, employment: 0 });
+  book.answers.gross = 10000020;
+  const before = calculatePersonal(book);
+  book.answers.gross++;
+  const after = calculatePersonal(book);
+  expect(after.tax).toBe(before.tax);
+  expect([before.wageTax, after.wageTax]).toEqual([402245,402246]);
+  expect(after.credits.wage - before.credits.wage).toBe(1);
+  expect(after.finalTax - before.finalTax).toBe(-1);
+});
