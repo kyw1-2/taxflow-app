@@ -30,6 +30,7 @@ export interface TableResult {
   rows: TableRow[];
   skipped: number;
   issue?: string;
+  explained?: number;
   /** 매출인지 매입인지 파일만으로 알 수 없었던 경우 */
   unsure: boolean;
 }
@@ -140,6 +141,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
   const result: TableRow[] = [];
   const years = new Set(label.match(/(?<!\d)20\d{2}(?=\d{4}(?!\d)|\D|$)/g));
   const issues = new Set<string>();
+  let explained = 0;
   function dateOf(cell: Cell) {
     const text = String(cell ?? "").trim();
     const md = text.match(/^(\d{1,2})([./-])(\d{1,2})(\s+[\d:]+)?$/);
@@ -153,7 +155,10 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
     if (!row || row.every((cell) => key(cell) === "")) continue;
     const date = dateOf(at(row, "date"));
     if (!date) {
-      if (!/합계|소계|총계/.test(row.map(key).join(""))) skipped += 1;
+      if (!/합계|소계|총계/.test(row.map(key).join(""))) {
+        skipped++;
+        if (/^\d{1,2}[./-]\d{1,2}(?:\s+[\d:]+)?$/.test(String(at(row, "date")).trim()) && years.size !== 1) explained++;
+      }
       continue;
     }
     const currency = key(at(row, "currency")).toUpperCase();
@@ -161,6 +166,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
       : !!key(at(row, "foreign")) || /해외(이용|사용|승인|거래)|외화내역/.test(label);
     const useWon = !!key(at(row, "won"));
     if (foreign && (!useWon || parseWon(at(row, "won")) === null)) {
+      explained++;
       issues.add("원화 환산금액이 없는 해외 거래는 제외했어요. 원화 금액이 있는 내역을 올려 주세요.");
       skipped++;
       continue;
@@ -252,6 +258,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
     title: `${kind} ${direction} ${result.length}건`,
     rows: result,
     skipped,
+    explained,
     issue: [...issues].join(" ") || undefined,
     unsure: fileDirection === null && !(own && isInvoice),
   };

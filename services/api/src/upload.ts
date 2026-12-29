@@ -93,25 +93,24 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
   const issue = [...new Set(tables.flatMap(t => t.issue ? [t.issue] : []))].join(" ");
   if (issue && !tables.some(t => t.rows.length)) return failure(issue);
   if (workspace.mode === "personal") {
-    if (issue) return failure(issue + " 표 전체를 반영하지 않았어요.");
     // 한 시트의 실패를 다른 시트의 성공으로 가리지 않는다. 같은 파일의 여러 연도를 한 번에 분리한다.
     const rows = tables.flatMap(table => table.rows);
     const pending = rows.find(r => r.check && r.check !== REFUND_CHECK);
-    const skipped = tables.reduce((n,t) => n + t.skipped, 0);
+    const skipped = tables.reduce((n,t) => n + t.skipped - (t.explained ?? 0), 0);
     if (pending || skipped) return failure((pending?.check ?? `읽지 못한 행이 ${skipped}건 있어요.`) + " 표 전체를 반영하지 않았어요.");
     const groups = new Map<string, TableRow[]>();
-    const years = new Set<number>();
+    let purchasesCount = 0;
     for (const row of rows) {
       if (row.direction !== "purchase") continue;
       const year = Number(row.date.slice(0,4));
-      years.add(year);
+      purchasesCount++;
       const picked = classifyPersonal(`${row.merchant} ${row.hint}`, row.evidence, row.debit, row.date);
       const key = picked.sportsCandidate || (row.evidence === "card" && row.total < 0)
         ? "single" + groups.size : [year, picked.category, picked.pay].join("/");
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key)!.push(row);
     }
-    if (!years.size) return failure("개인 지출 내역이 없어요.");
+    if (!purchasesCount) return failure("개인 지출 내역이 없어요.");
     const parts = [...groups.values()].map(group => {
       const year = Number(group[0]!.date.slice(0,4));
       const table = { ...tables[0]!, skipped: 0, rows: group.map(r => ({ ...r, check: undefined })) };
@@ -124,7 +123,8 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
       return { ...part.doc, year };
     });
     return {
-      ...parts[0]!, message: `개인 지출 ${rows.length}건을 공제 종류별로 나눴어요.`,
+      ...parts[0]!, status: issue ? "check" : "done",
+      message: [`개인 지출 ${purchasesCount}건을 공제 종류별로 나눴어요.`, issue].filter(Boolean).join(" · "),
       fields: parts.flatMap(part => part.fields.map(field => ({ ...field, label: `${part.year}년 ${field.label}` }))),
       entryCount: parts.reduce((n, part) => n + part.entryCount, 0),
     };
@@ -146,7 +146,7 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
       pending ? `원본 확인 전 ${pending}건을 계산에서 제외했어요` : "",
       duplicates ? `이미 있던 ${duplicates}건은 한 번만 셈했어요` : "",
       issue,
-      skipped ? `날짜나 금액이 없는 ${skipped}줄은 뺐어요` : "",
+      skipped ? `읽지 못한 ${skipped}줄은 뺐어요` : "",
     ].filter(Boolean).join(" · "),
     fields: [],
     entryCount: added.length,

@@ -72,3 +72,12 @@ it("같은 날 같은 금액 두 건 중 한 건 복구", async () => {
   const again = (await upload(file)).json();
   expect(again.state.business.entries.filter((e: any) => e.merchant === "같은가게")).toHaveLength(2);
 });
+
+it("개인 혼합 통화에서 정상 원화 지출 유지", async () => {
+  await mode("personal");
+  const file = "이용내역\n이용일,가맹점명,통화,이용금액\n2025-08-01,마트,KRW,12300\n2025-08-02,쇼핑몰,USD,20.00";
+  const { results, state } = (await upload(file)).json();
+  expect(results[0].status).toBe("check");
+  expect(results[0].message).toContain("원화");
+  expect(state.personal.items.filter((i: any) => i.docIds.includes(results[0].docId)).map((i: any) => i.amount)).toEqual([12300]);
+});
