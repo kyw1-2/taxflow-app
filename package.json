@@ -14,7 +14,7 @@
     "dev:web": "npm run dev -w @taxflow/web",
     "build": "npm run build -w @taxflow/web",
     "start": "npm run start -w @taxflow/api",
-    "test": "npm run test -w @taxflow/tax-core",
+    "test": "vitest run",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "smoke": "node scripts/e2e-smoke.mjs",
     "sync:laws": "tsx scripts/sync-laws.ts",

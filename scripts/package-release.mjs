@@ -128,7 +128,8 @@ cpSync(
   path.join(appDir, "THIRD_PARTY_NOTICES.md"),
 );
 
-const startScript = `#!/usr/bin/env bash
+/** 처음 쓰는 사람이 이유를 알 수 있게, Node.js가 없거나 오래됐으면 무엇을 하면 되는지 말한다. */
+const startScript = (openBrowser) => `#!/usr/bin/env bash
 set -euo pipefail
 APP_DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
 export TAXFLOW_ROOT="$APP_DIR"
@@ -136,13 +137,26 @@ export TAXFLOW_WEB_DIST="$APP_DIR/apps/web/dist"
 export TAXFLOW_DATA_DIR="\${TAXFLOW_DATA_DIR:-$APP_DIR/.data}"
 export PORT="\${PORT:-8787}"
 export HOST="\${HOST:-127.0.0.1}"
+# Finder에서 열면 Homebrew 경로가 빠져 있다.
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+if ! command -v node >/dev/null 2>&1; then
+  echo "Node.js가 필요해요. https://nodejs.org/ko 에서 LTS 버전을 설치한 뒤 다시 열어 주세요." >&2
+  exit 1
+fi
+if ! node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 13) ? 0 : 1)'; then
+  echo "Node.js 22.13 이상이 필요해요(지금 $(node --version)). https://nodejs.org/ko 에서 새 버전을 설치해 주세요." >&2
+  exit 1
+fi
 echo "TaxFlow $APP_DIR"
-echo "Open http://\${HOST}:\${PORT}"
-exec node "$APP_DIR/server.cjs"
+echo "http://\${HOST}:\${PORT} 에서 열려요. 끝낼 때는 이 창에서 Control+C를 누르세요."
+${openBrowser ? `if command -v open >/dev/null 2>&1; then
+  (for _ in $(seq 40); do curl -fs "http://\${HOST}:\${PORT}/api/health" >/dev/null 2>&1 && { open "http://\${HOST}:\${PORT}"; break; }; sleep 0.25; done) &
+fi
+` : ""}exec node "$APP_DIR/server.cjs"
 `;
-writeFileSync(path.join(appDir, "start.sh"), startScript, "utf8");
+writeFileSync(path.join(appDir, "start.sh"), startScript(false), "utf8");
 chmodSync(path.join(appDir, "start.sh"), 0o755);
-writeFileSync(path.join(appDir, "start.command"), startScript, "utf8");
+writeFileSync(path.join(appDir, "start.command"), startScript(true), "utf8");
 chmodSync(path.join(appDir, "start.command"), 0o755);
 
 writeFileSync(
