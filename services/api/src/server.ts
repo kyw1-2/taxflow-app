@@ -24,6 +24,7 @@ import {
   isBizNo,
   formatBizNo,
   nextId,
+  markPayEdits,
   patchEntry,
   removeDoc,
   reconcileCards,
@@ -310,6 +311,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       if (!next.gross || next.tax + next.health + next.pension + next.employment > next.gross || (next.settledTax ?? 0) > next.gross) {
         throw new UserError("급여와 세금·보험료 합계를 확인해 주세요.");
       }
+      markPayEdits(pay, clean(values));
       Object.assign(pay, clean(values));
       if (confirm) {
         delete pay.check;

@@ -67,7 +67,12 @@ export interface PersonalAnswers {
   bigFreelance: boolean | null;
 }
 
+const payFields = ["settledTax", "pension", "health", "employment"] as const;
+type PayField = typeof payFields[number];
+type PayDetail = Pick<Pay, PayField> & { docId: string };
 export interface Pay {
+  details?: PayDetail[];
+  manualFields?: PayField[];
   /** 직장 연말정산이 끝난 뒤의 결정 소득세. 5월 합산 신고에 사용한다. */
   settledTax?: number;
   check?: string;
@@ -357,6 +362,36 @@ const failDoc = (type: Doc["type"], message: string): PersonalIngest => ({
 const sameItem = (a: DeductItem, b: DeductItem) =>
   a.amount === b.amount && a.date === b.date && a.category === b.category && merchantKey(a.name) === merchantKey(b.name);
 
+const payConflict = "같은 급여 자료의 결정세액이나 보험료가 달라요. 원본을 대조해 주세요.";
+
+function payDetail(docId: string, { settledTax, pension, health, employment }: Pick<Pay, PayField>): PayDetail {
+  return { docId, settledTax, pension, health, employment };
+}
+
+function reconcilePay(pay: Pay) {
+  if (!pay.details?.length) return;
+  if (pay.check === payConflict) delete pay.check;
+  for (const key of payFields) {
+    if (pay.manualFields?.includes(key)) continue;
+    // 보험료는 미인식 시 0으로 들어온다. 결정세액은 명시적인 0과 미인식을 구분한다.
+    const known = new Set(pay.details.flatMap(d => {
+      const value = d[key];
+      return value === undefined || (key !== "settledTax" && !value) ? [] : [value];
+    }));
+    if (known.size > 1) pay.check ??= payConflict;
+    const value = known.size === 1 ? [...known][0] : undefined;
+    if (key === "settledTax") pay.settledTax = value;
+    else pay[key] = value ?? 0;
+  }
+  if (pay.tax + pay.health + pay.employment + pay.pension > pay.gross) pay.check ??= payConflict;
+  if (pay.details.length === 1) delete pay.details;
+}
+
+export function markPayEdits(pay: Pay, patch: Partial<Pay>) {
+  const changed = payFields.filter(key => patch[key] !== undefined);
+  if (changed.length) pay.manualFields = [...new Set([...(pay.manualFields ?? []), ...changed])];
+}
+
 export function ingestPersonal(book: PersonalBook, found: Extraction, docId: string, today: string): PersonalIngest {
   const label = DOC_LABEL[found.type];
   if (found.type === "lease") {
@@ -374,11 +409,16 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
     const kind = found.type === "freelance_statement" ? "freelance" : found.type === "wage_statement" ? "yearly" : "payslip";
     const date = found.date ?? `${book.year}-12-31`;
     const check = found.check ?? (found.date ? undefined : "귀속일을 읽지 못했어요. 날짜와 금액을 확인해 주세요.");
-    const twin = book.pays.find((pay) => !check && !pay.check && pay.kind === kind && pay.gross === found.pay!.gross && pay.tax === found.pay!.tax && pay.payer === found.pay!.payer &&
+    const twin = book.pays.find((pay) => !check && (!pay.check || pay.check === payConflict) && pay.kind === kind && pay.gross === found.pay!.gross && pay.tax === found.pay!.tax && pay.payer === found.pay!.payer &&
       (kind === "yearly" ? pay.date.slice(0, 4) === date.slice(0, 4) : pay.date === date));
     if (twin) {
+      twin.details ??= twin.docIds.map(id => payDetail(id, twin));
+      twin.details.push(payDetail(docId, found.pay));
       twin.docIds.push(docId);
-      return { doc: { ...okDoc(found.type, "이미 있는 자료라 원본만 연결했어요.", [], 0), duplicateCount: 1 }, itemIds: [] };
+      reconcilePay(twin);
+      const doc = okDoc(found.type, twin.check ?? "이미 있는 자료라 원본만 연결했어요.", [], 0);
+      if (twin.check) doc.status = "check";
+      return { doc: { ...doc, duplicateCount: 1 }, itemIds: [] };
     }
     const pay: Pay = { id: nextId("p"), docIds: [docId], kind, date, check, dateMissing: !found.date || undefined, ...found.pay };
     book.pays.push(pay);
@@ -931,4 +971,9 @@ export function removePersonalDoc(book: PersonalBook, docId: string): void {
   const hadDoc = new Set([...book.items, ...book.pays].filter((item) => item.docIds.includes(docId)).map((item) => item.id));
   book.items = drop(book.items).filter((item) => !hadDoc.has(item.id) || item.docIds.length > 0);
   book.pays = drop(book.pays).filter((pay) => !hadDoc.has(pay.id) || pay.docIds.length > 0);
+  for (const pay of book.pays) {
+    if (!pay.details || !hadDoc.has(pay.id)) continue;
+    pay.details = pay.details.filter(detail => detail.docId !== docId);
+    reconcilePay(pay);
+  }
 }
