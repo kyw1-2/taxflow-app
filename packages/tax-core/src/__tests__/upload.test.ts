@@ -143,3 +143,22 @@ it("잠긴 PDF 재시도·장부별 생일·암호 없는 미리보기", async (
   await mode("business");
   expect((await send()).docId).toBeTruthy();
 }, 25000);
+
+it("ZIP의 CP949 이름·숨은 항목·경로 탈출·과대 압축을 파일별로 처리", async () => {
+  const {default: JSZip} = await import("jszip");
+  const zip = new JSZip();
+  const options = { createFolders:false };
+  zip.file("folder/test.csv",header+"2025-09-09,테스트,33000,123400",options);
+  zip.file("folder/.hidden","skip",options);
+  zip.file("__MACOSX/x.csv","skip",options);
+  zip.file("../escape.csv","deny",options);
+  zip.file("big.csv",Buffer.alloc(2*1024*1024),options);
+  zip.file("next.csv",header+"2025-09-10,테스트,55000,123402",options);
+  const data = await zip.generateAsync({type:"nodebuffer",compression:"DEFLATE",encodeFileName:
+    name => Buffer.from(name.replace("test.csv","\xc4\xab\xb5\xe5.csv"),"latin1")});
+  await mode("business");
+  const {results,state} = (await formFile("bundle.zip",data)).json();
+  expect(results.map((r: any) => r.name)).toEqual(["카드.csv","escape.csv","big.csv","next.csv"]);
+  expect(results.map((r: any) => r.status)).toEqual(["done","failed","failed","done"]);
+  expect(state.business.entries.filter((r: any) => r.merchant === "테스트")).toHaveLength(2);
+});

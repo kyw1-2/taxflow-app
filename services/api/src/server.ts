@@ -50,6 +50,7 @@ import {
   todayKst,
   withWorkspace,
 } from "./store";
+import { ArchiveError, FILE_BYTES, members } from "./archive";
 import { type UploadResult, ingestFile, markRemoved, refreshTables } from "./upload";
 
 const WEB_DIST = process.env.TAXFLOW_WEB_DIST
@@ -210,7 +211,8 @@ export async function buildServer(): Promise<FastifyInstance> {
     // 한 요청은 한 번에 한 파일만 읽어 다른 방문자의 처리 공간을 남긴다.
     try {
       let password: string | undefined;
-      for await (const part of request.parts({ limits: { fieldSize: 1024, fields: 4 } })) {
+      let zipped = false;
+      for await (const part of request.parts({ limits: { fieldSize: 1024, fields: 4, fileSize: FILE_BYTES + 1, files: 50 } })) {
         if (part.type === "field") {
           if (part.fieldname === "password" && typeof part.value === "string" && !part.valueTruncated) password = part.value;
           continue;
@@ -222,8 +224,26 @@ export async function buildServer(): Promise<FastifyInstance> {
           continue;
         }
         try {
-          results.push(await ingestFile(visitor, { name, buffer, password }, mode));
+          if (zipped || (/\.zip$/i.test(name) && results.length)) {
+            results.push({ docId:null, name, status:"failed", message:"ZIP은 한 번에 하나씩 올려 주세요." });
+          } else if (/\.zip$/i.test(name)) {
+            zipped = true;
+            for (const member of members(buffer)) {
+              const inner = member.name.split("/").at(-1)!.slice(0,160);
+              try {
+                if (/\.zip$/i.test(inner)) throw new ArchiveError("안쪽 ZIP은 따로 올려 주세요.");
+                results.push(await ingestFile(visitor, { name: inner, buffer: await member.read(), password }, mode));
+              } catch (error) {
+                results.push({ docId:null, name:inner, status:"failed", message:
+                  error instanceof ArchiveError || error instanceof CapacityError ? error.message : "파일을 읽지 못했어요." });
+              }
+            }
+          } else results.push(await ingestFile(visitor, { name, buffer, password }, mode));
         } catch (error) {
+          if (error instanceof ArchiveError) {
+            results.push({ docId:null, name, status:"failed", message:error.message });
+            continue;
+          }
           if (!(error instanceof CapacityError)) request.log.error("upload failed");
           results.push({ docId: null, name, status: "failed", message: error instanceof CapacityError ? error.message : "파일을 저장하지 못했어요. 저장 공간을 확인해 주세요." });
         }
