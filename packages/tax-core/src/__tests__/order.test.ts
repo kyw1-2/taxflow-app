@@ -1,6 +1,8 @@
 import { expect, it } from "vitest";
 import {
-  calculatePersonal, createPersonalBook, ingestPersonal, removePersonalDoc, type Extraction,
+  addEntries, calculateIncome, calculatePersonal, calculateVat, createBook, createPersonalBook,
+  entriesFromTable, ingestPersonal, ingestPersonalTable, removeDoc, removePersonalDoc, selectPeriod,
+  settlePeriod, type Extraction, type TableRow,
 } from "../index";
 
 const today = "2026-10-05";
@@ -34,7 +36,6 @@ it("서로 다른 근로 결정세액은 원본 대조 후 사용", () => {
   expect(calculatePersonal(book)).toEqual(calculatePersonal(payroll(["b","f"])));
 });
 
-import { addEntries, calculateVat, createBook, entriesFromTable, type TableRow } from "../index";
 function cards(order: Partial<TableRow>[]) {
   const book = createBook(today);
   const row: TableRow = { date: today, merchant: "합성문구", evidence: "card", direction: "purchase",
@@ -84,8 +85,6 @@ it("간소화 같은 금액은 한 번, 다른 금액은 해당 항목만 보류
   }
 });
 
-import { calculateIncome, ingestPersonalTable, removeDoc } from "../index";
-
 it("두 줄의 합계가 안전 정수를 넘으면 큰 금액을 추측하지 않는다", () => {
   const rows: TableRow[] = [Number.MAX_SAFE_INTEGER, 1].map(total => ({
     date: today, merchant: "합성문구", direction: "sale", evidence: "invoice", total, supply: total, vat: 0, hint: "",
@@ -102,8 +101,6 @@ it("두 줄의 합계가 안전 정수를 넘으면 큰 금액을 추측하지 �
   expect(outcome.doc.status).toBe("failed");
   expect(person.items).toHaveLength(0);
 });
-
-import { selectPeriod, settlePeriod } from "../index";
 
 it("다년 자료의 자동 선택은 최신 거래 기준, 직접 선택한 반기는 유지", () => {
   for (const years of [[2025,2026],[2026,2025]]) {

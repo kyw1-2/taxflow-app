@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "vitest";
 import {
   addEntries, buildSavings, businessForms, calculateIncome, calculatePersonal, calculateVat, createBook, createPersonalBook,
-  incomeTaxOn, personalForms, selectPeriod, selectPersonalYear, yellowUmbrellaCap,
+  incomeTaxOn, ingestPersonal, personalForms, selectPeriod, selectPersonalYear, yellowUmbrellaCap,
   type Book, type DeductCategory, type Entry, type PersonalBook,
 } from "../index";
 
@@ -222,3 +222,33 @@ it("소득 1원 경계 · 누진구간과 법정 공제 문턱을 구분", () =>
   assert(!calculatePersonal(p).simpleOk && calculatePersonal(p).reviewReasons.some(s => s.includes("단순경비율")));
 });
 
+it("고정 씨앗 원본 500쌍 · 중복과 보완 자료의 업로드 순서", () => {
+  const next = random();
+  for (let i=0; i<500; i++) {
+    const base = company(next,2026);
+    const card = base.entries[5]!;
+    card.evidence = "card";
+    const missing = { ...card, id: "copy", docIds: ["copy"], vatMissing: true, vat: 0, supply: card.total };
+    const business = (reverse:boolean) => {
+      const book = createBook("2026-11-01");
+      const files = [base.entries, [missing]];
+      for (const rows of structuredClone(reverse ? files.reverse() : files)) addEntries(book,rows);
+      assert.equal(book.entries.length,base.entries.length);
+      return companyTax(book);
+    };
+    assert.deepEqual(business(false),business(true),"카드 "+i);
+    const gross = 20e6+next(80e6);
+    const pay = { payer:"합성", gross, tax:next(1e6), pension:0, health:0, employment:0 };
+    const detail = { ...pay, pension:next(1e6), settledTax:next(1e6) };
+    const personal = (reverse:boolean) => {
+      const book = createPersonalBook("2026-11-01");
+      const docs = [pay,detail];
+      for (const [index, info] of (reverse ? docs.reverse() : docs).entries()) {
+        ingestPersonal(book,{ type:"wage_statement", date:"2026-11-01", merchant:"합성", evidence:"etc",
+          supply:0, vat:0, total:0, hint:"", pay:info },String(index),"2026-11-01");
+      }
+      return calculatePersonal(book);
+    };
+    assert.deepEqual(personal(false),personal(true),"급여 "+i);
+  }
+});
