@@ -124,17 +124,22 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
       groups.get(key)!.push(row);
     }
     if (!purchasesCount) return failure("개인 지출 내역이 없어요.");
+    const staged: CardItem[] = [];
     const parts = [...groups.values()].map(group => {
       const year = Number(group[0]!.date.slice(0,4));
       const table = { ...tables[0]!, skipped: 0, rows: group.map(r => ({ ...r, check: undefined })) };
-      const part = ingestPersonalTable({ ...personal, year }, table, docId);
-      const item: CardItem = personal.items.at(-1)!;
+      const part = ingestPersonalTable({ ...personal, year, items: staged }, table, docId);
+      if (part.doc.status === "failed") return { ...part.doc, year };
+      const item = staged.at(-1)!;
       const purchases = group.filter(r => r.evidence === "card").map(({
         date, merchant, merchantNo, direction, evidence, total, approvalNo, originalApprovalNo, cardNo, partialRefund,
       }) => ({ date, merchant, merchantNo, direction, evidence, total, approvalNo, originalApprovalNo, cardNo, partialRefund }));
       if (purchases.length) item.purchases = purchases;
       return { ...part.doc, year };
     });
+    const failed = parts.find(p => p.status === "failed");
+    if (failed) return failure(failed.message);
+    personal.items.push(...staged);
     return {
       ...parts[0]!, status: issue ? "check" : "done",
       summary: `개인 지출 ${purchasesCount}건을 공제 종류별로 나눴어요.`, issue,

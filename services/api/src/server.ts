@@ -27,7 +27,7 @@ import {
   markPayEdits,
   patchEntry,
   removeDoc,
-  reconcileCards,
+  reconcileLedger,
   removePersonalDoc,
 } from "@taxflow/tax-core";
 import { renderExcel } from "./excel";
@@ -269,7 +269,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     change(request, reply, ({ business }) => {
       markRemoved(business.docs, business.entries, idOf(request));
       business.entries = business.entries.filter((entry) => entry.id !== idOf(request));
-      reconcileCards(business.entries);
+      reconcileLedger(business);
     }));
   app.patch("/api/answers", (request, reply) =>
     change(request, reply, ({ business }) => { changeAnswers(business, clean(parse(answersSchema, request.body))); }));

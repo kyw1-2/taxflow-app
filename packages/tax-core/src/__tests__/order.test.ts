@@ -83,3 +83,22 @@ it("간소화 같은 금액은 한 번, 다른 금액은 해당 항목만 보류
     expect(calculatePersonal(book).deductions.pension).toBe(400000);
   }
 });
+
+import { calculateIncome, ingestPersonalTable, removeDoc } from "../index";
+
+it("두 줄의 합계가 안전 정수를 넘으면 큰 금액을 추측하지 않는다", () => {
+  const rows: TableRow[] = [Number.MAX_SAFE_INTEGER, 1].map(total => ({
+    date: today, merchant: "합성문구", direction: "sale", evidence: "invoice", total, supply: total, vat: 0, hint: "",
+  }));
+  const book = createBook(today);
+  rows.forEach((row,i) => addEntries(book,entriesFromTable(book,[row],String(i))));
+  expect(book.entries.every(e => e.check?.includes("합계"))).toBe(true);
+  expect(Number.isSafeInteger(calculateIncome(book).revenue)).toBe(true);
+  removeDoc(book,"1");
+  expect(calculateIncome(book).revenue).toBe(Number.MAX_SAFE_INTEGER);
+  const person = createPersonalBook(today);
+  const outcome = ingestPersonalTable(person,{ title: "", skipped: 0, unsure: false,
+    rows: rows.map(row => ({ ...row, direction: "purchase", evidence: "card" })) }, "x");
+  expect(outcome.doc.status).toBe("failed");
+  expect(person.items).toHaveLength(0);
+});

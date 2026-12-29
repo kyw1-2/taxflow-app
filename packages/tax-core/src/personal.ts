@@ -558,6 +558,7 @@ export function ingestPersonalTable(book: PersonalBook, table: TableResult, docI
       id: nextId("i"), docIds: [docId], ...picked, date: row.date, name: picked.sportsCandidate ? row.merchant : "", amount: 0, source: "receipt" as const, count: 0,
     };
     group.amount += row.total;
+    if (!Number.isSafeInteger(group.amount)) return failDoc("table", "개인 지출 합계가 계산 범위를 넘었어요. 금액과 단위를 확인해 주세요.");
     group.count += 1;
     if (row.date > group.date) group.date = row.date;
     groups.set(key, group);

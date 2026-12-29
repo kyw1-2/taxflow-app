@@ -112,6 +112,28 @@ function rebuild(entry: Entry) {
   if (sources.length === 1) delete entry.sources;
 }
 
+const overflow = "거래 합계가 정확히 계산할 수 있는 범위를 넘었어요. 금액과 단위를 확인해 주세요.";
+
+export function reconcileLedger(book: Book) {
+  for (const row of book.entries) if (row.check === overflow) delete row.check;
+  reconcileCards(book.entries);
+  // 입력 순서에 따라 마지막 한 줄만 빠지지 않도록 같은 해·방향·부호의 거래를 함께 대조한다.
+  const sums = new Map<string, number>();
+  const group = (row: Entry) => row.date.slice(0,4) + row.direction + Math.sign(row.total);
+  for (const row of book.entries) {
+    if (row.check || row.use === "personal") continue;
+    const key = group(row);
+    sums.set(key, (sums.get(key) ?? 0) + row.total);
+  }
+  const unsafe = new Set([...sums].flatMap(([key,sum]) => Number.isSafeInteger(sum) ? [] : [key]));
+  if (unsafe.size) {
+    for (const row of book.entries) {
+      if (!row.check && row.use !== "personal" && unsafe.has(group(row))) row.check = overflow;
+    }
+    reconcileCards(book.entries);
+  }
+}
+
 export interface AddResult {
   added: Entry[];
   duplicates: number;
@@ -147,7 +169,7 @@ export function addEntries(book: Book, entries: Entry[]): AddResult {
     added.push(entry);
     rowIds.push(entry.id);
   }
-  reconcileCards(book.entries);
+  reconcileLedger(book);
   return { added, duplicates, rowIds };
 }
 
@@ -350,7 +372,7 @@ export function patchEntry(book: Book, id: string, patch: EntryPatch): { entry: 
     delete entry.dateMissing;
   }
   entry.edited = true;
-  reconcileCards(book.entries);
+  reconcileLedger(book);
   let also = 0;
   if ((patch.account || patch.use) && entry.direction === "purchase" && !entry.check) {
     if (entry.use === "ask") entry.use = "business";
@@ -413,7 +435,7 @@ export function removeDoc(book: Book, docId: string): void {
       return next;
     })
     .filter((entry) => entry.docIds.length > 0);
-  reconcileCards(book.entries);
+  reconcileLedger(book);
 }
 
 export const profileReady = (profile: Profile) => Boolean(profile.bizNo && profile.name);
@@ -432,6 +454,6 @@ export function flipDoc(book: Book, docId: string): number {
     if (direction === "purchase" && entry.check === missing) delete entry.check;
     count += 1;
   }
-  reconcileCards(book.entries);
+  reconcileLedger(book);
   return count;
 }
