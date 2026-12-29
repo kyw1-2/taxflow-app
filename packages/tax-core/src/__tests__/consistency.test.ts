@@ -17,3 +17,7 @@ it("개업일이 미완성인 동안에도 소득세는 유한한 원 단위", (
   book.profile.openDate = "2026-미정";
   expect(calculateIncome(book).finalTax).toBe(expected);
 });
+
+it("큰 과세표준도 곱셈 과정에서 1원을 잃지 않는다", () => {
+  expect(incomeTaxOn(Number.MAX_SAFE_INTEGER)).toBe(4053239598693445);
+});
