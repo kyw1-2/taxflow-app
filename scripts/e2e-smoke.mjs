@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright-core";
 import ExcelJS from "exceljs";
-import { changes, uploads } from "../apps/web/test/flows.mjs";
+import { changes, undo, uploads } from "../apps/web/test/flows.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const SHOTS = path.join(ROOT, "docs", "screenshots");
@@ -281,6 +281,8 @@ ${year} 07 20,000,000 3 600,000 60,000 660,000`));
   }
   step("휴대폰 폭에서 넘치는 화면이 없다");
   if (server) {
+    await undo({ page, base });
+    step("거래와 원본 삭제를 되돌린다");
     await changes({ page, base });
     await uploads({ page, base });
     step("연속 저장, 파일별 진행과 실패·연결 끊김 후 재시도를 확인한다");

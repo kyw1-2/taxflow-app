@@ -1,5 +1,30 @@
 import assert from "node:assert/strict";
 
+export async function undo({ page, base }) {
+  await page.clock.install();
+  await page.goto(`${base}/files`);
+  const deleted = [];
+  const watch = req => { if (req.method() === "DELETE") deleted.push(req.url()); };
+  page.on("request", watch);
+  const first = page.locator(".rows button").first();
+  await first.focus();
+  const title = await first.textContent();
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "이 거래 지우기" }).press("Enter");
+  const back = page.getByRole("button", { name: "되돌리기", exact: true });
+  await back.press("Enter");
+  await page.clock.runFor(11000);
+  assert.equal(await first.textContent(), title);
+  assert.deepEqual(deleted, []);
+  await page.getByRole("button", { name: /올린 파일 \d/ }).click();
+  await first.click();
+  await page.getByRole("button", { name: "파일과 읽은 내용 지우기" }).click();
+  await back.click();
+  await page.clock.runFor(11000);
+  assert.deepEqual(deleted, []);
+  page.off("request", watch);
+}
+
 // 격리 서버의 사업자 예시로만 실행한다. 지연 시간 대신 응답을 직접 풀어 순서를 고정한다.
 export async function changes({ page, base }) {
   await page.goto(`${base}/settings`);
