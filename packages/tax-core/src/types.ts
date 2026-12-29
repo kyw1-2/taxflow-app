@@ -112,6 +112,13 @@ export interface ExportRecord {
   blockingCount: number;
 }
 
+export interface PlanningInputs {
+  pensionSavings: number;
+  retirementPension: number;
+  incomeBand: "over45" | "under45";
+  children: number;
+}
+
 export interface CaseState {
   caseId: string;
   title: string;
@@ -141,6 +148,7 @@ export interface CaseState {
   documents: DocumentRecord[];
   transactions: TransactionRecord[];
   exports: ExportRecord[];
+  planning?: PlanningInputs;
   createdAt: string;
   updatedAt: string;
 }

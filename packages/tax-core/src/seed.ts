@@ -198,6 +198,12 @@ export function createDemoState(
       },
     ],
     exports: [],
+    planning: {
+      pensionSavings: 0,
+      retirementPension: 0,
+      incomeBand: "over45",
+      children: 0,
+    },
     createdAt: now,
     updatedAt: now,
   };

@@ -2,10 +2,12 @@ import ExcelJS from "exceljs";
 import {
   DOCUMENT_KIND_LABELS,
   SEVERITY_LABELS,
+  calculateCredits,
   type CaseState,
   type CaseSummary,
   type RequirementEvaluation,
 } from "@taxflow/tax-core";
+import { addDeductionCreditWorksheet } from "./forms/deduction-credit-adapter";
 
 const C = {
   navy: "FF122A26",
@@ -734,6 +736,9 @@ export async function renderDocumentPack(
     ];
     addTable(ws, ["버전", "시각", "주체", "변경"], rows, [10, 28, 18, 64]);
   }
+
+  // 11_공제세액계산: 버전 고정 공제세액 서식 어댑터
+  addDeductionCreditWorksheet(workbook, calculateCredits(state.planning));
 
   const buffer = await workbook.xlsx.writeBuffer();
   return Buffer.from(buffer);

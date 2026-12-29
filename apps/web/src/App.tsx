@@ -12,6 +12,11 @@ const RequirementsPage = lazy(() =>
     default: module.RequirementsPage,
   })),
 );
+const OptimizationPage = lazy(() =>
+  import("./pages/OptimizationPage").then((module) => ({
+    default: module.OptimizationPage,
+  })),
+);
 const EvidencePage = lazy(() =>
   import("./pages/EvidencePage").then((module) => ({
     default: module.EvidencePage,
@@ -67,6 +72,7 @@ export default function App() {
               <Route element={<AppShell />}>
                 <Route index element={<DashboardPage />} />
                 <Route path="requirements" element={<RequirementsPage />} />
+                <Route path="optimization" element={<OptimizationPage />} />
                 <Route path="evidence" element={<EvidencePage />} />
                 <Route path="transactions" element={<TransactionsPage />} />
                 <Route path="documents" element={<DocumentsPage />} />

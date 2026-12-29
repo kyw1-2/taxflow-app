@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import clsx from "clsx";
 import {
   BookOpenCheck,
+  Calculator,
   ClipboardCheck,
   FileUp,
   Files,
@@ -30,6 +31,7 @@ interface CommandItem {
 const ITEMS: CommandItem[] = [
   { id: "home", label: "신고 준비 홈", hint: "지금 필요한 것", icon: ClipboardCheck, group: "이동", to: "/", keywords: "홈 대시보드 준비" },
   { id: "tasks", label: "할 일", hint: "누락 항목과 다음 행동", icon: LayoutList, group: "이동", to: "/requirements", keywords: "요구사항 누락 체크리스트" },
+  { id: "optimization", label: "절세 탐색", hint: "공제·증빙·제도 비교", icon: Calculator, group: "이동", to: "/optimization", keywords: "절세 세액공제 연금 자녀 기부금 국세청 질의" },
   { id: "evidence", label: "증빙함", hint: "파일과 처리 상태", icon: FolderKanban, group: "이동", to: "/evidence", keywords: "증빙 파일 문서" },
   { id: "transactions", label: "거래 내역", hint: "매출·매입·카드", icon: ReceiptText, group: "이동", to: "/transactions", keywords: "매출 매입 카드 장부" },
   { id: "documents", label: "문서팩", hint: "엑셀 자동 생성", icon: Files, group: "이동", to: "/documents", keywords: "엑셀 문서 다운로드" },

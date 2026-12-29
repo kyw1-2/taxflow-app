@@ -6623,3 +6623,804 @@ code {
     -webkit-backdrop-filter: none;
   }
 }
+
+/* Tax optimizer */
+
+.optimization-notice {
+  margin-bottom: 18px;
+  padding: 12px 14px;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  border: 1px solid rgba(45, 95, 165, 0.16);
+  border-radius: 14px;
+  background: var(--info-soft);
+  color: #274d81;
+}
+
+.optimization-notice svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.optimization-notice p {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.credit-calculator-grid {
+  margin-bottom: 29px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.18fr) minmax(320px, 0.72fr);
+  gap: 18px;
+  align-items: stretch;
+}
+
+.credit-form-card,
+.credit-result-card {
+  min-width: 0;
+  padding: 21px 21px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: rgba(255, 253, 248, 0.82);
+  box-shadow: var(--shadow-sm);
+}
+
+.credit-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  margin-bottom: 16px;
+}
+
+.credit-card-icon {
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.credit-card-head h2,
+.credit-result-head h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+  font-weight: 720;
+  letter-spacing: -0.025em;
+}
+
+.credit-card-head p:not(.eyebrow) {
+  margin: 0;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+.credit-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 13px 18px;
+}
+
+.credit-field {
+  min-width: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.credit-field-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.credit-field-head label {
+  color: var(--ink-2);
+  font-size: 10.5px;
+  font-weight: 660;
+}
+
+.credit-field-head button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-strong);
+  font-size: 9.5px;
+  font-weight: 620;
+}
+
+.money-input {
+  height: 40px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 11px;
+  background: var(--surface);
+}
+
+.money-input:focus-within {
+  border-color: rgba(15, 122, 104, 0.55);
+  box-shadow: 0 0 0 3px rgba(15, 122, 104, 0.07);
+}
+
+.money-input input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: right;
+}
+
+.money-input input::-webkit-outer-spin-button,
+.money-input input::-webkit-inner-spin-button {
+  margin: 0;
+  appearance: none;
+}
+
+.money-input span {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.credit-field > p {
+  margin: 5px 0 0;
+  color: var(--muted-2);
+  font-size: 9.5px;
+  line-height: 1.45;
+}
+
+.income-band-toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+.income-band-toggle button {
+  min-height: 40px;
+  padding: 6px 9px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.income-band-toggle button span {
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.income-band-toggle button.active {
+  border-color: rgba(15, 122, 104, 0.35);
+  background: var(--accent-wash);
+  color: var(--accent-strong);
+}
+
+.income-band-toggle button.active span {
+  color: var(--accent-strong);
+}
+
+.children-stepper {
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 11px;
+  background: var(--surface);
+}
+
+.children-stepper button {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 15px;
+  line-height: 1;
+}
+
+.children-stepper button:disabled {
+  opacity: 0.35;
+}
+
+.children-stepper strong {
+  min-width: 28px;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-align: center;
+}
+
+.credit-form-foot {
+  margin-top: 16px;
+  padding-top: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.credit-dirty,
+.credit-saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--amber-ink);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.credit-saved {
+  color: var(--accent-strong);
+}
+
+.credit-result-card {
+  display: flex;
+  flex-direction: column;
+  color: #effaf6;
+  border-color: rgba(255, 255, 255, 0.1);
+  background:
+    radial-gradient(300px 200px at 100% 0%, rgba(112, 215, 188, 0.18), transparent 70%),
+    var(--sidebar);
+  box-shadow: 0 24px 48px rgba(11, 30, 26, 0.17);
+}
+
+.credit-result-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.credit-result-head .eyebrow {
+  color: #82a89e;
+  font-size: 9px;
+}
+
+.credit-result-head h2 {
+  color: #f3fffb;
+}
+
+.credit-total {
+  margin: 12px 0 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.11);
+}
+
+.credit-total strong {
+  display: block;
+  color: #c9f5e9;
+  font-size: clamp(28px, 2.6vw, 36px);
+  font-weight: 750;
+  letter-spacing: -0.05em;
+  line-height: 1.1;
+}
+
+.credit-total span {
+  display: block;
+  margin-top: 5px;
+  color: #8eada3;
+  font-size: 9.5px;
+}
+
+.credit-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.credit-line {
+  padding-bottom: 11px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.credit-line > div {
+  min-width: 0;
+}
+
+.credit-line span {
+  display: block;
+  color: #d5eae3;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.credit-line small {
+  display: block;
+  margin-top: 3px;
+  color: #86a69c;
+  font-size: 9px;
+  line-height: 1.4;
+}
+
+.credit-line > strong {
+  flex: none;
+  color: #f1fffb;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.credit-result-note {
+  margin-top: 14px;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: #96b5ab;
+  font-size: 9.5px;
+  line-height: 1.55;
+}
+
+.credit-result-note svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--accent-bright);
+}
+
+.credit-result-note p {
+  margin: 0;
+}
+
+.credit-result-disclaimer {
+  margin: 12px 0 0;
+  padding-top: 11px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  color: #718f86;
+  font-size: 8.5px;
+  line-height: 1.55;
+}
+
+.opportunity-section {
+  margin-bottom: 29px;
+}
+
+.optimizer-error {
+  margin-bottom: 12px;
+  padding: 11px 13px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 12px;
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+  font-size: 11px;
+}
+
+.opportunity-list {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.opportunity-card {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 21px;
+  background: rgba(255, 253, 248, 0.8);
+  box-shadow: var(--shadow-sm);
+}
+
+.opportunity-card.opp-actionable {
+  border-color: rgba(15, 122, 104, 0.2);
+  background:
+    radial-gradient(280px 160px at 100% 0%, rgba(15, 122, 104, 0.09), transparent 70%),
+    rgba(255, 253, 248, 0.82);
+}
+
+.opportunity-head {
+  padding: 16px 17px 13px;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.opportunity-number {
+  width: 29px;
+  height: 29px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 9px;
+  background: var(--surface-3);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 650;
+}
+
+.opp-actionable .opportunity-number {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.opportunity-title-wrap {
+  min-width: 0;
+  flex: 1;
+}
+
+.opportunity-meta-line {
+  margin-bottom: 5px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--muted-2);
+  font-size: 9.5px;
+  font-weight: 620;
+}
+
+.opportunity-title-wrap h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 710;
+  letter-spacing: -0.02em;
+  line-height: 1.35;
+}
+
+.opportunity-saving {
+  max-width: 150px;
+  flex: none;
+  text-align: right;
+}
+
+.opportunity-saving span {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--muted-2);
+  font-size: 8.5px;
+}
+
+.opportunity-saving strong {
+  display: block;
+  color: var(--accent-strong);
+  font-size: 11px;
+  font-weight: 680;
+  line-height: 1.4;
+}
+
+.opp-needs_info .opportunity-saving strong {
+  color: var(--amber-ink);
+}
+
+.opp-candidate .opportunity-saving strong {
+  color: var(--muted);
+}
+
+.opportunity-body {
+  padding: 14px 17px 15px;
+}
+
+.opportunity-body > p {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.65;
+}
+
+.opportunity-action {
+  margin-bottom: 12px;
+  padding: 9px 10px;
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  border-radius: 11px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 10px;
+  line-height: 1.55;
+}
+
+.opportunity-action svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--accent-strong);
+}
+
+.opportunity-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.law-basis-pill {
+  padding: 4px 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.opportunity-caution {
+  margin-top: 11px;
+  padding: 8px 9px;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  border-radius: 9px;
+  background: var(--amber-soft);
+  color: var(--amber-ink);
+  font-size: 9px;
+  line-height: 1.55;
+}
+
+.opportunity-caution svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.opportunity-qa {
+  margin-top: 11px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.opportunity-qa summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 620;
+}
+
+.opportunity-qa summary::-webkit-details-marker {
+  display: none;
+}
+
+.opportunity-qa summary > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink-2);
+}
+
+.opportunity-qa summary > span:last-child {
+  color: var(--accent-strong);
+  font-size: 9px;
+}
+
+.opp-qa-list {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.opp-qa-item {
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  transition: border-color 0.18s ease;
+}
+
+.opp-qa-item:hover {
+  border-color: rgba(15, 122, 104, 0.3);
+}
+
+.opp-qa-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted-2);
+  font-size: 8.5px;
+}
+
+.opp-qa-top strong {
+  color: var(--accent-strong);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 600;
+}
+
+.opp-qa-title {
+  color: var(--ink-2);
+  font-size: 10px;
+  font-weight: 630;
+  line-height: 1.5;
+}
+
+.opp-qa-summary {
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.5;
+}
+
+.opp-qa-link {
+  margin-top: 2px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--accent-strong);
+  font-size: 8.5px;
+  font-weight: 620;
+}
+
+.qa-search-section {
+  margin-bottom: 12px;
+}
+
+.qa-search-shell {
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 21px;
+  background: rgba(255, 253, 248, 0.78);
+  box-shadow: var(--shadow-sm);
+}
+
+.qa-result-list {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.qa-result-card {
+  padding: 14px 15px 12px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: var(--surface);
+}
+
+.qa-result-card header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 6px;
+  color: var(--muted-2);
+  font-size: 9px;
+}
+
+.qa-result-type {
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: var(--info-soft);
+  color: var(--info);
+  font-size: 8.5px;
+  font-weight: 680;
+}
+
+.qa-result-card h3 {
+  margin: 0 0 5px;
+  font-size: 12.5px;
+  font-weight: 680;
+  letter-spacing: -0.01em;
+  line-height: 1.45;
+}
+
+.qa-result-card > p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.6;
+}
+
+.qa-result-card footer {
+  margin-top: 9px;
+  padding-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  color: var(--muted-2);
+  font-size: 8.5px;
+}
+
+.qa-result-card footer a {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  color: var(--accent-strong);
+  font-weight: 620;
+}
+
+@media (max-width: 1180px) {
+  .credit-calculator-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .credit-result-card {
+    min-height: 0;
+  }
+}
+
+@media (max-width: 840px) {
+  .opportunity-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .credit-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .credit-form-card,
+  .credit-result-card {
+    padding: 16px 14px 15px;
+    border-radius: 20px;
+  }
+
+  .credit-form-foot {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .credit-form-foot .btn {
+    width: 100%;
+  }
+
+  .opportunity-head {
+    flex-wrap: wrap;
+    padding: 13px 13px 11px;
+  }
+
+  .opportunity-saving {
+    max-width: none;
+    flex-basis: 100%;
+    padding-left: 39px;
+    text-align: left;
+  }
+
+  .opportunity-body {
+    padding: 12px 13px 13px;
+  }
+
+  .qa-search-shell {
+    padding: 13px;
+    border-radius: 18px;
+  }
+
+  .qa-result-card footer {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

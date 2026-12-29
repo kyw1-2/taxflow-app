@@ -25,7 +25,7 @@
 | 코드 분할 | 대시보드만 초기 로드. 나머지 6개 페이지는 route-level lazy, 모달·드로어·명령 팔레트는 열 때 로드 | `apps/web/src/App.tsx`, `AppShell.tsx` |
 | 정적 자산 | 파일명 해시가 있는 `/assets/*`는 1년 immutable, HTML은 no-cache | `services/api/src/server.ts` |
 | 그래픽 | 차트 라이브러리 없이 SVG 진행 링·CSS 막대 사용 | `components/ui.tsx`, `app.css` |
-| 문서 생성 | 외부 서비스 없이 로컬 ExcelJS로 11시트 생성 | `services/api/src/workbook.ts` |
+| 문서 생성 | 외부 서비스 없이 로컬 ExcelJS로 12시트 생성 | `services/api/src/workbook.ts` |
 
 ## 3. 실측 결과
 
@@ -79,7 +79,7 @@ Headless Chrome, viewport 1440×1000, `networkidle` 기준:
 
 ### 테스트
 
-`npm test`의 13개 세법 코어 테스트는 로컬에서 약 0.28초에 완료됐다. 3,000개 규칙을 세목별 시간축 인덱스에 넣고 2026년 기준 버전 3개를 조회하는 테스트를 포함한다.
+`npm test`의 17개 세법 코어 테스트는 로컬에서 약 0.28초에 완료됐다. 3,000개 규칙을 세목별 시간축 인덱스에 넣고 2026년 기준 버전 3개를 조회하는 테스트를 포함한다.
 
 ## 4. 확장 시 병목과 대응
 
@@ -101,7 +101,7 @@ Headless Chrome, viewport 1440×1000, `networkidle` 기준:
 
 ### 4.3 문서팩 렌더링
 
-- 11시트·수백 행은 현재 로컬에서 즉시 생성된다. 수천 행 이상은 스타일 적용을 행 단위로 최소화하고, 스트리밍 쓰기 또는 템플릿 사전 컴파일을 사용한다.
+- 12시트·수백 행은 현재 로컬에서 즉시 생성된다. 수천 행 이상은 스타일 적용을 행 단위로 최소화하고, 스트리밍 쓰기 또는 템플릿 사전 컴파일을 사용한다.
 - 동일 스냅샷·템플릿 조합으로 생성한 문서팩은 `(snapshot_hash, template_version) → artifact_hash` 캐시를 둘 수 있다.
 - 수식 재계산·검증은 별도 잡으로 분리해 UI 응답을 막지 않는다.
 

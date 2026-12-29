@@ -1,8 +1,11 @@
 import type {
   CaseState,
   CaseSummary,
+  CreditCalculation,
   DocumentKind,
   LawDefinition,
+  PlanningInputs,
+  TaxOpportunity,
   TaxType,
   TemporalRule,
 } from "@taxflow/tax-core";
@@ -55,6 +58,7 @@ export interface BootstrapData {
     seedRules: TemporalRule[];
   };
   corpus: CorpusMetadata | null;
+  qa: NtsQaMetadata | null;
   aiMode: "local" | "connected";
   dueDays: number;
   serverTime: string;
@@ -100,6 +104,42 @@ export interface CorpusSearchResult {
   snippet: string;
   score: number;
   sourceHash: string;
+}
+
+export interface NtsQaMetadata {
+  qaVersion: string;
+  syncedAt: string;
+  source: string;
+  documentCount: number;
+  scannedCount: number;
+  categoryCounts: Record<string, number>;
+}
+
+export interface NtsQaSearchResult {
+  id: string;
+  title: string;
+  taxType: string;
+  docNo: string;
+  registeredAt: string;
+  summary: string;
+  snippet: string;
+  relatedLaws: string[];
+  issueTags: string[];
+  sourceUrl: string;
+  score: number;
+}
+
+export interface EnrichedOpportunity extends TaxOpportunity {
+  relatedQa: NtsQaSearchResult[];
+  relatedQaTotal: number;
+}
+
+export interface OptimizationPayload {
+  planning: PlanningInputs;
+  credits: CreditCalculation;
+  opportunities: EnrichedOpportunity[];
+  qa: NtsQaMetadata | null;
+  generatedAt: string;
 }
 
 export interface AssistantReply {
@@ -164,6 +204,38 @@ export function searchLawCorpus(
 }> {
   return request(
     `/api/law-corpus?query=${encodeURIComponent(query)}&limit=${limit}`,
+  );
+}
+
+export function getOptimization(): Promise<OptimizationPayload> {
+  return request<OptimizationPayload>("/api/optimization");
+}
+
+export function savePlanning(
+  caseId: string,
+  planning: PlanningInputs,
+): Promise<OptimizationPayload> {
+  return request<OptimizationPayload>(
+    `/api/cases/${encodeURIComponent(caseId)}/planning`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(planning),
+    },
+  );
+}
+
+export function searchNtsQa(
+  query: string,
+  limit = 8,
+): Promise<{
+  metadata: NtsQaMetadata | null;
+  query: string;
+  total: number;
+  results: NtsQaSearchResult[];
+}> {
+  return request(
+    `/api/nts-qa?query=${encodeURIComponent(query)}&limit=${limit}`,
   );
 }
 

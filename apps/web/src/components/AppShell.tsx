@@ -12,6 +12,7 @@ import clsx from "clsx";
 import {
   BellRing,
   BookOpenCheck,
+  Calculator,
   ChevronDown,
   CircleHelp,
   ClipboardCheck,
@@ -48,6 +49,7 @@ const CommandPalette = lazy(() =>
 const PAGE_META: Record<string, { title: string; hint: string }> = {
   "/": { title: "신고 준비", hint: "지금 필요한 것만" },
   "/requirements": { title: "할 일", hint: "무엇이 왜 필요한지" },
+  "/optimization": { title: "절세 탐색", hint: "공제·증빙·제도 비교" },
   "/evidence": { title: "증빙함", hint: "파일과 처리 상태" },
   "/transactions": { title: "거래 내역", hint: "매출·매입·카드" },
   "/documents": { title: "문서팩", hint: "엑셀 자동 생성" },
@@ -116,6 +118,15 @@ function SidebarContent({
           <LayoutList size={18} aria-hidden="true" />
           <span>할 일</span>
           {unmet > 0 ? <NavBadge>{unmet}</NavBadge> : null}
+        </NavLink>
+        <NavLink
+          to="/optimization"
+          onClick={onNavigate}
+          className={({ isActive }) => clsx("nav-item", isActive && "active")}
+        >
+          <Calculator size={18} aria-hidden="true" />
+          <span>절세 탐색</span>
+          <span className="nav-soft-badge">NEW</span>
         </NavLink>
         <NavLink
           to="/evidence"

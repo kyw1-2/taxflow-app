@@ -34,6 +34,7 @@ const SHEETS = [
   { no: "08", name: "누락정보", detail: "이유·필요자료·다음 행동" },
   { no: "09", name: "계산근거", detail: "수식·입력·규칙 버전 추적" },
   { no: "10", name: "변경이력", detail: "문서팩 생성 시점의 스냅샷" },
+  { no: "11", name: "공제세액계산", detail: "연금계좌·자녀 세액공제와 법령 근거" },
 ];
 
 export function DocumentsPage() {
@@ -118,7 +119,7 @@ export function DocumentsPage() {
         <section className="pack-preview-card">
           <SectionTitle
             eyebrow="WHAT'S INSIDE"
-            title="한 번에 만들어지는 11개 시트"
+            title="한 번에 만들어지는 12개 시트"
             description="필요한 시트만이 아니라, 왜 이 값이 나왔는지 확인할 수 있는 추적 시트까지 포함합니다."
           />
           <div className="sheet-grid">

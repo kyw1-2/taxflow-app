@@ -19,6 +19,7 @@ import {
   UPDATE_SOURCES,
   buildCaseSummary,
   getCatalogSummary,
+  normalizePlanning,
   type CaseState,
   type DocumentKind,
   type ExportRecord,
@@ -34,6 +35,8 @@ import {
   type ParsedCardStatement,
 } from "./documents";
 import { getCorpusMetadata, searchLawCorpus } from "./law-corpus";
+import { getNtsQaMetadata, searchNtsQa } from "./nts-qa";
+import { buildOptimizationPayload } from "./optimization";
 import {
   EXPORTS_DIR,
   REPO_ROOT,
@@ -72,6 +75,12 @@ const factSchema = z.object({
   ]),
   value: z.union([z.string(), z.boolean()]),
 });
+const planningSchema = z.object({
+  pensionSavings: z.coerce.number().min(0).max(100_000_000),
+  retirementPension: z.coerce.number().min(0).max(100_000_000),
+  incomeBand: z.enum(["over45", "under45"]),
+  children: z.coerce.number().int().min(0).max(10),
+});
 
 function sha256(buffer: Buffer | string): string {
   return createHash("sha256").update(buffer).digest("hex");
@@ -101,6 +110,7 @@ async function bootstrapPayload(state: CaseState) {
     },
     aiMode: getAiMode(),
     corpus: await getCorpusMetadata(),
+    qa: await getNtsQaMetadata(),
     dueDays: daysUntil(state.filing.dueDate),
     serverTime: new Date().toISOString(),
   };
@@ -242,6 +252,53 @@ export async function buildServer(): Promise<FastifyInstance> {
       }),
     ]);
     return { metadata, ...result };
+  });
+
+  app.get("/api/nts-qa", async (request, reply) => {
+    const query = z
+      .object({
+        query: z.string().trim().max(120).optional(),
+        taxType: z.string().trim().max(40).optional(),
+        limit: z.coerce.number().int().min(1).max(20).optional(),
+      })
+      .safeParse(request.query);
+    if (!query.success) {
+      return reply.code(400).send({
+        error: "INVALID_QUERY",
+        message: "검색어를 확인해 주세요.",
+      });
+    }
+    const [metadata, result] = await Promise.all([
+      getNtsQaMetadata(),
+      searchNtsQa(query.data.query ?? "", {
+        taxType: query.data.taxType,
+        limit: query.data.limit,
+      }),
+    ]);
+    return { metadata, ...result };
+  });
+
+  app.get("/api/optimization", async () => {
+    const state = await loadState();
+    return buildOptimizationPayload(state);
+  });
+
+  app.post("/api/cases/:caseId/planning", async (request, reply) => {
+    const state = await loadState();
+    const { caseId } = request.params as { caseId: string };
+    if (findCaseMismatch(caseId, state)) {
+      return reply.code(404).send({ error: "CASE_NOT_FOUND" });
+    }
+    const parsed = planningSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: "INVALID_PLANNING",
+        message: "납입액·소득구간·자녀 수를 확인해 주세요.",
+      });
+    }
+    state.planning = normalizePlanning(parsed.data);
+    await saveState(state);
+    return buildOptimizationPayload(state);
   });
 
   app.get("/api/sample/card-statement.csv", async (_request, reply) => {

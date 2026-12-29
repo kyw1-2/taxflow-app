@@ -5,3 +5,4 @@ export * from "./requirements";
 export * from "./rules";
 export * from "./updates";
 export * from "./seed";
+export * from "./credits";
