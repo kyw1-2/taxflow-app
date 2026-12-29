@@ -229,7 +229,8 @@ export function businessForms(book: Book): FormView[] {
         due: vatDue(book.period),
         result: { label: "공급가액 합계", amount: total.reduce((acc, party) => acc + party.supply, 0) },
         lines: [
-          ...total.slice(0, 30).map((party, index) => ({ no: String(index + 1), label: `${party.name} ${party.count}장`, amount: party.supply, tax: party.vat })),
+          ...electronic.map(party => ({ no: "전자", label: `${party.name} ${party.count}장`, amount: party.supply, tax: party.vat })),
+          ...paper.map((party, index) => ({ no: String(index + 1), label: `${party.name} ${party.count}장`, amount: party.supply, tax: party.vat })),
           { no: "계", label: `거래처 ${total.length}곳`, amount: total.reduce((acc, party) => acc + party.supply, 0), tax: total.reduce((acc, party) => acc + party.vat, 0), strong: true },
         ],
         missing: identity,

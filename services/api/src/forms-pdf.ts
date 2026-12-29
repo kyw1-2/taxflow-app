@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import fontkit from "@pdf-lib/fontkit";
-import { type PDFFont, type PDFPage, PDFDocument, rgb } from "pdf-lib";
+import { type PDFFont, type PDFPage, PDFDocument, rgb, scale, pushGraphicsState, popGraphicsState } from "pdf-lib";
 import {
   type Book,
   type FormId,
@@ -42,6 +42,7 @@ interface TextOptions {
   size?: number;
   /** 칸 너비. 넘치면 글자를 줄이고, 그래도 넘치면 두 줄로 나눈다. */
   width?: number;
+  wrap?: boolean;
   align?: "left" | "right" | "center";
 }
 
@@ -78,21 +79,24 @@ const comma = (value: number) => (value < 0 ? "-" : "") + Math.abs(Math.round(va
  * y는 글자 줄의 가운데 높이다.
  */
 class Sheet {
-  constructor(private readonly page: PDFPage, private readonly font: PDFFont, private readonly zoom: number) {}
+  constructor(private readonly page: PDFPage, private readonly font: PDFFont, private readonly zoom: number,
+    private readonly known: Set<number>, private readonly overflow: string[]) {}
 
-  text(x: number, y: number, value: Value, { size = 8, width, align = "left" }: TextOptions = {}): void {
+  text(x: number, y: number, value: Value, { size = 8, width, align = "left", wrap = false }: TextOptions = {}): void {
     if (value === null || value === undefined || value === "") return;
-    const text = this.printable(typeof value === "number" ? comma(value) : value);
+    const numeric = typeof value === "number";
+    let text = numeric ? comma(value) : this.printable(value);
     const room = width ? width / this.zoom : Infinity;
-    let fitted = size;
-    while (fitted > 4 && this.font.widthOfTextAtSize(text, fitted) > room) fitted -= 0.2;
-    if (this.font.widthOfTextAtSize(text, fitted) > room) {
-      const half = this.split(text, fitted, room);
-      const gap = (fitted * 0.62 * this.zoom);
-      half.forEach((line, index) => this.draw(x, y + (index - (half.length - 1) / 2) * gap * 1.7, line, fitted, align));
-      return;
+    const measure = (s: string) => this.font.widthOfTextAtSize(s, 6);
+    if (numeric && measure(text) > room) text = text.replaceAll(",", "");
+    let lines = wrap && !numeric && measure(text) > room ? this.split(text) : [text];
+    // 좁은 서명란 등에서 판독이 어려워지는 값은 참조 번호와 함께 별지에 원문을 남긴다.
+    if (lines.some(line => measure(line) * 0.65 > room)) {
+      const ref = `[${this.overflow.push(text)}]`;
+      lines = [ref];
     }
-    this.draw(x, y, text, fitted, align);
+    const fitted = Math.max(6, Math.min(lines.length > 1 ? 6 : size, room * 6 / Math.max(...lines.map(measure))));
+    lines.forEach((line, i) => this.draw(x, y + (i - (lines.length - 1) / 2) * 6.3 * this.zoom, line, fitted, align, room));
   }
 
   /** 오른쪽 끝에 맞춘 금액. 0은 비워 둔다. */
@@ -130,27 +134,22 @@ class Sheet {
   private at(x: number, y: number) {
     return { x: x / this.zoom, y: this.page.getHeight() - y / this.zoom };
   }
-  private draw(x: number, y: number, text: string, size: number, align: "left" | "right" | "center"): void {
+  private draw(x: number, y: number, text: string, size: number, align: "left" | "right" | "center", room: number): void {
     const width = this.font.widthOfTextAtSize(text, size);
     const point = this.at(x, y);
-    const left = align === "right" ? point.x - width : align === "center" ? point.x - width / 2 : point.x;
+    const ratio = Math.min(1, room / width);
+    const left = point.x / ratio - (align === "right" ? width : align === "center" ? width / 2 : 0);
+    if (ratio < 1) this.page.pushOperators(pushGraphicsState(), scale(ratio, 1));
     this.page.drawText(text, { x: left, y: point.y - size * 0.35, size, font: this.font, color: INK });
+    if (ratio < 1) this.page.pushOperators(popGraphicsState());
   }
-  /** 글꼴에 없는 글자(이모지 등)는 빼서 출력이 멈추지 않게 한다. */
   private printable(text: string): string {
-    const known = new Set(this.font.getCharacterSet());
-    return [...text].filter((char) => known.has(char.codePointAt(0)!)).join("");
+    return [...text.normalize().replace(/\s/g, " ")].map(char => this.known.has(char.codePointAt(0)!) ? char : "□").join("");
   }
-  private split(text: string, size: number, room: number): string[] {
-    const lines: string[] = [""];
-    for (const char of text) {
-      const last = lines[lines.length - 1]!;
-      if (this.font.widthOfTextAtSize(last + char, size) > room && last) {
-        if (lines.length === 2) return [lines[0]!, `${last.slice(0, -1)}…`];
-        lines.push(char);
-      } else lines[lines.length - 1] = last + char;
-    }
-    return lines;
+  private split(text: string): string[] {
+    const chars = [...text];
+    const half = Math.ceil(chars.length / 2);
+    return [chars.slice(0, half).join(""), chars.slice(half).join("")];
   }
 }
 
@@ -161,9 +160,15 @@ interface Draft {
 
 const split = (date: string) => date.split("-").map((part) => String(Number(part))) as [string, string, string];
 
+function filingRange(book: Book) {
+  const { start, end } = periodRange(book.period);
+  const opened = book.profile.openDate;
+  return { start: opened > start && opened <= end ? opened : start, end };
+}
+
 /** "2026년 제 2 기 ( 7월 1일 ~ 12월 31일)" */
 function periodHeader(sheet: Sheet, book: Book, y: number, xs: number[], size = 9): void {
-  const { start, end } = periodRange(book.period);
+  const { start, end } = filingRange(book);
   const [a, b] = [split(start), split(end)];
   const values = [String(book.period.year), String(book.period.half), a[1], a[2], b[1], b[2]];
   values.forEach((value, index) => sheet.text(xs[index]!, y, value, { align: index === 1 ? "center" : "right", size }));
@@ -177,14 +182,14 @@ async function vat(book: Book, { add }: Draft): Promise<void> {
   const one = await add(0);
   one.tick(537, 63);
   periodHeader(one, book, 181, [194, 246, 298, 333, 381, 415]);
-  one.text(236, 206, profile.name, { width: 154 });
-  one.text(468, 206, profile.owner, { width: 114 });
+  one.text(236, 206, profile.name, { width: 154, wrap: true });
+  one.text(468, 206, profile.owner, { width: 114, wrap: true });
   one.digits([703, 721, 740, 777, 795, 832, 850, 869, 887, 905], 207, profile.bizNo);
   one.text(236, 240, profile.birth.replaceAll("-", ". "));
   one.text(624, 248, profile.phone, { align: "center", width: 74, size: 7 });
   one.text(850, 248, profile.mobile, { align: "center", width: 120, size: 7 });
-  one.text(236, 272, profile.address, { width: 345 });
-  one.text(668, 272, profile.email, { width: 240 });
+  one.text(236, 272, profile.address, { width: 345, wrap: true });
+  one.text(668, 272, profile.email, { width: 240, wrap: true });
   const rows: Record<string, number> = {
     "1": 348, "3": 388, "4": 408, "5": 431, "9": 519, "10": 539, "12": 579, "15": 639, "16": 659, "17": 679, "18": 699, "20": 761,
   };
@@ -198,12 +203,12 @@ async function vat(book: Book, { add }: Draft): Promise<void> {
   one.money(907, 781, lines["21"]!.vat);
   one.money(907, 841, lines["24"]!.vat);
   one.money(907, 962, payable, { zero: true });
-  one.text(138, 1227, profile.bizType, { width: 54, size: 7 });
-  one.text(198, 1227, profile.bizItem, { width: 32, size: 7 });
+  one.text(138, 1227, profile.bizType, { width: 54, size: 7, wrap: true });
+  one.text(198, 1227, profile.bizItem, { width: 32, size: 7, wrap: true });
   one.digits([296, 309, 323, 337, 351, 364], 1227, profile.industryCode);
-  one.money(446, 1227, lines["9"]!.supply, { size: 7.5 });
-  one.money(446, 1314, lines["9"]!.supply, { size: 7.5 });
-  one.text(728, 1220, profile.owner);
+  one.money(446, 1227, lines["9"]!.supply, { size: 7.5, width: 72 });
+  one.money(446, 1314, lines["9"]!.supply, { size: 7.5, width: 72 });
+  one.text(716, 1218, profile.owner, { width: 96, wrap: true });
 
   const two = await add(1);
   two.digits([234, 257, 277, 312, 333, 369, 388, 408, 428, 448], 167, profile.bizNo);
@@ -278,12 +283,12 @@ async function invoices(book: Book, direction: "sale" | "purchase", { add }: Dra
   const layout = INVOICE_LAYOUT[direction];
   const { electronic, paper } = groupInvoices(book, direction);
   const sheet = await add(0);
-  const { start, end } = periodRange(book.period);
+  const { start, end } = filingRange(book);
   periodHeader(sheet, book, 195, [...layout.header], 10);
   sheet.text(268, layout.no, profile.bizNo, { size: 10 });
-  sheet.text(layout.name, layout.no, profile.name, { width: 195, size: 9 });
-  sheet.text(248, layout.owner, profile.owner, { size: 9 });
-  sheet.text(layout.address[0], layout.address[1], profile.address, { width: layout.address[2], size: 8.5 });
+  sheet.text(layout.name, layout.no, profile.name, { width: 195, size: 9, wrap: true });
+  sheet.text(248, layout.owner, profile.owner, { size: 9, width: 315, wrap: true });
+  sheet.text(layout.address[0], layout.address[1], profile.address, { width: layout.address[2], size: 8.5, wrap: true });
   dates(sheet, layout.dates, [301, 335, 369], start);
   dates(sheet, layout.dates, [445, 479, 513], end);
   dates(sheet, layout.dates, [...layout.today], today);
@@ -304,7 +309,7 @@ async function invoices(book: Book, direction: "sale" | "purchase", { add }: Dra
   paper.slice(0, 5).forEach((party, index) => {
     const y = details.from + index * details.step;
     sheet.text(202, y, party.no, { align: "center", width: 104 });
-    sheet.text(details.name, y, party.name, { width: details.nameWidth });
+    sheet.text(details.name, y, party.name, { width: details.nameWidth, wrap: true });
     sheet.text(details.count, y, party.count, { align: "center" });
     sheet.groups([...details.supply], y, party.supply);
     sheet.groups([...details.vat], y, party.vat);
@@ -313,14 +318,16 @@ async function invoices(book: Book, direction: "sale" | "purchase", { add }: Dra
     const next = await add(1);
     periodHeader(next, book, 210, [347, 416, 486, 533, 603, 650], 10);
     next.text(626, 270, profile.bizNo, { size: 11 });
+    next.text(869, 1207, 2 + (from - 5) / 15, { align: "center" });
+    const offset = direction === "purchase" ? -5 : 0;
     paper.slice(from, from + 15).forEach((party, index) => {
       const y = 404 + index * 45.4;
       next.text(120, y, from + index + 1, { align: "center" });
       next.text(198, y, party.no, { align: "center", width: 104 });
-      next.text(255, y, party.name, { width: 103 });
+      next.text(255, y, party.name, { width: 103, wrap: true });
       next.text(387, y, party.count, { align: "center" });
-      next.groups([413, 455, 496, 538, 579, 621], y, party.supply);
-      next.groups([621, 663, 704, 746, 787, 829], y, party.vat);
+      next.groups([413, 455, 496, 538, 579, 621].map(x => x + offset), y, party.supply);
+      next.groups([621, 663, 704, 746, 787, 829].map(x => x + offset), y, party.vat);
     });
   }
 }
@@ -337,11 +344,11 @@ async function ledger(book: Book, { add }: Draft): Promise<void> {
   const data = ledgerLines(book);
   const { start, end } = yearRange(book);
   const head = (sheet: Sheet, xs: { owner: number; phone: number; birth: number; left: number; width: number }, ys: number[]) => {
-    sheet.text(xs.owner, ys[1]!, profile.owner, { size: 9 });
+    sheet.text(xs.owner, ys[1]!, profile.owner, { size: 9, width: 360, wrap: true });
     sheet.text(xs.phone, ys[0]!, profile.phone || profile.mobile, { size: 8, width: 150 });
     sheet.text(xs.birth, ys[1]!, profile.birth.replaceAll("-", ". "), { size: 8 });
-    sheet.text(xs.left, ys[2]!, profile.address, { width: xs.width, size: 7 });
-    sheet.text(xs.left, ys[3]!, [profile.bizType, profile.bizItem].filter(Boolean).join(" / "), { width: xs.width, size: 7 });
+    sheet.text(xs.left, ys[2]!, profile.address, { width: xs.width, size: 7, wrap: true });
+    sheet.text(xs.left, ys[3]!, [profile.bizType, profile.bizItem].filter(Boolean).join(" / "), { width: xs.width, size: 7, wrap: true });
     sheet.text(xs.left, ys[4]!, profile.industryCode);
     sheet.text(xs.left, ys[5]!, profile.bizNo);
     dates(sheet, ys[6]!, [367, 386, 405], start, 6);
@@ -355,7 +362,7 @@ async function ledger(book: Book, { add }: Draft): Promise<void> {
   for (const [y, value] of [
     [495, income.revenue], [578, income.revenue], [612, data.total], [649, income.entertainOver], [720, expense], [753, income.revenue - expense], [851, income.revenue - expense],
   ] as const) one.money(452, y, value, { zero: value === income.revenue });
-  one.text(500, 985, profile.owner, { size: 9 });
+  one.text(500, 985, profile.owner, { size: 9, width: 205, wrap: true });
 
   const two = await add(1);
   two.text(598, 153, `${income.year}년`, { size: 9.5, align: "center" });
@@ -377,7 +384,7 @@ async function income(book: Book, { add }: Draft): Promise<void> {
   const { start, end } = yearRange(book);
   const one = await add(0);
   one.text(262, 104, String(r.year), { align: "right", size: 11 });
-  one.text(185, 193, profile.owner, { size: 9 });
+  one.text(185, 193, profile.owner, { size: 9, width: 161 });
   one.text(578, 231, profile.phone, { size: 8 });
   one.text(185, 249, profile.mobile, { size: 8 });
   one.text(556, 249, profile.email, { size: 8, width: 230 });
@@ -390,13 +397,13 @@ async function income(book: Book, { add }: Draft): Promise<void> {
   ];
   for (const [y, value] of rows) one.money(546, y, value, { size: 9, zero: y !== 744 });
   one.text(546, 506, `${Math.round(r.rate * 100)}%`, { size: 9, align: "right" });
-  one.text(575, 986, profile.owner, { size: 9 });
+  one.text(550, 982, profile.owner, { size: 9, width: 140, wrap: true });
 
   const two = await add(1);
-  const cell = (y: number, value: Value) => two.text(349, y, value, { align: "center", width: 126 });
+  const cell = (y: number, value: Value) => two.text(349, y, value, { align: "center", width: 126, wrap: true });
   cell(135, "40");
   cell(160, "1");
-  two.text(286, 183, profile.address, { width: 126, size: 7 });
+  two.text(286, 194, profile.address, { width: 126, size: 7, wrap: true });
   two.text(313, 230, "1", { align: "center" });
   cell(256, profile.name);
   cell(284, profile.bizNo);
@@ -457,7 +464,7 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
   const all = (...categories: string[]) => of(...categories).reduce((acc, value) => acc + value, 0);
   const one = await add(0);
   one.text(754, 138, String(r.year), { align: "right", size: 6.5 });
-  one.text(228, 211, person.name, { size: 9 });
+  one.text(228, 211, person.name, { size: 9, width: 265 });
   one.text(228, 231, person.company, { size: 9, width: 265 });
   const no = person.companyNo.split("-");
   [700, 763, 830].forEach((x, index) => one.text(x, 231, no[index], { size: 9, align: "center" }));
@@ -471,7 +478,7 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
   one.text(463, 514, answers.newborn ? "1" : null, total);
   one.text(463, 546, answers.olderChildren || null, total);
   one.text(157, 604, "1", total);
-  one.text(229, 579, person.name, { align: "center", width: 78 });
+  one.text(229, 579, person.name, { align: "center", width: 78, wrap: true });
   if (r.credits.marriage) one.text(433, 579, "○", total);
   const alone = r.people === 1;
   const upper = (x: number, width: number, [hometax, other]: readonly [number, number]) => {
@@ -540,7 +547,7 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
   three.money(911, 935, credits.political + credits.hometown + credits.donation, { width: 32 });
   three.money(635, 1075, all("rent"));
   three.money(908, 1075, credits.rent);
-  three.text(560, 1143, person.name, { size: 10 });
+  three.text(510, 1143, person.name, { size: 10, width: 284 });
   if (saving + retirement + all("housingSavings") > 0) {
     three.text(501, 1234, "○", total);
     await add(3);
@@ -558,7 +565,7 @@ async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
   const one = await add(0);
   const amount = (y: number, value: number, zero = false) => one.money(921, y, value, { zero });
   one.text(280, 57, String(r.year), { align: "right", size: 12 });
-  one.text(265, 131, person.name, { size: 9 });
+  one.text(265, 131, person.name, { size: 9, width: 350 });
   one.text(265, 152, person.address, { width: 350, size: 8 });
   one.text(765, 173, person.mobile, { size: 8 });
   one.ring(208, 191);
@@ -676,7 +683,7 @@ async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
     cell(930, credits.rent);
     cell(952, wageCredits);
   }
-  three.text(740, 1062, person.name, { size: 9 });
+  three.text(722, 1062, person.name, { size: 9, width: 85, wrap: true });
 }
 
 const ZOOM: Record<FormId, number> = { vat: 1.7, "card-slips": 1.7, "sales-invoices": 1.7, "purchase-invoices": 1.7, ledger: 1.5, income: 1.5, deduction: 1.7, "income-simple": 1.7 };
@@ -693,11 +700,13 @@ export async function renderForm(id: FormId, workspace: Workspace, today = new D
   const font = await output.embedFont(fontBytes, { subset: true, features: { calt: false, kern: false, liga: false } });
   output.setTitle(name);
   output.setCreator("TaxFlow");
+  const known = new Set(font.getCharacterSet());
+  const overflow: string[] = [];
   const add = async (index: number): Promise<Sheet> => {
     const [page] = await output.copyPages(source, [index]);
     output.addPage(page);
     // 종합소득세 본문(첫 쪽)만 다른 배율의 그림에서 좌표를 쟀다.
-    return new Sheet(page!, font, id === "income" && index === 0 ? 1.4 : ZOOM[id]);
+    return new Sheet(page!, font, id === "income" && index === 0 ? 1.4 : ZOOM[id], known, overflow);
   };
   const { business, personal } = workspace;
   const draft: Draft = { add };
@@ -710,6 +719,19 @@ export async function renderForm(id: FormId, workspace: Workspace, today = new D
     case "income": await income(business, draft); break;
     case "deduction": await deduction(personal, draft); break;
     case "income-simple": await incomeSimple(personal, draft); break;
+  }
+  if (overflow.length) {
+    let page = output.addPage();
+    let y = 790;
+    page.drawText("서식에 다 들어가지 않은 값", { x: 40, y, font, size: 13 });
+    for (const [index, text] of overflow.entries()) {
+      const chars = [...`[${index + 1}] ${text}`];
+      for (let start = 0; start < chars.length; start += 45) {
+        if (y < 65) { page = output.addPage(); y = 790; }
+        y -= start ? 15 : 24;
+        page.drawText(chars.slice(start, start + 45).join(""), { x: 40, y, font, size: 10, color: INK });
+      }
+    }
   }
   const { year, half } = business.period;
   const label = id === "deduction" || id === "income-simple" ? `${personal.year}년` : id === "ledger" || id === "income" ? `${year}년` : `${year}년 ${half}기`;
