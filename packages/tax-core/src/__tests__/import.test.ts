@@ -27,3 +27,14 @@ it("깊은 머리글과 조회기간 연도", () => {
   expect(read("")?.issue).toContain("연도");
   expect(parseTable([...rows,["2026-07-21","가게",22]],"이용내역.csv")).toMatchObject({ skipped: 1, issue: expect.stringContaining("연도") });
 });
+
+it("외화는 원화 환산액만", () => {
+  const read = (currency: string, krw?: string) => parseTable([
+    ["이용일","가맹점","통화","이용금액", ...(krw ? ["원화환산금액"] : [])],
+    ["2026-08-02","가게",currency,"20.00",krw]], "카드이용내역.csv");
+  expect(read("USD")?.rows).toEqual([]);
+  expect(read("USD")?.issue).toContain("원화");
+  expect(read("USD","28,000")?.rows[0]).toMatchObject({ total: 28000, check: undefined });
+  expect(read("KRW")?.rows[0]?.total).toBe(20);
+  expect(parseTable([["이용일","가맹점","이용금액(USD)"],["2026-08-02","가게",20]], "해외이용내역.csv")?.issue).toContain("원화");
+});

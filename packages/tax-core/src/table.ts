@@ -38,6 +38,9 @@ type Column =
   | "bizNo"
   | "supply"
   | "vat"
+  | "currency"
+  | "foreign"
+  | "won"
   | "total"
   | "approval"
   | "card"
@@ -56,6 +59,9 @@ const COLUMNS: [Column, RegExp][] = [
   ["merchant", /^(가맹점명?|가맹점상호|상호|상호명|상호\(법인명\)|이용하신곳|이용가맹점(명)?|사용처|거래처명?|업체명|이용처|내용|판매처)$/],
   ["supply", /^(공급가액|공급가|공급금액|과세금액)$/],
   ["vat", /^(세액|부가세|부가가치세|부가세액)$/],
+  ["currency", /^(이용|거래|승인|현지|결제|사용|해외이용)?통화(코드|명|구분)?$/],
+  ["won", /^(원화(환산|이용|결제|청구|승인)?(금액|액)?|((이용|승인|결제|청구|거래|사용)?금액|원화환산금액)\((원화?|KRW|₩)\)|KRW)$/i],
+  ["foreign", /^((외화|현지|해외|미화)(이용|승인)?(금액|액)|.*금액\(([A-Z]{3}|외화|현지통화|달러)\))$/i],
   ["total", /^(합계금액|합계|총금액|총액|승인금액|이용금액|거래금액|사용금액|매출금액|결제금액|금액|이용금액\(원\)|승인금액\(원\)|매입금액|국내이용금액.*)$/],
   ["approval", /^승인번호$/],
   ["card", /^(카드번호|이용카드|카드)$/],
@@ -83,7 +89,7 @@ function findHeader(rows: Cell[][]): Header | null {
       const hit = COLUMNS.find(([, pattern]) => pattern.test(text));
       if (hit) columns.set(hit[0], [...(columns.get(hit[0]) ?? []), column]);
     });
-    const money = columns.has("total") || columns.has("supply");
+    const money = columns.has("foreign") || columns.has("won") || columns.has("total") || columns.has("supply");
     if (!columns.has("date") || !money) return;
     if (columns.size > bestScore) {
       bestScore = columns.size;
@@ -135,12 +141,22 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
       if (!/합계|소계|총계/.test(row.map(key).join(""))) skipped += 1;
       continue;
     }
+    const currency = key(at(row, "currency")).toUpperCase();
+    const foreign = currency ? !/^(KRW|원화?|대한민국원|₩|410)$/.test(currency)
+      : !!key(at(row, "foreign")) || /해외(이용|사용|승인|거래)|외화내역/.test(label);
+    const useWon = !!key(at(row, "won"));
+    if (foreign && (!useWon || parseWon(at(row, "won")) === null)) {
+      issues.add("원화 환산금액이 없는 해외 거래는 제외했어요. 원화 금액이 있는 내역을 올려 주세요.");
+      skipped++;
+      continue;
+    }
+    const amount = useWon ? "won" : "total";
     let supply = parseWon(at(row, "supply"));
     let vat = parseWon(at(row, "vat"));
-    let total = parseWon(at(row, "total"));
+    let total = parseWon(at(row, amount));
     const malformed = (supply === null && !!key(at(row, "supply"))) ||
-      (vat === null && !!key(at(row, "vat"))) || (total === null && !!key(at(row, "total")));
-    const competing = (["date", "supply", "vat", "total"] as const).some((column) =>
+      (vat === null && !!key(at(row, "vat"))) || (total === null && !!key(at(row, amount)));
+    const competing = (["date", "supply", "vat", amount] as const).some((column) =>
       columns.get(column)?.slice(1).some((index) => key(row[index]) && (column === "date"
         ? dateOf(row[index]) !== date
         : parseWon(row[index]) === null || parseWon(row[index]) !== parseWon(at(row, column)))));
