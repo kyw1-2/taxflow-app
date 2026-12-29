@@ -13,7 +13,10 @@ export const SHARED = process.env.TAXFLOW_SHARED === "1";
 const VISITORS = path.join(DATA_DIR, "visitors");
 export const VISITOR_SECONDS = 24 * 60 * 60;
 const VISITOR_TTL = VISITOR_SECONDS * 1000;
-const MAX_VISITORS = 64;
+const MAX_VISITORS = 500;
+/** 자료 없이 버려진 보관함은 자리가 모자랄 때 한 시간 뒤부터 비운다. */
+const EMPTY_TTL = 60 * 60 * 1000;
+const MAX_TOTAL_BYTES = 16 * 1024 * 1024 * 1024;
 const MAX_ORIGINALS_BYTES = 128 * 1024 * 1024;
 const MAX_STATE_BYTES = 8 * 1024 * 1024;
 export class CapacityError extends Error {}
@@ -52,12 +55,31 @@ async function reserve(visitor: string) {
     await mkdir(VISITORS, { recursive: true, mode: 0o700 });
     const names = (await readdir(VISITORS)).filter(isVisitorId);
     if (names.includes(visitor)) return;
-    if (names.length >= MAX_VISITORS) throw new CapacityError("지금은 보관함이 가득 찼어요. 잠시 뒤 다시 이용해 주세요.");
+    if (names.length >= MAX_VISITORS && !(await reclaimEmpty(names))) throw new CapacityError("지금은 보관함이 가득 찼어요. 잠시 뒤 다시 이용해 주세요.");
     await mkdir(dir, { mode: 0o700 });
     await syncDirectory(VISITORS);
   });
   admission = next.catch(() => undefined);
   return next;
+}
+
+async function reclaimEmpty(names: string[]) {
+  let removed = 0;
+  for (const name of names) {
+    const dir = dirOf(name);
+    const info = await stat(dir).catch(() => null);
+    if (!info || queues.has(name) || Date.now() - info.mtimeMs < EMPTY_TTL) continue;
+    if ((await readdir(uploadsDir(name)).catch(() => [])).length) continue;
+    await rm(dir, { recursive: true, force: true });
+    removed += 1;
+  }
+  return removed;
+}
+
+async function bytesIn(dir: string) {
+  let bytes = 0;
+  for (const name of await readdir(dir).catch(() => [] as string[])) bytes += (await stat(path.join(dir, name)).catch(() => null))?.size ?? 0;
+  return bytes;
 }
 
 async function expire(visitor: string, now: number, touch = false) {
@@ -83,11 +105,16 @@ async function readWorkspace(visitor: string | null): Promise<Workspace> {
     throw error;
   });
   if (raw === null) return fresh();
-  const parsed = JSON.parse(raw) as Workspace;
-  if (parsed.version !== 2 || !Array.isArray(parsed.business?.docs) || !Array.isArray(parsed.personal?.docs)) {
-    throw new Error("장부 형식을 확인할 수 없어요.");
+  try {
+    const parsed = JSON.parse(raw) as Workspace;
+    if (parsed.version !== 2 || !Array.isArray(parsed.business?.docs) || !Array.isArray(parsed.personal?.docs)) throw new Error("unknown version");
+    return parsed;
+  } catch (error) {
+    // 읽지 못한 장부를 덮어쓰지 않도록 옆으로 옮겨 둔다. 원본 파일도 cleanup이 남겨 둔다.
+    await rename(file, `${file}.broken-${Date.now()}`);
+    console.error("장부 파일을 읽지 못해 옆에 보관했습니다.", error);
+    return fresh();
   }
-  return parsed;
 }
 
 async function syncDirectory(dir: string) {
@@ -172,12 +199,10 @@ export async function saveOriginal(visitor: string | null, id: string, buffer: B
   const dir = uploadsDir(visitor);
   if (visitor) {
     await reserve(visitor);
-    let bytes = buffer.length;
-    const names = await readdir(dir).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error;
-      return [];
-    });
-    for (const name of names) bytes += (await stat(path.join(dir, name))).size;
+    let total = 0;
+    for (const name of (await readdir(VISITORS)).filter(isVisitorId)) if (name !== visitor) total += await bytesIn(uploadsDir(name));
+    const bytes = buffer.length + await bytesIn(dir);
+    if (total + bytes > MAX_TOTAL_BYTES) throw new CapacityError("지금은 보관함이 가득 찼어요. 잠시 뒤 다시 이용해 주세요.");
     if (bytes > MAX_ORIGINALS_BYTES) throw new CapacityError("보관함 용량(128MB)을 넘었어요. 필요 없는 파일을 지워 주세요.");
   }
   await mkdir(dir, { recursive: true, mode: 0o700 });

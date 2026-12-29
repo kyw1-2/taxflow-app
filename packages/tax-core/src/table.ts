@@ -281,6 +281,17 @@ export const REFUND_CHECK = "짝이 되는 원승인을 확인할 수 없어요.
 export type CardRecord = Pick<TableRow, "date" | "direction" | "evidence" | "total" | "merchant" |
   "merchantNo" | "approvalNo" | "originalApprovalNo" | "partialRefund" | "cardNo" | "check">;
 
+/** 같은 카드도 "4567-12**-****-1234", "본인 1234"처럼 자료마다 다르게 적힌다. 보이는 숫자가 어긋날 때만 다른 카드다. */
+export function sameCard(a?: string, b?: string): boolean {
+  if (!a || !b) return true;
+  const [x, y] = [a, b].map((text) => text.replace(/[^\d*xX●•＊]/g, "").replace(/\D/g, "*"));
+  if (x!.length === y!.length) return [...x!].every((char, i) => char === "*" || y![i] === "*" || char === y![i]);
+  const [p, q] = [x!, y!].map((text) => text.match(/\d{4}$/)?.[0]);
+  return !p || !q || p === q;
+}
+/** 엑셀은 승인번호 앞의 0을 떼기도 한다. */
+export const approvalKey = (id: string) => id.replace(/[\s-]/g, "").toUpperCase().replace(/^0+(?=.)/, "");
+
 /** 원승인이 늦게 들어오거나 삭제될 수 있어 날짜순으로 잔액을 다시 계산한다. */
 export function reconcileCards(rows: CardRecord[]) {
   const remaining = new Map<CardRecord, number>();
@@ -302,7 +313,7 @@ export function reconcileCards(rows: CardRecord[]) {
     if (row.check || row.evidence !== "card") continue;
     if (row.total < 0) { refunds.push(row); continue; }
     remaining.set(row, row.total);
-    const keys = row.approvalNo ? ["a/" + row.approvalNo] : [];
+    const keys = row.approvalNo ? ["a/" + approvalKey(row.approvalNo)] : [];
     for (const missing of [true, false]) {
       if (missing ? row.approvalNo : !needsFallback) continue;
       keys.push(...storeKeys(row, false, missing));
@@ -321,7 +332,7 @@ export function reconcileCards(rows: CardRecord[]) {
       for (const key of keys) {
         for (const a of approvals.get(key) ?? []) {
           if (a === found || a.date > r.date || a.direction !== r.direction || remaining.get(a)! < amount) continue;
-          if (a.cardNo && r.cardNo && a.cardNo !== r.cardNo) continue;
+          if (!sameCard(a.cardNo, r.cardNo)) continue;
           if (a.merchantNo && r.merchantNo ? a.merchantNo !== r.merchantNo : name(a) !== name(r)) continue;
           if (found) return null; // 후보가 두 개면 더 찾지 않고 보류한다.
           found = a;
@@ -329,7 +340,7 @@ export function reconcileCards(rows: CardRecord[]) {
       }
       return found;
     }
-    let original = ref ? match(["a/" + ref]) : undefined;
+    let original = ref ? match(["a/" + approvalKey(ref)]) : undefined;
     if (original === undefined && !r.originalApprovalNo) original = match(storeKeys(r, !!r.partialRefund, !!ref));
     if (original) remaining.set(original, remaining.get(original)! - amount);
     else r.check = REFUND_CHECK;

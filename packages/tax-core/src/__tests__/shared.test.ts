@@ -52,7 +52,14 @@ it("보관함 용량과 동시 개설 상한", async () => {
   await truncate(path.join(originals,"large"),128*1024*1024);
   await expect(store.saveOriginal(id,"next",Buffer.from("test"))).rejects.toThrow(/용량/);
   const count = (await readdir(visitors)).length;
-  for (let i=count;i<63;i++) await mkdir(path.join(visitors,store.newVisitorId()));
+  for (let i=count;i<499;i++) await mkdir(path.join(visitors,store.newVisitorId()));
   const result = await Promise.allSettled([1,2].map(() => store.withWorkspace(store.newVisitorId(),ws => { ws.mode = "business"; })));
   expect(result.filter(r => r.status === "fulfilled")).toHaveLength(1);
+  // 자료 없이 버려진 보관함은 새 방문자에게 자리를 내준다. 자료가 있는 보관함은 남는다.
+  const idle = new Date(Date.now()-2*3600000);
+  const names = await readdir(visitors);
+  await Promise.all(names.map(name => utimes(path.join(visitors,name),idle,idle)));
+  await store.withWorkspace(store.newVisitorId(),ws => { ws.mode = "business"; });
+  expect(await readdir(visitors)).toContain(id);
+  expect((await readdir(visitors)).length).toBeLessThan(10);
 });

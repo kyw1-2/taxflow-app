@@ -364,7 +364,7 @@ const failDoc = (type: Doc["type"], message: string): PersonalIngest => ({
 const sameItem = (a: DeductItem, b: DeductItem) =>
   a.amount === b.amount && a.date === b.date && a.category === b.category && merchantKey(a.name) === merchantKey(b.name);
 
-const bundleConflict = "같은 연도 간소화 자료의 합계가 달라요. 해당 항목의 연간 합계를 확인해 주세요.";
+const bundleConflict = "같은 연도 간소화 자료끼리 금액이 달라요. 예전 파일을 지우거나 맞는 금액을 적어 주세요.";
 
 function reconcileBundle(item: DeductItem) {
   if (!item.bundleAmounts?.length || item.amountEdited) return;

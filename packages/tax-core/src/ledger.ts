@@ -1,9 +1,9 @@
 import { ACCOUNTS, classify, isVatExcludedMerchant } from "./accounts";
 import type { Extraction } from "./extract";
 import type { AccountCode, Book, Doc, DocField, Entry, Evidence, Period, Profile, Use } from "./model";
-import { DOC_LABEL, periodOf, periodRange, selectPeriod } from "./model";
+import { DOC_LABEL, defaultPeriod, periodOf, periodRange, selectPeriod } from "./model";
 import { merchantKey, won } from "./parse";
-import { reconcileCards, REFUND_CHECK, type TableRow } from "./table";
+import { approvalKey, reconcileCards, REFUND_CHECK, sameCard, type TableRow } from "./table";
 
 let counter = 0;
 /** 시험에서 바꿔 끼울 수 있게 두는 아이디 생성기 */
@@ -61,10 +61,9 @@ function toEntry(book: Book, draft: Draft, docId: string): Entry {
 export function isSame(a: Entry, b: Entry): boolean {
   if (a.date !== b.date || a.direction !== b.direction || a.total !== b.total) return false;
   if ([a,b].some(row => row.check && row.check !== REFUND_CHECK && row.check !== CONFLICT)) return false;
-  if (a.cardNo && b.cardNo && a.cardNo !== b.cardNo) return false;
+  if (!sameCard(a.cardNo, b.cardNo)) return false;
   if (a.approvalNo && b.approvalNo) {
-    const clean = (id: string) => id.replace(/[\s-]/g, "").toUpperCase();
-    if (clean(a.approvalNo) !== clean(b.approvalNo)) return false;
+    if (approvalKey(a.approvalNo) !== approvalKey(b.approvalNo)) return false;
     if (digits(a.approvalNo).length >= 6) return true;
   }
   if (a.merchantNo && b.merchantNo) return digits(a.merchantNo) === digits(b.merchantNo);
@@ -397,13 +396,18 @@ export const inPeriod = (entry: Entry, period: Period) => {
 };
 export const inYear = (entry: Entry, year: number) => !entry.check && entry.date.startsWith(String(year));
 
-/** 자동 선택은 업로드 순서와 무관하게 최신 거래를 따른다. 직접 고른 기간은 유지한다. */
-export function settlePeriod(book: Book): boolean {
+/**
+ * 자동 선택은 업로드 순서와 무관하다. 지금 신고할 반기에 거래가 있으면 그 반기, 없으면 최신 거래를 따른다.
+ * 1월에 쓴 영수증 한 장이 신고 중인 지난 하반기를 밀어내지 않게 한다. 직접 고른 기간은 유지한다.
+ */
+export function settlePeriod(book: Book, today?: string): boolean {
   const ready = book.entries.filter((entry) => !entry.check);
   if (!ready.length || book.autoPeriod === false) return false;
   // 기존 장부에서 직접 선택 여부를 알 수 없으면 표시 중인 거래를 우선한다.
   if (book.autoPeriod === undefined && ready.some(entry => inPeriod(entry, book.period))) return false;
-  const latest = ready.reduce((a, b) => (a.date > b.date ? a : b));
+  const due = today ? defaultPeriod(today) : null;
+  const current = due ? ready.filter((entry) => inPeriod(entry, due)) : [];
+  const latest = (current.length ? current : ready).reduce((a, b) => (a.date > b.date ? a : b));
   if (inPeriod(latest, book.period)) return false;
   selectPeriod(book, periodOf(latest.date), true);
   return true;

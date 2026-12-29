@@ -235,7 +235,7 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
     book.docs.unshift(doc);
     refreshTables(workspace);
     if (workspace.mode === "business" && doc.entryCount > 0 && workspace.business.entries.some(e => !e.check && e.docIds.includes(docId))) {
-      settlePeriod(workspace.business);
+      settlePeriod(workspace.business, todayKst());
     }
     await saveOriginal(visitor, docId, file.buffer);
     return doc;

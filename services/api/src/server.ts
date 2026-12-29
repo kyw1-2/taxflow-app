@@ -30,6 +30,7 @@ import {
   reconcileLedger,
   removePersonalDoc,
 } from "@taxflow/tax-core";
+import { version } from "../package.json";
 import { renderExcel } from "./excel";
 import { type FormId, FORM_FILES, renderForm } from "./forms-pdf";
 import { getArticle, getCorpusMetadata, searchLawCorpus } from "./law-corpus";
@@ -54,7 +55,7 @@ import { type UploadResult, ingestFile, markRemoved, refreshTables } from "./upl
 const WEB_DIST = process.env.TAXFLOW_WEB_DIST
   ? path.resolve(process.env.TAXFLOW_WEB_DIST)
   : path.join(REPO_ROOT, "apps/web/dist");
-const VERSION = "2.2.0";
+const VERSION = version;
 const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 
 const money = z.number().int().min(0).max(1_000_000_000_000);
@@ -199,6 +200,7 @@ export async function buildServer(): Promise<FastifyInstance> {
         try {
           results.push(await ingestFile(visitor, { name, buffer }, mode));
         } catch (error) {
+          if (!(error instanceof CapacityError)) request.log.error(error);
           results.push({ docId: null, name, status: "failed", message: error instanceof CapacityError ? error.message : "파일을 저장하지 못했어요. 저장 공간을 확인해 주세요." });
         }
       }
@@ -235,7 +237,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     }));
   app.post("/api/documents/:id/flip", (request, reply) =>
     change(request, reply, ({ business }) => {
-      if (!flipDoc(business, idOf(request))) return;
+      if (!flipDoc(business, idOf(request))) throw new UserError("직접 고쳤거나 다른 자료와 합친 거래예요. 거래를 열어 하나씩 바꿔 주세요.");
       const doc = business.docs.find((item) => item.id === idOf(request));
       if (doc) delete doc.unsure;
     }));
@@ -263,7 +265,7 @@ export async function buildServer(): Promise<FastifyInstance> {
         }
       }
       if (!patchEntry(business, idOf(request), patch)) throw new UserError("이미 지워진 거래예요.", 404);
-      if (patch.confirm) settlePeriod(business);
+      if (patch.confirm) settlePeriod(business, todayKst());
     }));
   app.delete("/api/entries/:id", (request, reply) =>
     change(request, reply, ({ business }) => {

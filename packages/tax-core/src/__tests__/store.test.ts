@@ -79,6 +79,8 @@ it("장부 확정 뒤에만 기존 원본 제거", async () => {
 it("손상 장부 덮어쓰기 방지", async () => {
   const file = path.join(dir,"workspace.json");
   await writeFile(file,"{");
-  await expect(store.withWorkspace(null, ws => { ws.mode = "personal"; })).rejects.toThrow();
-  expect(await readFile(file,"utf8")).toBe("{");
+  await store.withWorkspace(null, ws => { ws.mode = "personal"; });
+  const kept = (await readdir(dir)).find(name => name.startsWith("workspace.json.broken-"))!;
+  expect(await readFile(path.join(dir,kept),"utf8")).toBe("{");
+  expect((await store.loadWorkspace(null)).mode).toBe("personal");
 });
