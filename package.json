@@ -1,0 +1,34 @@
+{
+  "name": "taxflow-app",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "services/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n API,WEB -c green,cyan \"npm run dev -w @taxflow/api\" \"npm run dev -w @taxflow/web\"",
+    "dev:api": "npm run dev -w @taxflow/api",
+    "dev:web": "npm run dev -w @taxflow/web",
+    "build": "npm run build -w @taxflow/web",
+    "start": "npm run start -w @taxflow/api",
+    "test": "npm run test -w @taxflow/tax-core",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "smoke": "node scripts/e2e-smoke.mjs",
+    "sync:laws": "tsx scripts/sync-laws.ts",
+    "package:release": "node scripts/package-release.mjs"
+  },
+  "devDependencies": {
+    "cheerio": "^1.2.0",
+    "concurrently": "^9.2.0",
+    "playwright-core": "^1.57.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0",
+    "vitest": "^4.0.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
