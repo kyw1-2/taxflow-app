@@ -46,3 +46,10 @@ it("할부 이용금액 우선과 거래금액 충돌", () => {
   expect(read("결제금액(이번 달 청구액)").total).toBe(33000);
   expect(read("승인금액").check).toBeTruthy();
 });
+
+it("청구 명세서 방향과 원화 단위의 할부 열", () => {
+  const result = parseTable([["이용일","가맹점","이용금액","결제금액(원)"],["2026-04-05","가게",33000,11000]], "신용카드 이용대금명세서.xlsx")!;
+  expect(result.rows[0]?.total).toBe(33000);
+  expect(result.unsure).toBe(false);
+  expect(parseTable([["이용일","가맹점","이용금액","승인금액(원)"],["2026-04-05","가게",33000,11000]], "카드사용내역.csv")?.rows[0]?.check).toBeTruthy();
+});

@@ -136,7 +136,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
 
   let fileDirection: Direction | null = null;
   if (/매출|판매내역|입금예정/.test(label) || /매출일자|매출금액|입금예정/.test(headerText)) fileDirection = "sale";
-  if (/매입|사용내역|이용내역|지출/.test(label)) fileDirection = "purchase";
+  if (/매입|사용내역|이용내역|지출|이용대금명세서|카드청구명세서|카드이용명세서/.test(key(label))) fileDirection = "purchase";
 
   const result: TableRow[] = [];
   const years = new Set(label.match(/(?<!\d)20\d{2}(?=\d{4}(?!\d)|\D|$)/g));
@@ -164,7 +164,10 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
     const currency = key(at(row, "currency")).toUpperCase();
     const foreign = currency ? !/^(KRW|원화?|대한민국원|₩|410)$/.test(currency)
       : !!key(at(row, "foreign")) || /해외(이용|사용|승인|거래)|외화내역/.test(label);
-    const useWon = !!key(at(row, "won"));
+    const headerRow = rows[header.index]!;
+    const billedWon = (columns.get("won") ?? []).every(i => /^결제금액/.test(key(headerRow[i])));
+    const purchaseTotal = (columns.get("total") ?? []).some(i => key(headerRow[i]) === "이용금액");
+    const useWon = !!key(at(row, "won")) && (foreign || !billedWon || !purchaseTotal);
     if (foreign && (!useWon || parseWon(at(row, "won")) === null)) {
       explained++;
       issues.add("원화 환산금액이 없는 해외 거래는 제외했어요. 원화 금액이 있는 내역을 올려 주세요.");
@@ -177,7 +180,12 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
     let total = parseWon(at(row, amount));
     const malformed = (supply === null && !!key(at(row, "supply"))) ||
       (vat === null && !!key(at(row, "vat"))) || (total === null && !!key(at(row, amount)));
-    const competing = (["date", "supply", "vat", amount] as const).some((column) =>
+    const mixedConflict = useWon && !foreign && (columns.get("total") ?? []).some(i => {
+      const title = key(headerRow[i]);
+      if (title === "결제금액" && (columns.get("won") ?? []).some(j => /^이용금액/.test(key(headerRow[j])))) return false;
+      return !!key(row[i]) && parseWon(row[i]) !== total && !/^원화/.test(key(headerRow[columns.get("won")![0]!]));
+    });
+    const competing = mixedConflict || (["date", "supply", "vat", amount] as const).some((column) =>
       columns.get(column)?.slice(1).some((index) => key(row[index]) && (column === "date"
         ? dateOf(row[index]) !== date
         : parseWon(row[index]) === null || parseWon(row[index]) !== parseWon(at(row, column)))));
