@@ -480,8 +480,10 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
         return item;
       }
       prior.bundleAmounts ??= prior.docIds.map(id => ({ docId: id, amount: prior.amount }));
+      // 같은 원본의 재판독은 그 원본의 종전 값만 교체한다.
+      prior.bundleAmounts = prior.bundleAmounts.filter(detail => detail.docId !== docId);
       prior.bundleAmounts.push({ docId, amount: item.amount });
-      prior.docIds.push(docId);
+      if (!prior.docIds.includes(docId)) prior.docIds.push(docId);
       reconcileBundle(prior);
       return prior;
     });
