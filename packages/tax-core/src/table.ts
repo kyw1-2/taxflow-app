@@ -135,8 +135,14 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
     let supply = parseWon(at(row, "supply"));
     let vat = parseWon(at(row, "vat"));
     let total = parseWon(at(row, "total"));
+    const malformed = (supply === null && !!key(at(row, "supply"))) ||
+      (vat === null && !!key(at(row, "vat"))) || (total === null && !!key(at(row, "total")));
+    const competing = (["date", "supply", "vat", "total"] as const).some((column) =>
+      columns.get(column)?.slice(1).some((index) => key(row[index]) && (column === "date"
+        ? parseDate(row[index]) !== date
+        : parseWon(row[index]) === null || parseWon(row[index]) !== parseWon(at(row, column)))));
     if (total === null && supply !== null) total = supply + (vat ?? 0);
-    if (total === null || total === 0) {
+    if (total === null || total === 0 || !Number.isSafeInteger(total)) {
       skipped += 1;
       continue;
     }
@@ -183,8 +189,11 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
       hint: (columns.get("item") ?? []).map((index) => String(row[index] ?? "")).join(" ").trim(),
       electronic: isInvoice ? !/종이/.test(label) : undefined,
       registered: !isInvoice && !isCash && columns.has("deduct") ? true : undefined,
-      check: Math.abs(total - supply - vat) > 1 || (vat !== 0 && (Math.sign(vat) !== Math.sign(total) || Math.abs(vat) > Math.abs(total) / 11 + 1))
+      check: competing ? "같은 종류의 날짜·금액 열이 서로 달라요. 원본에서 거래일과 금액을 확인해 주세요."
+        : malformed ? "금액 칸에 읽을 수 없는 값이 있어요. 원본에서 확인해 주세요."
+        : total !== supply + vat || (vat !== 0 && (Math.sign(vat) !== Math.sign(total) || Math.abs(vat) > Math.abs(total) / 11 + 1))
         ? "공급가액·부가세와 합계를 원본에서 확인해 주세요."
+        : isInvoice && !isFreeInvoice && vatMissing ? "세금계산서의 세액이 비어 있어요. 원본에서 확인해 주세요."
         : resolved === "sale" && vatMissing && !isFreeInvoice ? "매출 세액이 비어 있어요. 과세 여부와 부가세를 확인해 주세요." : undefined,
       vatMissing: vatMissing && !isFreeInvoice ? true : undefined,
       vatBlocked: /불공제|선택불가|공제불가/.test(deduct) ? "홈택스에서 공제 대상이 아니라고 표시된 거래예요." : undefined,

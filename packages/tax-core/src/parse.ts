@@ -4,14 +4,16 @@ export const short = (value: number) => (value >= 10_000 && value % 10_000 === 0
 
 /** "₩12,000원", "(1,200)", "△500" 같은 표기를 정수 원으로 바꾼다. */
 export function parseWon(raw: unknown): number | null {
-  if (typeof raw === "number") return Number.isFinite(raw) ? Math.round(raw) : null;
-  const text = String(raw ?? "").trim();
-  if (!text) return null;
-  const digits = text.replace(/[^\d.]/g, "");
-  if (!digits || !/\d/.test(digits)) return null;
-  const value = Math.round(Number(digits.replace(/\.(?=.*\.)/g, "")));
-  if (!Number.isFinite(value)) return null;
-  return /^\s*[-−△▲(]/.test(text) ? -value : value;
+  if (typeof raw === "number") return Number.isSafeInteger(raw) ? raw : null;
+  // 숫자만 이어 붙이면 '10O0'과 '10 00'도 정상 금액으로 바뀐다.
+  const text = String(raw ?? "").trim().normalize("NFKC");
+  const wrapped = text.startsWith("(") && text.endsWith(")");
+  const match = (wrapped ? text.slice(1, -1) : text).trim()
+    .match(/^([+−△▲-]?)\s*₩?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.0{1,2})?\s*원?$/);
+  if (!match || (wrapped && match[1])) return null;
+  const value = Number(match[2]!.replace(/,/g, ""));
+  if (!Number.isSafeInteger(value)) return null;
+  return wrapped || (match[1] && match[1] !== "+") ? -value : value;
 }
 
 const pad = (value: number) => String(value).padStart(2, "0");
@@ -35,7 +37,10 @@ export function parseDate(raw: unknown): string | null {
         .slice(0, 10);
     }
   }
-  return findDates(text)[0] ?? null;
+  // 표 셀은 본문처럼 날짜 하나를 임의 선택하지 않는다. 범위·승인번호·잘못된 시각을 제외한다.
+  const date = text.replace(/[ T]+(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?$/, "");
+  if (!/^(?:20\d{6}|(?:20\d\d|\d\d)\s*(?:([./-])\s*\d{1,2}\s*\1\s*\d{1,2}|년\s*\d{1,2}\s*월\s*\d{1,2}\s*일))$/.test(date)) return null;
+  return findDates(date)[0] ?? null;
 }
 
 /** 글 속의 날짜를 나온 순서대로 모두 찾는다. */
