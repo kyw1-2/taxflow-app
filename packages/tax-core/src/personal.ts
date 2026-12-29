@@ -67,7 +67,12 @@ export interface PersonalAnswers {
   bigFreelance: boolean | null;
 }
 
+const payFields = ["settledTax", "pension", "health", "employment"] as const;
+type PayField = typeof payFields[number];
+type PayDetail = Pick<Pay, PayField> & { docId: string };
 export interface Pay {
+  details?: PayDetail[];
+  manualFields?: PayField[];
   /** 직장 연말정산이 끝난 뒤의 결정 소득세. 5월 합산 신고에 사용한다. */
   settledTax?: number;
   check?: string;
@@ -103,6 +108,8 @@ export type DeductCategory =
 export type PayMethod = "card" | "debit" | "cash";
 
 export interface DeductItem {
+  bundleAmounts?: { docId: string; amount: number }[];
+  amountEdited?: boolean;
   id: string;
   docIds: string[];
   /** 상호로만 추정한 체육시설. 지정 사업자·시설이용분 확인 전에는 일반 결제로 분류한다. */
@@ -265,18 +272,16 @@ export function cardDeduction(usage: CardUsage, gross: number, children: number,
     ? 3_000_000 + Math.min(children, 2) * 500_000
     : 2_500_000 + Math.min(children, 2) * 250_000;
   if (total <= threshold) return { usage, total, threshold, deduction: 0, limit };
-  const special = usage.market * 0.4 + usage.transit * 0.4 + culture * 0.3;
-  const gained = credit * 0.15 + direct * 0.3 + special;
+  // 1/100원 단위로 문턱과 추가한도까지 계산한 뒤 원 단위로 한 번만 버린다.
+  const special = (usage.market + usage.transit) * 40 + culture * 30;
   const mid = direct + culture;
-  const cut =
-    threshold <= credit ? threshold * 0.15
-      : threshold <= credit + mid ? credit * 0.15 + (threshold - credit) * 0.3
-        : credit * 0.15 + mid * 0.3 + (threshold - credit - mid) * 0.4;
-  const possible = Math.max(0, gained - cut);
-  const main = Math.min(possible, limit);
+  const possible = Math.max(0, credit - threshold) * 15
+    + Math.max(0, mid - Math.max(0, threshold - credit)) * 30
+    + Math.max(0, usage.market + usage.transit - Math.max(0, threshold - credit - mid)) * 40;
+  const main = Math.min(possible, limit * 100);
   const extraCap = low ? 3_000_000 : 2_000_000;
-  const extra = Math.min(possible - main, special, extraCap);
-  return { usage, total, threshold, deduction: Math.floor(main + Math.max(0, extra)), limit };
+  const extra = Math.min(possible - main, special, extraCap * 100);
+  return { usage, total, threshold, deduction: Math.floor((main + extra) / 100), limit };
 }
 
 // ─── 영수증 분류 ────────────────────────────────────────────────
@@ -359,6 +364,50 @@ const failDoc = (type: Doc["type"], message: string): PersonalIngest => ({
 const sameItem = (a: DeductItem, b: DeductItem) =>
   a.amount === b.amount && a.date === b.date && a.category === b.category && merchantKey(a.name) === merchantKey(b.name);
 
+const bundleConflict = "같은 연도 간소화 자료의 합계가 달라요. 해당 항목의 연간 합계를 확인해 주세요.";
+
+function reconcileBundle(item: DeductItem) {
+  if (!item.bundleAmounts?.length || item.amountEdited) return;
+  const values = new Set(item.bundleAmounts.map(row => row.amount));
+  if (values.size > 1) {
+    item.check = bundleConflict;
+    return;
+  }
+  if (item.check === bundleConflict) delete item.check;
+  item.amount = item.bundleAmounts[0]!.amount;
+  if (item.bundleAmounts.length === 1) delete item.bundleAmounts;
+}
+
+const payConflict = "같은 급여 자료의 결정세액이나 보험료가 달라요. 원본을 대조해 주세요.";
+
+function payDetail(docId: string, { settledTax, pension, health, employment }: Pick<Pay, PayField>): PayDetail {
+  return { docId, settledTax, pension, health, employment };
+}
+
+function reconcilePay(pay: Pay) {
+  if (!pay.details?.length) return;
+  if (pay.check === payConflict) delete pay.check;
+  for (const key of payFields) {
+    if (pay.manualFields?.includes(key)) continue;
+    // 보험료는 미인식 시 0으로 들어온다. 결정세액은 명시적인 0과 미인식을 구분한다.
+    const known = new Set(pay.details.flatMap(d => {
+      const value = d[key];
+      return value === undefined || (key !== "settledTax" && !value) ? [] : [value];
+    }));
+    if (known.size > 1) pay.check ??= payConflict;
+    const value = known.size === 1 ? [...known][0] : undefined;
+    if (key === "settledTax") pay.settledTax = value;
+    else pay[key] = value ?? 0;
+  }
+  if (pay.tax + pay.health + pay.employment + pay.pension > pay.gross) pay.check ??= payConflict;
+  if (pay.details.length === 1) delete pay.details;
+}
+
+export function markPayEdits(pay: Pay, patch: Partial<Pay>) {
+  const changed = payFields.filter(key => patch[key] !== undefined);
+  if (changed.length) pay.manualFields = [...new Set([...(pay.manualFields ?? []), ...changed])];
+}
+
 export function ingestPersonal(book: PersonalBook, found: Extraction, docId: string, today: string): PersonalIngest {
   const label = DOC_LABEL[found.type];
   if (found.type === "lease") {
@@ -376,11 +425,16 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
     const kind = found.type === "freelance_statement" ? "freelance" : found.type === "wage_statement" ? "yearly" : "payslip";
     const date = found.date ?? `${book.year}-12-31`;
     const check = found.check ?? (found.date ? undefined : "귀속일을 읽지 못했어요. 날짜와 금액을 확인해 주세요.");
-    const twin = book.pays.find((pay) => !check && !pay.check && pay.kind === kind && pay.gross === found.pay!.gross && pay.tax === found.pay!.tax && pay.payer === found.pay!.payer &&
+    const twin = book.pays.find((pay) => !check && (!pay.check || pay.check === payConflict) && pay.kind === kind && pay.gross === found.pay!.gross && pay.tax === found.pay!.tax && pay.payer === found.pay!.payer &&
       (kind === "yearly" ? pay.date.slice(0, 4) === date.slice(0, 4) : pay.date === date));
     if (twin) {
+      twin.details ??= twin.docIds.map(id => payDetail(id, twin));
+      twin.details.push(payDetail(docId, found.pay));
       twin.docIds.push(docId);
-      return { doc: { ...okDoc(found.type, "이미 있는 자료라 원본만 연결했어요.", [], 0), duplicateCount: 1 }, itemIds: [] };
+      reconcilePay(twin);
+      const doc = okDoc(found.type, twin.check ?? "이미 있는 자료라 원본만 연결했어요.", [], 0);
+      if (twin.check) doc.status = "check";
+      return { doc: { ...doc, duplicateCount: 1 }, itemIds: [] };
     }
     const pay: Pay = { id: nextId("p"), docIds: [docId], kind, date, check, dateMissing: !found.date || undefined, ...found.pay };
     book.pays.push(pay);
@@ -413,19 +467,33 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
     const year = found.taxYear;
     if (!year || !Number.isInteger(year) || year < 2000 || year > 2099) return failDoc(found.type, "간소화 자료의 귀속연도를 확인할 수 없어 반영하지 않았어요. 원본을 확인해 주세요.");
     if (found.bundle.some(({ amount }) => !Number.isSafeInteger(amount) || amount < 0)) return failDoc(found.type, "간소화 금액을 확인할 수 없어 반영하지 않았어요. 원본을 확인해 주세요.");
-    // 간소화 자료를 항목별로 받는 경우 다른 항목과 다른 연도는 유지한다.
-    const keys = found.bundle.map(({ category }) => BUNDLE_MAP[category]);
-    book.items = book.items.filter((item) => item.source !== "hometax" || !item.date.startsWith(String(year)) ||
-      !keys.some((key) => key.category === item.category && key.pay === item.pay));
     const items = found.bundle.map<DeductItem>(({ category, amount }) => ({
       id: nextId("i"), docIds: [docId], ...BUNDLE_MAP[category], date: `${year}-12-31`,
       name: "간소화 자료", amount, source: "hometax", reason: "홈택스 간소화 자료",
     }));
-    book.items.push(...items);
-    return {
-      doc: okDoc(found.type, `${year}년 공제 항목 ${items.length}개를 읽었어요.${year !== book.year ? " 선택한 연도와 달라 계산에서 제외했어요." : ""}`, items.map((item) => ({ label: itemLabel(item), value: won(item.amount) })), items.length),
-      itemIds: items.map((item) => item.id),
-    };
+    // 파일 순서는 정정 여부를 증명하지 않는다. 같은 연도·항목·결제수단의 원본만 비교한다.
+    const linked = items.map(item => {
+      const prior = book.items.find(other => other.source === "hometax" && other.date.startsWith(String(year))
+        && other.category === item.category && other.pay === item.pay);
+      if (!prior) {
+        book.items.push(item);
+        return item;
+      }
+      prior.bundleAmounts ??= prior.docIds.map(id => ({ docId: id, amount: prior.amount }));
+      // 같은 원본의 재판독은 그 원본의 종전 값만 교체한다.
+      prior.bundleAmounts = prior.bundleAmounts.filter(detail => detail.docId !== docId);
+      prior.bundleAmounts.push({ docId, amount: item.amount });
+      if (!prior.docIds.includes(docId)) prior.docIds.push(docId);
+      reconcileBundle(prior);
+      return prior;
+    });
+    const doc = okDoc(found.type, `${year}년 공제 항목 ${items.length}개를 읽었어요.${year !== book.year ? " 선택한 연도와 달라 계산에서 제외했어요." : ""}`,
+      items.map(item => ({ label: itemLabel(item), value: won(item.amount) })), items.length);
+    if (linked.some(item => item.check === bundleConflict)) {
+      doc.status = "check";
+      doc.message = bundleConflict;
+    }
+    return { doc, itemIds: linked.map(item => item.id) };
   }
 
   const amount = found.amount ?? found.total;
@@ -492,6 +560,7 @@ export function ingestPersonalTable(book: PersonalBook, table: TableResult, docI
       id: nextId("i"), docIds: [docId], ...picked, date: row.date, name: picked.sportsCandidate ? row.merchant : "", amount: 0, source: "receipt" as const, count: 0,
     };
     group.amount += row.total;
+    if (!Number.isSafeInteger(group.amount)) return failDoc("table", "개인 지출 합계가 계산 범위를 넘었어요. 금액과 단위를 확인해 주세요.");
     group.count += 1;
     if (row.date > group.date) group.date = row.date;
     groups.set(key, group);
@@ -861,14 +930,14 @@ export function personalSavings(book: PersonalBook, today: string): Saving[] {
   }
   if (result.gross > 0) {
     const { card } = result;
-    if (card.total < card.threshold) {
+    if (result.finalTax > 0 && card.total < card.threshold) {
       list.push({
         id: "card-threshold", title: `카드공제까지 ${short(card.threshold - card.total)} 남음`, why: `연봉의 25%(${won(card.threshold)})를 넘게 쓴 돈부터 공제돼요.`,
         amount: null, state: "check", action: { type: "upload" },
         steps: ["카드 내역이나 간소화 자료를 아직 안 올렸다면 먼저 올려 주세요.", "25%까지는 혜택 좋은 신용카드로, 그다음부터는 체크카드로 쓰면 유리해요."],
         basis: law(basis(SPECIAL, "제126조의2")),
       });
-    } else if (inTime && card.deduction < card.limit) {
+    } else if (result.finalTax > 0 && inTime && card.deduction < card.limit) {
       push({
         id: "card-switch", title: "지금부터는 체크카드·현금영수증으로", why: "연봉 25%를 이미 넘겼어요. 이제 체크카드는 30%, 신용카드는 15%만 공제돼요.",
         amount: gain(addItem("usage", 1_000_000, "debit")), state: "todo", action: { type: "guide" },
@@ -932,5 +1001,15 @@ export function removePersonalDoc(book: PersonalBook, docId: string): void {
     items.map((item) => ({ ...item, docIds: item.docIds.filter((id) => id !== docId) }));
   const hadDoc = new Set([...book.items, ...book.pays].filter((item) => item.docIds.includes(docId)).map((item) => item.id));
   book.items = drop(book.items).filter((item) => !hadDoc.has(item.id) || item.docIds.length > 0);
+  for (const item of book.items) {
+    if (!item.bundleAmounts || !hadDoc.has(item.id)) continue;
+    item.bundleAmounts = item.bundleAmounts.filter(row => row.docId !== docId);
+    reconcileBundle(item);
+  }
   book.pays = drop(book.pays).filter((pay) => !hadDoc.has(pay.id) || pay.docIds.length > 0);
+  for (const pay of book.pays) {
+    if (!pay.details || !hadDoc.has(pay.id)) continue;
+    pay.details = pay.details.filter(detail => detail.docId !== docId);
+    reconcilePay(pay);
+  }
 }

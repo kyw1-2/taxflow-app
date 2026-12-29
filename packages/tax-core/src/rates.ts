@@ -29,7 +29,9 @@ export function bracketOf(base: number): Bracket {
 export function incomeTaxOn(base: number): number {
   if (base <= 0) return 0;
   const { rate, minus } = bracketOf(base);
-  return Math.floor(base * Math.round(rate * 100) / 100) - minus;
+  const percent = Math.round(rate * 100);
+  // 100원 묶음과 나머지를 분리해 중간 곱도 안전한 정수 범위에 둔다.
+  return Math.floor(base / 100) * percent + Math.floor((base % 100) * percent / 100) - minus;
 }
 
 /**

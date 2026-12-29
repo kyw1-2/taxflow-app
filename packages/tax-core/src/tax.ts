@@ -265,7 +265,8 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
   if (book.answers.healthInsurance) {
     expenses.insurance = (expenses.insurance ?? 0) + book.answers.healthInsurance;
   }
-  const opened = book.profile.openDate.startsWith(String(year)) ? 13 - Number(book.profile.openDate.slice(5, 7)) : 12;
+  const opening = parseDate(book.profile.openDate);
+  const opened = opening?.startsWith(String(year)) ? 13 - Number(opening.slice(5, 7)) : 12;
   const entertainOver = Math.max(0, (expenses.entertain ?? 0) - entertainCap(salesRevenue, opened));
   const expenseTotal = Object.values(expenses).reduce((acc, value) => acc + value, 0) - entertainOver;
   const income = Math.max(0, revenue - expenseTotal);

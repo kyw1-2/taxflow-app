@@ -13,6 +13,8 @@ export interface TableRow {
   vat: number;
   total: number;
   approvalNo?: string;
+  originalApprovalNo?: string;
+  partialRefund?: boolean;
   cardNo?: string;
   hint: string;
   electronic?: boolean;
@@ -27,6 +29,8 @@ export interface TableResult {
   title: string;
   rows: TableRow[];
   skipped: number;
+  issue?: string;
+  explained?: number;
   /** 매출인지 매입인지 파일만으로 알 수 없었던 경우 */
   unsure: boolean;
 }
@@ -37,7 +41,11 @@ type Column =
   | "bizNo"
   | "supply"
   | "vat"
+  | "currency"
+  | "foreign"
+  | "won"
   | "total"
+  | "original"
   | "approval"
   | "card"
   | "deduct"
@@ -51,15 +59,19 @@ const COLUMNS: [Column, RegExp][] = [
   ["supplierNo", /^공급자(사업자)?(등록)?번호$/],
   ["buyerNo", /^공급받는자(사업자)?(등록)?번호$/],
   ["date", /^(작성일자|작성일|승인일시|승인일자|승인일|거래일시|거래일자|거래일|이용일시|이용일자|이용일|사용일시|사용일자|사용일|매출일자|매출일시|매입일시|매입일자|결제일시|결제일자|일자|날짜)$/],
-  ["bizNo", /^(가맹점|거래처)?(사업자등록번호|사업자번호|등록번호)$/],
-  ["merchant", /^(가맹점명?|가맹점상호|상호|상호명|상호\(법인명\)|이용하신곳|이용가맹점(명)?|사용처|거래처명?|업체명|이용처|내용|판매처)$/],
+  ["bizNo", /^(가맹점사업자|(가맹점|거래처)?(사업자등록번호|사업자번호|등록번호))$/],
+  ["merchant", /^(가맹점명?|가맹점상호|상호1?|공급사업자|이용가맹점\(매출표보기\)|상호명|상호\(법인명\)|이용하신곳|이용가맹점(명)?|사용처|거래처명?|업체명|이용처|내용|판매처)$/],
   ["supply", /^(공급가액|공급가|공급금액|과세금액)$/],
-  ["vat", /^(세액|부가세|부가가치세|부가세액)$/],
+  ["vat", /^(세액|세금\(VAT\)|부가세|부가가치세|부가세액)$/],
+  ["currency", /^(이용|거래|승인|현지|결제|사용|해외이용)?통화(코드|명|구분)?$/],
+  ["won", /^(원화(환산|이용|결제|청구|승인)?(금액|액)?|((이용|승인|결제|청구|거래|사용)?금액|원화환산금액)\((원화?|KRW|₩)\)|KRW)$/i],
+  ["foreign", /^((외화|현지|해외|미화)(이용|승인)?(금액|액)|.*금액\(([A-Z]{3}|외화|현지통화|달러)\))$/i],
   ["total", /^(합계금액|합계|총금액|총액|승인금액|이용금액|거래금액|사용금액|매출금액|결제금액|금액|이용금액\(원\)|승인금액\(원\)|매입금액|국내이용금액.*)$/],
-  ["approval", /^승인번호$/],
-  ["card", /^(카드번호|이용카드|카드)$/],
+  ["original", /^(원|당초)승인번호$/],
+  ["approval", /^승인(번호|No\.?)$/i],
+  ["card", /^(카드번호|이용카드|카드No\.?|카드)$/i],
   ["deduct", /^(공제여부결정|공제여부|공제구분|공제)$/],
-  ["status", /^(승인구분|거래구분|거래종류|구분|상태|취소여부|매출구분|거래유형|승인상태)$/],
+  ["status", /^(승인구분|거래구분|거래종류|거래상태|구분|상태|취소여부|매출구분|거래유형|승인상태)$/],
   ["purpose", /^(용도|발행용도|발급용도|거래용도)$/],
   ["item", /^(품목명?|업종|업종명|가맹점유형|비고|적요|메모)$/],
 ];
@@ -74,14 +86,26 @@ interface Header {
 function findHeader(rows: Cell[][]): Header | null {
   let best: Header | null = null;
   let bestScore = 2;
-  rows.slice(0, 20).forEach((row, index) => {
+  rows.forEach((row, index) => {
+    if (best && index >= 20) return;
     const columns = new Map<Column, number[]>();
     row.forEach((cell, column) => {
       const text = key(cell);
       const hit = COLUMNS.find(([, pattern]) => pattern.test(text));
       if (hit) columns.set(hit[0], [...(columns.get(hit[0]) ?? []), column]);
     });
-    const money = columns.has("total") || columns.has("supply");
+    const dates = columns.get("date");
+    if (dates?.some(i => /^(이용|승인|거래|사용)일/.test(key(row[i])))) {
+      columns.set("date", dates.filter(i => !/^결제일/.test(key(row[i]))));
+    }
+    // 할부 명세서의 결제금액은 당월 청구분이다. 다른 거래금액끼리의 충돌은 계속 검사한다.
+    for (const kind of ["total", "won"] as const) {
+      const indices = columns.get(kind);
+      if (indices?.some(i => /^이용금액(?:\(|$)/.test(key(row[i])))) {
+        columns.set(kind, indices.filter(i => !/^결제금액/.test(key(row[i]))));
+      }
+    }
+    const money = columns.has("foreign") || columns.has("won") || columns.has("total") || columns.has("supply");
     if (!columns.has("date") || !money) return;
     if (columns.size > bestScore) {
       bestScore = columns.size;
@@ -112,25 +136,63 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
 
   let fileDirection: Direction | null = null;
   if (/매출|판매내역|입금예정/.test(label) || /매출일자|매출금액|입금예정/.test(headerText)) fileDirection = "sale";
-  if (/매입|사용내역|이용내역|지출/.test(label)) fileDirection = "purchase";
+  if (/매입|사용내역|이용내역|지출|이용대금명세서|카드청구명세서|카드이용명세서/.test(key(label))) fileDirection = "purchase";
 
   const result: TableRow[] = [];
+  const headingLines = rows.slice(0, header.index).map(row => row.map(key).join(" "));
+  const periods = headingLines.filter(line => /(?:조회|사용|이용|거래|대상|승인)\s*기간/.test(line));
+  const titles = headingLines.filter(line => !/(출력|발급|인쇄|작성|조회|발행|결제|다운로드)(일|시)|카드번호|계좌번호/.test(line));
+  const yearText = periods.length ? periods.join(" ") : [fileName, ...titles].join(" ");
+  const years = new Set(yearText.match(/(?<!\d)20\d{2}(?=\d{4}(?!\d)|\D|$)/g));
+  const shortDate = /^(\d{1,2})([./-])(\d{1,2})(\s+[\d:]+)?$/;
+  const issues = new Set<string>();
+  let explained = 0;
+  function dateOf(cell: Cell) {
+    const text = String(cell ?? "").trim();
+    const md = text.match(shortDate);
+    if (!md) return parseDate(cell);
+    if (years.size === 1) return parseDate([...years][0] + "." + md[1] + "." + md[3] + (md[4] ?? ""));
+    issues.add("연도를 정할 수 없어요. 거래일에 연도까지 적어 주세요.");
+    return null;
+  }
   let skipped = 0;
   for (const row of body) {
     if (!row || row.every((cell) => key(cell) === "")) continue;
-    const date = parseDate(at(row, "date"));
+    const date = dateOf(at(row, "date"));
     if (!date) {
-      if (!/합계|소계|총계/.test(row.map(key).join(""))) skipped += 1;
+      if (!/합계|소계|총계/.test(row.map(key).join(""))) {
+        skipped++;
+        if (shortDate.test(String(at(row, "date")).trim()) && years.size !== 1) explained++;
+      }
       continue;
     }
+    const currency = key(at(row, "currency")).toUpperCase();
+    const foreign = currency ? !/^(KRW|원화?|대한민국원|₩|410)$/.test(currency)
+      : !!key(at(row, "foreign")) || /해외(이용|사용|승인|거래)|외화내역/.test(label);
+    const headerRow = rows[header.index]!;
+    const billedWon = (columns.get("won") ?? []).every(i => /^결제금액/.test(key(headerRow[i])));
+    const purchaseTotal = (columns.get("total") ?? []).some(i => key(headerRow[i]) === "이용금액");
+    const useWon = !!key(at(row, "won")) && (foreign || !billedWon || !purchaseTotal);
+    if (foreign && (!useWon || parseWon(at(row, "won")) === null)) {
+      explained++;
+      issues.add("원화 환산금액이 없는 해외 거래는 제외했어요. 원화 금액이 있는 내역을 올려 주세요.");
+      skipped++;
+      continue;
+    }
+    const amount = useWon ? "won" : "total";
     let supply = parseWon(at(row, "supply"));
     let vat = parseWon(at(row, "vat"));
-    let total = parseWon(at(row, "total"));
+    let total = parseWon(at(row, amount));
     const malformed = (supply === null && !!key(at(row, "supply"))) ||
-      (vat === null && !!key(at(row, "vat"))) || (total === null && !!key(at(row, "total")));
-    const competing = (["date", "supply", "vat", "total"] as const).some((column) =>
+      (vat === null && !!key(at(row, "vat"))) || (total === null && !!key(at(row, amount)));
+    const mixedConflict = useWon && !foreign && (columns.get("total") ?? []).some(i => {
+      const title = key(headerRow[i]);
+      if (title === "결제금액" && (columns.get("won") ?? []).some(j => /^이용금액/.test(key(headerRow[j])))) return false;
+      return !!key(row[i]) && parseWon(row[i]) !== total && !/^원화/.test(key(headerRow[columns.get("won")![0]!]));
+    });
+    const competing = mixedConflict || (["date", "supply", "vat", amount] as const).some((column) =>
       columns.get(column)?.slice(1).some((index) => key(row[index]) && (column === "date"
-        ? parseDate(row[index]) !== date
+        ? dateOf(row[index]) !== date
         : parseWon(row[index]) === null || parseWon(row[index]) !== parseWon(at(row, column)))));
     if (total === null && supply !== null) total = supply + (vat ?? 0);
     if (total === null || total === 0 || !Number.isSafeInteger(total)) {
@@ -141,7 +203,11 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
     vat ??= 0;
     supply ??= total - vat;
 
-    const status = key(at(row, "status"));
+    const status = (columns.get("status") ?? []).map(i => {
+      const value = key(row[i]);
+      if (key(rows[header.index]?.[i]) === "취소여부" && /^(Y|예|1)$/i.test(value)) return "취소";
+      return /^(미취소|취소아님|취소불가)$/.test(value) ? "" : value;
+    }).join(" ");
     if (/거절|실패|한도초과/.test(status)) continue;
     if (/취소|반품|환불/.test(status) && total > 0) {
       supply = -supply;
@@ -179,6 +245,8 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
       vat,
       total,
       approvalNo: String(at(row, "approval") ?? "").trim() || undefined,
+      originalApprovalNo: key(at(row, "original")) || undefined,
+      partialRefund: /부분취소/.test(status) || undefined,
       cardNo: String(at(row, "card") ?? "").trim() || undefined,
       hint: (columns.get("item") ?? []).map((index) => String(row[index] ?? "")).join(" ").trim(),
       electronic: isInvoice ? !/종이/.test(label) : undefined,
@@ -195,13 +263,75 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
       debit: isDebit || undefined,
     });
   }
-  if (result.length === 0) return null;
-  const direction = result[0]!.direction === "sale" ? "매출" : "매입";
+  if (!result.length && !issues.size) return null;
+  reconcileCards(result);
+  const direction = result[0]?.direction === "sale" ? "매출" : "매입";
   const kind = isInvoice ? (isFreeInvoice ? "계산서" : "세금계산서") : isCash ? "현금영수증" : "카드";
   return {
     title: `${kind} ${direction} ${result.length}건`,
     rows: result,
     skipped,
+    explained,
+    issue: [...issues].join(" ") || undefined,
     unsure: fileDirection === null && !(own && isInvoice),
   };
+}
+
+export const REFUND_CHECK = "짝이 되는 원승인을 확인할 수 없어요. 승인 내역도 올려 주세요.";
+export type CardRecord = Pick<TableRow, "date" | "direction" | "evidence" | "total" | "merchant" |
+  "merchantNo" | "approvalNo" | "originalApprovalNo" | "partialRefund" | "cardNo" | "check">;
+
+/** 원승인이 늦게 들어오거나 삭제될 수 있어 날짜순으로 잔액을 다시 계산한다. */
+export function reconcileCards(rows: CardRecord[]) {
+  const remaining = new Map<CardRecord, number>();
+  const approvals = new Map<string, CardRecord[]>();
+  const name = (r: CardRecord) => r.merchant.replace(/\s/g, "").toLowerCase();
+  function storeKeys(row: CardRecord, partial: boolean, unnumbered: boolean) {
+    const prefix = [row.direction, partial ? "*" : Math.abs(row.total), unnumbered ? "no" : "all"].join("/");
+    const merchant = name(row);
+    const keys: string[] = [];
+    if (merchant && merchant !== "이름없음") keys.push(prefix + "/m/" + merchant);
+    if (row.merchantNo) keys.push(prefix + "/b/" + row.merchantNo);
+    return keys;
+  }
+  const needsPartial = rows.some(row => row.partialRefund);
+  const needsFallback = rows.some(row => row.total < 0 && !row.originalApprovalNo && !row.approvalNo);
+  const refunds: CardRecord[] = [];
+  for (const row of rows) {
+    if (row.check === REFUND_CHECK) delete row.check;
+    if (row.check || row.evidence !== "card") continue;
+    if (row.total < 0) { refunds.push(row); continue; }
+    remaining.set(row, row.total);
+    const keys = row.approvalNo ? ["a/" + row.approvalNo] : [];
+    for (const missing of [true, false]) {
+      if (missing ? row.approvalNo : !needsFallback) continue;
+      keys.push(...storeKeys(row, false, missing));
+      if (needsPartial) keys.push(...storeKeys(row, true, missing));
+    }
+    for (const key of keys) {
+      if (!approvals.has(key)) approvals.set(key, []);
+      approvals.get(key)!.push(row);
+    }
+  }
+  for (const r of refunds.sort((a,b) => a.date.localeCompare(b.date))) {
+    const ref = r.originalApprovalNo || r.approvalNo;
+    const amount = -r.total;
+    function match(keys: string[]) {
+      let found: CardRecord | undefined;
+      for (const key of keys) {
+        for (const a of approvals.get(key) ?? []) {
+          if (a === found || a.date > r.date || a.direction !== r.direction || remaining.get(a)! < amount) continue;
+          if (a.cardNo && r.cardNo && a.cardNo !== r.cardNo) continue;
+          if (a.merchantNo && r.merchantNo ? a.merchantNo !== r.merchantNo : name(a) !== name(r)) continue;
+          if (found) return null; // 후보가 두 개면 더 찾지 않고 보류한다.
+          found = a;
+        }
+      }
+      return found;
+    }
+    let original = ref ? match(["a/" + ref]) : undefined;
+    if (original === undefined && !r.originalApprovalNo) original = match(storeKeys(r, !!r.partialRefund, !!ref));
+    if (original) remaining.set(original, remaining.get(original)! - amount);
+    else r.check = REFUND_CHECK;
+  }
 }

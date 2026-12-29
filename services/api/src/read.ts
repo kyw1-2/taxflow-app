@@ -1,9 +1,10 @@
-import { execFile } from "node:child_process";
+import { execFile, fork } from "node:child_process";
 import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { inflateRawSync } from "node:zlib";
 import * as XLSX from "xlsx";
 import type { Cell } from "@taxflow/tax-core";
 import { REPO_ROOT } from "./store";
@@ -28,6 +29,7 @@ interface Word {
 
 /** 글자 조각을 같은 높이끼리 한 줄로 묶는다. 라벨과 금액이 멀리 떨어져 있어도 이어진다. */
 export function toLines(words: Word[]): string[] {
+  if (words.length > 20000) throw new ReadError("한 쪽에 글자가 너무 많아요. 나눠서 올려 주세요.");
   const sorted = words.filter((word) => word.text.trim()).sort((a, b) => a.y - b.y);
   const rows: { y: number; h: number; words: Word[] }[] = [];
   for (const word of sorted) {
@@ -73,7 +75,7 @@ async function readWithVision(buffer: Buffer, ext: string): Promise<string[][]> 
       execFile(
         "/usr/bin/osascript",
         ["-l", "JavaScript", "-e", VISION, file, ext],
-        { timeout: 90_000, maxBuffer: 32 * 1024 * 1024 },
+        { timeout: 80_000, killSignal: "SIGKILL", maxBuffer: 12 * 1024 * 1024 },
         (error, stdout) => (error ? reject(error) : resolve(stdout)),
       );
     });
@@ -155,6 +157,7 @@ async function readPdf(buffer: Buffer): Promise<string[][]> {
     cMapPacked: true,
     standardFontDataUrl: `${path.join(root, "standard_fonts")}${path.sep}`,
     verbosity: 0,
+    maxImageSize: 32_000_000,
   });
   const document = await task.promise.catch((error: Error) => {
     throw new ReadError(
@@ -164,23 +167,24 @@ async function readPdf(buffer: Buffer): Promise<string[][]> {
     );
   });
   const pages: string[][] = [];
-  if (document.numPages > 60) {
-    await task.destroy();
-    throw new ReadError("60쪽이 넘는 PDF예요. 누락이 없도록 파일을 나눠 올려 주세요.");
-  }
-  for (let index = 1; index <= document.numPages; index += 1) {
-    const page = await document.getPage(index);
-    const { height } = page.getViewport({ scale: 1 });
-    const { items } = await page.getTextContent();
-    pages.push(
-      toLines(
-        items.flatMap((item) =>
-          "str" in item ? [{ text: clean(item.str), x: item.transform[4] as number, y: height - (item.transform[5] as number), h: item.height || 8 }] : [],
+  try {
+    if (document.numPages > 60) {
+      throw new ReadError("60쪽이 넘는 PDF예요. 누락이 없도록 파일을 나눠 올려 주세요.");
+    }
+    for (let index = 1; index <= document.numPages; index += 1) {
+      const page = await document.getPage(index);
+      const { width, height } = page.getViewport({ scale: 1 });
+      if (!validSize(width, height, 5_000_000)) throw new ReadError("PDF 쪽 크기가 너무 커요. 크기를 줄여 주세요.");
+      const { items } = await page.getTextContent();
+      pages.push(
+        toLines(
+          items.flatMap((item) =>
+            "str" in item ? [{ text: clean(item.str), x: item.transform[4] as number, y: height - (item.transform[5] as number), h: item.height || 8 }] : [],
+          ),
         ),
-      ),
-    );
-  }
-  await task.destroy();
+      );
+    }
+  } finally { await task.destroy(); }
   const letters = pages.flat().join("").replace(/\s/g, "").length;
   // 짧아도 명확한 금액과 표제가 있는 전표는 스캔 PDF가 아니다.
   const readable = letters >= 20 || /(?:합계|결제금액|지급합계|총급여)[^0-9]{0,6}[0-9]/.test(pages.flat().join("").replace(/\s/g, ""));
@@ -195,8 +199,96 @@ async function readPdf(buffer: Buffer): Promise<string[][]> {
   throw new ReadError("글자가 없는 스캔 PDF예요. 쪽을 사진(JPG·PNG)으로 올려 주세요.");
 }
 
+// ZIP 목록의 크기뿐 아니라 실제로 풀리는 바이트 수도 제한한다.
+function checkArchive(data: Buffer) {
+  if (data.readUInt16LE(0) !== 0x4b50) return;
+  const limit = 64 * 1024 * 1024;
+  const bad = new ReadError("엑셀 압축 크기가 너무 크거나 손상됐어요. 시트를 나눠 다시 저장해 주세요.");
+  try {
+    const end = data.lastIndexOf(Buffer.from("504b0506", "hex"));
+    if (end < 0 || end + 22 + data.readUInt16LE(end + 20) !== data.length) throw bad;
+    const count = data.readUInt16LE(end + 10);
+    if (!count || count > 2048) throw bad;
+    let pos = data.readUInt32LE(end + 16);
+    let total = 0;
+    for (let i = 0; i < count; i++) {
+      if (data.readUInt32LE(pos) !== 0x02014b50) throw bad;
+      const compressed = data.readUInt32LE(pos + 20);
+      const size = data.readUInt32LE(pos + 24);
+      const local = data.readUInt32LE(pos + 42);
+      const method = data.readUInt16LE(pos + 10);
+      total += size;
+      if (total > limit || data.readUInt32LE(local) !== 0x04034b50 ||
+          data.readUInt16LE(local + 8) !== method || data.readUInt32LE(local + 22) > size ||
+          data.readUInt32LE(local + 18) > compressed) throw bad;
+      const start = local + 30 + data.readUInt16LE(local + 26) + data.readUInt16LE(local + 28);
+      if (start + compressed > end) throw bad;
+      if (method === 8) {
+        const raw = inflateRawSync(data.subarray(start, start + compressed), { maxOutputLength: size + 1 });
+        if (raw.length !== size) throw bad;
+      } else if (method !== 0 || size !== compressed) throw bad;
+      pos += 46 + data.readUInt16LE(pos + 28) + data.readUInt16LE(pos + 30) + data.readUInt16LE(pos + 32);
+    }
+    if (pos !== end) throw bad;
+  } catch { throw bad; }
+}
+
+function validSize(w: number, h: number, pixels = 32_000_000) {
+  return w > 0 && h > 0 && w <= 16000 && h <= 16000 && w * h <= pixels;
+}
+
+function checkImage(b: Buffer, ext: string) {
+  const check = (w: number, h: number) => {
+    if (!validSize(w,h)) throw new ReadError("사진 해상도가 너무 높아요. 크기를 줄여 다시 올려 주세요.");
+  };
+  if (ext === "png" && b.length >= 24) check(b.readUInt32BE(16), b.readUInt32BE(20));
+  if (ext === "gif" && b.length >= 10) check(b.readUInt16LE(6), b.readUInt16LE(8));
+  if (ext === "bmp" && b.length >= 26) check(b.readInt32LE(18), Math.abs(b.readInt32LE(22)));
+  if (ext === "webp" && b.length >= 30) {
+    const kind = b.toString("ascii",12,16);
+    if (kind === "VP8X") check(1+b.readUIntLE(24,3),1+b.readUIntLE(27,3));
+    if (kind === "VP8 ") check(b.readUInt16LE(26)&16383,b.readUInt16LE(28)&16383);
+    if (kind === "VP8L") check(1+(b.readUInt16LE(21)&16383),1+((b.readUInt32LE(21)>>>14)&16383));
+  }
+  if (ext === "jpg" || ext === "jpeg") {
+    for (let pos = 2; pos + 9 < b.length && b[pos] === 255;) {
+      const marker = b[pos+1]!;
+      if (marker === 255) { pos++; continue; }
+      if (marker === 0xda || marker === 0xd9) break;
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4,0xc8,0xcc].includes(marker)) {
+        check(b.readUInt16BE(pos+7),b.readUInt16BE(pos+5));
+        return;
+      }
+      pos += b.readUInt16BE(pos+2) + 2;
+    }
+  }
+  if (ext === "heic" || ext === "heif") {
+    for (let i = b.indexOf("ispe"); i >= 0 && i+16 <= b.length; i = b.indexOf("ispe",i+4)) {
+      check(b.readUInt32BE(i+8),b.readUInt32BE(i+12));
+    }
+  }
+  if (["tif","tiff"].includes(ext) && b.length >= 8) {
+    const le = b[0] === 73;
+    const short = (pos: number) => le ? b.readUInt16LE(pos) : b.readUInt16BE(pos);
+    const long = (pos: number) => le ? b.readUInt32LE(pos) : b.readUInt32BE(pos);
+    const start = long(4);
+    let w = 0, h = 0;
+    if (start + 2 > b.length) return;
+    const count = short(start);
+    for (let i = 0; i < count; i++) {
+      const pos = start + 2 + 12*i;
+      if (pos + 12 > b.length) break;
+      const value = short(pos+2) === 3 ? short(pos+8) : long(pos+8);
+      if (short(pos) === 256) w = value;
+      if (short(pos) === 257) h = value;
+    }
+    if (w && h) check(w,h);
+  }
+}
+
 function readTable(buffer: Buffer, ext: string): Cell[][][] {
   try {
+    if (buffer.length >= 4) checkArchive(buffer);
     let book: XLSX.WorkBook;
     if (["csv", "tsv", "txt"].includes(ext)) {
       let text: string;
@@ -207,12 +299,32 @@ function readTable(buffer: Buffer, ext: string): Cell[][][] {
       }
       book = XLSX.read(text.replace(/^\uFEFF/, ""), { type: "string", raw: true });
     } else {
-      book = XLSX.read(buffer, { type: "buffer", cellDates: false, dense: true });
+      book = XLSX.read(buffer, { type: "buffer", cellDates: false, cellNF: true, dense: true });
     }
-    return book.SheetNames.map((name) =>
-      XLSX.utils.sheet_to_json<Cell[]>(book.Sheets[name]!, { header: 1, raw: false, defval: "" }),
-    );
+    let cells = 0;
+    for (const name of book.SheetNames) {
+      const range = XLSX.utils.decode_range(book.Sheets[name]!["!ref"] ?? "A1");
+      const height = range.e.r - range.s.r + 1;
+      const width = range.e.c - range.s.c + 1;
+      cells += width * height;
+      if (height > 50000 || width > 512 || cells > 1_000_000 || book.SheetNames.length > 100) {
+        throw new ReadError("엑셀 범위가 너무 커요. 빈 행과 열을 지우거나 나눠서 올려 주세요.");
+      }
+    }
+    const offset = book.Workbook?.WBProps?.date1904 ? 1462 : 0;
+    return book.SheetNames.map((name) => {
+      const sheet = book.Sheets[name]!;
+      // 날짜만 표준 일련번호로 바꾼다. 승인번호 등의 앞자리 0은 표시 형식을 유지한다.
+      const data = sheet["!data"] as XLSX.CellObject[][] | undefined;
+      data?.forEach(row => row.forEach(cell => {
+        if (cell?.t === "n" && typeof cell.z === "string" && XLSX.SSF.is_date(cell.z)) {
+          cell.w = String(Math.floor(Number(cell.v)) + offset);
+        }
+      }));
+      return XLSX.utils.sheet_to_json<Cell[]>(sheet, { header: 1, raw: false, defval: "" });
+    });
   } catch (error) {
+    if (error instanceof ReadError) throw error;
     throw new ReadError(
       /password|encrypt/i.test(String(error))
         ? "암호가 걸린 엑셀이에요. 암호를 풀고 다시 저장해서 올려 주세요."
@@ -226,6 +338,9 @@ const startsWith = (buffer: Buffer, ...bytes: number[]) => bytes.every((byte, in
 /** 확장자가 없거나 틀려도 내용으로 알아본다. */
 export function sniff(buffer: Buffer, name: string): string {
   if (buffer.subarray(0, 1024).includes("%PDF-")) return "pdf";
+  if (startsWith(buffer, 0x47,0x49,0x46,0x38)) return "gif";
+  if (startsWith(buffer, 0x42,0x4d) && buffer.length >= 26 && buffer.readUInt32LE(2) === buffer.length) return "bmp";
+  if (startsWith(buffer, 73,73,42,0) || startsWith(buffer,77,77,0,42)) return "tiff";
   if (startsWith(buffer, 0xff, 0xd8, 0xff)) return "jpg";
   if (startsWith(buffer, 0x89, 0x50, 0x4e, 0x47)) return "png";
   if (buffer.subarray(4, 12).toString("latin1").match(/^ftyp(hei|mif|hev|avif)/)) return "heic";
@@ -233,11 +348,12 @@ export function sniff(buffer: Buffer, name: string): string {
   return path.extname(name).slice(1).toLowerCase();
 }
 
-export async function readDocument(buffer: Buffer, name: string): Promise<ReadResult> {
+async function decode(buffer: Buffer, name: string): Promise<ReadResult> {
   const ext = sniff(buffer, name);
   if (buffer.length === 0) throw new ReadError("빈 파일이에요.");
   if (ext === "pdf") return { kind: "pages", pages: await readPdf(buffer) };
   if (IMAGE_EXT.includes(ext)) {
+    checkImage(buffer,ext);
     if (isMac) return { kind: "pages", pages: await readWithVision(buffer, ext) };
     if (ext === "heic" || ext === "heif") throw new ReadError("아이폰 HEIC 사진은 이 서버에서 못 읽어요. JPG로 바꿔 올려 주세요.");
     return { kind: "pages", pages: await readWithTesseract(buffer) };
@@ -248,3 +364,84 @@ export async function readDocument(buffer: Buffer, name: string): Promise<ReadRe
 }
 
 export const ocrName = isMac ? "macOS Vision" : "Tesseract";
+
+// 동기식 엑셀 파서나 OCR이 멈춰도 API 이벤트 루프와 다른 방문자의 작업은 계속된다.
+type ReaderReply = { result: ReadResult } | { error: string };
+const tooLarge = "파일이 너무 크거나 복잡해요. 나눠서 올려 주세요.";
+if (process.env.TAXFLOW_READER === "1" && process.send) {
+  process.once("message", async ({ buffer, name }: { buffer: Buffer; name: string }) => {
+    let reply: ReaderReply;
+    try {
+      const result = await decode(buffer, name);
+      if (Buffer.byteLength(JSON.stringify(result)) > 16 * 1024 * 1024) throw new ReadError(tooLarge);
+      reply = { result };
+    } catch (error) {
+      reply = { error: error instanceof ReadError ? error.message : "파일을 열지 못했어요. 원본을 확인해 주세요." };
+    }
+    process.send!(reply, () => process.exit(0));
+  });
+}
+
+interface ReaderOptions { timeoutMs?: number; owner?: string | null }
+const active = new Set<string>();
+const waiting: { owner: string; run: () => void }[] = [];
+function schedule() {
+  while (active.size < 2) {
+    const index = waiting.findIndex(job => !active.has(job.owner));
+    if (index < 0) break;
+    const job = waiting.splice(index,1)[0]!;
+    active.add(job.owner);
+    job.run();
+  }
+}
+
+export async function readDocument(buffer: Buffer, name: string, options: ReaderOptions = {}): Promise<ReadResult> {
+  if (buffer.length > 25 * 1024 * 1024) throw new ReadError(tooLarge);
+  const owner = options.owner ?? "local";
+  if (waiting.length >= 6 || waiting.filter(job => job.owner === owner).length >= 2) {
+    throw new ReadError("먼저 올린 파일을 읽고 있어요. 잠시 뒤 다시 올려 주세요.");
+  }
+  await new Promise<void>(run => {
+    waiting.push({ owner, run });
+    schedule();
+  });
+  let temp: string | undefined;
+  try {
+    const ext = sniff(buffer, name);
+    const table = TABLE_EXT.includes(ext);
+    if (!table) temp = await mkdtemp(path.join(os.tmpdir(),"taxflow-reader-"));
+    // 개발용 TS와 단일 파일로 묶은 데스크톱 서버 모두 같은 읽기 코드를 실행한다.
+    const entry = typeof __filename === "string" && __filename.endsWith(".cjs")
+      ? __filename : fileURLToPath(import.meta.url);
+    return await new Promise<ReadResult>((resolve, reject) => {
+      const child = fork(entry, [], {
+        serialization: "advanced", silent: true,
+        execArgv: ["--max-old-space-size=256", ...(entry.endsWith(".ts") ? ["--import", "tsx"] : [])],
+        env: {
+          PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
+          TMPDIR: temp ?? os.tmpdir(), TEMP: temp, TMP: temp,
+          TAXFLOW_ROOT: REPO_ROOT, TAXFLOW_OCR: process.env.TAXFLOW_OCR,
+          TAXFLOW_NO_AUTOSTART: "1", TAXFLOW_READER: "1",
+        },
+      });
+      child.stdout?.resume();
+      child.stderr?.resume();
+      const timer = setTimeout(() => finish({ error: "읽는 시간이 너무 길어요. 나눠서 올려 주세요." }),
+        options.timeoutMs ?? (table ? 15_000 : 90_000));
+      function finish(reply: ReaderReply) {
+        clearTimeout(timer);
+        if (child.exitCode === null && !child.killed) child.kill("SIGKILL");
+        if ("error" in reply) reject(new ReadError(reply.error));
+        else resolve(reply.result);
+      }
+      child.once("message", finish);
+      child.once("error", () => finish({ error: "파일 읽기를 시작하지 못했어요." }));
+      child.once("exit", () => finish({ error: tooLarge }));
+      child.send({ buffer, name }, error => { if (error) finish({ error: tooLarge }); });
+    });
+  } finally {
+    if (temp) await rm(temp,{ force: true, recursive: true, maxRetries: 2 }).catch(() => undefined);
+    active.delete(owner);
+    schedule();
+  }
+}

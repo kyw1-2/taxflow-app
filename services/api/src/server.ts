@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { readFile, rm } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import fastifyMultipart from "@fastify/multipart";
 import fastifyStatic from "@fastify/static";
@@ -24,8 +24,10 @@ import {
   isBizNo,
   formatBizNo,
   nextId,
+  markPayEdits,
   patchEntry,
   removeDoc,
+  reconcileLedger,
   removePersonalDoc,
 } from "@taxflow/tax-core";
 import { renderExcel } from "./excel";
@@ -35,19 +37,19 @@ import { getNtsQaMetadata, searchNtsQa } from "./nts-qa";
 import { closeOcr, ocrName } from "./read";
 import {
   REPO_ROOT,
+  VISITOR_SECONDS,
+  CapacityError,
   SHARED,
   type Workspace,
-  deleteOriginal,
   isVisitorId,
   loadWorkspace,
   newVisitorId,
   readOriginal,
   sweepVisitors,
   todayKst,
-  uploadsDir,
   withWorkspace,
 } from "./store";
-import { type UploadResult, ingestFile } from "./upload";
+import { type UploadResult, ingestFile, markRemoved, refreshTables } from "./upload";
 
 const WEB_DIST = process.env.TAXFLOW_WEB_DIST
   ? path.resolve(process.env.TAXFLOW_WEB_DIST)
@@ -115,7 +117,7 @@ const clean = <T extends object>(value: T) =>
 
 export async function buildServer(): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "warn" }, bodyLimit: 1024 * 1024, trustProxy: SHARED ? "127.0.0.1" : false });
-  await app.register(fastifyMultipart, { limits: { fileSize: 25 * 1024 * 1024, files: 50 } });
+  await app.register(fastifyMultipart, { throwFileSizeLimit: false, limits: { fileSize: 25 * 1024 * 1024 + 1, files: 50 } });
   app.addHook("onClose", closeOcr);
 
   app.addHook("onRequest", async (request, reply) => {
@@ -142,11 +144,13 @@ export async function buildServer(): Promise<FastifyInstance> {
   /** 같이 쓰는 서버에서는 쿠키로 보관함을 나눈다. 내 컴퓨터에서는 항상 하나다. */
   const visitorOf = (request: FastifyRequest, reply: FastifyReply): string | null => {
     if (!SHARED) return null;
-    const found = request.headers.cookie?.match(/(?:^|;\s*)tf_box=([0-9a-f]{48})/)?.[1];
-    if (isVisitorId(found)) return found;
-    const id = newVisitorId();
+    const found = request.headers.cookie?.match(/(?:^|;\s*)tf_box=([0-9a-f]{48})(?:;|$)/)?.[1];
+    if (!isVisitorId(found) && request.routeOptions.url !== "/api/state") {
+      throw new UserError("보관함 연결이 끊겼어요. 새로고침한 뒤 다시 이용해 주세요.", 401);
+    }
+    const id = found ?? newVisitorId();
     const secure = request.protocol === "https" ? "; Secure" : "";
-    reply.header("Set-Cookie", `tf_box=${id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400${secure}`);
+    reply.header("Set-Cookie", `tf_box=${id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${VISITOR_SECONDS}${secure}`);
     request.headers.cookie = `tf_box=${id}`;
     return id;
   };
@@ -155,6 +159,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     const visitor = visitorOf(request, reply);
     return withWorkspace(visitor, async (workspace) => {
       await work(workspace, visitor);
+      refreshTables(workspace);
       return view(workspace);
     });
   };
@@ -182,17 +187,26 @@ export async function buildServer(): Promise<FastifyInstance> {
       return workspace.mode;
     });
     const results: UploadResult[] = [];
-    const running = new Set<Promise<void>>();
-    let order = 0;
-    for await (const part of request.files()) {
-      const buffer = await part.toBuffer();
-      const index = order;
-      order += 1;
-      const job: Promise<void> = ingestFile(visitor, { name: part.filename, buffer }, mode).then((result) => { results[index] = result; }).finally(() => running.delete(job));
-      running.add(job);
-      if (running.size >= 3) await Promise.race(running);
+    // 한 요청은 한 번에 한 파일만 읽어 다른 방문자의 처리 공간을 남긴다.
+    try {
+      for await (const part of request.files()) {
+        const name = part.filename;
+        const buffer = await part.toBuffer();
+        if (part.file.truncated || buffer.length > 25 * 1024 * 1024) {
+          results.push({ docId: null, name, status: "failed", message: "파일 하나는 25MB까지 올릴 수 있어요." });
+          continue;
+        }
+        try {
+          results.push(await ingestFile(visitor, { name, buffer }, mode));
+        } catch (error) {
+          results.push({ docId: null, name, status: "failed", message: error instanceof CapacityError ? error.message : "파일을 저장하지 못했어요. 저장 공간을 확인해 주세요." });
+        }
+      }
+    } catch (error) {
+      if (!results.length) throw error;
+      results.push({ docId: null, name: "남은 파일", status: "failed",
+        message: (error as FastifyError).code === "FST_FILES_LIMIT" ? "한 번에 50개까지 올릴 수 있어요." : "나머지 파일을 받지 못했어요." });
     }
-    await Promise.all(running);
     if (results.length === 0) throw new UserError("올린 파일이 없어요.");
     return { results, state: view(await loadWorkspace(visitor)) };
   });
@@ -215,14 +229,13 @@ export async function buildServer(): Promise<FastifyInstance> {
       .send(buffer);
   });
   app.delete("/api/documents/:id", (request, reply) =>
-    change(request, reply, async (workspace, visitor) => {
+    change(request, reply, (workspace) => {
       removeDoc(workspace.business, idOf(request));
       removePersonalDoc(workspace.personal, idOf(request));
-      if (z.uuid().safeParse(idOf(request)).success) await deleteOriginal(visitor, idOf(request));
     }));
   app.post("/api/documents/:id/flip", (request, reply) =>
     change(request, reply, ({ business }) => {
-      flipDoc(business, idOf(request));
+      if (!flipDoc(business, idOf(request))) return;
       const doc = business.docs.find((item) => item.id === idOf(request));
       if (doc) delete doc.unsure;
     }));
@@ -253,7 +266,11 @@ export async function buildServer(): Promise<FastifyInstance> {
       if (patch.confirm) settlePeriod(business);
     }));
   app.delete("/api/entries/:id", (request, reply) =>
-    change(request, reply, ({ business }) => { business.entries = business.entries.filter((entry) => entry.id !== idOf(request)); }));
+    change(request, reply, ({ business }) => {
+      markRemoved(business.docs, business.entries, idOf(request));
+      business.entries = business.entries.filter((entry) => entry.id !== idOf(request));
+      reconcileLedger(business);
+    }));
   app.patch("/api/answers", (request, reply) =>
     change(request, reply, ({ business }) => { changeAnswers(business, clean(parse(answersSchema, request.body))); }));
   app.patch("/api/vat-filing-date", (request, reply) =>
@@ -294,6 +311,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       if (!next.gross || next.tax + next.health + next.pension + next.employment > next.gross || (next.settledTax ?? 0) > next.gross) {
         throw new UserError("급여와 세금·보험료 합계를 확인해 주세요.");
       }
+      markPayEdits(pay, clean(values));
       Object.assign(pay, clean(values));
       if (confirm) {
         delete pay.check;
@@ -301,7 +319,10 @@ export async function buildServer(): Promise<FastifyInstance> {
       }
     }));
   app.delete("/api/pays/:id", (request, reply) =>
-    change(request, reply, ({ personal }) => { personal.pays = personal.pays.filter((item) => item.id !== idOf(request)); }));
+    change(request, reply, ({ personal }) => {
+      markRemoved(personal.docs, personal.pays, idOf(request));
+      personal.pays = personal.pays.filter((item) => item.id !== idOf(request));
+    }));
   /** 직접 적은 금액. 같은 종류를 다시 적으면 바꿔 넣는다. */
   app.post("/api/items", (request, reply) =>
     change(request, reply, ({ personal }) => {
@@ -318,13 +339,17 @@ export async function buildServer(): Promise<FastifyInstance> {
       const { confirm, ...values } = parse(itemSchema, request.body);
       if (confirm && item.check && (!values.date || !values.amount)) throw new UserError("거래일과 금액을 원본과 대조해 주세요.");
       Object.assign(item, clean(values));
+      if (item.source === "hometax" && values.amount !== undefined) item.amountEdited = true;
       if (confirm) {
         delete item.check;
         delete item.dateMissing;
       }
     }));
   app.delete("/api/items/:id", (request, reply) =>
-    change(request, reply, ({ personal }) => { personal.items = personal.items.filter((item) => item.id !== idOf(request)); }));
+    change(request, reply, ({ personal }) => {
+      markRemoved(personal.docs, personal.items, idOf(request));
+      personal.items = personal.items.filter((item) => item.id !== idOf(request));
+    }));
 
   app.post("/api/demo", (request, reply) =>
     change(request, reply, (workspace) => {
@@ -338,13 +363,11 @@ export async function buildServer(): Promise<FastifyInstance> {
     }));
   /** 지금 보고 있는 쪽(개인 또는 사업자)만 비운다. */
   app.post("/api/clear", (request, reply) =>
-    change(request, reply, async (workspace, visitor) => {
+    change(request, reply, (workspace) => {
       const { mode } = parse(modeSchema, request.body);
-      const book = mode === "personal" ? workspace.personal : workspace.business;
-      await Promise.all(book.docs.filter((doc) => z.uuid().safeParse(doc.id).success).map((doc) => deleteOriginal(visitor, doc.id)));
+
       if (mode === "personal") workspace.personal = createPersonalBook(todayKst());
       else workspace.business = createBook(todayKst());
-      if (workspace.business.docs.length + workspace.personal.docs.length === 0) await rm(uploadsDir(visitor), { recursive: true, force: true });
     }));
 
   app.get("/api/forms/:id", async (request, reply) => {
@@ -385,6 +408,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   });
 
   app.setErrorHandler((error: FastifyError | UserError, request, reply) => {
+    if (error instanceof CapacityError) return reply.code(507).send({ message: error.message });
     if (error instanceof UserError) return reply.code(error.status).send({ message: error.message });
     const code = (error as FastifyError).code;
     if (code === "FST_REQ_FILE_TOO_LARGE") return reply.code(413).send({ message: "파일 하나는 25MB까지 올릴 수 있어요." });
@@ -418,8 +442,8 @@ async function start(): Promise<void> {
   const host = process.env.HOST ?? "127.0.0.1";
   await app.listen({ port, host });
   if (SHARED) {
-    void sweepVisitors();
-    setInterval(() => void sweepVisitors(), 3_600_000).unref();
+    void sweepVisitors().catch(() => undefined);
+    setInterval(() => void sweepVisitors().catch(() => undefined), 3_600_000).unref();
   }
   console.log(`TaxFlow ${VERSION} · http://${host}:${port}`);
 }

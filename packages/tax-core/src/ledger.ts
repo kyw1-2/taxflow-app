@@ -3,7 +3,7 @@ import type { Extraction } from "./extract";
 import type { AccountCode, Book, Doc, DocField, Entry, Evidence, Period, Profile, Use } from "./model";
 import { DOC_LABEL, periodOf, periodRange, selectPeriod } from "./model";
 import { merchantKey, won } from "./parse";
-import type { TableRow } from "./table";
+import { reconcileCards, REFUND_CHECK, type TableRow } from "./table";
 
 let counter = 0;
 /** 시험에서 바꿔 끼울 수 있게 두는 아이디 생성기 */
@@ -60,9 +60,12 @@ function toEntry(book: Book, draft: Draft, docId: string): Entry {
 /** 같은 거래가 카드 영수증 사진과 홈택스 목록에 둘 다 있어도 한 번만 넣는다. */
 export function isSame(a: Entry, b: Entry): boolean {
   if (a.date !== b.date || a.direction !== b.direction || a.total !== b.total) return false;
-  if (a.check || b.check) return false;
-  if (a.approvalNo && b.approvalNo && digits(a.approvalNo).length >= 6) {
-    return digits(a.approvalNo) === digits(b.approvalNo);
+  if ([a,b].some(row => row.check && row.check !== REFUND_CHECK && row.check !== CONFLICT)) return false;
+  if (a.cardNo && b.cardNo && a.cardNo !== b.cardNo) return false;
+  if (a.approvalNo && b.approvalNo) {
+    const clean = (id: string) => id.replace(/[\s-]/g, "").toUpperCase();
+    if (clean(a.approvalNo) !== clean(b.approvalNo)) return false;
+    if (digits(a.approvalNo).length >= 6) return true;
   }
   if (a.merchantNo && b.merchantNo) return digits(a.merchantNo) === digits(b.merchantNo);
   const x = merchantKey(a.merchant);
@@ -70,41 +73,104 @@ export function isSame(a: Entry, b: Entry): boolean {
   return x === y || (x.length >= 2 && y.length >= 2 && (x.includes(y) || y.includes(x)));
 }
 
+const CONFLICT = "같은 거래의 원본마다 공급가액이나 부가세가 달라요. 연결된 원본을 모두 대조해 주세요.";
+
+function sourcesOf(entry: Entry): NonNullable<Entry["sources"]> {
+  const { supply, vat, vatMissing, merchantNo, approvalNo, originalApprovalNo, cardNo, registered, vatBlocked, electronic } = entry;
+  return entry.sources ?? entry.docIds.map(docId => ({
+    docId, supply, vat, vatMissing, merchantNo, approvalNo, originalApprovalNo, cardNo, registered, vatBlocked, electronic,
+    classification: { account: entry.account, use: entry.use, reason: entry.reason },
+  }));
+}
+
+function rebuild(entry: Entry) {
+  const sources = entry.sources;
+  if (!sources?.length) return;
+  const known = sources.filter(s => !s.vatMissing);
+  const first = known[0] ?? sources[0]!;
+  if (entry.check === CONFLICT) delete entry.check;
+  if (!entry.amountEdited) {
+    entry.supply = first.supply;
+    entry.vat = first.vat;
+    entry.total = first.supply + first.vat;
+    entry.vatMissing = first.vatMissing;
+    if (known.some(s => s.vat !== first.vat || s.supply !== first.supply)) entry.check ??= CONFLICT;
+  }
+  // 총액으로 추정한 자산 여부보다 공급가가 확인된 자료의 분류를 우선한다.
+  if (!entry.edited && entry.direction === "purchase" && !entry.gift) {
+    const choices = (known.length ? known : sources).flatMap(s => s.classification ?? []);
+    const picked = choices.find(c => c.use !== "ask") ?? choices[0];
+    if (picked) Object.assign(entry, picked);
+  }
+  entry.merchantNo = sources.find(s => s.merchantNo)?.merchantNo;
+  entry.approvalNo = sources.find(s => s.approvalNo)?.approvalNo;
+  entry.originalApprovalNo = sources.find(s => s.originalApprovalNo)?.originalApprovalNo;
+  entry.cardNo = sources.find(s => s.cardNo)?.cardNo;
+  entry.registered = sources.find(s => s.registered !== undefined)?.registered;
+  entry.electronic = sources.find(s => s.electronic !== undefined)?.electronic;
+  entry.vatBlocked = sources.find(s => s.vatBlocked)?.vatBlocked;
+  if (sources.length === 1) delete entry.sources;
+}
+
+const overflow = "거래 합계가 정확히 계산할 수 있는 범위를 넘었어요. 금액과 단위를 확인해 주세요.";
+
+export function reconcileLedger(book: Book) {
+  for (const row of book.entries) if (row.check === overflow) delete row.check;
+  reconcileCards(book.entries);
+  // 입력 순서에 따라 마지막 한 줄만 빠지지 않도록 같은 해·방향·부호의 거래를 함께 대조한다.
+  const sums = new Map<string, number>();
+  const group = (row: Entry) => row.date.slice(0,4) + row.direction + Math.sign(row.total);
+  for (const row of book.entries) {
+    if (row.check || row.use === "personal") continue;
+    const key = group(row);
+    sums.set(key, (sums.get(key) ?? 0) + row.total);
+  }
+  const unsafe = new Set([...sums].flatMap(([key,sum]) => Number.isSafeInteger(sum) ? [] : [key]));
+  if (unsafe.size) {
+    for (const row of book.entries) {
+      if (!row.check && row.use !== "personal" && unsafe.has(group(row))) row.check = overflow;
+    }
+    reconcileCards(book.entries);
+  }
+}
+
 export interface AddResult {
   added: Entry[];
   duplicates: number;
+  rowIds: string[];
 }
 
 export function addEntries(book: Book, entries: Entry[]): AddResult {
   const added: Entry[] = [];
+  const rowIds: string[] = [];
   let duplicates = 0;
-  const before = [...book.entries];
+  const key = (entry: Entry) => [entry.date, entry.direction, entry.total].join("/");
+  const before = new Map<string, Entry[]>();
+  for (const row of book.entries) {
+    const group = key(row);
+    if (!before.has(group)) before.set(group, []);
+    before.get(group)!.push(row);
+  }
   const matched = new Set<string>();
   for (const entry of entries) {
     // 한 파일 안의 같은 금액 두 건은 실제로 두 번 산 것일 수 있어 이전 자료하고만 비교한다.
-    const twin = before.find((other) => !matched.has(other.id) && isSame(other, entry));
+    const twin = before.get(key(entry))?.find(other => !matched.has(other.id) &&
+      !other.docIds.some(id => entry.docIds.includes(id)) && isSame(other, entry));
     if (twin) {
       matched.add(twin.id);
+      rowIds.push(twin.id);
       duplicates += 1;
+      twin.sources = [...sourcesOf(twin), ...sourcesOf(entry)];
       twin.docIds = [...new Set([...twin.docIds, ...entry.docIds])];
-      if (!twin.vatMissing && !entry.vatMissing && (entry.vat !== twin.vat || entry.supply !== twin.supply)) {
-        twin.check = "같은 거래의 원본마다 공급가액이나 부가세가 달라요. 연결된 원본을 모두 대조해 주세요.";
-      } else if (twin.vatMissing && !entry.vatMissing && !entry.check) {
-        twin.supply = entry.supply;
-        twin.vat = entry.vat;
-        delete twin.vatMissing;
-      }
-      twin.merchantNo ??= entry.merchantNo;
-      twin.approvalNo ??= entry.approvalNo;
-      twin.cardNo ??= entry.cardNo;
-      twin.registered ??= entry.registered;
-      twin.vatBlocked ??= entry.vatBlocked;
+      rebuild(twin);
       continue;
     }
     book.entries.push(entry);
     added.push(entry);
+    rowIds.push(entry.id);
   }
-  return { added, duplicates };
+  reconcileLedger(book);
+  return { added, duplicates, rowIds };
 }
 
 export const entriesFromTable = (book: Book, rows: TableRow[], docId: string): Entry[] =>
@@ -291,6 +357,7 @@ export function patchEntry(book: Book, id: string, patch: EntryPatch): { entry: 
   if (entry.gift && patch.gift === undefined && Object.keys(fields).length) entry.gift.deducted = false;
   Object.assign(entry, fields);
   if (patch.supply !== undefined || patch.vat !== undefined) {
+    entry.amountEdited = true;
     entry.total = entry.supply + entry.vat;
     delete entry.vatMissing;
   }
@@ -305,6 +372,7 @@ export function patchEntry(book: Book, id: string, patch: EntryPatch): { entry: 
     delete entry.dateMissing;
   }
   entry.edited = true;
+  reconcileLedger(book);
   let also = 0;
   if ((patch.account || patch.use) && entry.direction === "purchase" && !entry.check) {
     if (entry.use === "ask") entry.use = "business";
@@ -329,12 +397,15 @@ export const inPeriod = (entry: Entry, period: Period) => {
 };
 export const inYear = (entry: Entry, year: number) => !entry.check && entry.date.startsWith(String(year));
 
-/** 올린 자료가 전부 다른 과세기간이면 그 기간으로 자동으로 옮긴다. */
+/** 자동 선택은 업로드 순서와 무관하게 최신 거래를 따른다. 직접 고른 기간은 유지한다. */
 export function settlePeriod(book: Book): boolean {
   const ready = book.entries.filter((entry) => !entry.check);
-  if (!ready.length || ready.some((entry) => inPeriod(entry, book.period))) return false;
+  if (!ready.length || book.autoPeriod === false) return false;
+  // 기존 장부에서 직접 선택 여부를 알 수 없으면 표시 중인 거래를 우선한다.
+  if (book.autoPeriod === undefined && ready.some(entry => inPeriod(entry, book.period))) return false;
   const latest = ready.reduce((a, b) => (a.date > b.date ? a : b));
-  selectPeriod(book, periodOf(latest.date));
+  if (inPeriod(latest, book.period)) return false;
+  selectPeriod(book, periodOf(latest.date), true);
   return true;
 }
 
@@ -357,8 +428,17 @@ export function removeDoc(book: Book, docId: string): void {
   }
   book.docs = book.docs.filter((doc) => doc.id !== docId);
   book.entries = book.entries
-    .map((entry) => ({ ...entry, docIds: entry.docIds.filter((id) => id !== docId) }))
+    .map((entry) => {
+      if (!entry.docIds.includes(docId)) return entry;
+      const next = { ...entry, docIds: entry.docIds.filter(id => id !== docId) };
+      if (next.sources) {
+        next.sources = next.sources.filter(s => s.docId !== docId);
+        rebuild(next);
+      }
+      return next;
+    })
     .filter((entry) => entry.docIds.length > 0);
+  reconcileLedger(book);
 }
 
 export const profileReady = (profile: Profile) => Boolean(profile.bizNo && profile.name);
@@ -367,13 +447,16 @@ export const profileReady = (profile: Profile) => Boolean(profile.bizNo && profi
 export function flipDoc(book: Book, docId: string): number {
   let count = 0;
   for (const entry of book.entries) {
-    if (!entry.docIds.includes(docId)) continue;
+    if (entry.edited || entry.docIds.length !== 1 || entry.docIds[0] !== docId) continue;
     const { id, docIds, ...rest } = entry;
     const direction = entry.direction === "sale" ? "purchase" : "sale";
     const next = toEntry(book, { ...rest, direction, hint: "" }, docId);
     Object.assign(entry, next, { id, docIds });
-    if (direction === "sale" && entry.vatMissing) entry.check ??= "매출 부가세를 확인해 주세요.";
+    const missing = "매출 부가세를 확인해 주세요.";
+    if (direction === "sale" && entry.vatMissing) entry.check ??= missing;
+    if (direction === "purchase" && entry.check === missing) delete entry.check;
     count += 1;
   }
+  reconcileLedger(book);
   return count;
 }
