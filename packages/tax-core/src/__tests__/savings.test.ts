@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  buildSavings, calculateIncome, calculateVat, createBook, type Book, type Entry,
+  buildSavings, calculateIncome, calculateVat, createBook, createPersonalBook, personalSavings, type Book, type Entry,
 } from "../index";
 
 const today = "2026-10-01";
@@ -78,4 +78,10 @@ it("미확인 증빙의 부가세는 임의 추산하지 않는다", () => {
   expect(find(book,"card-vat-missing")?.amount).toBeNull();
   book.entries.push(entry(44000,{ vat: 0, total: 44000, evidence: "simple_receipt" }));
   expect(find(book,"simple-receipt")?.amount).toBeNull();
+});
+
+it("결정세액 0원일 때 추가 소비를 권하지 않는다", () => {
+  const book = createPersonalBook(today);
+  book.answers.gross = 5000000;
+  expect(personalSavings(book,today).filter(s => s.state !== "done")).toEqual([]);
 });

@@ -859,14 +859,14 @@ export function personalSavings(book: PersonalBook, today: string): Saving[] {
   }
   if (result.gross > 0) {
     const { card } = result;
-    if (card.total < card.threshold) {
+    if (result.finalTax > 0 && card.total < card.threshold) {
       list.push({
         id: "card-threshold", title: `카드공제까지 ${short(card.threshold - card.total)} 남음`, why: `연봉의 25%(${won(card.threshold)})를 넘게 쓴 돈부터 공제돼요.`,
         amount: null, state: "check", action: { type: "upload" },
         steps: ["카드 내역이나 간소화 자료를 아직 안 올렸다면 먼저 올려 주세요.", "25%까지는 혜택 좋은 신용카드로, 그다음부터는 체크카드로 쓰면 유리해요."],
         basis: law(basis(SPECIAL, "제126조의2")),
       });
-    } else if (inTime && card.deduction < card.limit) {
+    } else if (result.finalTax > 0 && inTime && card.deduction < card.limit) {
       push({
         id: "card-switch", title: "지금부터는 체크카드·현금영수증으로", why: "연봉 25%를 이미 넘겼어요. 이제 체크카드는 30%, 신용카드는 15%만 공제돼요.",
         amount: gain(addItem("usage", 1_000_000, "debit")), state: "todo", action: { type: "guide" },
