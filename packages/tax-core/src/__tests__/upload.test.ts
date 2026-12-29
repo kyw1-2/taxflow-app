@@ -94,3 +94,24 @@ it("뒤늦은 원승인과 삭제에 맞춰 파일 상태도 갱신", async () =
   expect(doc(removed).status).toBe("check");
   expect(doc(removed).message).toContain("원승인");
 });
+
+it("API 개인·사업자 왕복 후 각각의 답변과 세액 유지", async () => {
+  const { calculatePersonal, calculateVat, calculateIncome } = await import("../index");
+  const patch = async (url: string, payload: object) => {
+    const response = await app.inject({method: "PATCH", url, payload});
+    expect(response.statusCode).toBe(200);
+    return response.json();
+  };
+  await mode("business");
+  await patch("/api/period",{ year: 2025, half: 2 });
+  const { business } = await patch("/api/answers",{ incomePrepaid: 72000, vatPrepaid: 43000, selfFiling: false });
+  await mode("personal");
+  const { personal } = await patch("/api/personal",{ year: 2026, answers: { gross: 48000000, withheld: 2400000, selfFiling: true } });
+  const b = (await mode("business")).json().business;
+  expect(b.answers).toEqual(business.answers);
+  expect(calculateIncome(b).payable).toBe(calculateIncome(business).payable);
+  expect(calculateVat(b).payable).toBe(calculateVat(business).payable);
+  const p = (await mode("personal")).json().personal;
+  expect(p.answers).toEqual(personal.answers);
+  expect(calculatePersonal(p).refund).toBe(calculatePersonal(personal).refund);
+});
