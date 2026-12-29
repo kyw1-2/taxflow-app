@@ -224,7 +224,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     }));
   app.post("/api/documents/:id/flip", (request, reply) =>
     change(request, reply, ({ business }) => {
-      flipDoc(business, idOf(request));
+      if (!flipDoc(business, idOf(request))) return;
       const doc = business.docs.find((item) => item.id === idOf(request));
       if (doc) delete doc.unsure;
     }));

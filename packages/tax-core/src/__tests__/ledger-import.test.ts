@@ -65,3 +65,15 @@ it("직접 쓴 금액 보존과 원본 충돌 해소", () => {
   expect(conflict.entries[0]?.check).toBeFalsy();
   expect(conflict.entries[0]?.vat).toBe(500);
 });
+
+it("방향 변경은 단일 미수정 거래만", () => {
+  const book = merged();
+  const extra = entriesFromTable(book,card(["2026-08-01","가게",222],["2026-08-02","가게",333]),"d1");
+  addEntries(book, extra);
+  patchEntry(book,extra[0]!.id,{ merchant: "수정" });
+  expect(flipDoc(book,"d1")).toBe(1);
+  expect(book.entries.map(e => e.direction)).toEqual(["purchase","purchase","sale"]);
+  expect(extra[1]?.check).toBeTruthy();
+  flipDoc(book,"d1");
+  expect(extra[1]?.check).toBeFalsy();
+});

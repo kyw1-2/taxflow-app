@@ -402,12 +402,14 @@ export const profileReady = (profile: Profile) => Boolean(profile.bizNo && profi
 export function flipDoc(book: Book, docId: string): number {
   let count = 0;
   for (const entry of book.entries) {
-    if (!entry.docIds.includes(docId)) continue;
+    if (entry.edited || entry.docIds.length !== 1 || entry.docIds[0] !== docId) continue;
     const { id, docIds, ...rest } = entry;
     const direction = entry.direction === "sale" ? "purchase" : "sale";
     const next = toEntry(book, { ...rest, direction, hint: "" }, docId);
     Object.assign(entry, next, { id, docIds });
-    if (direction === "sale" && entry.vatMissing) entry.check ??= "매출 부가세를 확인해 주세요.";
+    const missing = "매출 부가세를 확인해 주세요.";
+    if (direction === "sale" && entry.vatMissing) entry.check ??= missing;
+    if (direction === "purchase" && entry.check === missing) delete entry.check;
     count += 1;
   }
   reconcileCards(book.entries);
