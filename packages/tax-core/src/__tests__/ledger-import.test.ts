@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { addEntries, createBook, entriesFromTable, flipDoc, inYear, parseTable, patchEntry, removeDoc } from "../index";
+import { addEntries, createBook, entriesFromTable, flipDoc, inYear, parseTable, patchEntry, reconcileCards, removeDoc } from "../index";
 
 const bookOf = () => createBook("2026-10-01");
 const card = (...rows: (number|string)[][]) => parseTable([
@@ -76,4 +76,15 @@ it("방향 변경은 단일 미수정 거래만", () => {
   expect(extra[1]?.check).toBeTruthy();
   flipDoc(book,"d1");
   expect(extra[1]?.check).toBeFalsy();
+});
+
+it("반복 가맹점은 승인번호로 바로 대조", () => {
+  let reads = 0;
+  const rows = Array.from({ length: 200 }, (_,i) => [11000,-11000].map(total => ({
+    date: "2025-02-01", merchant: "가게", total, direction: "purchase" as const, evidence: "card" as const,
+    get approvalNo() { reads++; return String(100000+i); }, check: undefined,
+  }))).flat();
+  reconcileCards(rows);
+  expect(rows.some(row => row.check)).toBe(false);
+  expect(reads).toBeLessThan(rows.length * 20);
 });

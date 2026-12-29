@@ -286,18 +286,29 @@ export function reconcileCards(rows: CardRecord[]) {
   const remaining = new Map<CardRecord, number>();
   const approvals = new Map<string, CardRecord[]>();
   const name = (r: CardRecord) => r.merchant.replace(/\s/g, "").toLowerCase();
-  const keys = (r: CardRecord) => [
-    name(r) && name(r) !== "이름없음" ? "m" + name(r) : "",
-    r.merchantNo ? "b" + r.merchantNo : "",
-    (r.originalApprovalNo || r.approvalNo) ? "a" + (r.originalApprovalNo || r.approvalNo) : "",
-  ].filter(Boolean);
+  function storeKeys(row: CardRecord, partial: boolean, unnumbered: boolean) {
+    const prefix = [row.direction, partial ? "*" : Math.abs(row.total), unnumbered ? "no" : "all"].join("/");
+    const merchant = name(row);
+    const keys: string[] = [];
+    if (merchant && merchant !== "이름없음") keys.push(prefix + "/m/" + merchant);
+    if (row.merchantNo) keys.push(prefix + "/b/" + row.merchantNo);
+    return keys;
+  }
+  const needsPartial = rows.some(row => row.partialRefund);
+  const needsFallback = rows.some(row => row.total < 0 && !row.originalApprovalNo && !row.approvalNo);
   const refunds: CardRecord[] = [];
   for (const row of rows) {
     if (row.check === REFUND_CHECK) delete row.check;
     if (row.check || row.evidence !== "card") continue;
     if (row.total < 0) { refunds.push(row); continue; }
     remaining.set(row, row.total);
-    for (const key of keys(row)) {
+    const keys = row.approvalNo ? ["a/" + row.approvalNo] : [];
+    for (const missing of [true, false]) {
+      if (missing ? row.approvalNo : !needsFallback) continue;
+      keys.push(...storeKeys(row, false, missing));
+      if (needsPartial) keys.push(...storeKeys(row, true, missing));
+    }
+    for (const key of keys) {
       if (!approvals.has(key)) approvals.set(key, []);
       approvals.get(key)!.push(row);
     }
@@ -305,17 +316,21 @@ export function reconcileCards(rows: CardRecord[]) {
   for (const r of refunds.sort((a,b) => a.date.localeCompare(b.date))) {
     const ref = r.originalApprovalNo || r.approvalNo;
     const amount = -r.total;
-    const candidates = new Set(keys(r).flatMap(k => approvals.get(k) ?? []));
-    const matches = [...candidates].filter(a => {
-      if (a.date > r.date || a.direction !== r.direction || remaining.get(a)! < amount) return false;
-      if (a.cardNo && r.cardNo && a.cardNo !== r.cardNo) return false;
-      if (a.merchantNo && r.merchantNo ? a.merchantNo !== r.merchantNo : name(a) !== name(r)) return false;
-      if (ref && a.approvalNo) return ref === a.approvalNo;
-      return !r.originalApprovalNo && (r.partialRefund || amount === a.total);
-    });
-    const exact = ref ? matches.filter(a => a.approvalNo === ref) : [];
-    const pool = exact.length ? exact : matches;
-    const original = pool.length === 1 ? pool[0] : undefined;
+    function match(keys: string[]) {
+      let found: CardRecord | undefined;
+      for (const key of keys) {
+        for (const a of approvals.get(key) ?? []) {
+          if (a === found || a.date > r.date || a.direction !== r.direction || remaining.get(a)! < amount) continue;
+          if (a.cardNo && r.cardNo && a.cardNo !== r.cardNo) continue;
+          if (a.merchantNo && r.merchantNo ? a.merchantNo !== r.merchantNo : name(a) !== name(r)) continue;
+          if (found) return null; // 후보가 두 개면 더 찾지 않고 보류한다.
+          found = a;
+        }
+      }
+      return found;
+    }
+    let original = ref ? match(["a/" + ref]) : undefined;
+    if (original === undefined && !r.originalApprovalNo) original = match(storeKeys(r, !!r.partialRefund, !!ref));
     if (original) remaining.set(original, remaining.get(original)! - amount);
     else r.check = REFUND_CHECK;
   }
