@@ -265,13 +265,15 @@ ${year} 07 20,000,000 3 600,000 60,000 660,000`));
   for (const mode of ["personal", "business"]) {
     await post("/api/mode", { mode });
     for (const colorScheme of ["light", "dark"]) {
-      const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme, reducedMotion: "reduce" });
-      phone.setDefaultTimeout(8_000);
-      const small = await phone.newPage();
+      // 별도 세션은 공유 모드에서 빈 장부를 열게 된다. 같은 장부에서 화면 조건만 바꾼다.
+      const small = await context.newPage();
+      await small.setViewportSize({ width: 390, height: 844 });
+      await small.emulateMedia({ colorScheme, reducedMotion: "reduce" });
       small.on("pageerror", (error) => problems.push(error.message));
       for (const url of ["/", "/files", "/forms", "/settings", "/law", ...(mode === "business" ? ["/savings"] : [])]) {
         await small.goto(base + url);
         await small.locator("h1").first().waitFor();
+        if (url === "/files") await small.locator(".rows button").first().waitFor();
         await small.evaluate(() => document.fonts.ready);
         // 1280px에서 200% 확대했을 때와 같은 640 CSS px도 확인한다.
         for (const width of [1280, 768, 640, 390]) {
@@ -283,7 +285,7 @@ ${year} 07 20,000,000 3 600,000 60,000 660,000`));
         if (url === "/" && colorScheme === "light" && mode === "personal") await shot("phone-personal", small);
         if (process.env.LOOK) await small.screenshot({ path: path.join(process.env.LOOK, `${mode}-${colorScheme}-${url.slice(1) || "home"}.png`) });
       }
-      await phone.close();
+      await small.close();
     }
   }
   step("휴대폰 폭에서 넘치는 화면이 없다");
