@@ -265,18 +265,16 @@ export function cardDeduction(usage: CardUsage, gross: number, children: number,
     ? 3_000_000 + Math.min(children, 2) * 500_000
     : 2_500_000 + Math.min(children, 2) * 250_000;
   if (total <= threshold) return { usage, total, threshold, deduction: 0, limit };
-  const special = usage.market * 0.4 + usage.transit * 0.4 + culture * 0.3;
-  const gained = credit * 0.15 + direct * 0.3 + special;
+  // 1/100원 단위로 문턱과 추가한도까지 계산한 뒤 원 단위로 한 번만 버린다.
+  const special = (usage.market + usage.transit) * 40 + culture * 30;
   const mid = direct + culture;
-  const cut =
-    threshold <= credit ? threshold * 0.15
-      : threshold <= credit + mid ? credit * 0.15 + (threshold - credit) * 0.3
-        : credit * 0.15 + mid * 0.3 + (threshold - credit - mid) * 0.4;
-  const possible = Math.max(0, gained - cut);
-  const main = Math.min(possible, limit);
+  const possible = Math.max(0, credit - threshold) * 15
+    + Math.max(0, mid - Math.max(0, threshold - credit)) * 30
+    + Math.max(0, usage.market + usage.transit - Math.max(0, threshold - credit - mid)) * 40;
+  const main = Math.min(possible, limit * 100);
   const extraCap = low ? 3_000_000 : 2_000_000;
-  const extra = Math.min(possible - main, special, extraCap);
-  return { usage, total, threshold, deduction: Math.floor(main + Math.max(0, extra)), limit };
+  const extra = Math.min(possible - main, special, extraCap * 100);
+  return { usage, total, threshold, deduction: Math.floor((main + extra) / 100), limit };
 }
 
 // ─── 영수증 분류 ────────────────────────────────────────────────
