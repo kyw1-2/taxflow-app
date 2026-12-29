@@ -143,3 +143,33 @@ it("공제신고서의 연금·보험료와 합산 신고서의 감면·공제·
     expect.soft(page!.at(y, 724), `${no}번`).toBe(String(simple.lines.find(l => l.no === String(no))?.amount));
   }
 });
+
+it("공제신고서의 붙여 쓴 사업자번호와 12자리 지출, 기부금별 공제를 원본 칸에서 읽을 수 있다", async () => {
+  const state = fresh();
+  state.mode = "personal";
+  const p = state.personal;
+  p.answers.gross = 888_888_888_888;
+  p.person.companyNo = "0000012345";
+  for (const category of ["educationSelf", "political", "hometown", "donation"] as const) {
+    p.items.push({ category, date, amount: category === "educationSelf" ? 222_222_222_222 : 300000, source: "manual", pay: null, name: "합성", reason: "", docIds: [], id: category });
+  }
+  const form = personalForms(p)[0]!;
+  const [one, , three] = await read(form.id, state);
+  expect.soft(one!.at(231, 790, 880)).toBe("12345");
+  expect.soft(three!.at(612, 548, 637)).toBe(String(form.lines.find(l => l.label === "교육비")!.amount));
+  for (const [label, ys] of [["정치후원금", [717, 734]], ["고향사랑기부", [752, 778, 802]], ["기부금", [886]]] as const) {
+    expect.soft(ys.reduce((n, y) => n + Number(three!.at(y, 877)), 0)).toBe(form.lines.find(l => l.label === label)!.tax);
+  }
+});
+
+it("면세 계산서 발급·수취액은 부가세 89·90번에만 넣고 보류분을 뺀다", async () => {
+  const state = fresh();
+  state.business.entries.push(entry(1, { evidence: "invoice", direction: "sale", vat: 0 }), entry(2, { evidence: "invoice", vat: 0 }), entry(3, { evidence: "invoice", check: "보류" }));
+  const vat = businessForms(state.business)[0]!;
+  const [one, two] = await read("vat", state);
+  expect(one!.at(519, 447, 644)).toBe("0");
+  for (const [no, y, i] of [["89", 1315, 1], ["90", 1338, 2]] as const) {
+    expect.soft(vat.lines.find(l => l.no === no)?.amount).toBe(entry(i).supply);
+    expect.soft(two!.at(y, 756)).toBe(String(entry(i).supply));
+  }
+});

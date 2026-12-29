@@ -18,6 +18,7 @@ import {
   countedItems,
   yearPays,
   countCardPayment,
+  exemptInvoices,
   groupInvoices,
   ledgerLines,
   periodRange,
@@ -221,6 +222,9 @@ async function vat(book: Book, { add }: Draft): Promise<void> {
   }
   two.money(908, 678, lines["57"]!.vat);
   two.money(908, 787, lines["63"]!.vat);
+  const exempt = exemptInvoices(book);
+  two.money(908, 1315, exempt.sale);
+  two.money(908, 1338, exempt.purchase);
 }
 
 async function slips(book: Book, { add }: Draft): Promise<void> {
@@ -470,7 +474,7 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
   one.text(754, 138, String(r.year), { align: "right", size: 6.5 });
   one.text(228, 211, person.name, { size: 9, width: 265 });
   one.text(228, 231, person.company, { size: 9, width: 265 });
-  const no = person.companyNo.split("-");
+  const no = person.companyNo.replace(/^(\d{3})(\d{2})(\d{5})$/, "$1-$2-$3").split("-");
   [700, 763, 830].forEach((x, index) => one.text(x, 231, no[index], { size: 9, align: "center" }));
   if (answers.noHouse) one.tick(305, 251);
   one.tick(298, 291);
@@ -522,8 +526,9 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
   summary(1238, r.card.total, r.deductions.card);
 
   const three = await add(2);
+  const paidAmount = (y: number, value: number) => three.money(635, y, value, { width: 85 });
   const line = (y: number, spent: number, base: number, credit: number) => {
-    three.money(635, y, spent, { width: 85 });
+    paidAmount(y, spent);
     three.money(809, y, base, { width: 81 });
     three.money(911, y, credit, { width: 32 });
   };
@@ -536,26 +541,33 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
   line(424, 0, saving + retirement, credits.pension);
   line(442, all("insurance"), r.bases.insurance, credits.insurance);
   line(476, 0, r.bases.insurance, credits.insurance);
-  three.money(635, 501, all("medicalSelf") + glasses);
-  three.money(635, 560, all("medicalFamily"));
-  three.money(635, 577, all("medicalRefund"));
+  paidAmount(501, all("medicalSelf") + glasses);
+  paidAmount(560, all("medicalFamily"));
+  paidAmount(577, all("medicalRefund"));
   line(594, 0, r.bases.medical, credits.medical);
-  three.money(635, 612, all("educationSelf"));
+  paidAmount(612, all("educationSelf"));
   const child = all("educationChild", "uniform");
-  three.money(635, (answers.olderChildren ?? 0) > 0 ? 647 : 629, child);
-  three.money(635, 664, all("educationUniv"));
+  paidAmount((answers.olderChildren ?? 0) > 0 ? 647 : 629, child);
+  paidAmount(664, all("educationUniv"));
   line(699, 0, r.bases.education, credits.education);
-  const political = all("political");
-  three.money(635, 717, Math.min(political, 100_000));
-  three.money(635, 734, Math.max(0, political - 100_000));
-  const home = all("hometown");
-  three.money(635, 752, Math.min(home, 100_000));
-  three.money(635, 778, Math.min(100_000, Math.max(0, home - 100_000)));
-  three.money(635, 802, Math.max(0, home - 200_000));
-  three.money(635, 886, all("donation"));
+  // 계산된 공제액을 서식 구간 순서로 나눈다. 세금이 부족하면 실제 공제한 금액까지만 쓴다.
+  const political = Math.max(0, all("political"));
+  const home = Math.max(0, all("hometown"));
+  const first = (amount: number, credit: number) => Math.min(credit, Math.floor(Math.min(amount, 100_000) * 100 / 110));
+  const politicalFirst = first(political, credits.political);
+  line(717, Math.min(political, 100_000), 0, politicalFirst);
+  line(734, Math.max(0, political - 100_000), 0, credits.political - politicalFirst);
+  const homeFirst = first(home, credits.hometown);
+  const middle = Math.min(100_000, Math.max(0, home - 100_000));
+  const homeNext = home <= 200_000 ? credits.hometown - homeFirst
+    : Math.min(credits.hometown - homeFirst, r.year >= 2026 ? 40_000 : 15_000);
+  line(752, Math.min(home, 100_000), 0, homeFirst);
+  line(778, middle, 0, homeNext);
+  line(802, Math.max(0, home - 200_000), 0, credits.hometown - homeFirst - homeNext);
+  line(886, all("donation"), 0, credits.donation);
   three.money(911, 935, credits.political + credits.hometown + credits.donation, { width: 32 });
-  three.money(635, 1075, all("rent"));
-  three.money(908, 1075, credits.rent);
+  paidAmount(1075, all("rent"));
+  three.money(908, 1075, credits.rent, { width: 82 });
   three.text(510, 1143, person.name, { size: 10, width: 284 });
   const attachment = async (index: 3 | 4) => {
     const page = await add(index);

@@ -67,6 +67,16 @@ export interface InvoiceSummary {
   paper: InvoiceParty[];
 }
 
+/** 면세 계산서는 세금계산서합계표가 아니라 제21호서식 (89)·(90)에 적는다. */
+export function exemptInvoices(book: Book) {
+  const totals = { sale: 0, purchase: 0 };
+  for (const entry of book.entries) {
+    if (entry.evidence !== "invoice" || !inPeriod(entry, book.period) || entry.use === "personal") continue;
+    totals[entry.direction] += entry.supply;
+  }
+  return totals;
+}
+
 /** 거래처별 세금계산서 합계 (별지 제38·39호) */
 export function groupInvoices(book: Book, direction: Entry["direction"]): InvoiceSummary {
   const collect = (electronic: boolean): InvoiceParty[] => {
@@ -169,7 +179,8 @@ export function businessForms(book: Book): FormView[] {
   const forms: FormView[] = [];
 
   const range = periodRange(book.period);
-  if (profile.taxpayer === "general" && profile.openDate <= range.end) {
+  if (profile.taxpayer === "general" && (!profile.openDate || profile.openDate <= range.end)) {
+    const exempt = exemptInvoices(book);
     forms.push({
       id: "vat",
       title: "부가가치세 신고서",
@@ -198,10 +209,13 @@ export function businessForms(book: Book): FormView[] {
         ...["44", "45", "52", "53", "56", "57", "63"].map((no, i) => ({ no,
           label: ["카드 등 일반 매입", "카드 등 장비 매입", "카드 등 매입 합계", "공제받지 못할 매입", "공제받지 못할 매입 합계", "전자신고 공제 명세", "그 밖의 공제 합계"][i]!,
           amount: i < 5 ? at(no).supply : undefined, tax: at(no).vat })),
+        { no: "89", label: "면세 계산서 발급액", amount: exempt.sale },
+        { no: "90", label: "면세 계산서 수취액", amount: exempt.purchase },
       ]),
       missing: [...identity, ...noSales, ...review, ...(book.answers.vatPrepaid === null ? [{ key: "vatPrepaid", label: `${year}년 ${book.period.half === 1 ? 4 : 10}월에 고지서로 낸 부가세`, kind: "answer" as const, optional: true }] : [])],
       notes: [`${periodLabel(book.period)} (${book.period.half === 1 ? "1~6월" : "7~12월"}) 확정신고 · 전자신고 공제 판단일 ${vat.filingDate} (조특령 제104조의5).`,
         ...(vat.gifts.count ? [`(4) 중 재고 사용·증여 시가 ${won(vat.gifts.supply)}, 세액 ${won(vat.gifts.vat)}. 부가가치세법 제10·29조, 서면-2024-부가-4931.`] : []),
+        ...(exempt.sale ? ["면세 계산서 외의 매출까지 확인해 면세사업 수입금액(85~88)을 업종별로 적어 주세요."] : []),
         ...vat.review.map(reason => `검토 필요: ${reason}`)],
     });
 
