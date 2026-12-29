@@ -36,6 +36,8 @@ import { getNtsQaMetadata, searchNtsQa } from "./nts-qa";
 import { closeOcr, ocrName } from "./read";
 import {
   REPO_ROOT,
+  VISITOR_SECONDS,
+  CapacityError,
   SHARED,
   type Workspace,
   isVisitorId,
@@ -141,11 +143,13 @@ export async function buildServer(): Promise<FastifyInstance> {
   /** 같이 쓰는 서버에서는 쿠키로 보관함을 나눈다. 내 컴퓨터에서는 항상 하나다. */
   const visitorOf = (request: FastifyRequest, reply: FastifyReply): string | null => {
     if (!SHARED) return null;
-    const found = request.headers.cookie?.match(/(?:^|;\s*)tf_box=([0-9a-f]{48})/)?.[1];
-    if (isVisitorId(found)) return found;
-    const id = newVisitorId();
+    const found = request.headers.cookie?.match(/(?:^|;\s*)tf_box=([0-9a-f]{48})(?:;|$)/)?.[1];
+    if (!isVisitorId(found) && request.routeOptions.url !== "/api/state") {
+      throw new UserError("보관함 연결이 끊겼어요. 새로고침한 뒤 다시 이용해 주세요.", 401);
+    }
+    const id = found ?? newVisitorId();
     const secure = request.protocol === "https" ? "; Secure" : "";
-    reply.header("Set-Cookie", `tf_box=${id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400${secure}`);
+    reply.header("Set-Cookie", `tf_box=${id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${VISITOR_SECONDS}${secure}`);
     request.headers.cookie = `tf_box=${id}`;
     return id;
   };
@@ -192,8 +196,8 @@ export async function buildServer(): Promise<FastifyInstance> {
         }
         try {
           results.push(await ingestFile(visitor, { name, buffer }, mode));
-        } catch {
-          results.push({ docId: null, name, status: "failed", message: "파일을 저장하지 못했어요. 저장 공간을 확인해 주세요." });
+        } catch (error) {
+          results.push({ docId: null, name, status: "failed", message: error instanceof CapacityError ? error.message : "파일을 저장하지 못했어요. 저장 공간을 확인해 주세요." });
         }
       }
     } catch (error) {
@@ -403,6 +407,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   });
 
   app.setErrorHandler((error: FastifyError | UserError, request, reply) => {
+    if (error instanceof CapacityError) return reply.code(507).send({ message: error.message });
     if (error instanceof UserError) return reply.code(error.status).send({ message: error.message });
     const code = (error as FastifyError).code;
     if (code === "FST_REQ_FILE_TOO_LARGE") return reply.code(413).send({ message: "파일 하나는 25MB까지 올릴 수 있어요." });
@@ -436,8 +441,8 @@ async function start(): Promise<void> {
   const host = process.env.HOST ?? "127.0.0.1";
   await app.listen({ port, host });
   if (SHARED) {
-    void sweepVisitors();
-    setInterval(() => void sweepVisitors(), 3_600_000).unref();
+    void sweepVisitors().catch(() => undefined);
+    setInterval(() => void sweepVisitors().catch(() => undefined), 3_600_000).unref();
   }
   console.log(`TaxFlow ${VERSION} · http://${host}:${port}`);
 }

@@ -1,0 +1,58 @@
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { mkdir, mkdtemp, readdir, rm, stat, truncate, utimes, writeFile } from "node:fs/promises";
+import path from "node:path";
+import type { FastifyInstance } from "fastify";
+let app: FastifyInstance;
+let store: typeof import("../../../../services/api/src/store");
+let dir: string;
+let visitors: string;
+beforeAll(async () => {
+  dir = await mkdtemp(path.join(process.cwd(),".shared-test-"));
+  visitors = path.join(dir,"visitors");
+  vi.stubEnv("TAXFLOW_DATA_DIR",dir);
+  vi.stubEnv("TAXFLOW_SHARED","1");
+  vi.stubEnv("TAXFLOW_NO_AUTOSTART","1");
+  vi.stubEnv("LOG_LEVEL","silent");
+  store = await import("../../../../services/api/src/store");
+  app = await (await import("../../../../services/api/src/server")).buildServer();
+});
+afterAll(async () => {
+  await app?.close();
+  await rm(dir,{recursive:true,force:true});
+  vi.unstubAllEnvs();
+});
+const mode = (cookie = "") => app.inject({ method:"POST",url:"/api/mode",headers:{ cookie },payload:{mode:"business"} });
+it("무쿠키 요청은 디스크 미사용", async () => {
+  await mode();
+  await app.inject("/api/state");
+  expect(await readdir(visitors).catch(() => [])).toHaveLength(0);
+});
+it("활동 시 양쪽 만료 갱신과 만료 후 분리", async () => {
+  const first = await app.inject("/api/state");
+  const cookie = String(first.headers["set-cookie"]).split(";")[0]!;
+  const id = cookie.split("=")[1]!;
+  expect((await mode(cookie)).statusCode).toBe(200);
+  const box = path.join(visitors,id);
+  const past = new Date(Date.now()-23*3600000);
+  await utimes(box,past,past);
+  const get = () => app.inject({url:"/api/state",headers:{cookie}});
+  const next = await get();
+  expect(String(next.headers["set-cookie"]).includes("Max-Age=86400")).toBe(true);
+  expect((await stat(box)).mtimeMs).toBeGreaterThan(past.getTime());
+  const expired = new Date(Date.now()-25*3600000);
+  await utimes(box,expired,expired);
+  expect((await get()).json().mode).toBeNull();
+});
+it("보관함 용량과 동시 개설 상한", async () => {
+  const id = store.newVisitorId();
+  await store.withWorkspace(id,ws => { ws.mode = "personal"; });
+  const originals = store.uploadsDir(id);
+  await mkdir(originals,{recursive:true});
+  await writeFile(path.join(originals,"large"),"");
+  await truncate(path.join(originals,"large"),128*1024*1024);
+  await expect(store.saveOriginal(id,"next",Buffer.from("test"))).rejects.toThrow(/용량/);
+  const count = (await readdir(visitors)).length;
+  for (let i=count;i<63;i++) await mkdir(path.join(visitors,store.newVisitorId()));
+  const result = await Promise.allSettled([1,2].map(() => store.withWorkspace(store.newVisitorId(),ws => { ws.mode = "business"; })));
+  expect(result.filter(r => r.status === "fulfilled")).toHaveLength(1);
+});
