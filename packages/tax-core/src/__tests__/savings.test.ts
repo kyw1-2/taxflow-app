@@ -30,3 +30,17 @@ it("전자신고 미선택·과거 신고일·실제 적용액", () => {
   book.answers.selfFiling = true;
   expect(find(book, "efile")?.amount).toBe(without - burden(book));
 });
+
+it("자녀 답변의 기본공제와 IRP 잔액의 끝수", () => {
+  const book = business();
+  const gain = (patch: Partial<Book["answers"]>) => calculateIncome(book).finalTax
+    - calculateIncome({ ...book, answers: { ...book.answers, ...patch } }).finalTax;
+  expect(find(book,"children")?.amount).toBe(gain({ children: 1 }));
+  book.answers.children = 1;
+  expect(find(book,"dependents")?.amount).toBe(gain({ dependents: 2 }));
+  book.answers.pensionSavings = 6000000;
+  book.answers.retirementPension = 2999999;
+  expect(find(book,"pension")?.amount).toBe(gain({ retirementPension: 3000000 }));
+  book.answers.retirementPension = 3000000;
+  expect(find(book,"pension")).toBeUndefined();
+});

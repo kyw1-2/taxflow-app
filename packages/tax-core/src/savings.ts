@@ -8,9 +8,7 @@ import {
   type Basis,
   childCutoff,
   basis,
-  bracketOf,
   cardIssueRule,
-  childCredit,
   incomeTaxOn,
   yellowUmbrellaCap,
 } from "./rates";
@@ -145,7 +143,8 @@ export function buildSavings(book: Book, today: string): Saving[] {
   const { answers, profile } = book;
   const purchases = book.entries.filter((entry) => inYear(entry, year) && entry.direction === "purchase");
   const inScope = purchases.filter((entry) => inPeriod(entry, book.period));
-  const marginal = income.base > 0 ? bracketOf(income.base).rate : 0;
+  const answerGain = (patch: Partial<Answers>) =>
+    income.finalTax - calculateIncome({ ...book, answers: { ...answers, ...patch } }).finalTax;
   const general = profile.taxpayer === "general";
   /** 과세표준을 이만큼 줄이면 줄어드는 세금 */
   const taxCut = (amount: number) =>
@@ -247,7 +246,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
     const left = daysUntil(yearEnd, today);
     const cap = yellowUmbrellaCap(income.income, year);
     const room = Math.max(0, cap - (answers.yellowUmbrella ?? 0));
-    const cut = taxCut(room);
+    const cut = answerGain({ yellowUmbrella: cap });
     if (room > 0 && cut > 0 && left >= 0) {
       list.push({
         id: "yellow-umbrella",
@@ -264,7 +263,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
     const savings = answers.pensionSavings ?? 0;
     const retirement = answers.retirementPension ?? 0;
     const pensionRoom = Math.max(0, PENSION_TOTAL_CAP - Math.min(savings, PENSION_SAVINGS_CAP) - retirement);
-    const pensionCut = Math.min(income.finalTax, Math.floor(pensionRoom * income.credits.pensionRate));
+    const pensionCut = answerGain({ retirementPension: retirement + pensionRoom });
     if (pensionRoom > 0 && left >= 0) {
       list.push({
         id: "pension",
@@ -272,8 +271,8 @@ export function buildSavings(book: Book, today: string): Saving[] {
         why: `넣은 돈의 ${income.credits.pensionRate * 100}%를 세금에서 바로 빼 줘요.`,
         amount: pensionCut,
         state: "todo",
-        action: { type: "answer", key: "pensionSavings" },
-        steps: [`연금저축은 ${won(PENSION_SAVINGS_CAP)}, IRP까지 합쳐 ${won(PENSION_TOTAL_CAP)}이 한도예요.`, `12월 31일까지 넣어야 해요 (${wait(left)}).`, "55세 이후 연금으로 받을 돈이라 중간에 빼면 불리해요."],
+        action: { type: "answer", key: pensionRoom + savings > PENSION_SAVINGS_CAP ? "retirementPension" : "pensionSavings" },
+        steps: [`IRP에 ${won(pensionRoom)} 더 넣은 경우예요. 올해 합계액을 적어 주세요.`, `연금저축은 ${won(PENSION_SAVINGS_CAP)}, IRP까지 합쳐 ${won(PENSION_TOTAL_CAP)}이 한도예요.`, `12월 31일까지 넣어야 해요 (${wait(left)}).`, "55세 이후 연금으로 받을 돈이라 중간에 빼면 불리해요."],
         basis: [basis(INCOME, "제59조의3")],
         deadline: yearEnd,
       });
@@ -302,15 +301,15 @@ export function buildSavings(book: Book, today: string): Saving[] {
         basis: [basis(INCOME, "제51조의3")],
       });
     }
-    if (answers.dependents === null) {
+    if (answers.dependents === null && (answers.children ?? 0) < 20) {
       list.push({
         id: "dependents",
         title: "부양가족 1명마다 150만원 공제",
         why: "소득이 없는 배우자, 20세 이하 자녀, 60세 이상 부모님이 해당돼요.",
-        amount: taxCut(1_500_000),
+        amount: answerGain({ dependents: (answers.children ?? 0) + 1 }),
         state: "todo",
         action: { type: "answer", key: "dependents" },
-        steps: ["나를 뺀 가족 수만 적어 주세요. 금액은 1명 기준이에요."],
+        steps: ["자녀를 포함해 나를 뺀 가족 수를 적어 주세요. 이미 반영한 자녀 외에 1명 더 있을 때의 금액이에요."],
         basis: [basis(INCOME, "제50조")],
       });
     }
@@ -319,10 +318,10 @@ export function buildSavings(book: Book, today: string): Saving[] {
         id: "children",
         title: "자녀 세액공제",
         why: `${childCutoff(year)}년 12월 31일까지 태어난 20세 이하 자녀가 있으면 세금을 바로 빼 줘요.`,
-        amount: Math.min(income.finalTax, childCredit(1, year)),
+        amount: answerGain({ children: 1 }),
         state: "todo",
         action: { type: "answer", key: "children" },
-        steps: ["기본공제 대상에 포함한 자녀와 손자녀만 세어 주세요."],
+        steps: ["기본공제 대상에 포함한 자녀와 손자녀만 세어 주세요.", answers.dependents === null ? "자녀 1명의 기본공제까지 포함한 차액이에요." : "기본공제 대상 중 자녀가 1명일 때의 차액이에요."],
         basis: [basis(INCOME, "제59조의2")],
       });
     }
