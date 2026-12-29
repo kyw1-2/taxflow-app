@@ -228,7 +228,6 @@ export function buildSavings(book: Book, today: string): Saving[] {
     });
   }
 
-  const sales = book.entries.filter((entry) => entry.direction === "sale");
   if (general && answers.consumerFacing && vat.lines["20"]!.vat > 0) {
     const { rate, cap } = cardIssueRule(year);
     list.push({
@@ -354,12 +353,18 @@ export function buildSavings(book: Book, today: string): Saving[] {
     }
   }
 
-  if (general && (sales.length > 0 || purchases.length > 0)) {
+  const vatEfile = vat.lines["19"]!.vat;
+  if (vatEfile || income.credits.efile) {
+    const paper = { ...book, answers: { ...answers, selfFiling: false } };
+    const saved = calculateIncome(paper).finalTax - income.finalTax
+      + (general ? calculateVat(paper).payable - vat.payable : 0);
+    const applied = [vatEfile && `부가세 ${won(vatEfile)}`, income.credits.efile && `소득세 ${won(income.credits.efile)}`].filter(Boolean);
+
     list.push({
       id: "efile",
       title: "홈택스로 직접 신고하면 자동 공제",
-      why: "부가세 5천원, 종합소득세 1만원을 빼 줘요. 계산에 이미 넣었어요.",
-      amount: 5_000 + income.credits.efile,
+      why: `${applied.join(", ")}을 공제했어요. 표시 금액은 다른 공제와 한도까지 반영한 차액이에요.`,
+      amount: saved,
       state: "done",
       action: { type: "guide" },
       steps: ["종이로 내면 받을 수 없어요."],
