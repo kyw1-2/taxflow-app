@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { CountButtons, MoneyForm } from "./base";
 
 export interface Ask {
@@ -11,7 +11,7 @@ export interface Ask {
 }
 
 /** 질문은 한 번에 하나만 보인다. 누르면 바로 다음 질문이 나온다. */
-export function Questions({ asks, title }: { asks: Ask[]; title: string }) {
+export function Questions({ asks, title }: { asks: (Ask | { id: string; card: ReactNode })[]; title: string }) {
   const [later, setLater] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const open = asks.filter((ask) => !later.includes(ask.id));
@@ -27,13 +27,13 @@ export function Questions({ asks, title }: { asks: Ask[]; title: string }) {
   }
   const reply = async (value: string | number) => {
     setBusy(true);
-    await ask.answer(value);
+    if ("answer" in ask) await ask.answer(value);
     setBusy(false);
   };
   return (
     <section className="question" id="questions" aria-labelledby="question-title">
       <p className="question-count">{title} <b>{asks.length}</b></p>
-      <div key={ask.id} className="question-main">
+      {"card" in ask ? ask.card : <div key={ask.id} className="question-main">
         <h2 id="question-title">{ask.title}</h2>
         <p>{ask.detail}</p>
         <fieldset disabled={busy}>
@@ -47,7 +47,7 @@ export function Questions({ asks, title }: { asks: Ask[]; title: string }) {
           {ask.type === "count" && <CountButtons label={ask.title} onPick={(value) => void reply(value)} />}
           {ask.type === "money" && <MoneyForm label={ask.title} button="확인" none="없어요" onSave={reply} />}
         </fieldset>
-      </div>
+      </div>}
       <button type="button" className="later" onClick={() => setLater((ids) => [...ids, ask.id])}>나중에 답할게요</button>
     </section>
   );

@@ -168,6 +168,12 @@ svg { flex: none; }
 .counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); gap: 8px; }
 .question .later { justify-self: start; min-height: 44px; text-decoration: underline; text-underline-offset: 3px; color: light-dark(#5d5140, #cbbda8); }
 .question.rest { grid-auto-flow: column; align-items: center; justify-content: space-between; background: var(--wash); }
+.family { display: grid; gap: 8px; }
+.family .field, .family > .button, .family-summary { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 0 14px; min-height: 52px; background: var(--bg); border-radius: var(--r-s); font-weight: 600; }
+.family .field select { width: 5rem; flex: none; min-height: 44px; padding: 0 6px; }
+.family .more p + p { margin-top: 8px; }
+.family-summary { background: var(--wash); padding-block: 10px; font-weight: 400; }
+.family-summary strong { flex: none; color: var(--accent-ink); }
 
 .inline-form { display: flex; flex-wrap: wrap; gap: 8px; }
 .inline-form > input, .money-input, .search { flex: 1 1 130px; min-width: 0; }

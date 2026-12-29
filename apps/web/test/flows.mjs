@@ -1,5 +1,29 @@
 import assert from "node:assert/strict";
 
+export async function family({ page, base, state, look }) {
+  state.mode = "personal";
+  const patches = [];
+  await page.route("**/api/personal", route => {
+    const { answers } = route.request().postDataJSON();
+    patches.push(answers);
+    Object.assign(state.personal.answers, answers);
+    return route.fulfill({ json: state });
+  });
+  await page.goto(base);
+  const child = page.getByLabel(/자녀 · .*부터 출생/);
+  assert.equal(await child.inputValue(), "1", "예전 답 유지");
+  await look("family", page.locator(".family"));
+  await page.getByRole("button", { name: "해당 없음", exact: true }).click();
+  await page.getByRole("button", { name: /가족 공제 · 해당 없음/ }).click();
+  assert.deepEqual(patches, [{ spouse: false, olderChildren: 0, youngerChildren: 0, parents: 0, married: false, newborn: null }]);
+  await child.selectOption("2");
+  await page.getByRole("button", { name: "소득이 적은 배우자" }).click();
+  await page.getByRole("button", { name: "선택 저장" }).click();
+  await page.getByRole("button", { name: /배우자.*2명.*바꾸기/ }).waitFor();
+  assert.equal(patches.length, 2);
+  await page.getByText(/올해 태어나거나/).waitFor();
+}
+
 // 브라우저의 실제 글자색과 가장 가까운 불투명 배경, 클릭 영역을 검사한다.
 export function access() {
   const issues = new Set();

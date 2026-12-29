@@ -7,6 +7,7 @@ import { day, dday, won } from "../lib/format";
 import { Rolling } from "../ui/base";
 import { type Ask, Questions } from "../ui/questions";
 import { SavingList } from "../ui/savings";
+import { FamilyAnswers, FamilyCard } from "../ui/family";
 import { ReviewNotice, UploadButton, UploadHero, UploadReportCard } from "../ui/upload";
 
 export function PersonalHome() {
@@ -46,6 +47,9 @@ export function PersonalHome() {
   const may = result.filing === "income_tax";
   const back = result.refund >= 0;
   const pending = [...book.pays, ...book.items].some(row => row.check && (row.dateMissing || row.date.startsWith(`${book.year}-`)));
+  const family = questions.find(q => q.group === "family");
+  const asks = questions.filter(q => !q.group || q === family).map(q => q === family
+    ? { id: "family", card: <FamilyCard /> } : toAsk(q));
   return (
     <div className="page">
       <UploadReportCard />
@@ -89,7 +93,8 @@ export function PersonalHome() {
         )}
       </section>
       <UploadButton />
-      <Questions asks={questions.map(toAsk)} title="답할 것" />
+      <Questions key={book.year} asks={asks} title="답할 것" />
+      {!family && <FamilyAnswers key={`family-${book.year}`} />}
       {open.length > 0 && result.ready && (
         <section className="block">
           <h2>더 돌려받는 방법</h2>

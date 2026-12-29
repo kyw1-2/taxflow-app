@@ -1,0 +1,68 @@
+import { useState } from "react";
+import { childCutoff, personalQuestions, type PersonalBook } from "@taxflow/tax-core";
+import { useBox } from "../lib/box";
+
+// personalQuestions는 미응답만 주므로 이전 장부와 수정 화면에서도 같은 연도의 전체 묶음을 구한다.
+function family(book: PersonalBook) {
+  const cutoff = childCutoff(book.year);
+  const labels: Record<string, string> = {
+    spouse: "소득이 적은 배우자", olderChildren: `자녀 · ${cutoff}년까지 출생`,
+    youngerChildren: `자녀 · ${cutoff + 1}년부터 출생`, parents: "60세 이상 부모님",
+    married: `${book.year}년 혼인신고 · 첫 공제`,
+  };
+  const answers = { ...book.answers, spouse: null, olderChildren: null, youngerChildren: null, parents: null, married: null };
+  return personalQuestions({ ...book, answers }).filter(q => q.group === "family")
+    .map(q => ({ ...q, label: labels[q.key] ?? q.title }));
+}
+
+export function FamilyAnswers() {
+  const { box: { personal } } = useBox();
+  const [edit, setEdit] = useState(false);
+  const summary = family(personal).flatMap(({ key, label }) => {
+    const value = personal.answers[key];
+    return value ? [value === true ? label : `${label} ${value}명`] : [];
+  });
+  return edit ? <section className="question"><FamilyCard close={() => setEdit(false)} /></section> :
+    <button type="button" className="family-summary" onClick={() => setEdit(true)}>
+      <span><b>가족 공제</b> · {summary.join(", ") || "해당 없음"}</span><strong>바꾸기</strong>
+    </button>;
+}
+
+export function FamilyCard({ close }: { close?: () => void }) {
+  const { box: { personal }, act } = useBox();
+  const fields = family(personal);
+  const [values, setValues] = useState(() => Object.fromEntries(fields.map(q => [q.key, personal.answers[q.key] ?? q.none])));
+  const [busy, setBusy] = useState(false);
+  const save = async (none: boolean) => {
+    const answers = none ? Object.fromEntries(fields.map(q => [q.key, q.none])) : { ...values };
+    // 인원 변경으로 더 이상 맞지 않는 추가 공제를 남기지 않는다.
+    if (!answers.youngerChildren && personal.answers.newborn !== null) answers.newborn = null;
+    if ((personal.answers.seniors ?? 0) > answers.parents) answers.seniors = null;
+    setBusy(true);
+    if (await act("PATCH", "/api/personal", { answers })) close?.();
+    setBusy(false);
+  };
+  return <div className="question-main">
+    <h2 id={close ? undefined : "question-title"}>가족 공제</h2>
+    <p>해당하는 것만 골라 주세요.</p>
+    <fieldset className="family" disabled={busy}>
+      {fields.map(({ key, label, type }) => type === "count" ?
+        <label className="field" key={key}>{label}
+          <select aria-label={label} value={Number(values[key])} onChange={e => setValues({ ...values, [key]: Number(e.target.value) })}>
+            {Array.from({ length: 21 }, (_, n) => <option value={n} key={n}>{n}명</option>)}
+          </select>
+        </label> :
+        <button key={key} type="button" className="button choice" aria-pressed={!!values[key]} onClick={() => setValues({ ...values, [key]: !values[key] })}>
+          {label}<span aria-hidden>{values[key] ? "✓" : "＋"}</span>
+        </button>)}
+      <details className="more"><summary>공제 대상 확인</summary>
+        {fields.map(q => <p key={q.key}><b>{q.label}</b> · {q.detail}</p>)}
+      </details>
+      <div className="choices">
+        <button type="button" className="button quiet" onClick={() => void save(true)}>해당 없음</button>
+        {Object.values(values).some(Boolean) && <button type="button" className="button" onClick={() => void save(false)}>선택 저장</button>}
+      </div>
+      {close && <button type="button" className="later" onClick={close}>취소</button>}
+    </fieldset>
+  </div>;
+}
