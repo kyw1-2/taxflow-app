@@ -3,7 +3,7 @@ import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { PDFFont } from "pdf-lib";
 import { renderForm } from "../../../../services/api/src/forms-pdf";
 import type { Workspace } from "../../../../services/api/src/store";
-import { businessForms, createBook, createPersonalBook, type Entry, type FormId } from "../index";
+import { businessForms, createBook, createPersonalBook, personalForms, type Entry, type FormId } from "../index";
 
 const date = "2026-09-21";
 const fresh = (): Workspace => ({ version: 2, mode: "business", business: createBook(date), personal: createPersonalBook(date) });
@@ -81,3 +81,65 @@ it.each([1, 5, 6, 15, 16, 21, 42])("%i건의 매입처·카드 명세와 표지 
     expect(spy).toHaveBeenCalledTimes(2);
   } finally { spy.mockRestore(); }
 }, 15000);
+
+it("일반과세·단순경비율 대상이 아니거나 다른 장부이면 PDF를 만들지 않는다", async () => {
+  const state = fresh();
+  for (const taxpayer of ["simplified", "exempt"] as const) {
+    state.business.profile.taxpayer = taxpayer;
+    await expect(renderForm("vat", state)).rejects.toMatchObject({ statusCode: 400 });
+  }
+  await expect(renderForm("deduction", state)).rejects.toMatchObject({ statusCode: 400 });
+  state.mode = "personal";
+  state.personal.answers.job = "freelancer";
+  state.personal.answers.bigFreelance = true;
+  await expect(renderForm("income-simple", state)).rejects.toMatchObject({ statusCode: 400 });
+  await expect(renderForm("income", state)).rejects.toMatchObject({ statusCode: 400 });
+});
+
+it.each([0, 100_000_000, 100_000])("매출 %i원: 부가세·매출처·간편장부·소득세 서식 줄을 화면과 대조한다", async supply => {
+  const state = fresh();
+  state.business.period.half = 1;
+  state.business.entries.push(entry(1, { direction: "sale", date: "2026-03-10", supply, vat: supply / 10, total: supply * 1.1 }));
+  if (supply) state.business.entries.push(entry(2, { date: "2026-04-10", supply: 200000, vat: 20000, total: 220000 }));
+  for (const form of businessForms(state.business)) {
+    if (form.id === "purchase-invoices") continue;
+    const [one, two] = await read(form.id, state);
+    const line = (no: string) => form.lines.find(l => l.no === no);
+    if (form.id === "vat") {
+      expect(one!.at(181)).toBe("2026111630");
+      for (const [no, y] of [[9, 519], [16, 659], [18, 699], [30, 962]] as const) {
+        expect.soft(one!.at(y, 695)).toBe(String(line(String(no))?.tax));
+      }
+    } else if (form.id === "sales-invoices") {
+      expect(Number(one!.at(598, 423, 673))).toBe(form.result!.amount);
+    } else if (form.id === "ledger") {
+      expect.soft(two!.at(495)).toBe(String(line("13")?.amount));
+      expect.soft(two!.at(1151)).toBe(String(line("41")?.amount));
+      expect.soft(one!.at(851)).toBe(String(line("22")?.amount));
+    } else if (form.id === "income") {
+      for (const [no, y] of [[19, 440], [23, 529], [37, 855]] as const) expect(one!.at(y)).toBe(String(line(String(no))?.amount));
+    }
+  }
+});
+
+it("공제신고서의 연금·보험료와 합산 신고서의 감면·공제·환급을 화면과 대조한다", async () => {
+  const state = fresh();
+  state.mode = "personal";
+  const p = state.personal;
+  p.answers.smallCompany = "youth";
+  const pay = { id: "w", docIds: [], date, payer: "합성", gross: 68000000, tax: 8000000, pension: 1350000, health: 650000, employment: 55000 };
+  p.pays.push({ ...pay, kind: "yearly" });
+  const deduction = personalForms(p)[0]!;
+  const [, second] = await read(deduction.id, state);
+  for (const [label, y] of [["국민연금", 257], ["건강·고용보험", 375]] as const) {
+    const value = deduction.lines.find(l => l.label === label)!.amount;
+    expect.soft(second!.at(y, 636, 744)).toBe(String(value));
+    expect.soft(second!.at(y, 842)).toBe(String(value));
+  }
+  p.pays.push({ ...pay, id: "f", kind: "freelance", gross: 4000000, tax: 120000 });
+  const simple = personalForms(p)[0]!;
+  const [one, two, three] = await read(simple.id, state);
+  for (const [no, page, y] of [[13, one, 311], [35, one, 817], [36, one, 833], [48, one, 1322], [60, two, 747], [63, two, 841], [100, three, 559]] as const) {
+    expect.soft(page!.at(y, 724), `${no}번`).toBe(String(simple.lines.find(l => l.no === String(no))?.amount));
+  }
+});

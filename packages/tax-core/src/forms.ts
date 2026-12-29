@@ -39,6 +39,7 @@ export interface Missing {
 
 export interface FormView {
   id: FormId;
+  estimateOnly?: boolean;
   title: string;
   official: string;
   /** 어디에 내는지 */
@@ -167,7 +168,8 @@ export function businessForms(book: Book): FormView[] {
   const noSales: Missing[] = sales ? [] : [{ key: "sales", label: "매출 자료(카드 매출, 세금계산서)", kind: "upload" }];
   const forms: FormView[] = [];
 
-  if (profile.taxpayer === "general") {
+  const range = periodRange(book.period);
+  if (profile.taxpayer === "general" && profile.openDate <= range.end) {
     forms.push({
       id: "vat",
       title: "부가가치세 신고서",
@@ -184,12 +186,18 @@ export function businessForms(book: Book): FormView[] {
         { no: "10", label: "세금계산서로 산 것", amount: at("10").supply, tax: at("10").vat },
         { no: "12", label: "세금계산서로 산 장비", amount: at("12").supply, tax: at("12").vat },
         { no: "15", label: "카드·현금영수증으로 산 것", amount: at("15").supply, tax: at("15").vat },
+        { no: "16", label: "공제 전 매입 합계", amount: at("16").supply, tax: at("16").vat, strong: true },
         { no: "17", label: "공제 못 받는 것", amount: at("17").supply, tax: at("17").vat },
-        { no: "18", label: "산 것 합계", amount: at("18").supply, tax: at("18").vat, strong: true },
+        { no: "18", label: "공제받는 매입 합계", amount: at("18").supply, tax: at("18").vat, strong: true },
+        { no: "다", label: "매출세액에서 매입세액을 뺀 금액", tax: at("net").vat },
         { no: "19", label: "전자신고 공제", tax: at("19").vat },
         { no: "20", label: "카드 매출 공제", amount: at("20").supply, tax: at("20").vat },
+        { no: "21", label: "경감·공제 합계", tax: at("21").vat },
         { no: "24", label: "이미 낸 예정고지", tax: at("24").vat },
         { no: "30", label: vat.payable >= 0 ? "낼 세금" : "돌려받을 세금", tax: vat.payable, strong: true },
+        ...["44", "45", "52", "53", "56", "57", "63"].map((no, i) => ({ no,
+          label: ["카드 등 일반 매입", "카드 등 장비 매입", "카드 등 매입 합계", "공제받지 못할 매입", "공제받지 못할 매입 합계", "전자신고 공제 명세", "그 밖의 공제 합계"][i]!,
+          amount: i < 5 ? at(no).supply : undefined, tax: at(no).vat })),
       ]),
       missing: [...identity, ...noSales, ...review, ...(book.answers.vatPrepaid === null ? [{ key: "vatPrepaid", label: `${year}년 ${book.period.half === 1 ? 4 : 10}월에 고지서로 낸 부가세`, kind: "answer" as const, optional: true }] : [])],
       notes: [`${periodLabel(book.period)} (${book.period.half === 1 ? "1~6월" : "7~12월"}) 확정신고 · 전자신고 공제 판단일 ${vat.filingDate} (조특령 제104조의5).`,
@@ -239,7 +247,9 @@ export function businessForms(book: Book): FormView[] {
     }
   }
 
+  if (profile.openDate > `${year}-12-31`) return forms;
   const ledger = ledgerLines(book);
+  const balance = income.revenue - income.expenseTotal;
   const yearAsks = book.entries.filter((entry) => !entry.check && entry.use === "ask" && entry.date.startsWith(`${year}-`)).length;
   const yearReview: Missing[] = yearAsks ? [{ key: "review", label: `업무용인지 고를 지출 ${yearAsks}건`, kind: "review" }] : [];
   forms.push({
@@ -248,13 +258,14 @@ export function businessForms(book: Book): FormView[] {
     official: "소득세법 시행규칙 별지 제74호서식과 부표",
     where: "종합소득세 신고서와 함께 제출",
     due: incomeDue(year),
-    result: { label: "사업으로 번 돈", amount: income.income },
+    result: { label: balance < 0 ? "사업 손실" : "사업으로 번 돈", amount: Math.abs(balance) },
     lines: keep([
       { no: "13", label: "판 돈 합계", amount: ledger.revenue, strong: true },
-      ...ledger.rows.map((row) => ({ no: "", label: row.label, amount: row.amount })),
-      { no: "", label: "비용 합계", amount: ledger.total, strong: true },
-      { no: "", label: "한도를 넘은 접대비", amount: income.entertainOver },
-      { no: "", label: "남은 돈(소득금액)", amount: income.income, strong: true },
+      ...ledger.rows.map((row, i) => ({ no: String(i === 0 ? 15 : 24 + i), label: row.label, amount: row.amount })),
+      { no: "41", label: "부표 비용 합계", amount: ledger.total, strong: true },
+      { no: "16", label: "한도를 넘은 접대비", amount: income.entertainOver },
+      { no: "18", label: "인정된 비용", amount: income.expenseTotal },
+      { no: "22", label: "남은 돈(소득금액)", amount: balance, strong: true },
     ]),
     missing: [...identity, ...yearReview],
     notes: income.assets ? [`장비 ${won(income.assets)}은 감가상각비를 직접 계산해 넣어야 해요.`] : [],
@@ -285,6 +296,7 @@ export function businessForms(book: Book): FormView[] {
       { no: "", label: "표준 세액공제", amount: credits.standard },
       { no: "", label: "전자신고 공제", amount: credits.efile },
       { no: "25", label: "세액공제 합계", amount: credits.total },
+      { no: "31", label: "이미 낸 세금을 빼기 전 금액", amount: income.finalTax },
       { no: "32", label: "이미 낸 세금(중간예납)", amount: income.prepaid },
       { no: "37", label: income.payable >= 0 ? "낼 세금" : "돌려받을 세금", amount: income.payable, strong: true },
     ]),
@@ -296,10 +308,10 @@ export function businessForms(book: Book): FormView[] {
     ],
     notes: ["지방소득세(소득세의 10%)는 위택스에서 따로 신고해요."],
   });
-  const range = periodRange(book.period);
   for (const form of forms) {
     const annual = form.id === "income" || form.id === "ledger";
     if (annual) {
+      if (balance < 0) form.notes.push("장부에는 손실을 음수로 적고, 세금 계산에는 소득을 0원으로 넣었어요. 결손금 신고와 이월 여부를 확인해 주세요.");
       if (income.gifts.revenue) form.notes.push(`소득세법 제25조②에 따라 총수입에 재고 소비·지급 가액 ${won(income.gifts.revenue)}을 포함했어요.`);
       form.notes.push(...income.gifts.review.map(reason => `검토 필요: ${reason}`));
     }
@@ -355,6 +367,10 @@ export function personalForms(book: PersonalBook): FormView[] {
       missing: open,
       notes: [
         ...reviews,
+        "기본·추가공제와 자녀·출산·혼인 공제는 신고서 첫 쪽에 금액 대신 인원이나 표시로 들어가요.",
+        ...(credits.standard ? ["표준세액공제를 적용했어요. 특별공제 대신 표준공제를 선택했는지 회사에 알려 주세요."] : []),
+        ...(of("pensionSavings") || of("retirementPension") || of("housingSavings") ? ["저축 명세서에는 금융회사와 계좌별 금액을 직접 적어 주세요."] : []),
+        ...(of("rent") ? ["월세 명세서에는 계약별 주소와 지급액을 직접 적어 주세요."] : []),
         "회사마다 내는 날이 달라요. 보통 1월 말~2월 초예요.",
         "주민등록번호는 출력한 뒤 직접 적어 주세요. 업로드 원본에는 남아 있어요.",
       ],
@@ -362,24 +378,28 @@ export function personalForms(book: PersonalBook): FormView[] {
   }
   return [{
     id: "income-simple",
+    estimateOnly: !result.simpleOk,
     title: result.simpleOk ? "종합소득세 신고서(단순경비율)" : "종합소득세 예상 계산",
     official: "소득세법 시행규칙 별지 제40호서식(4)",
-    where: "홈택스 → 세금신고 → 종합소득세 → 모두채움/단순경비율 신고",
+    where: result.simpleOk ? "홈택스 → 세금신고 → 종합소득세 → 모두채움/단순경비율 신고" : "장부 또는 기준경비율로 신고할지 확인해 주세요.",
     due: incomeDue(year),
     result: result.ready ? refund : null,
     lines: keep([
-      { no: "", label: "3.3% 떼고 받은 일", amount: result.freelance },
-      { no: "", label: "자동으로 인정되는 비용", amount: result.freelanceExpense },
-      { no: "", label: "월급에서 계산한 소득", amount: result.wageIncome },
+      { no: "76", label: "프리랜서 수입 합계", amount: result.freelance },
+      { no: "78", label: "자동으로 인정되는 비용 합계", amount: result.freelanceExpense },
+      { no: "88", label: "월급에서 계산한 소득", amount: result.wageIncome },
       { no: "13", label: "종합소득금액", amount: result.income, strong: true },
-      { no: "", label: "소득공제 합계", amount: deductions.total },
-      { no: "", label: "과세표준", amount: result.base },
-      { no: "", label: "세율", text: `${Math.round(result.rate * 100)}%` },
-      { no: "", label: "산출세액", amount: result.tax, strong: true },
-      { no: "", label: "산출세액 중 근로소득분", amount: result.wageTax },
-      { no: "", label: "세액감면·공제", amount: result.reduction + credits.total },
-      { no: "", label: "이미 뗀 세금", amount: result.withheld },
-      { no: "", label: refund.label, amount: refund.amount, strong: true },
+      { no: "14", label: "소득공제 합계", amount: deductions.total },
+      { no: "31", label: "과세표준", amount: result.base },
+      { no: "32", label: "세율", text: `${Math.round(result.rate * 100)}%` },
+      { no: "33", label: "산출세액", amount: result.tax, strong: true },
+      { no: "참고", label: "산출세액 중 근로소득분", amount: result.wageTax },
+      { no: "100", label: "중소기업 취업자 감면", amount: result.reduction },
+      { no: "35", label: "근로소득자 감면 합계", amount: result.reduction },
+      { no: "36", label: "세액공제 합계", amount: credits.total },
+      { no: "48", label: "결정세액", amount: result.finalTax, strong: true },
+      { no: "60", label: "이미 뗀 세금", amount: result.withheld },
+      { no: "63", label: refund.label, amount: result.finalTax - result.withheld, strong: true },
     ]),
     missing: open,
     notes: [

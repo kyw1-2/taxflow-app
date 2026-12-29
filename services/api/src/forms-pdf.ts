@@ -9,6 +9,8 @@ import {
   type PersonalBook,
   type SlipSum,
   FREELANCE_CODES,
+  businessForms,
+  personalForms,
   calculateIncome,
   calculatePersonal,
   calculateVat,
@@ -358,24 +360,25 @@ async function ledger(book: Book, { add }: Draft): Promise<void> {
   one.text(561, 152, `${income.year}년`, { size: 9.5, align: "center" });
   head(one, { owner: 180, phone: 645, birth: 645, left: 348, width: 104 }, [189, 224, 263, 295, 327, 359, 393, 430]);
   one.ring(415, 465, 9);
-  const expense = data.total - income.entertainOver;
+  const expense = income.expenseTotal;
   for (const [y, value] of [
     [495, income.revenue], [578, income.revenue], [612, data.total], [649, income.entertainOver], [720, expense], [753, income.revenue - expense], [851, income.revenue - expense],
-  ] as const) one.money(452, y, value, { zero: value === income.revenue });
+  ] as const) one.money(452, y, value, { zero: y !== 649, width: 104 });
   one.text(500, 985, profile.owner, { size: 9, width: 205, wrap: true });
 
   const two = await add(1);
   two.text(598, 153, `${income.year}년`, { size: 9.5, align: "center" });
   head(two, { owner: 180, phone: 625, birth: 625, left: 348, width: 93 }, [191, 224, 259, 285, 311, 338, 365, 390]);
   two.ring(411, 416, 9);
-  two.money(441, 442, data.revenue, { zero: true });
-  two.money(441, 495, data.revenue, { zero: true });
-  two.money(441, 547, data.goods);
-  two.money(441, 597, data.goods);
+  const detail = (y: number, value: number, zero = false) => two.money(441, y, value, { zero, width: 93 });
+  detail(442, data.revenue, true);
+  detail(495, data.revenue, true);
+  detail(547, data.goods);
+  detail(597, data.goods);
   const ys = [783, 805, 828, 850, 873, 895, 918, 940, 962, 983, 1005, 1027, 1049, 1071, 1093];
-  data.rows.slice(1).forEach((row, index) => two.money(441, ys[index]!, row.amount));
-  two.money(441, 1122, data.total - data.goods);
-  two.money(441, 1151, data.total, { zero: true });
+  data.rows.slice(1).forEach((row, index) => detail(ys[index]!, row.amount));
+  detail(1122, data.total - data.goods);
+  detail(1151, data.total, true);
 }
 
 async function income(book: Book, { add }: Draft): Promise<void> {
@@ -412,7 +415,7 @@ async function income(book: Book, { add }: Draft): Promise<void> {
   cell(367, profile.industryCode);
   two.money(411, 395, r.revenue, { zero: true });
   two.money(411, 422, r.expenseTotal, { zero: true });
-  two.money(411, 450, r.income, { zero: true });
+  two.money(411, 450, r.revenue - r.expenseTotal, { zero: true });
   cell(478, start.replaceAll("-", ". "));
   cell(505, end.replaceAll("-", ". "));
 
@@ -460,7 +463,8 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
     return [pick(true), pick(false)] as const;
   };
   const of = (...categories: string[]) => sum((item) => categories.includes(item.category));
-  const paid = (pay: string) => sum((item) => item.pay === pay && countCardPayment(item, book));
+  const paid = (pay: string) => sum(item => item.category === "culture" && r.gross > 70_000_000
+    ? (item.pay ?? "card") === pay : item.pay === pay && countCardPayment(item, book));
   const all = (...categories: string[]) => of(...categories).reduce((acc, value) => acc + value, 0);
   const one = await add(0);
   one.text(754, 138, String(r.year), { align: "right", size: 6.5 });
@@ -498,24 +502,29 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
   lower(462, 60, paid("debit"));
   const cash = paid("cash");
   lower(535, 70, [cash[0] + cash[1], 0]);
-  lower(619, 80, of("culture"));
+  if (r.gross <= 70_000_000) lower(619, 80, of("culture"));
   lower(704, 82, of("market"));
   lower(788, 80, of("transit"));
   lower(914, 120, of("donation", "political", "hometown"));
 
   const two = await add(1);
-  two.money(740, 833, all("housingSavings"));
-  two.money(740, 855, all("housingSavings"));
-  two.money(914, 855, r.deductions.housing);
+  // 합계만 아는 보험료를 전·현 직장이나 건강·고용보험으로 임의 배분하지 않는다.
+  const summary = (y: number, amount: number, deduction: number) => {
+    two.money(740, y, amount, { width: 101 });
+    two.money(914, y, deduction, { width: 69 });
+  };
+  summary(257, r.deductions.pension, r.deductions.pension);
+  summary(375, r.deductions.health, r.deductions.health);
+  two.money(740, 833, all("housingSavings"), { width: 101 });
+  summary(855, all("housingSavings"), r.deductions.housing);
   const { usage } = r.card;
-  [usage.card, usage.debit, usage.cash, usage.culture, usage.market, usage.transit].forEach((value, index) => two.money(740, 1104 + index * 22.4, value));
-  two.money(740, 1238, r.card.total);
-  two.money(914, 1238, r.deductions.card);
+  [usage.card, usage.debit, usage.cash, usage.culture, usage.market, usage.transit].forEach((value, index) => two.money(740, 1102 + index * 22.4, value, { width: 101 }));
+  summary(1238, r.card.total, r.deductions.card);
 
   const three = await add(2);
   const line = (y: number, spent: number, base: number, credit: number) => {
-    three.money(635, y, spent);
-    three.money(809, y, base);
+    three.money(635, y, spent, { width: 85 });
+    three.money(809, y, base, { width: 81 });
     three.money(911, y, credit, { width: 32 });
   };
   const { credits } = r;
@@ -548,13 +557,26 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
   three.money(635, 1075, all("rent"));
   three.money(908, 1075, credits.rent);
   three.text(510, 1143, person.name, { size: 10, width: 284 });
+  const attachment = async (index: 3 | 4) => {
+    const page = await add(index);
+    const savings = index === 3;
+    const x = savings ? 360 : 274;
+    page.text(x, savings ? 157 : 252, person.company, { width: savings ? 218 : 320 });
+    page.text(savings ? 754 : 752, savings ? 157 : 252, person.companyNo, { width: 155 });
+    page.text(x, savings ? 181 : 290, person.name, { width: savings ? 218 : 320 });
+    page.text(x, savings ? 205 : 330, person.address, { width: 345 });
+    page.text(780, savings ? 205 : 341, person.mobile, { width: 115 });
+    return page;
+  };
   if (saving + retirement + all("housingSavings") > 0) {
     three.text(501, 1234, "○", total);
-    await add(3);
+    await attachment(3);
   }
   if (all("rent") > 0) {
     three.text(501, 1262, "○", total);
-    await add(4);
+    const rent = await attachment(4);
+    rent.tick(144, 154);
+    if (answers.noHouse) rent.tick(556, 222);
   }
 }
 
@@ -662,15 +684,15 @@ async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
     three.text(176, 192, "1", { align: "center" });
     three.text(244, 192, wages[0]?.payer || person.company, { align: "center", width: 78 });
     three.text(345, 192, wages[0]?.payerNo || person.companyNo, { align: "center" });
-    three.money(530, 192, r.gross);
+    three.money(530, 192, r.gross, { width: 121 });
     three.money(657, 192, wageDeduction(r.gross));
     three.money(737, 192, r.wageIncome, { width: 74 });
-    three.money(825, 192, r.withheld - jobs.reduce((acc, job) => acc + job.tax, 0));
+    three.money(825, 192, r.withheld - jobs.reduce((acc, job) => acc + job.tax, 0), { width: 82 });
     cell(338, deductions.health);
     cell(383, deductions.housing);
     cell(448, deductions.card);
     cell(492, wageDeductions);
-    cell(581, r.reduction);
+    cell(559, r.reduction);
     cell(625, r.reduction);
     cell(670, credits.wage);
     cell(692, r.bases.insurance);
@@ -689,6 +711,10 @@ async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
 const ZOOM: Record<FormId, number> = { vat: 1.7, "card-slips": 1.7, "sales-invoices": 1.7, "purchase-invoices": 1.7, ledger: 1.5, income: 1.5, deduction: 1.7, "income-simple": 1.7 };
 
 export async function renderForm(id: FormId, workspace: Workspace, today = new Date(Date.now() + 32_400_000).toISOString().slice(0, 10)): Promise<{ name: string; bytes: Uint8Array }> {
+  const forms = workspace.mode === "personal" ? personalForms(workspace.personal) : workspace.mode === "business" ? businessForms(workspace.business) : [];
+  if (!forms.some(form => form.id === id && !form.estimateOnly)) {
+    throw Object.assign(new Error("현재 장부에 맞는 신고서가 아니에요."), { statusCode: 400 });
+  }
   const { file, name } = FORM_FILES[id];
   const [template, fontBytes] = await Promise.all([
     readFile(path.join(REPO_ROOT, "data/forms", file)),
