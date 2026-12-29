@@ -50,6 +50,10 @@ export interface InventoryUse {
 export interface Entry {
   id: string;
   docIds: string[];
+  /** 둘 이상의 자료가 합쳐질 때만, 삭제 시 복구할 원본별 값을 보관한다. */
+  sources?: Array<{ docId: string } & Pick<Entry, "supply" | "vat" | "vatMissing" | "merchantNo" |
+    "approvalNo" | "originalApprovalNo" | "cardNo" | "registered" | "vatBlocked" | "electronic">>;
+  amountEdited?: boolean;
   date: string;
   merchant: string;
   merchantNo?: string;

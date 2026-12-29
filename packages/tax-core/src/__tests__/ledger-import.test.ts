@@ -31,3 +31,37 @@ it("부분취소 잔액·원승인번호·기존 음수", () => {
   expect(card(["2026-07-30","문구점",11000],["2026-08-02","문구점",-11000])[1]?.check).toBeFalsy();
   expect(card(["2026-08-02","문구점",-11000])[0]?.check).toBeTruthy();
 });
+
+function merged() {
+  const book = bookOf();
+  const row = card(approval)[0]!;
+  addEntries(book, entriesFromTable(book,[{ ...row, approvalNo: undefined }],"d1"));
+  addEntries(book, entriesFromTable(book,[{ ...row, supply: 10000, vat: 1000, vatMissing: undefined,
+    vatBlocked: "불공제", registered: true, cardNo: "1111", merchantNo: "가상번호" }],"d2"));
+  expect(book.entries).toHaveLength(1);
+  expect(book.entries[0]?.vat).toBe(1000);
+  return JSON.parse(JSON.stringify(book)) as typeof book;
+}
+it("삭제한 원본의 세액과 식별값만 회수", () => {
+  const book = merged();
+  patchEntry(book, book.entries[0]!.id, { use: "personal" });
+  removeDoc(book, "d2");
+  const e = book.entries[0]!;
+  expect(e).toMatchObject({ supply: 11000, vat: 0, vatMissing: true, use: "personal" });
+  expect([e.vatBlocked, e.approvalNo, e.cardNo, e.merchantNo, e.registered].filter(Boolean)).toEqual([]);
+  const reverse = merged();
+  removeDoc(reverse, "d1");
+  expect(reverse.entries[0]).toMatchObject({ vat: 1000, approvalNo: "123456" });
+});
+it("직접 쓴 금액 보존과 원본 충돌 해소", () => {
+  const book = merged();
+  patchEntry(book,book.entries[0]!.id,{ supply: 10500, vat: 500 });
+  removeDoc(book, "d2");
+  expect(book.entries[0]).toMatchObject({ supply: 10500, vat: 500 });
+  const conflict = merged();
+  addEntries(conflict,entriesFromTable(conflict,[{ ...card(approval)[0]!, vatMissing: undefined, supply: 10500, vat: 500 }],"d3"));
+  expect(conflict.entries[0]?.check).toBeTruthy();
+  removeDoc(conflict,"d2");
+  expect(conflict.entries[0]?.check).toBeFalsy();
+  expect(conflict.entries[0]?.vat).toBe(500);
+});

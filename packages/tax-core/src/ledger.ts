@@ -71,6 +71,38 @@ export function isSame(a: Entry, b: Entry): boolean {
   return x === y || (x.length >= 2 && y.length >= 2 && (x.includes(y) || y.includes(x)));
 }
 
+const CONFLICT = "같은 거래의 원본마다 공급가액이나 부가세가 달라요. 연결된 원본을 모두 대조해 주세요.";
+
+function sourcesOf(entry: Entry): NonNullable<Entry["sources"]> {
+  const { supply, vat, vatMissing, merchantNo, approvalNo, originalApprovalNo, cardNo, registered, vatBlocked, electronic } = entry;
+  return entry.sources ?? entry.docIds.map(docId => ({
+    docId, supply, vat, vatMissing, merchantNo, approvalNo, originalApprovalNo, cardNo, registered, vatBlocked, electronic,
+  }));
+}
+
+function rebuild(entry: Entry) {
+  const sources = entry.sources;
+  if (!sources?.length) return;
+  const known = sources.filter(s => !s.vatMissing);
+  const first = known[0] ?? sources[0]!;
+  if (entry.check === CONFLICT) delete entry.check;
+  if (!entry.amountEdited) {
+    entry.supply = first.supply;
+    entry.vat = first.vat;
+    entry.total = first.supply + first.vat;
+    entry.vatMissing = first.vatMissing;
+    if (known.some(s => s.vat !== first.vat || s.supply !== first.supply)) entry.check ??= CONFLICT;
+  }
+  entry.merchantNo = sources.find(s => s.merchantNo)?.merchantNo;
+  entry.approvalNo = sources.find(s => s.approvalNo)?.approvalNo;
+  entry.originalApprovalNo = sources.find(s => s.originalApprovalNo)?.originalApprovalNo;
+  entry.cardNo = sources.find(s => s.cardNo)?.cardNo;
+  entry.registered = sources.find(s => s.registered !== undefined)?.registered;
+  entry.electronic = sources.find(s => s.electronic !== undefined)?.electronic;
+  entry.vatBlocked = sources.find(s => s.vatBlocked)?.vatBlocked;
+  if (sources.length === 1) delete entry.sources;
+}
+
 export interface AddResult {
   added: Entry[];
   duplicates: number;
@@ -87,19 +119,9 @@ export function addEntries(book: Book, entries: Entry[]): AddResult {
     if (twin) {
       matched.add(twin.id);
       duplicates += 1;
+      twin.sources = [...sourcesOf(twin), ...sourcesOf(entry)];
       twin.docIds = [...new Set([...twin.docIds, ...entry.docIds])];
-      if (!twin.vatMissing && !entry.vatMissing && (entry.vat !== twin.vat || entry.supply !== twin.supply)) {
-        twin.check = "같은 거래의 원본마다 공급가액이나 부가세가 달라요. 연결된 원본을 모두 대조해 주세요.";
-      } else if (twin.vatMissing && !entry.vatMissing && !entry.check) {
-        twin.supply = entry.supply;
-        twin.vat = entry.vat;
-        delete twin.vatMissing;
-      }
-      twin.merchantNo ??= entry.merchantNo;
-      twin.approvalNo ??= entry.approvalNo;
-      twin.cardNo ??= entry.cardNo;
-      twin.registered ??= entry.registered;
-      twin.vatBlocked ??= entry.vatBlocked;
+      rebuild(twin);
       continue;
     }
     book.entries.push(entry);
@@ -293,6 +315,7 @@ export function patchEntry(book: Book, id: string, patch: EntryPatch): { entry: 
   if (entry.gift && patch.gift === undefined && Object.keys(fields).length) entry.gift.deducted = false;
   Object.assign(entry, fields);
   if (patch.supply !== undefined || patch.vat !== undefined) {
+    entry.amountEdited = true;
     entry.total = entry.supply + entry.vat;
     delete entry.vatMissing;
   }
@@ -360,7 +383,15 @@ export function removeDoc(book: Book, docId: string): void {
   }
   book.docs = book.docs.filter((doc) => doc.id !== docId);
   book.entries = book.entries
-    .map((entry) => ({ ...entry, docIds: entry.docIds.filter((id) => id !== docId) }))
+    .map((entry) => {
+      if (!entry.docIds.includes(docId)) return entry;
+      const next = { ...entry, docIds: entry.docIds.filter(id => id !== docId) };
+      if (next.sources) {
+        next.sources = next.sources.filter(s => s.docId !== docId);
+        rebuild(next);
+      }
+      return next;
+    })
     .filter((entry) => entry.docIds.length > 0);
   reconcileCards(book.entries);
 }
