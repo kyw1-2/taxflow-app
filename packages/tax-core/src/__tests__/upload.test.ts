@@ -81,3 +81,16 @@ it("개인 혼합 통화에서 정상 원화 지출 유지", async () => {
   expect(results[0].message).toContain("원화");
   expect(state.personal.items.filter((i: any) => i.docIds.includes(results[0].docId)).map((i: any) => i.amount)).toEqual([12300]);
 });
+
+it("뒤늦은 원승인과 삭제에 맞춰 파일 상태도 갱신", async () => {
+  await mode("business");
+  const first = (await upload(header+"2025-09-01,가상가게,-12300,123789")).json();
+  const id = first.results[0].docId;
+  const doc = (state: any) => state.business.docs.find((d: any) => d.id === id);
+  expect(doc(first.state).status).toBe("check");
+  const next = (await upload(header+"2025-08-02,가상가게,12300,123789")).json();
+  expect(doc(next.state).status).toBe("done");
+  const removed = (await app.inject({method:"DELETE",url:"/api/documents/"+next.results[0].docId})).json();
+  expect(doc(removed).status).toBe("check");
+  expect(doc(removed).message).toContain("원승인");
+});

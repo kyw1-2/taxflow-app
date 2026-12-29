@@ -48,7 +48,7 @@ import {
   todayKst,
   withWorkspace,
 } from "./store";
-import { type UploadResult, ingestFile, markRemoved, reconcilePersonal } from "./upload";
+import { type UploadResult, ingestFile, markRemoved, refreshTables } from "./upload";
 
 const WEB_DIST = process.env.TAXFLOW_WEB_DIST
   ? path.resolve(process.env.TAXFLOW_WEB_DIST)
@@ -158,6 +158,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     const visitor = visitorOf(request, reply);
     return withWorkspace(visitor, async (workspace) => {
       await work(workspace, visitor);
+      refreshTables(workspace);
       return view(workspace);
     });
   };
@@ -230,7 +231,6 @@ export async function buildServer(): Promise<FastifyInstance> {
     change(request, reply, (workspace) => {
       removeDoc(workspace.business, idOf(request));
       removePersonalDoc(workspace.personal, idOf(request));
-      reconcilePersonal(workspace.personal);
     }));
   app.post("/api/documents/:id/flip", (request, reply) =>
     change(request, reply, ({ business }) => {
@@ -341,13 +341,11 @@ export async function buildServer(): Promise<FastifyInstance> {
         delete item.check;
         delete item.dateMissing;
       }
-      reconcilePersonal(personal);
     }));
   app.delete("/api/items/:id", (request, reply) =>
     change(request, reply, ({ personal }) => {
       markRemoved(personal.docs, personal.items, idOf(request));
       personal.items = personal.items.filter((item) => item.id !== idOf(request));
-      reconcilePersonal(personal);
     }));
 
   app.post("/api/demo", (request, reply) =>

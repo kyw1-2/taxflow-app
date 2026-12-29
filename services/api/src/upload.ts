@@ -34,7 +34,8 @@ export interface UploadResult {
 const MAX_DOCS = 2_000;
 const MAX_SHARED_DOCS = 60;
 
-type IndexedDoc = Doc & { rowIds?: string[]; removed?: number[] };
+type TableInfo = { rowIds?: string[]; summary?: string; issue?: string };
+type IndexedDoc = Doc & TableInfo & { removed?: number[] };
 type Linked = { id: string; docIds: string[] };
 
 export function markRemoved(docs: IndexedDoc[], rows: Linked[], id: string) {
@@ -48,33 +49,45 @@ export function markRemoved(docs: IndexedDoc[], rows: Linked[], id: string) {
   }
 }
 
-type Outcome = Pick<Doc, "type" | "status" | "message" | "fields" | "entryCount" | "duplicateCount"> & { unsure?: boolean; rowIds?: string[] };
+type Outcome = Pick<Doc, "type" | "status" | "message" | "fields" | "entryCount" | "duplicateCount"> & TableInfo & { unsure?: boolean };
 const failure = (message: string): Outcome => ({ type: "unknown", status: "failed", message, fields: [], entryCount: 0, duplicateCount: 0 });
 
 // 개인은 양수 지출을 기존처럼 합산하되 취소의 근거가 되는 거래를 묶음 안에 보존한다.
 type CardItem = DeductItem & { purchases?: CardRecord[] };
-export function reconcilePersonal(personal: Workspace["personal"]) {
+function reconcilePersonal(personal: Workspace["personal"]) {
   const items: CardItem[] = personal.items;
   reconcileCards(items.flatMap(item => item.purchases ?? []));
-  const pending = new Set<string>();
   for (const item of items) {
     if (!item.purchases) continue;
     if (item.check === REFUND_CHECK) delete item.check;
     if (item.purchases.some(row => row.check === REFUND_CHECK)) {
       item.check ??= REFUND_CHECK;
-      for (const id of item.docIds) pending.add(id);
     }
   }
-  for (const doc of personal.docs) {
-    if (doc.type !== "table" || doc.status === "failed") continue;
-    if (pending.has(doc.id)) {
-      doc.status = "check";
-      doc.message = REFUND_CHECK;
-    } else if (doc.message === REFUND_CHECK) {
-      doc.status = "done";
-      doc.message = "승인과 취소 내역을 대조했어요.";
+}
+
+/** 승인이나 원본이 추가·삭제되면 파일 목록에도 지금 보류된 이유만 보여 준다. */
+export function refreshTables(workspace: Workspace) {
+  reconcilePersonal(workspace.personal);
+  const update = (docs: IndexedDoc[], rows: (Linked & { check?: string })[]) => {
+    const checks = new Map<string, string[]>();
+    for (const row of rows) {
+      if (!row.check) continue;
+      for (const id of row.docIds) {
+        if (!checks.has(id)) checks.set(id, []);
+        checks.get(id)!.push(row.check);
+      }
     }
-  }
+    for (const doc of docs) {
+      if (!doc.summary) continue;
+      const pending = checks.get(doc.id) ?? [];
+      doc.status = pending.length || doc.issue ? "check" : "done";
+      doc.message = [doc.summary, doc.issue, pending.length ? `확인 전 ${pending.length}건을 계산에서 제외했어요` : "",
+        ...new Set(pending)].filter(Boolean).join(" · ");
+    }
+  };
+  update(workspace.business.docs, workspace.business.entries);
+  update(workspace.personal.docs, workspace.personal.items);
 }
 
 function apply(workspace: Workspace, read: ReadResult, name: string, docId: string): Outcome {
@@ -124,7 +137,7 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
     });
     return {
       ...parts[0]!, status: issue ? "check" : "done",
-      message: [`개인 지출 ${purchasesCount}건을 공제 종류별로 나눴어요.`, issue].filter(Boolean).join(" · "),
+      summary: `개인 지출 ${purchasesCount}건을 공제 종류별로 나눴어요.`, issue,
       fields: parts.flatMap(part => part.fields.map(field => ({ ...field, label: `${part.year}년 ${field.label}` }))),
       entryCount: parts.reduce((n, part) => n + part.entryCount, 0),
     };
@@ -137,17 +150,13 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
   }));
   const { added, duplicates, rowIds } = addEntries(business, entries);
   const skipped = tables.reduce((acc, table) => acc + table.skipped, 0);
-  const pending = business.entries.filter((e) => e.check && e.docIds.includes(docId)).length;
+  const summary = [
+    tables.map(table => table.title).join(", "),
+    duplicates ? `이미 있던 ${duplicates}건은 한 번만 셈했어요` : "",
+    skipped ? `읽지 못한 ${skipped}줄은 뺐어요` : "",
+  ].filter(Boolean).join(" · ");
   return {
-    type: "table",
-    status: pending || issue ? "check" : "done",
-    message: [
-      tables.map((table) => table.title).join(", "),
-      pending ? `원본 확인 전 ${pending}건을 계산에서 제외했어요` : "",
-      duplicates ? `이미 있던 ${duplicates}건은 한 번만 셈했어요` : "",
-      issue,
-      skipped ? `읽지 못한 ${skipped}줄은 뺐어요` : "",
-    ].filter(Boolean).join(" · "),
+    type: "table", status: "done", summary, message: summary, issue,
     fields: [],
     entryCount: added.length,
     duplicateCount: duplicates,
@@ -208,8 +217,8 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
         workspace.personal.items.push(...items.filter(selected));
         workspace.personal.pays.push(...pays.filter(selected));
         prior.rowIds = prior.rowIds.map((id,i) => removed.has(i) ? rows[i]!.id : id);
-        reconcilePersonal(workspace.personal);
       }
+      refreshTables(workspace);
       delete prior.removed;
       return { ...prior, message: `삭제한 ${removed.size}건을 다시 넣었어요.` };
     }
@@ -219,7 +228,7 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
       id: docId, name, ext: sniff(file.buffer, name), size: file.buffer.length, sha256, uploadedAt: new Date().toISOString(), ...outcome,
     };
     book.docs.unshift(doc);
-    if (mode === "personal") reconcilePersonal(workspace.personal);
+    refreshTables(workspace);
     if (workspace.mode === "business" && doc.entryCount > 0 && workspace.business.entries.some(e => !e.check && e.docIds.includes(docId))) {
       settlePeriod(workspace.business);
     }
