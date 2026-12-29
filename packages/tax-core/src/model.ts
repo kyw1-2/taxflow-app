@@ -63,6 +63,8 @@ export interface Entry {
   reason: string;
   use: Use;
   approvalNo?: string;
+  originalApprovalNo?: string;
+  partialRefund?: boolean;
   cardNo?: string;
   /** 전자세금계산서인지. 합계표에서 전자/그 외 칸이 갈린다. */
   electronic?: boolean;

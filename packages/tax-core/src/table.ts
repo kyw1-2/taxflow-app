@@ -13,6 +13,8 @@ export interface TableRow {
   vat: number;
   total: number;
   approvalNo?: string;
+  originalApprovalNo?: string;
+  partialRefund?: boolean;
   cardNo?: string;
   hint: string;
   electronic?: boolean;
@@ -42,6 +44,7 @@ type Column =
   | "foreign"
   | "won"
   | "total"
+  | "original"
   | "approval"
   | "card"
   | "deduct"
@@ -63,6 +66,7 @@ const COLUMNS: [Column, RegExp][] = [
   ["won", /^(원화(환산|이용|결제|청구|승인)?(금액|액)?|((이용|승인|결제|청구|거래|사용)?금액|원화환산금액)\((원화?|KRW|₩)\)|KRW)$/i],
   ["foreign", /^((외화|현지|해외|미화)(이용|승인)?(금액|액)|.*금액\(([A-Z]{3}|외화|현지통화|달러)\))$/i],
   ["total", /^(합계금액|합계|총금액|총액|승인금액|이용금액|거래금액|사용금액|매출금액|결제금액|금액|이용금액\(원\)|승인금액\(원\)|매입금액|국내이용금액.*)$/],
+  ["original", /^(원|당초)승인번호$/],
   ["approval", /^승인(번호|No\.?)$/i],
   ["card", /^(카드번호|이용카드|카드No\.?|카드)$/i],
   ["deduct", /^(공제여부결정|공제여부|공제구분|공제)$/],
@@ -180,7 +184,11 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
     vat ??= 0;
     supply ??= total - vat;
 
-    const status = key(at(row, "status"));
+    const status = (columns.get("status") ?? []).map(i => {
+      const value = key(row[i]);
+      if (key(rows[header.index]?.[i]) === "취소여부" && /^(Y|예|1)$/i.test(value)) return "취소";
+      return /^(미취소|취소아님|취소불가)$/.test(value) ? "" : value;
+    }).join(" ");
     if (/거절|실패|한도초과/.test(status)) continue;
     if (/취소|반품|환불/.test(status) && total > 0) {
       supply = -supply;
@@ -218,6 +226,8 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
       vat,
       total,
       approvalNo: String(at(row, "approval") ?? "").trim() || undefined,
+      originalApprovalNo: key(at(row, "original")) || undefined,
+      partialRefund: /부분취소/.test(status) || undefined,
       cardNo: String(at(row, "card") ?? "").trim() || undefined,
       hint: (columns.get("item") ?? []).map((index) => String(row[index] ?? "")).join(" ").trim(),
       electronic: isInvoice ? !/종이/.test(label) : undefined,
@@ -235,6 +245,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
     });
   }
   if (!result.length && !issues.size) return null;
+  reconcileCards(result);
   const direction = result[0]?.direction === "sale" ? "매출" : "매입";
   const kind = isInvoice ? (isFreeInvoice ? "계산서" : "세금계산서") : isCash ? "현금영수증" : "카드";
   return {
@@ -244,4 +255,48 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
     issue: [...issues].join(" ") || undefined,
     unsure: fileDirection === null && !(own && isInvoice),
   };
+}
+
+export const REFUND_CHECK = "짝이 되는 원승인을 확인할 수 없어요. 승인 내역도 올려 주세요.";
+export type CardRecord = Pick<TableRow, "date" | "direction" | "evidence" | "total" | "merchant" |
+  "merchantNo" | "approvalNo" | "originalApprovalNo" | "partialRefund" | "cardNo" | "check">;
+
+/** 원승인이 늦게 들어오거나 삭제될 수 있어 날짜순으로 잔액을 다시 계산한다. */
+export function reconcileCards(rows: CardRecord[]) {
+  const remaining = new Map<CardRecord, number>();
+  const approvals = new Map<string, CardRecord[]>();
+  const name = (r: CardRecord) => r.merchant.replace(/\s/g, "").toLowerCase();
+  const keys = (r: CardRecord) => [
+    name(r) && name(r) !== "이름없음" ? "m" + name(r) : "",
+    r.merchantNo ? "b" + r.merchantNo : "",
+    (r.originalApprovalNo || r.approvalNo) ? "a" + (r.originalApprovalNo || r.approvalNo) : "",
+  ].filter(Boolean);
+  const refunds: CardRecord[] = [];
+  for (const row of rows) {
+    if (row.check === REFUND_CHECK) delete row.check;
+    if (row.check || row.evidence !== "card") continue;
+    if (row.total < 0) { refunds.push(row); continue; }
+    remaining.set(row, row.total);
+    for (const key of keys(row)) {
+      if (!approvals.has(key)) approvals.set(key, []);
+      approvals.get(key)!.push(row);
+    }
+  }
+  for (const r of refunds.sort((a,b) => a.date.localeCompare(b.date))) {
+    const ref = r.originalApprovalNo || r.approvalNo;
+    const amount = -r.total;
+    const candidates = new Set(keys(r).flatMap(k => approvals.get(k) ?? []));
+    const matches = [...candidates].filter(a => {
+      if (a.date > r.date || a.direction !== r.direction || remaining.get(a)! < amount) return false;
+      if (a.cardNo && r.cardNo && a.cardNo !== r.cardNo) return false;
+      if (a.merchantNo && r.merchantNo ? a.merchantNo !== r.merchantNo : name(a) !== name(r)) return false;
+      if (ref && a.approvalNo) return ref === a.approvalNo;
+      return !r.originalApprovalNo && (r.partialRefund || amount === a.total);
+    });
+    const exact = ref ? matches.filter(a => a.approvalNo === ref) : [];
+    const pool = exact.length ? exact : matches;
+    const original = pool.length === 1 ? pool[0] : undefined;
+    if (original) remaining.set(original, remaining.get(original)! - amount);
+    else r.check = REFUND_CHECK;
+  }
 }

@@ -3,7 +3,7 @@ import type { Extraction } from "./extract";
 import type { AccountCode, Book, Doc, DocField, Entry, Evidence, Period, Profile, Use } from "./model";
 import { DOC_LABEL, periodOf, periodRange, selectPeriod } from "./model";
 import { merchantKey, won } from "./parse";
-import type { TableRow } from "./table";
+import { reconcileCards, REFUND_CHECK, type TableRow } from "./table";
 
 let counter = 0;
 /** 시험에서 바꿔 끼울 수 있게 두는 아이디 생성기 */
@@ -60,7 +60,8 @@ function toEntry(book: Book, draft: Draft, docId: string): Entry {
 /** 같은 거래가 카드 영수증 사진과 홈택스 목록에 둘 다 있어도 한 번만 넣는다. */
 export function isSame(a: Entry, b: Entry): boolean {
   if (a.date !== b.date || a.direction !== b.direction || a.total !== b.total) return false;
-  if (a.check || b.check) return false;
+  if ((a.check && a.check !== REFUND_CHECK) || (b.check && b.check !== REFUND_CHECK)) return false;
+  if (a.cardNo && b.cardNo && a.cardNo !== b.cardNo) return false;
   if (a.approvalNo && b.approvalNo && digits(a.approvalNo).length >= 6) {
     return digits(a.approvalNo) === digits(b.approvalNo);
   }
@@ -104,6 +105,7 @@ export function addEntries(book: Book, entries: Entry[]): AddResult {
     book.entries.push(entry);
     added.push(entry);
   }
+  reconcileCards(book.entries);
   return { added, duplicates };
 }
 
@@ -305,6 +307,7 @@ export function patchEntry(book: Book, id: string, patch: EntryPatch): { entry: 
     delete entry.dateMissing;
   }
   entry.edited = true;
+  reconcileCards(book.entries);
   let also = 0;
   if ((patch.account || patch.use) && entry.direction === "purchase" && !entry.check) {
     if (entry.use === "ask") entry.use = "business";
@@ -359,6 +362,7 @@ export function removeDoc(book: Book, docId: string): void {
   book.entries = book.entries
     .map((entry) => ({ ...entry, docIds: entry.docIds.filter((id) => id !== docId) }))
     .filter((entry) => entry.docIds.length > 0);
+  reconcileCards(book.entries);
 }
 
 export const profileReady = (profile: Profile) => Boolean(profile.bizNo && profile.name);
@@ -375,5 +379,6 @@ export function flipDoc(book: Book, docId: string): number {
     if (direction === "sale" && entry.vatMissing) entry.check ??= "매출 부가세를 확인해 주세요.";
     count += 1;
   }
+  reconcileCards(book.entries);
   return count;
 }

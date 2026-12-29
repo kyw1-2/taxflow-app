@@ -26,6 +26,7 @@ import {
   nextId,
   patchEntry,
   removeDoc,
+  reconcileCards,
   removePersonalDoc,
 } from "@taxflow/tax-core";
 import { renderExcel } from "./excel";
@@ -253,7 +254,10 @@ export async function buildServer(): Promise<FastifyInstance> {
       if (patch.confirm) settlePeriod(business);
     }));
   app.delete("/api/entries/:id", (request, reply) =>
-    change(request, reply, ({ business }) => { business.entries = business.entries.filter((entry) => entry.id !== idOf(request)); }));
+    change(request, reply, ({ business }) => {
+      business.entries = business.entries.filter((entry) => entry.id !== idOf(request));
+      reconcileCards(business.entries);
+    }));
   app.patch("/api/answers", (request, reply) =>
     change(request, reply, ({ business }) => { changeAnswers(business, clean(parse(answersSchema, request.body))); }));
   app.patch("/api/vat-filing-date", (request, reply) =>
