@@ -56,6 +56,8 @@ const WEB_DIST = process.env.TAXFLOW_WEB_DIST
   ? path.resolve(process.env.TAXFLOW_WEB_DIST)
   : path.join(REPO_ROOT, "apps/web/dist");
 const VERSION = version;
+/** 화면의 "되돌리기"가 떠 있는 시간보다 길게 둔다. */
+const UNDO_MS = 30_000;
 const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 
 const money = z.number().int().min(0).max(1_000_000_000_000);
@@ -155,14 +157,31 @@ export async function buildServer(): Promise<FastifyInstance> {
     request.headers.cookie = `tf_box=${id}`;
     return id;
   };
-  const view = (workspace: Workspace) => ({ ...workspace, today: todayKst(), shared: SHARED, appVersion: VERSION });
-  const change = (request: FastifyRequest, reply: FastifyReply, work: (workspace: Workspace, visitor: string | null) => Promise<void> | void) => {
+  const view = ({ before: _before, ...workspace }: Workspace) => ({ ...workspace, today: todayKst(), shared: SHARED, appVersion: VERSION });
+  const change = (request: FastifyRequest, reply: FastifyReply, work: (workspace: Workspace, before: Workspace["before"]) => Promise<void> | void) => {
     const visitor = visitorOf(request, reply);
-    return withWorkspace(visitor, async (workspace) => {
-      await work(workspace, visitor);
+    return withWorkspace(visitor, async (workspace, before) => {
+      await work(workspace, before);
       refreshTables(workspace);
       return view(workspace);
     });
+  };
+  /** 바로 지우되 잠깐 되돌릴 수 있게 직전 장부를 남긴다. 다음 변경이나 30초 뒤에는 원본까지 지운다. */
+  const undoing = new Map<string | null, NodeJS.Timeout>();
+  app.addHook("onClose", () => undoing.forEach((timer) => clearTimeout(timer)));
+  const remove = async (request: FastifyRequest, reply: FastifyReply, work: (workspace: Workspace) => void) => {
+    const next = await change(request, reply, (workspace) => {
+      const { business, personal } = structuredClone(workspace);
+      work(workspace);
+      workspace.before = { business, personal };
+    });
+    const visitor = visitorOf(request, reply);
+    clearTimeout(undoing.get(visitor));
+    undoing.set(visitor, setTimeout(() => {
+      undoing.delete(visitor);
+      void withWorkspace(visitor, () => undefined).catch((error) => app.log.error(error));
+    }, UNDO_MS).unref());
+    return next;
   };
   const idOf = (request: FastifyRequest) => (request.params as { id: string }).id;
 
@@ -231,7 +250,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       .send(buffer);
   });
   app.delete("/api/documents/:id", (request, reply) =>
-    change(request, reply, (workspace) => {
+    remove(request, reply, (workspace) => {
       removeDoc(workspace.business, idOf(request));
       removePersonalDoc(workspace.personal, idOf(request));
     }));
@@ -268,7 +287,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       if (patch.confirm) settlePeriod(business, todayKst());
     }));
   app.delete("/api/entries/:id", (request, reply) =>
-    change(request, reply, ({ business }) => {
+    remove(request, reply, ({ business }) => {
       markRemoved(business.docs, business.entries, idOf(request));
       business.entries = business.entries.filter((entry) => entry.id !== idOf(request));
       reconcileLedger(business);
@@ -321,7 +340,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       }
     }));
   app.delete("/api/pays/:id", (request, reply) =>
-    change(request, reply, ({ personal }) => {
+    remove(request, reply, ({ personal }) => {
       markRemoved(personal.docs, personal.pays, idOf(request));
       personal.pays = personal.pays.filter((item) => item.id !== idOf(request));
     }));
@@ -348,9 +367,15 @@ export async function buildServer(): Promise<FastifyInstance> {
       }
     }));
   app.delete("/api/items/:id", (request, reply) =>
-    change(request, reply, ({ personal }) => {
+    remove(request, reply, ({ personal }) => {
       markRemoved(personal.docs, personal.items, idOf(request));
       personal.items = personal.items.filter((item) => item.id !== idOf(request));
+    }));
+
+  app.post("/api/undo", (request, reply) =>
+    change(request, reply, (workspace, before) => {
+      if (!before) throw new UserError("그 뒤에 바뀐 내용이 있어 되돌리지 못했어요.", 409);
+      Object.assign(workspace, before);
     }));
 
   app.post("/api/demo", (request, reply) =>

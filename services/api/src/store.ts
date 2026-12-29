@@ -28,6 +28,8 @@ export interface Workspace {
   mode: Mode | null;
   business: Book;
   personal: PersonalBook;
+  /** 방금 지운 것을 되돌리기 위한 직전 장부. 다음 변경이 저장되면 사라진다. */
+  before?: Pick<Workspace, "business" | "personal">;
 }
 
 export const todayKst = () => new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
@@ -123,7 +125,7 @@ async function syncDirectory(dir: string) {
   try { await handle.sync(); } finally { await handle.close(); }
 }
 
-const originalIds = (ws: Workspace) => new Set([...ws.business.docs, ...ws.personal.docs].map(d => d.id));
+const originalIds = (ws: Workspace) => new Set([ws, ...(ws.before ? [ws.before] : [])].flatMap(({ business, personal }) => [...business.docs, ...personal.docs]).map(d => d.id));
 
 // 장부가 확정된 뒤에만 참조되지 않는 원본을 지운다. 중단된 저장도 다음 저장 때 회수한다.
 async function cleanup(visitor: string | null, keep: Set<string>) {
@@ -141,7 +143,11 @@ async function cleanup(visitor: string | null, keep: Set<string>) {
 
 export async function saveWorkspace(visitor: string | null, workspace: Workspace): Promise<void> {
   const file = stateFile(visitor);
-  const data = JSON.stringify(workspace);
+  let data = JSON.stringify(workspace);
+  if (visitor && workspace.before && Buffer.byteLength(data) > MAX_STATE_BYTES) {
+    delete workspace.before;
+    data = JSON.stringify(workspace);
+  }
   if (visitor) {
     if (Buffer.byteLength(data) > MAX_STATE_BYTES) throw new CapacityError("장부 용량을 넘었어요. 필요 없는 파일을 지워 주세요.");
     await reserve(visitor);
@@ -173,13 +179,15 @@ export function loadWorkspace(visitor: string | null) {
   return queued(visitor, () => readWorkspace(visitor));
 }
 
-/** 같은 장부를 동시에 고치지 않도록 한 줄로 세운다. */
-export function withWorkspace<T>(visitor: string | null, work: (workspace: Workspace) => Promise<T> | T): Promise<T> {
+/** 같은 장부를 동시에 고치지 않도록 한 줄로 세운다. 되돌릴 장부는 이번 변경에만 넘기고 비운다. */
+export function withWorkspace<T>(visitor: string | null, work: (workspace: Workspace, before: Workspace["before"]) => Promise<T> | T): Promise<T> {
   return queued(visitor, async () => {
     const workspace = await readWorkspace(visitor);
     const before = originalIds(workspace);
+    const undo = workspace.before;
+    delete workspace.before;
     try {
-      const result = await work(workspace);
+      const result = await work(workspace, undo);
       await saveWorkspace(visitor, workspace);
       await cleanup(visitor, originalIds(workspace)).catch(() => undefined);
       return result;
