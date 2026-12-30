@@ -285,3 +285,57 @@ it("카드를 쓴 이용내역은 파일 이름에 쿠팡이나 정산이 있어
     expect(table).toMatchObject({ unsure: false, rows: [{ direction: "purchase", total: 33000 }] });
   }
 });
+
+it("A점 월 합계는 같은 금액의 B점 주문을 덮지 않는다", () => {
+  const b = store();
+  put(b, [eats, ["", "A", "2026-09", 11000], ["가", "B", "2026-09-02", 11000]], "주문.csv");
+  expect(calculateIncome(b).revenue).toBe(22000);
+});
+
+it("월 합계 뒤에 올린 같은 승인 두 장은 합계를 지워도 한 건이고 면세 전환 후 세액도 복원하지 않는다", () => {
+  const b = store("general");
+  put(b, [cardHead, cardRow("2026-09", 11000)], "월.csv");
+  for (const name of ["가", "나"]) put(b, [["거래일자", "매출금액", "승인번호"], ["2026-09-02", 11000, "123456"]], `여신금융협회${name}.csv`);
+  removeDoc(b, "월.csv");
+  expect(calculateIncome(b).revenue).toBe(10000);
+  changeProfile(b, { taxpayer: "exempt" });
+  removeDoc(b, "여신금융협회가.csv");
+  expect(b.entries[0]?.vat).toBe(0);
+});
+
+it("같은 결제액의 월 합계 두 장이 세액만 다르면 먼저 올린 세액으로 신고하지 않는다", () => {
+  const b = store("general");
+  for (const vat of [999,1000]) put(b,[cashHead,["2026-09",2,11000,11000-vat,vat,0]],`현금영수증 매출${vat}.csv`);
+  expect(b.entries.every(needsCheck)).toBe(true);
+  removeDoc(b,"현금영수증 매출999.csv");
+  expect(calculateIncome(b).revenue).toBe(10000);
+});
+
+it("만나서 결제는 가게 카드 합계와 같아도 묻고, 따로 판 돈이라는 답을 유지한다", () => {
+  const b = store();
+  put(b, [cardHead, cardRow("2026-09", 11000)], "월.csv");
+  put(b, report(0,0,10000), "배민 2026-09.csv");
+  const row = b.entries[1]!;
+  expect(needsCheck(row)).toBe(true);
+  patchEntry(b, row.id, {confirm:true});
+  changeProfile(b, {taxpayer:"general"});
+  expect(calculateIncome(b).revenue).toBe(20000);
+});
+
+it.each([[11000,-22000,true],[-11000,-22000,true],[-22000,-11000,false],[11000,11000,false]] as const)(
+  "홈택스 현금영수증 %i와 앱 순액 %i의 부호·범위와 사본을 대조", (base,net,ask) => {
+    const b = store();
+    put(b,[cashHead,["2026-09",2,base,base*10/11,base/11,0]],"현금영수증 매출.csv");
+    for (const copy of [1,2]) put(b,report(0,net*10/11),`배민 2026-09 (${copy}).csv`);
+    expect(b.entries.some(needsCheck)).toBe(ask);
+    expect(calculateIncome(b).revenue).toBe(base);
+  });
+
+it("확인한 대행 합계는 앱 카드와 기타를 합쳐 한 번만 대조한다", () => {
+  const b = store();
+  put(b, [cardHead,[1,"2026-09","판매(결제)대행 자료",2,33000,33000,0,0]], "대행.csv");
+  put(b, [smart,["2026-09",33000,0,22000,0,11000]], "스토어.csv");
+  patchEntry(b,b.entries[0]!.id,{confirm:true});
+  expect(b.entries.some(needsCheck)).toBe(false);
+  expect(calculateIncome(b).revenue).toBe(33000);
+});

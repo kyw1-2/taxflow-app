@@ -45,7 +45,7 @@ const overlapping = (check?: string) => check === SALES_OVERLAP || check === SAL
 
 function grossSale(book: Book, e: Entry) {
   // 결제 합계만 적힌 자료는 부가가치세법 제29조⑦에 따라 부가세가 포함된 금액으로 보고 직접 적은 판 돈과 똑같이 나눈다.
-  if (e.direction === "sale" && e.sales && !e.sales.tax && e.sales.source !== "매출표" && e.grossConfirmed && !e.edited) {
+  if (e.direction === "sale" && e.sales && !e.sales.tax && e.sales.source !== "매출표" && e.grossConfirmed && !e.amountEdited) {
     e.vat = book.profile.taxpayer === "exempt" ? 0 : Math.round(e.total / 11);
     e.supply = e.total - e.vat;
     delete e.vatMissing;
@@ -67,7 +67,7 @@ export function changeProfile(book: Book, patch: Partial<Profile>) {
   updateProfile(book, patch);
   if (type === book.profile.taxpayer) return;
   for (const e of book.entries) {
-    if (overlapping(e.check)) delete e.check;
+    if (overlapping(e.check) || e.check === REFUND_CHECK) delete e.check;
     grossSale(book, e);
   }
   reconcileLedger(book);
@@ -99,7 +99,8 @@ function toEntry(book: Book, draft: Draft, docId: string): Entry {
 /** 같은 거래가 카드 영수증 사진과 홈택스 목록에 둘 다 있어도 한 번만 넣는다. */
 export function isSame(a: Entry, b: Entry): boolean {
   if (a.date !== b.date || a.direction !== b.direction || a.total !== b.total) return false;
-  if ([a,b].some(row => row.check && row.check !== REFUND_CHECK && row.check !== CONFLICT)) return false;
+  // 월 합계가 먼저 올라와 보류된 승인도 다른 파일의 같은 승인과 연결해야 한다.
+  if ([a,b].some(row => row.check && !overlapping(row.check) && row.check !== REFUND_CHECK && row.check !== CONFLICT)) return false;
   // 수기 매출은 월 합계일 수 있어 원본에 합치지 않고 별도로 대조한다.
   if (a.direction === "sale" && (a.manual || b.manual)) return false;
   if (a.direction === "sale" && (!a.sales || !b.sales)) {
@@ -168,7 +169,10 @@ const overflow = "거래 합계가 정확히 계산할 수 있는 범위를 넘�
 
 export function reconcileLedger(book: Book) {
   for (const row of book.entries) if (row.check === overflow || overlapping(row.check)) delete row.check;
-  reconcileCards(book.entries);
+  // 같은 날의 부분 취소가 원승인 잔액을 넘을 때에도 파일 순서로 결과가 바뀌지 않게 한다.
+  const cards = book.entries.filter(e => e.evidence === "card" || e.check === REFUND_CHECK);
+  cards.sort((a,b) => a.total - b.total || (a.approvalNo ?? "").localeCompare(b.approvalNo ?? ""));
+  reconcileCards(cards);
   reconcileSales(book.entries);
   settleManual(book);
   // 입력 순서에 따라 마지막 한 줄만 빠지지 않도록 같은 해·방향·부호의 거래를 함께 대조한다.
@@ -184,7 +188,7 @@ export function reconcileLedger(book: Book) {
     for (const row of book.entries) {
       if (!row.check && row.use !== "personal" && unsafe.has(group(row))) row.check = overflow;
     }
-    reconcileCards(book.entries);
+    reconcileCards(cards);
   }
 }
 
@@ -230,6 +234,7 @@ export function addEntries(book: Book, entries: Entry[]): AddResult {
 }
 
 const OVERLAP = "올린 매출 자료에 이미 들어 있을 수 있어요. 따로 판 돈이면 확인을 눌러 주세요.";
+export const isSaleOverlap = (e: Entry) => e.direction === "sale" && (e.check === OVERLAP || e.check === SALES_OVERLAP);
 
 export interface ManualDraft { direction: Entry["direction"]; date: string; merchant: string; total: number; evidence: Evidence }
 
@@ -259,8 +264,9 @@ export function settleManual(book: Book) {
   const daily = new Set<string>();
   for (const e of book.entries) {
     const kind = slip(e) ?? (e.sales && e.evidence === "etc" ? "etc" : null);
-    if (!kind || !e.docIds.length || e.direction !== "sale" || e.check) continue;
+    if (!kind || !e.docIds.length || e.direction !== "sale" || e.check || e.use === "personal") continue;
     daily.add(e.date + "/" + e.total);
+    if (e.sales?.month) daily.add(e.date.slice(0,7) + "/" + e.total);
     for (const date of [e.date,e.date.slice(0,7)]) {
       for (const key of [date,date+kind]) sums.set(key,(sums.get(key) ?? 0)+e.total);
     }
@@ -269,7 +275,7 @@ export function settleManual(book: Book) {
     const month = e.date.slice(0,7);
     if (slip(e)) return sums.has(month+slip(e));
     if (!["etc","simple_receipt"].includes(e.evidence)) return false;
-    return daily.has(e.date+"/"+e.total) || [e.date,month].some(date =>
+    return [e.date,month].some(date => daily.has(date+"/"+e.total) ||
       ["", "card", "cash", "etc"].some(kind => sums.get(date + kind) === e.total));
   };
   for (const row of rows) {
@@ -465,13 +471,16 @@ export function patchEntry(book: Book, id: string, patch: EntryPatch): { entry: 
   if (!entry) return null;
   const { confirm, ...fields } = patch;
   if (entry.gift && patch.gift === undefined && Object.keys(fields).length) entry.gift.deducted = false;
-  if (entry.manual || entry.sales) {
+  if (entry.manual || entry.sales || entry.direction === "sale") {
     if (confirm && (entry.check === OVERLAP || overlapping(entry.check))) entry.separateSale = true;
     else if (["date","direction","evidence","supply","vat"].some(key => key in fields &&
       fields[key as keyof typeof fields] !== entry[key as keyof Entry])) delete entry.separateSale;
   }
+  // 대조 창은 고치지 않은 금액도 전송한다. 중복 여부에 답한 것만으로 세액을 고정하지 않는다.
+  const unchanged = confirm && (entry.manual || entry.grossConfirmed) && entry.direction === "sale" &&
+    (patch.supply ?? entry.supply) === entry.supply && (patch.vat ?? entry.vat) === entry.vat && !entry.vatMissing;
   Object.assign(entry, fields);
-  if (patch.supply !== undefined || patch.vat !== undefined) {
+  if (!unchanged && (patch.supply !== undefined || patch.vat !== undefined)) {
     entry.amountEdited = true;
     entry.total = entry.supply + entry.vat;
     delete entry.vatMissing;
@@ -560,6 +569,7 @@ export function removeDoc(book: Book, docId: string): void {
       if (next.sources) {
         next.sources = next.sources.filter(s => s.docId !== docId);
         rebuild(next);
+        grossSale(book, next);
       }
       return next;
     })
