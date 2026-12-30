@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { addEntries, addManual, calculateIncome, calculateVat, createBook, entriesFromTable, parseTable, patchEntry, removeDoc, type Cell, type Book } from "../index";
+import { addEntries, addManual, changeProfile, calculateIncome, calculateVat, createBook, entriesFromTable, parseTable, patchEntry, removeDoc, type Cell, type Book } from "../index";
 
 const smart = ["세금신고기준일","과세매출금액","면세매출금액","신용카드 매출전표","현금영수증","기타"];
 const eats = ["주문번호","Store ID","매출인식 시점","신용카드(판매)","현금(판매)","기타(판매)","상점부담할인(판매)","컵보증금(판매)",
@@ -200,4 +200,23 @@ it("홈택스 승인년월 날짜 셀도 월 합계로 처리한다",()=>{
   const r=cardRow("2026-09-01",11000);
   const row=parseTable([cardHead,r],"홈택스.xlsx")!.rows[0]!;
   expect([row.date,row.sales?.month]).toEqual(["2026-09-30",true]);
+});
+
+it("옛 장부의 카드 매출도 새 플랫폼 월 합계와 대조한다",()=>{
+  const b=store();
+  put(b,[["거래일자","매출금액","승인번호"],["2026-09-01",11000,"123456"]],"매출내역.csv");
+  delete b.entries[0]!.sales;
+  put(b,[smart,["2026-09",11000,0,11000,0,0]],"월별.xlsx");
+  expect(calculateIncome(b).revenue).toBe(11000);
+  expect(b.entries[1]?.check).toBeTruthy();
+});
+
+it("간이에서 일반으로 바꾼 뒤 겹치던 원본을 지워도 세액이 비어 있으면 보류한다",()=>{
+  const b=store();
+  put(b,[cardHead,cardRow("2026-09",11000)],"홈택스.xlsx");
+  put(b,[eats,["가","A","2026-09-02",11000,0,0,0,0,0,0,0,0,0]],"주문.xlsx");
+  changeProfile(b,{taxpayer:"general"});
+  removeDoc(b,"홈택스.xlsx");
+  expect(b.entries[0]?.check).toContain("세액");
+  expect(calculateIncome(b).revenue).toBe(0);
 });

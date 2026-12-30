@@ -56,7 +56,10 @@ export function changeProfile(book: Book, patch: Partial<Profile>) {
   const type = book.profile.taxpayer;
   updateProfile(book, patch);
   if (type === book.profile.taxpayer) return;
-  for (const e of book.entries) grossSale(book, e);
+  for (const e of book.entries) {
+    if (e.check === SALES_OVERLAP) delete e.check;
+    grossSale(book, e);
+  }
   reconcileLedger(book);
 }
 
@@ -89,6 +92,10 @@ export function isSame(a: Entry, b: Entry): boolean {
   if ([a,b].some(row => row.check && row.check !== REFUND_CHECK && row.check !== CONFLICT)) return false;
   // 수기 매출은 월 합계일 수 있어 원본에 합치지 않고 별도로 대조한다.
   if (a.direction === "sale" && (a.manual || b.manual)) return false;
+  if (a.direction==="sale" && (!a.sales || !b.sales)) {
+    const report=a.sales ?? b.sales;
+    if (report && isSalesReport(report)) return false;
+  }
   if (a.direction==="sale" && a.sales && b.sales) {
     if (a.evidence!==b.evidence || a.sales.source!==b.sales.source || a.sales.month || b.sales.month) return false;
     if (a.sales.order || b.sales.order) return a.sales.order===b.sales.order && a.sales.store===b.sales.store;

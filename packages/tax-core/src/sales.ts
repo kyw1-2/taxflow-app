@@ -264,7 +264,9 @@ export function isSalesReport(sales:SalesInfo) {
 export function reconcileSales(entries:Entry[]) {
   const byMonth=new Map<string,Entry[]>();
   for (const e of entries) {
-    if (!e.sales || e.direction!=="sale" || e.check || e.separateSale) continue;
+    if (e.direction!=="sale" || e.check || e.separateSale || e.manual || e.use==="personal") continue;
+    // 2.0~2.3의 건별 카드·현금영수증은 출처 정보가 없어도 새 합계표와 대조한다.
+    if (!e.sales && (!e.docIds.length || e.evidence==="etc")) continue;
     const kind=e.evidence.startsWith("cash_receipt") ? "cash" : e.evidence;
     if (!["cash","card","etc"].includes(kind)) continue;
     const key=e.date.slice(0,7)+kind;
@@ -273,18 +275,18 @@ export function reconcileSales(entries:Entry[]) {
   }
   for (const group of byMonth.values()) {
     if (group.length<2) continue;
-    const rank=(e:Entry)=>priority[e.sales!.source];
+    const rank=(e:Entry)=>priority[e.sales?.source ?? "매출표"];
     let first=Infinity, monthly=Infinity;
     const daily=new Map<string,number>();
     for (const e of group) {
       first=Math.min(first,rank(e));
-      if (e.sales!.month) monthly=Math.min(monthly,rank(e));
+      if (e.sales?.month) monthly=Math.min(monthly,rank(e));
       else daily.set(e.date,Math.min(daily.get(e.date)??Infinity,rank(e)));
     }
     const months=new Set<string>();
     const periods=new Map<string,Map<string,Entry[]>>();
     for (const e of group) {
-      const {source,month,sheet,store,order}=e.sales!;
+      const {source,month,sheet,store,order}=e.sales ?? {source:"매출표"};
       const best=month ? first : Math.min(monthly,daily.get(e.date)!);
       if (rank(e)>best) {
         e.check=SALES_OVERLAP;
@@ -292,7 +294,7 @@ export function reconcileSales(entries:Entry[]) {
       }
       if (month) months.add(source);
       // 한 주문의 판매와 환불을 따로 적은 줄은 서로의 복사본이 아니다.
-      if (!isSalesReport(e.sales!)) continue;
+      if (!e.sales || !isSalesReport(e.sales)) continue;
       const key=JSON.stringify([source,month?"":e.date,store,order,order && Math.sign(e.total)]);
       if (!periods.has(key)) periods.set(key,new Map());
       const docs=periods.get(key)!;
@@ -301,7 +303,7 @@ export function reconcileSales(entries:Entry[]) {
       docs.get(file)!.push(e);
     }
     for (const e of group) {
-      if (!e.sales!.month && months.has(e.sales!.source)) e.check=SALES_OVERLAP;
+      if (e.sales && !e.sales.month && months.has(e.sales.source)) e.check=SALES_OVERLAP;
     }
     for (const docs of periods.values()) {
       if (docs.size<2) continue;
