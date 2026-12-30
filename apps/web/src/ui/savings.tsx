@@ -41,7 +41,7 @@ function ActionArea({ saving, box }: { saving: Saving; box: Box }) {
   const navigate = useNavigate();
   const { action } = saving;
   if (action.type === "upload") return <button type="button" className="button" onClick={pick}>자료 올리기</button>;
-  if (action.type === "review") return <button type="button" className="button" onClick={() => navigate("/#questions")}>골라 주기</button>;
+  if (action.type === "review") return <button type="button" className="button" onClick={() => navigate("/#questions")}>남은 질문에 답하기</button>;
   if (action.type === "entries") return <button type="button" className="button" onClick={() => navigate(`/files?show=${action.filter}`)}>해당 거래 보기</button>;
   if (action.type !== "answer") return null;
 
@@ -50,8 +50,8 @@ function ActionArea({ saving, box }: { saving: Saving; box: Box }) {
     const now = box.personal.items.find((item) => item.source === "manual" && item.date.startsWith(String(box.personal.year)) && item.category === category)?.amount;
     return (
       <div className="action-form">
-        <span>올해 낸 {DEDUCT_LABEL[category]}</span>
-        <MoneyForm label={`올해 낸 ${DEDUCT_LABEL[category]}`} value={now} onSave={(amount) => act("POST", "/api/items", { category, amount }, "계산에 넣었어요")} />
+        <span>{box.personal.year}년 {DEDUCT_LABEL[category]} 합계</span>
+        <MoneyForm label={`${box.personal.year}년 ${DEDUCT_LABEL[category]} 합계`} value={now} onSave={(amount) => act("POST", "/api/items", { category, amount }, "계산에 넣었어요")} />
       </div>
     );
   }

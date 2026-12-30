@@ -43,8 +43,10 @@ export function FamilyCard({ close }: { close?: () => void }) {
     setBusy(false);
   };
   return <div className="question-main">
-    <h2 id={close ? undefined : "question-title"}>가족 공제</h2>
-    <p>해당하는 것만 골라 주세요.</p>
+    <div className="family-head">
+      <h2 id={close ? undefined : "question-title"}>가족 공제</h2>
+      <button type="button" className="button quiet" disabled={busy} onClick={() => void save(true)}>해당 없음</button>
+    </div>
     <fieldset className="family" disabled={busy}>
       {fields.map(({ key, label, type }) => type === "count" ?
         <label className="field" key={key}>{label}
@@ -58,10 +60,7 @@ export function FamilyCard({ close }: { close?: () => void }) {
       <details className="more"><summary>공제 대상 확인</summary>
         {fields.map(q => <p key={q.key}><b>{q.label}</b> · {q.detail}</p>)}
       </details>
-      <div className="choices">
-        <button type="button" className="button quiet" onClick={() => void save(true)}>해당 없음</button>
-        {Object.values(values).some(Boolean) && <button type="button" className="button" onClick={() => void save(false)}>선택 저장</button>}
-      </div>
+      {Object.values(values).some(Boolean) && <button type="button" className="button" onClick={() => void save(false)}>선택 저장</button>}
       {close && <button type="button" className="later" onClick={close}>취소</button>}
     </fieldset>
   </div>;

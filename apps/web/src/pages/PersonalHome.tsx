@@ -28,11 +28,13 @@ export function PersonalHome() {
       <div className="page empty">
         <UploadReportCard />
         <p>{yearPicker} 소득 자료</p>
-        <UploadHero title="자료를 올려 예상 세금을 확인하세요" hint="홈택스 간소화 PDF, 급여명세서, 원천징수영수증, 병원·안경 영수증" />
+        <UploadHero title="소득·공제 자료 올리기" hint={book.answers.job === "freelancer"
+          ? "3.3% 소득은 사업소득 원천징수영수증을 올려 주세요."
+          : "급여명세서, 원천징수영수증, 간소화 PDF, 병원·안경 영수증"} />
         <Materials />
-        <Questions key={book.year} asks={questions.filter((item) => item.key === "job" || item.key === "gross").map((item) => toAsk(item))} title="자료가 없어도 돼요" />
+        <Questions key={book.year} asks={questions.filter((item) => item.key === "job" || item.key === "gross").map((item) => toAsk(item))} title="직접 입력" />
         <p className="empty-help">
-          홈택스 → 편리한 연말정산 → 간소화 자료에서 PDF로 내려받을 수 있어요.{" "}
+          {book.answers.job !== "freelancer" && "간소화 PDF: 홈택스 → 편리한 연말정산 → 간소화 자료 "}
           <button type="button" className="text-link" onClick={() => void act("POST", "/api/demo", { mode: "personal" })}>예시 먼저 보기</button>
         </p>
       </div>
@@ -90,7 +92,7 @@ export function PersonalHome() {
                 <div><dt>최종 소득세 <small>결정세액</small></dt><dd>{won(result.finalTax)}</dd></div>
                 <div><dt>이미 낸 소득세 <small>기납부 세액</small></dt><dd>{won(result.withheld)}</dd></div>
               </dl>
-              <p className="note">이미 낸 소득세에서 결정세액을 빼면 환급액이에요. 음수면 그만큼 더 내요.</p>
+              <p className="note">이미 낸 소득세가 최종 소득세보다 많으면 차액을 돌려받고, 적으면 더 내요.</p>
               {result.credits.efile > 0 && <Link className="text-link" to="/settings">직접 전자신고 공제 {won(result.credits.efile)} 적용 중 · 변경</Link>}
             </details>
           </>
@@ -99,24 +101,24 @@ export function PersonalHome() {
         )}
       </section>
       <Materials key={book.year} />
-      {result.reviewReasons.length > 0 && <details className="more"><summary>검토 필요 · 추정 근거 {result.reviewReasons.length}건</summary>
+      {result.reviewReasons.length > 0 && <details className="more"><summary>확인할 계산 근거 {result.reviewReasons.length}건</summary>
         <ul className="notes">{result.reviewReasons.map(reason => <li key={reason}>{reason}</li>)}</ul></details>}
       <UploadButton />
-      <Questions key={`questions-${book.year}`} asks={asks} title="답할 것" />
+      <Questions key={`questions-${book.year}`} asks={asks} title="남은 질문" />
       {!family && <FamilyAnswers key={`family-${book.year}`} />}
       {open.length > 0 && result.ready && (
         <section className="block">
-          <h2>더 돌려받는 방법</h2>
+          <h2>세금 줄이는 방법</h2>
           <SavingList savings={open} />
         </section>
       )}
       {done.length > 0 && result.ready && (
         <section className="block">
-          <h2>이미 받은 공제</h2>
+          <h2>계산에 넣은 공제</h2>
           <SavingList savings={done} />
         </section>
       )}
-      <Link to="/forms" className="button big quiet">채워진 신고서 보기 <ArrowRight size={20} aria-hidden /></Link>
+      <Link to="/forms" className="button big quiet">신고서 보기 <ArrowRight size={20} aria-hidden /></Link>
     </div>
   );
 }

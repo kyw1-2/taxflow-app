@@ -18,7 +18,7 @@ export function LawPage() {
   };
   return (
     <div className="page">
-      <header className="page-head"><h1>세법 찾기</h1><p>법 조문과 국세청이 실제로 답한 내용을 찾아요.</p></header>
+      <header className="page-head"><h1>세법 조문과 국세청 답변 찾기</h1></header>
       <form className="inline-form" onSubmit={search} role="search">
         <label className="search"><Search size={20} aria-hidden /><input type="search" aria-label="찾을 말" placeholder="예: 접대비 매입세액" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
         <button className="button" type="submit">찾기</button>

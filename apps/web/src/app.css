@@ -175,7 +175,8 @@ svg { flex: none; }
 .question .later { justify-self: start; min-height: 44px; text-decoration: underline; text-underline-offset: 3px; color: light-dark(#5d5140, #cbbda8); }
 .question.rest { grid-auto-flow: column; align-items: center; justify-content: space-between; background: var(--wash); }
 .family { display: grid; gap: 8px; }
-.family .field, .family > .button, .family-summary { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 0 14px; min-height: 52px; background: var(--bg); border-radius: var(--r-s); font-weight: 600; }
+.family-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.family .field, .family > .choice, .family-summary { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 0 14px; min-height: 52px; background: var(--bg); border-radius: var(--r-s); font-weight: 600; }
 .family .field select { width: 5rem; flex: none; min-height: 44px; padding: 0 6px; }
 .family .more p + p { margin-top: 8px; }
 .family-summary { background: var(--wash); padding-block: 10px; font-weight: 400; }
@@ -412,7 +413,7 @@ svg { flex: none; }
 .breakdown .facts dd { flex: none; }
 .chip:focus-visible { outline-offset: -3px; }
 .review-form > label:not(.field) { min-height: 44px; cursor: pointer; }
-.toast [data-button] { min-height: 44px; white-space: nowrap; background: var(--bg) !important; color: var(--ink) !important; }
+.toast [data-button] { min-height: 44px; font-size: 1rem !important; white-space: nowrap; background: var(--bg) !important; color: var(--ink) !important; }
 @media (max-width: 22rem) {
   .logo span { display: none; }
   .button { white-space: normal; padding-inline: 10px; }

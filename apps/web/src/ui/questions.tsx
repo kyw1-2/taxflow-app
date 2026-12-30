@@ -19,8 +19,8 @@ export function Questions({ asks, title }: { asks: (Ask | { id: string; card: Re
   if (asks.length === 0) return null;
   if (!ask) {
     return (
-      <section className="question rest">
-        <p>나중에 답하기로 한 질문이 {asks.length}개 있어요.</p>
+      <section className="question rest" id="questions">
+        <p>미룬 질문 {asks.length}개</p>
         <button type="button" className="button quiet" onClick={() => setLater([])}>다시 보기</button>
       </section>
     );
@@ -48,7 +48,7 @@ export function Questions({ asks, title }: { asks: (Ask | { id: string; card: Re
           {ask.type === "money" && <MoneyForm label={ask.title} button="확인" none="없어요" onSave={reply} />}
         </fieldset>
       </div>}
-      <button type="button" className="later" onClick={() => setLater((ids) => [...ids, ask.id])}>나중에 답할게요</button>
+      <button type="button" className="later" onClick={() => setLater((ids) => [...ids, ask.id])}>나중에 답하기</button>
     </section>
   );
 }

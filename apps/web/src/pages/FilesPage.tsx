@@ -152,10 +152,10 @@ function ReviewSheet({ row, docs, onClose, remaining }: { row: ReviewRow; docs: 
           {number("health", "건강보험", row.health)}
           {number("employment", "고용보험", row.employment)}
         </> : number("amount", "금액", row.amount)}
-        <p className="note">확인하면 해당 연도 계산에 넣어요. 분류와 공제 요건은 따로 확인하세요.</p>
+        <p className="note">확인하면 계산에 넣어요. 분류와 공제 요건은 따로 확인하세요.</p>
         {error && <p role="alert" className="alert">{error}</p>}
         <button type="submit" className="button" disabled={busy} aria-keyshortcuts="Control+Enter Meta+Enter">원본과 대조했어요</button>
-        <button type="button" className="button danger" disabled={busy} onClick={() => void remove(url, "이 내역을")}>이 내역 삭제</button>
+        <button type="button" className="button danger" disabled={busy} onClick={() => void remove(url, "이 내역을")}>이 내역 지우기</button>
       </form>
       </div>
     </Sheet>
@@ -350,10 +350,10 @@ function Entries() {
               return (
                 <li key={entry.id}>
                   <button type="button" onClick={() => needsReview(entry) ? reviews.start(entry) : setOpenId(entry.id)}>
-                    <span className="row-main"><b>{entry.merchant}</b><span>{entry.dateMissing ? "날짜 미확인" : day(entry.date)} · {entry.use === "personal" ? "개인" : ACCOUNTS[entry.account].label}</span></span>
+                    <span className="row-main"><b>{entry.merchant}</b><span>{entry.dateMissing ? "날짜 미확인" : day(entry.date)} · {entry.use === "personal" ? "개인용" : ACCOUNTS[entry.account].label}</span></span>
                     <span className="row-side">
                       <b className={entry.direction === "sale" ? "plus" : undefined}>{entry.direction === "sale" ? "+" : ""}{won(entry.total)}</b>
-                      {entry.use === "ask" || entry.check ? <span className="tag warn">확인해 주세요</span> : !entry.date.startsWith(`${book.period.year}-`) ? <span>다른 연도 · 제외</span> : entry.direction === "sale" ? null : <span className={status.ok ? "ok" : undefined}>{status.ok ? `부가세 ${won(entry.vat)} 공제` : "부가세 공제 안 됨"}</span>}
+                      {needsReview(entry) ? <span className="tag warn">{entry.check ? "원본 확인" : "용도 확인"}</span> : !entry.date.startsWith(`${book.period.year}-`) ? <span>다른 연도 · 제외</span> : entry.direction === "sale" ? null : <span className={status.ok ? "ok" : undefined}>{status.ok ? `부가세 ${won(entry.vat)} 공제` : "부가세 공제 안 됨"}</span>}
                     </span>
                   </button>
                 </li>
@@ -405,8 +405,8 @@ function PaySheet({ pay, onClose }: { pay: Pay; onClose: () => void }) {
   return (
     <Sheet title={pay.payer || "급여 자료"} onClose={onClose}>
       <Field label="소득 귀속일" type="date" value={pay.date} onSave={(date) => act("PATCH", `/api/pays/${pay.id}`, { date })} />
-      {money("gross", pay.kind === "freelance" ? "받은 돈(떼기 전)" : "총급여(세전)")}
-      {money("tax", "뗀 소득세")}
+      {money("gross", pay.kind === "freelance" ? "세전 금액" : "세전 총급여")}
+      {money("tax", "이미 낸 소득세 · 지방소득세 제외")}
       {pay.kind === "yearly" && <Field label="연말정산 결정 소득세" money value={pay.settledTax === undefined ? "" : comma(pay.settledTax)}
         hint="3.3% 소득과 합산할 때 사용해요. 미입력 시 뗀 소득세로 추정해요."
         onSave={(value) => act("PATCH", `/api/pays/${pay.id}`, { settledTax: toNumber(value) })} />}
@@ -419,7 +419,7 @@ function PaySheet({ pay, onClose }: { pay: Pay; onClose: () => void }) {
 
 const WRITABLE: DeductCategory[] = ["rent", "pensionSavings", "retirementPension", "housingSavings", "insurance", "medicalSelf", "medicalFamily", "glasses", "educationSelf", "educationChild", "educationUniv", "uniform", "donation", "political", "hometown", "medicalRefund", "yellowUmbrella"];
 function WriteSheet({ onClose }: { onClose: () => void }) {
-  const { act } = useBox();
+  const { act, box } = useBox();
   const [category, setCategory] = useState<DeductCategory>("rent");
   return (
     <Sheet title="금액 직접 적기" onClose={onClose}>
@@ -429,8 +429,8 @@ function WriteSheet({ onClose }: { onClose: () => void }) {
           {WRITABLE.map((item) => <option key={item} value={item}>{DEDUCT_LABEL[item]}</option>)}
         </select>
       </label>
-      <MoneyForm label="올해 낸 금액" button="넣기" onSave={async (amount) => { if (await act("POST", "/api/items", { category, amount }, "계산에 넣었어요")) onClose(); }} />
-      <p className="note">1년 동안 낸 돈을 모두 더해 주세요.</p>
+      <p className="note">{box.personal.year}년에 낸 금액을 모두 더해 주세요.</p>
+      <MoneyForm label="연간 합계" button="저장" onSave={async (amount) => { if (await act("POST", "/api/items", { category, amount }, "계산에 넣었어요")) onClose(); }} />
     </Sheet>
   );
 }
@@ -462,7 +462,7 @@ function PersonalItems() {
               <li key={row.id}>
                 <button type="button" onClick={() => row.check ? reviews.start(row) : setOpen({ type: "pay", id: row.id })}>
                   <span className="row-main"><b>{row.payer || PAY_KIND[row.kind]}</b><span>{PAY_KIND[row.kind]} · {row.dateMissing ? "귀속일 미확인" : monthOf(row.date)}</span></span>
-                  <span className="row-side"><b>{won(row.gross)}</b>{row.check ? <span className="tag warn">원본 확인</span> : !row.date.startsWith(String(book.year)) ? <span>다른 연도 · 제외</span> : <span>뗀 소득세 {won(row.tax)}</span>}</span>
+                  <span className="row-side"><b>{won(row.gross)}</b>{row.check ? <span className="tag warn">원본 확인</span> : !row.date.startsWith(String(book.year)) ? <span>다른 연도 · 제외</span> : <span>이미 낸 소득세 {won(row.tax)}</span>}</span>
                 </button>
               </li>
             ))}
@@ -479,7 +479,7 @@ function PersonalItems() {
               <li key={row.id} className={status.ok || row.check ? undefined : "off"}>
                 <button type="button" onClick={() => row.check ? reviews.start(row) : setOpen({ type: "item", id: row.id })}>
                   <span className="row-main"><b>{row.category === "none" ? row.name : itemLabel(row)}</b><span>{row.source === "receipt" ? `${row.name} · ${row.dateMissing ? "날짜 미확인" : day(row.date)}` : row.name}</span></span>
-                  <span className="row-side"><b>{won(row.amount)}</b>{row.check ? <span className="tag warn">확인해 주세요</span> : <span className={status.ok ? "ok" : undefined}>{status.ok ? "계산에 넣음" : "뺐어요"}</span>}</span>
+                  <span className="row-side"><b>{won(row.amount)}</b>{row.check ? <span className="tag warn">원본 확인</span> : <span className={status.ok ? "ok" : undefined}>{status.ok ? "계산에 포함" : "계산에서 제외"}</span>}</span>
                 </button>
               </li>
             );

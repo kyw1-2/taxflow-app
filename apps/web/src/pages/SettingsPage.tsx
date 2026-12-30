@@ -57,7 +57,7 @@ function BusinessSettings() {
           <Choice label="부가세 기간" value={String(period.half)} options={[["1", "상반기 (1~6월)"], ["2", "하반기 (7~12월)"]]} onChange={(half) => void act("PATCH", "/api/period", { half: Number(half) })} />
           <Choice label="과세유형" value={profile.taxpayer} options={[["general", "일반과세자"], ["simplified", "간이과세자"], ["exempt", "면세사업자"]]} onChange={(taxpayer) => void act("PATCH", "/api/profile", { taxpayer })} />
           {profile.taxpayer === "general" && <Field key={periodLabel(period)} label="부가세 확정 전자신고일" type="date" value={filingDate ?? ""}
-            hint="비우면 정기 기한 기준입니다. 기한을 넘긴 날짜는 개별 연장 승인 건만 입력하세요. 기한후·수정신고는 제외합니다."
+            hint="비우면 정기 기한으로 계산해요. 기한 뒤 날짜는 연장 승인을 받은 경우만 적으세요. 기한후·수정신고는 제외해요."
             onSave={(date) => act("PATCH", "/api/vat-filing-date", { ...period, date })} />}
         </div>
         {filingDate && <button type="button" className="text-link" onClick={() => void act("PATCH", "/api/vat-filing-date", { ...period, date: null })}>정기 기한 기준으로 되돌리기</button>}
@@ -65,7 +65,7 @@ function BusinessSettings() {
       </section>
       <section className="block">
         <h2>사업자 정보</h2>
-        <p className="note">사업자등록증을 올리면 대부분 자동으로 채워져요. 지금 {periodLabel(period)} 신고서에 쓰여요.</p>
+        <p className="note">사업자등록증을 올리면 {periodLabel(period)} 신고서에 쓸 정보를 채워요.</p>
         <div className="grid">
           {PROFILE.map(({ key, label, type, hint }) => <Field key={key} label={label} type={type} hint={hint} value={profile[key]} onSave={(value) => act("PATCH", "/api/profile", { [key]: value })} />)}
         </div>
@@ -101,9 +101,9 @@ function PersonalSettings() {
   return (
     <>
       <section className="block">
-        <h2>나에 대해</h2>
+        <h2>개인 정보와 소득</h2>
         <div className="grid">
-          <Choice label="어느 해 소득인가요" value={String(year)} options={years.map((item) => [String(item), `${item}년`])} onChange={(value) => void act("PATCH", "/api/personal", { year: Number(value) })} />
+          <Choice label="소득 연도" value={String(year)} options={years.map((item) => [String(item), `${item}년`])} onChange={(value) => void act("PATCH", "/api/personal", { year: Number(value) })} />
           {!pays.some((pay) => pay.kind === "yearly") && <>
             <Field label="연간 총급여 직접 입력" hint="비우면 급여명세서로 추정해요." money value={answers.gross === null ? "" : comma(answers.gross)} onSave={(value) => act("PATCH", "/api/personal", { answers: { gross: value ? toNumber(value) : null } })} />
             <Field label="한 해 동안 이미 낸 소득세" hint="기납부 소득세 · 지방소득세는 빼고 적어 주세요." money value={answers.withheld === null ? "" : comma(answers.withheld)} onSave={(value) => act("PATCH", "/api/personal", { answers: { withheld: value ? toNumber(value) : null } })} />
@@ -116,13 +116,13 @@ function PersonalSettings() {
       <section className="block">
         <h2>가족과 상황</h2>
         <div className="grid">
-          {flag("spouse", "소득이 거의 없는 배우자")}{count("olderChildren", `${childCutoff(year)}년까지 태어난 자녀`)}{count("youngerChildren", `${childCutoff(year)+1}년부터 태어난 자녀`)}
-          <Choice label="올해 태어난 아이" value={answers.newborn === null ? null : String(answers.newborn)} options={[["0", "없음"], ["1", "첫째"], ["2", "둘째"], ["3", "셋째 이상"]]} onChange={(value) => answer({ newborn: Number(value) })} />
-          {count("parents", "60세 이상 부모님")}{count("seniors", "그중 70세 이상")}{count("disabled", "가족 중 장애인")}
+          {flag("spouse", "소득이 적은 배우자")}{count("olderChildren", `${childCutoff(year)}년까지 태어난 자녀`)}{count("youngerChildren", `${childCutoff(year)+1}년부터 태어난 자녀`)}
+          <Choice label={`${year}년에 태어나거나 입양한 아이`} value={answers.newborn === null ? null : String(answers.newborn)} options={[["0", "없음"], ["1", "첫째"], ["2", "둘째"], ["3", "셋째 이상"]]} onChange={(value) => answer({ newborn: Number(value) })} />
+          {count("parents", "소득이 적은 60세 이상 부모님")}{count("seniors", "그중 70세 이상")}{count("disabled", "가족 중 장애인")}
           {year >= 2024 && year <= 2026 && flag("married", `${year}년 혼인신고 · 생애 첫 혼인공제`)}{flag("noHouse", "집 없는 세대의 세대주")}
           <Choice label="중소기업 취업" value={answers.smallCompany} options={[["youth", "34세 이하에 입사"], ["other", "60세↑·장애·경력단절"], ["no", "아니요"]]} onChange={(value) => answer({ smallCompany: value as PersonalAnswers["smallCompany"] })} />
           {freelance && <Choice label="하는 일" value={answers.freelanceCode} options={FREELANCE_CODES.map((item) => [item.code, item.label])} onChange={(freelanceCode) => answer({ freelanceCode })} />}
-          {freelance && flag("bigFreelance", "작년 3.3% 수입이 3,600만원 이상")}
+          {freelance && flag("bigFreelance", `${year - 1}년 3.3% 수입이 3,600만원 이상`)}
         </div>
       </section>
     </>

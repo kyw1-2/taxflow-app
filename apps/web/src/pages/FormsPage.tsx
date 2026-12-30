@@ -45,8 +45,8 @@ function MissingProfile({ items }: { items: Missing[] }) {
 }
 
 function MissingItem({ item }: { item: Missing }) {
-  const { act } = useBox();
-  const { pick } = useUpload();
+  const { act, box } = useBox();
+  const { pick, busy } = useUpload();
   const navigate = useNavigate();
   if (item.kind === "person") return <li><span>{item.label}</span><TextForm label={item.label} onSave={(value) => act("PATCH", "/api/personal", { person: { [item.key]: value } })} /></li>;
   if (item.kind === "answer") {
@@ -62,10 +62,13 @@ function MissingItem({ item }: { item: Missing }) {
   }
   return (
     <li>
-      <span>{item.label}</span>
-      {item.key === "ocr" ? <Link className="button" to="/files?show=review">원본 확인</Link> : item.kind === "upload"
-        ? <button type="button" className="button" onClick={pick}>올리기</button>
-        : <button type="button" className="button" onClick={() => navigate("/#questions")}>답하러 가기</button>}
+      {item.kind === "upload" ? <>
+        <span>{item.label}</span>
+        <button type="button" className="button" disabled={!!busy} onClick={pick}>자료 올리기</button>
+      </> : <>
+        {box.mode === "business" && <span>{item.label}</span>}
+        <button type="button" className="button" onClick={() => navigate("/#questions")}>남은 질문에 답하기</button>
+      </>}
     </li>
   );
 }
@@ -133,8 +136,9 @@ function Lines({ form }: { form: FormView }) {
 function Detail({ form, stamp }: { form: FormView; stamp: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const url = `/api/forms/${form.id}.pdf`;
-  const pending = form.missing.some(item => item.key === "ocr");
-  const profile = form.missing.filter(item => item.kind === "profile");
+  const pending = form.missing.find(item => item.key === "ocr");
+  const missing = form.missing.filter(item => item !== pending);
+  const profile = missing.filter(item => item.kind === "profile");
   const print = () => {
     const target = frame.current;
     // 휴대폰처럼 미리보기가 없는 화면에서는 PDF를 새 창으로 연다.
@@ -151,19 +155,19 @@ function Detail({ form, stamp }: { form: FormView; stamp: string }) {
           <p className="note"><Deadline date={form.due} kind={form.id === "deduction" ? "deduction" : ["income", "income-simple", "ledger"].includes(form.id) ? "income" : "vat"} /> · {form.where}</p>
         </header>
         {form.estimateOnly && <p className="alert">단순경비율을 쓸 수 없어 예상 금액만 보여 드려요.</p>}
-        {pending && <Link className="review-link" to="/files?show=review">빠진 자료가 있어요. 신고 전에 원본을 확인하세요.<b>원본 확인</b></Link>}
-        {form.notes.some(note => note.startsWith("검토 필요:")) && <p className="alert">검토가 필요한 추정치입니다. 아래 판정 근거와 증빙을 확인하세요.</p>}
+        {pending && <Link className="review-link" to="/files?show=review">{pending.label}<b>원본 확인</b></Link>}
+        {form.notes.some(note => note.startsWith("검토 필요:")) && <p className="alert">추정한 금액이 있어요. 신고 전에 계산 근거와 증빙을 확인하세요.</p>}
         {!form.estimateOnly && <div className="form-actions">
           <button type="button" className="button big" onClick={print}><Printer size={20} aria-hidden /> 인쇄</button>
           <a className="button big quiet" href={`${url}?download=1`}><Download size={20} aria-hidden /> PDF 받기</a>
           <a className="button big quiet only-small" href={url} target="_blank" rel="noreferrer">서식 보기</a>
         </div>}
-        {form.missing.length > 0 && (
+        {missing.length > 0 && (
           <section className="missing">
-            <h2>비어 있는 칸 {form.missing.length}개</h2>
+            <h2>더 채울 항목 {missing.length}개</h2>
             <ul>
               {profile.length > 0 && <MissingProfile items={profile} />}
-              {form.missing.filter(item => item.kind !== "profile").map(item => <MissingItem key={item.key} item={item} />)}
+              {missing.filter(item => item.kind !== "profile").map(item => <MissingItem key={item.key} item={item} />)}
             </ul>
           </section>
         )}

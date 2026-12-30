@@ -172,7 +172,7 @@ export async function materials({ page, base, state, look }) {
   await page.locator(".materials details[open]").getByText(rows[2].how).waitFor();
   await look("materials", first);
   const chooser = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: "자료 올리기", exact: true }).click();
+  await page.locator(".materials").getByRole("button", { name: "자료 올리기", exact: true }).click();
   assert.ok((await chooser).isMultiple());
   await page.getByRole("button", { name: "해당 없음", exact: true }).click();
   await page.getByText(rows[2].title, { exact: true }).waitFor({ state: "hidden" });
@@ -330,6 +330,7 @@ export function access() {
       if (!el.getAttribute("aria-label") && !el.textContent.trim() && !el.labels?.length && !el.querySelector("img[alt]")) issues.add(`${label} 이름 없음`);
     }
     if (![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) && !el.matches("input,select")) continue;
+    if (parseFloat(getComputedStyle(el).fontSize) < 16) issues.add(`${label} 12pt 미만`);
     const fg = getComputedStyle(el).color;
     let parent = el;
     while (parent && getComputedStyle(parent).backgroundColor === "rgba(0, 0, 0, 0)") parent = parent.parentElement;

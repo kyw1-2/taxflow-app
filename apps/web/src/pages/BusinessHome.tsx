@@ -29,10 +29,10 @@ export function BusinessHome() {
     return (
       <div className="page empty">
         <UploadReportCard />
-        <UploadHero title="영수증을 찍거나 고르세요" hint="비용 영수증, 카드 내역, 세금계산서, 사업자등록증까지 한꺼번에 올려도 돼요" />
+        <UploadHero title="영수증을 찍거나 고르세요" hint="카드 내역, 세금계산서, 사업자등록증도 함께 올릴 수 있어요." />
         <Materials />
         <p className="empty-help">
-          사진·PDF·엑셀을 읽어서 분류하고, 세금을 계산하고, 국세청 신고서 양식을 채워요.{" "}
+          사업자등록증을 올리면 상호와 주소도 채워져요.{" "}
           <button type="button" className="text-link" onClick={() => void act("POST", "/api/demo", { mode: "business" })}>예시 먼저 보기</button>
         </p>
       </div>
@@ -64,7 +64,7 @@ export function BusinessHome() {
           <h1><small>{pending && "확인 전 거래 제외 · "}{owed >= 0 ? "예상 납부액" : "예상 환급액"}</small><b><Rolling value={Math.abs(owed)} /></b>원</h1>
           <ReviewNotice />
           <p className="hero-due"><Deadline date={due} kind="vat" /> 신고 · <strong>{dday(daysUntil(due, today))}</strong></p>
-          {vat.lines["9"]!.count === 0 && <p className="hero-note">아직 판 돈 자료가 없어요. 카드 매출이나 세금계산서를 올리면 낼 세금이 정확해져요.</p>}
+          {vat.lines["9"]!.count === 0 && <p className="hero-note">매출이 빠져 있어요. 카드 매출이나 매출 세금계산서를 올려 주세요.</p>}
         </section>
       ) : <section className="hero">
         <p>{income.year}년 종합소득세</p>
@@ -73,16 +73,16 @@ export function BusinessHome() {
         <p className="hero-due"><Deadline date={incomeDue(income.year)} kind="income" /> 신고</p>
       </section>}
       <Materials />
-      {checks.length > 0 && <details className="more"><summary>검토 필요 · 추정 근거 {checks.length}건</summary>
+      {checks.length > 0 && <details className="more"><summary>확인할 계산 근거 {checks.length}건</summary>
         <ul className="notes">{checks.map(reason => <li key={reason}>{reason}</li>)}</ul>
         <Link className="text-link" to="/files">거래·증빙 확인</Link></details>}
       <UploadButton />
-      <Questions asks={asks} title="확인할 것" />
+      <Questions asks={asks} title="남은 질문" />
 
       <dl className="facts">
         {general && <div><dt>판 돈에 붙은 부가세</dt><dd>{comma(vat.outputVat)}원</dd></div>}
         {vat.gifts.count > 0 && <div><dt>그중 재고 사용·증여 매출세액</dt><dd>{comma(vat.gifts.vat)}원</dd></div>}
-        {general && <div><dt>산 돈에서 돌려받는 부가세</dt><dd>{comma(vat.inputVat)}원</dd></div>}
+        {general && <div><dt>쓴 돈에서 공제되는 부가세</dt><dd>{comma(vat.inputVat)}원</dd></div>}
         {general && <div><dt>전자신고 공제 <Link className="text-link" to="/settings">{vat.filingDate} 기준</Link></dt><dd>{comma(vat.lines["19"]!.vat)}원</dd></div>}
         {general && <div><dt>카드 매출 공제</dt><dd>{comma(vat.lines["20"]!.vat)}원</dd></div>}
         {general && <div><dt>미리 고지된 부가세 <small>예정고지 세액</small></dt><dd>{comma(vat.lines["24"]!.vat)}원</dd></div>}
@@ -93,7 +93,7 @@ export function BusinessHome() {
 
       {savings.length > 0 && (
         <section className="block">
-          <h2>세금 더 줄이기</h2>
+          <h2>세금 줄이는 방법</h2>
           <ul className="link-rows">
             {savings.map((saving) => (
               <li key={saving.id}>
@@ -107,7 +107,7 @@ export function BusinessHome() {
           </ul>
         </section>
       )}
-      <Link to="/forms" className="button big quiet">채워진 신고서 보기 <ArrowRight size={20} aria-hidden /></Link>
+      <Link to="/forms" className="button big quiet">신고서 보기 <ArrowRight size={20} aria-hidden /></Link>
     </div>
   );
 }

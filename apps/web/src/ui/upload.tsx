@@ -22,8 +22,8 @@ export function UploadButton() {
   return (
     <button type="button" className="upload-bar" onClick={pick} disabled={busy > 0}>
       <Plus size={24} aria-hidden />
-      <strong role="status">{progress || "영수증·자료 올리기"}</strong>
-      <span>{busy ? "" : "사진, PDF, 엑셀, ZIP이나 폴더를 끌어다 놓으세요"}</span>
+      <strong role="status">{progress || "자료 올리기"}</strong>
+      <span>{busy ? "" : "사진·PDF·엑셀·ZIP·폴더 끌어놓기"}</span>
       {busy > 0 && <span className="progress" aria-hidden />}
     </button>
   );
@@ -37,7 +37,13 @@ export function UploadReportCard() {
   const { results, gain } = report;
   const bad = results.filter((item) => item.status === "failed" && !item.reason);
   const locked = results.filter(item => item.reason === "password");
-  const review = results.filter((item) => item.status === "check");
+  const review = new Map<string, string[]>();
+  for (const item of results) {
+    if (item.status !== "check") continue;
+    const names = review.get(item.message);
+    if (names) names.push(item.name);
+    else review.set(item.message, [item.name]);
+  }
   const good = results.filter((item) => item.status === "done");
   const same = results.filter((item) => item.status === "same").length;
   return (
@@ -55,7 +61,7 @@ export function UploadReportCard() {
           <input type="password" aria-label="파일 암호" placeholder="파일 암호" autoComplete="off" required />
           <button className="button" type="submit">모두 다시 읽기</button>
         </form>
-        <p className="note">보통 생년월일 6자리예요.</p>
+        <p className="note">파일을 받은 곳의 암호 안내를 확인하세요.</p>
       </div>}
       {good.length > 0 && (
         <p className="report-line good">
@@ -66,12 +72,12 @@ export function UploadReportCard() {
           </span>
         </p>
       )}
-      {review.map((item, index) => (
-        <p className="report-line pending" key={`${item.name}-${index}`}>
-          <CircleAlert size={22} aria-hidden /><span><strong>{item.name} · 확인 필요</strong>{item.message}</span>
+      {[...review].map(([message, names]) => (
+        <p className="report-line pending" key={message}>
+          <CircleAlert size={22} aria-hidden /><span><strong>{names.join(", ")}</strong>{message}</span>
         </p>
       ))}
-      {review.length > 0 && <Link className="text-link" to="/files?show=review" onClick={dismiss}>원본 확인하기</Link>}
+      {review.size > 0 && <Link className="text-link" to="/files?show=review" onClick={dismiss}>원본 확인하기</Link>}
       {same > 0 && <p className="report-line"><Files size={22} aria-hidden /><span>이미 올린 파일 {same}개는 한 번만 셈했어요</span></p>}
       {bad.map((item, index) => (
         <p className="report-line bad" key={`${item.name}-${index}`}>
@@ -81,7 +87,7 @@ export function UploadReportCard() {
       ))}
       {report.retry.length > 0 && <button type="button" className="button quiet" onClick={() => void send(report.retry)}>실패한 {report.retry.length}개 다시 올리기</button>}
       {bad.some(item => item.docId) && <Link className="text-link" to="/files?show=docs">읽지 못한 파일 확인</Link>}
-      {good.length > 0 && !review.length && <Link className="text-link" to="/files">넣은 자료 보기</Link>}
+      {good.length > 0 && !review.size && <Link className="text-link" to="/files">올린 자료 보기</Link>}
     </section>
   );
 }
@@ -98,7 +104,7 @@ export function ReviewNotice() {
   return (
     <Link className="review-link" to={pending ? "/files?show=review" : "/files?show=docs"}>
       <CircleAlert size={21} aria-hidden />
-      <span>{pending ? `원본과 대조할 자료 ${pending}건이 있어요` : `파일 ${docs.length}개의 인식 결과를 확인해 주세요`}</span>
+      <span>{pending ? `원본 확인 ${pending}건` : `파일 확인 ${docs.length}개`}</span>
       <b>확인하기</b>
     </Link>
   );

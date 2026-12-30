@@ -101,7 +101,7 @@ async function journey(name, page, base, today) {
     if (rev === "026a8ad") {
       for (let i = 0; i < 4; i++) await click(button("없어요"));
       await click(button("아니요"));
-    } else await click(page.locator(".family").getByText("해당 없음", { exact: true }));
+    } else await click(page.locator("#questions").getByText("해당 없음", { exact: true }));
     if (name === "salary") { await click(button("아니요")); await click(button("아니요")); }
     await page.locator("#questions").waitFor({ state: "hidden" });
   } else {
