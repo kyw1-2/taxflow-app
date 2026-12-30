@@ -23,7 +23,7 @@ const TABS = { business: [HOME, FILES, SAVINGS, FORMS], personal: [HOME, FILES, 
 
 export function App() {
   const { box, act } = useBox();
-  const { dismiss, busy } = useUpload();
+  const { dismissManual, busy } = useUpload();
   const { pathname, hash } = useLocation();
   useEffect(() => {
     const target = hash ? document.getElementById(decodeURIComponent(hash.slice(1))) : null;
@@ -37,7 +37,7 @@ export function App() {
   const book = mode === "personal" ? box.personal : box.business;
   const change = (next: Mode) => {
     if (busy) toast("파일을 다 읽은 뒤 장부를 바꿀게요.");
-    else dismiss();
+    else dismissManual();
     void act("POST", "/api/mode", { mode: next });
   };
   return (

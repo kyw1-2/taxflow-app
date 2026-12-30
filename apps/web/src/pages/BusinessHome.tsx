@@ -5,6 +5,7 @@ import { buildQuestions, buildSavings, businessFilings, calculateIncome, calcula
 import { useBox } from "../lib/box";
 import { about, comma, day, dday } from "../lib/format";
 import { Rolling } from "../ui/base";
+import { HometaxImport } from "../ui/hometax";
 import { Materials } from "../ui/materials";
 import { Deadline } from "../ui/deadline";
 import { type Ask, Questions } from "../ui/questions";
@@ -32,6 +33,7 @@ export function BusinessHome() {
       <div className="page empty">
         <UploadReportCard />
         <UploadHero title="영수증을 찍거나 고르세요" hint="카드 내역, 세금계산서, 사업자등록증도 함께 올릴 수 있어요." />
+        <HometaxImport />
         <Materials />
         <p className="empty-help">
           사업자등록증을 올리면 상호와 주소도 채워져요.{" "}
@@ -79,6 +81,7 @@ export function BusinessHome() {
         <ul className="notes">{checks.map(reason => <li key={reason}>{reason}</li>)}</ul>
         <Link className="text-link" to="/files">거래·증빙 확인</Link></details>}
       <UploadButton />
+      <HometaxImport />
       <Questions asks={asks} title="남은 질문" />
 
       {(vat || annual?.amount != null || income.gifts.revenue > 0) && <dl className="facts">

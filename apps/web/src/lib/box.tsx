@@ -9,12 +9,16 @@ export interface Box {
   business: Book;
   personal: PersonalBook;
   today: string;
+  hometax: { on: boolean; folder: string } | null;
   /** 여러 사람이 같이 쓰는 체험 서버인지 */
   shared: boolean;
   appVersion: string;
 }
 
 export class ConnectionError extends Error {}
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
 
 export async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
   let response: Response;
@@ -28,13 +32,14 @@ export async function call<T>(method: string, url: string, body?: unknown): Prom
   }
   const data = (await response.json().catch(() => null)) as (T & { message?: string }) | null;
   if (!data) throw new ConnectionError("저장 결과를 받지 못했어요. 연결 상태를 확인해 주세요.");
-  if (!response.ok) throw new Error(data.message ?? "처리하지 못했어요. 잠시 뒤 다시 해 주세요.");
+  if (!response.ok) throw new ApiError(data.message ?? "처리하지 못했어요. 잠시 뒤 다시 해 주세요.", response.status);
   return data;
 }
 
+type Publish = (next: Box, keepUndo?: boolean) => void;
 interface BoxContext {
   box: Box;
-  enqueue: (work: (current: Box, publish: (next: Box) => void) => Promise<void>) => Promise<void>;
+  enqueue: (work: (current: Box, publish: Publish) => Promise<void>) => Promise<void>;
   /** 파일을 다 읽으면 끝난다. 장부를 통째로 바꾸는 일은 이것을 기다린다. */
   reading: RefObject<Promise<void>>;
   /** 바꾸고 화면을 새 값으로 갈아 끼운다. 성공하면 true */
@@ -48,9 +53,11 @@ export function BoxProvider({ children }: { children: ReactNode }) {
   const latest = useRef<Box | null>(null);
   const queue = useRef(Promise.resolve());
   const reading = useRef(Promise.resolve());
-  const publish = useCallback((next: Box) => {
-    toast.dismiss("undo");
-    if (latest.current) clearCells();
+  const publish = useCallback<Publish>((next, keepUndo) => {
+    if (!keepUndo) {
+      toast.dismiss("undo");
+      if (latest.current) clearCells();
+    }
     latest.current = next;
     setBox(next);
   }, []);
@@ -111,10 +118,12 @@ export function useBox(): BoxContext {
   return value;
 }
 
-export function useUndo() {
+export function useUndo(position: "top-center" | "bottom-center" = "top-center") {
   const { act } = useBox();
-  return (message: string) => toast.success(message, {
-    id: "undo", duration: 20_000,
-    action: { label: "되돌리기", onClick: () => void act("POST", "/api/undo", undefined, "되돌렸어요") },
-  });
+  return useCallback((message: string, onUndone?: () => void) => toast.success(message, {
+    id: "undo", duration: 20_000, position,
+    action: { label: "되돌리기", onClick: async () => {
+      if (await act("POST", "/api/undo", undefined, "되돌렸어요")) onUndone?.();
+    } },
+  }), [act, position]);
 }
