@@ -17,6 +17,6 @@ createRoot(document.getElementById("root")!).render(
         </UploadProvider>
       </BoxProvider>
     </BrowserRouter>
-    <Toaster position="top-center" offset={72} toastOptions={{ className: "toast" }} />
+    <Toaster position="top-center" offset={72} mobileOffset={{ top: 64, bottom: 80 }} toastOptions={{ className: "toast" }} />
   </StrictMode>,
 );

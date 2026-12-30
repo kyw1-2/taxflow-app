@@ -8,13 +8,14 @@ import { createDemoBook, createDemoPersonal } from "@taxflow/tax-core";
 import * as flows from "./flows.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
-const tests = ["family", "reviews", "lockedFiles", "lockedZip", "materials", "cash", "overlap", "copyForms", "profile", "home", "transfer", "taxpayer", "deductions", "excel", "downloads", "printValues", "remaining"];
+const tests = ["family", "reviews", "lockedFiles", "lockedZip", "materials", "cash", "overlap", "copyForms", "profile", "home", "transfer", "taxpayer", "deductions", "excel", "downloads", "printValues", "remaining", "hometax"];
 const temp = mkdtempSync(path.join(root, ".browser-"));
+const downloads = path.join(temp, "downloads");
 const outDir = path.join(temp, "dist");
 let browser, server;
 try {
   Object.assign(process.env, { TAXFLOW_NO_AUTOSTART: "1", TAXFLOW_SHARED: "0", TAXFLOW_ROOT: path.resolve(root, "../.."),
-    TAXFLOW_DATA_DIR: path.join(temp, "data"), TAXFLOW_WEB_DIST: outDir });
+    TAXFLOW_DATA_DIR: path.join(temp, "data"), TAXFLOW_DOWNLOADS: downloads, TAXFLOW_WEB_DIST: outDir });
   await build({ root, configFile: false, envDir: false, logLevel: "error", build: { outDir, target: "es2022" } });
   const { buildServer } = await import("../../../services/api/src/server.ts");
   const { saveWorkspace, saveOriginal, todayKst } = await import("../../../services/api/src/store.ts");
@@ -58,7 +59,7 @@ try {
         }
       }
     };
-    await flows[name]({ page, base, state, today, seed, saveOriginal, api, look });
+    await flows[name]({ page, base, state, today, seed, saveOriginal, api, look, downloads });
     assert.deepEqual(errors, []);
     await page.close();
     console.log(`✓ ${name}`);

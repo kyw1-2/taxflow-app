@@ -1,8 +1,9 @@
 import { Camera, CheckCircle2, CircleAlert, Files, Plus, X } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { won } from "../lib/format";
 import { useBox } from "../lib/box";
-import { useUpload } from "../lib/upload";
+import { type UploadResult, useUpload } from "../lib/upload";
 
 /** 처음 화면의 큰 올리기 단추 */
 export function UploadHero({ title, hint }: { title: string; hint: string }) {
@@ -29,14 +30,37 @@ export function UploadButton() {
   );
 }
 
+function Password({ rows, retry, busy }: { rows: UploadResult[]; retry: (password: string) => void; busy: boolean }) {
+  if (!rows.length) return null;
+  return <div className="block">
+    <strong>{rows.some(item => item.message.includes("맞지 않아요")) ? "암호가 맞지 않아요" : `암호가 필요한 파일 ${rows.length}개`}</strong>
+    <p>{rows.map(item => item.name).join(", ")}</p>
+    <form className="inline-form" autoComplete="off" onSubmit={event => {
+      event.preventDefault();
+      const field = event.currentTarget.querySelector("input")!;
+      retry(field.value);
+      field.value = "";
+    }}>
+      <input type="password" aria-label="파일 암호" placeholder="파일 암호" autoComplete="off" required />
+      <button className="button" type="submit" disabled={busy}>모두 다시 읽기</button>
+    </form>
+    <p className="note">보통 생년월일 6자리예요. 사업자 자료는 사업자번호 10자리인 곳도 있어요.</p>
+  </div>;
+}
+
 /** 방금 올린 것의 결과. 잘 된 건 한 줄로, 못 읽은 것만 이름을 밝힌다. */
 export function UploadReportCard() {
-  const { report, dismiss, send } = useUpload();
+  const { report, dismiss, send, hometax, busy } = useUpload();
   const { box } = useBox();
+  const card = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (report?.hometax && document.hidden) card.current?.scrollIntoView({ block: "nearest" });
+  }, [report?.hometax]);
   if (!report) return null;
   const { results, gain } = report;
   const bad = results.filter((item) => item.status === "failed" && !item.reason);
-  const locked = results.filter(item => item.reason === "password");
+  const locked = results.filter(item => item.reason === "password" && !report.hometax?.includes(item));
+  const downloaded = report.hometax?.filter(item => item.reason === "password") ?? [];
   const review = new Map<string, string[]>();
   for (const item of results) {
     if (item.status !== "check") continue;
@@ -47,22 +71,10 @@ export function UploadReportCard() {
   const good = results.filter((item) => item.status === "done");
   const same = results.filter((item) => item.status === "same").length;
   return (
-    <section className="report" aria-live="polite">
+    <section className="report" aria-live="polite" ref={card}>
       <button type="button" className="icon-button" onClick={dismiss} aria-label="결과 닫기"><X size={20} /></button>
-      {locked.length > 0 && <div className="block">
-        <strong>{locked.some(item => item.message.includes("맞지 않아요")) ? "암호가 맞지 않아요" : `암호가 필요한 파일 ${locked.length}개`}</strong>
-        <p>{locked.map(item => item.name).join(", ")}</p>
-        <form className="inline-form" autoComplete="off" onSubmit={event => {
-          event.preventDefault();
-          const field = event.currentTarget.querySelector("input")!;
-          void send(report.locked, field.value);
-          field.value = "";
-        }}>
-          <input type="password" aria-label="파일 암호" placeholder="파일 암호" autoComplete="off" required />
-          <button className="button" type="submit">모두 다시 읽기</button>
-        </form>
-        <p className="note">보통 생년월일 6자리예요. 사업자 자료는 사업자번호 10자리인 곳도 있어요.</p>
-      </div>}
+      <Password rows={locked} busy={!!busy} retry={password => void send(report.locked, password)} />
+      {hometax?.on && <Password rows={downloaded} busy={hometax.busy} retry={password => void hometax.unlock(password)} />}
       {good.length > 0 && (
         <p className="report-line good">
           <CheckCircle2 size={22} aria-hidden />

@@ -6,6 +6,7 @@ import { useBox, useUndo } from "../lib/box";
 import { useUpload } from "../lib/upload";
 import { comma, personalYears, toNumber } from "../lib/format";
 import { Field } from "../ui/base";
+import { HometaxFolder } from "../ui/hometax";
 import { UploadReportCard } from "../ui/upload";
 
 const PROFILE: { key: keyof Profile; label: string; type?: "date" | "email" | "tel"; hint?: string }[] = [
@@ -185,6 +186,7 @@ export function SettingsPage() {
       <header className="page-head"><h1>{personal ? "개인" : "사업자"} 설정</h1></header>
       <Transfer onRestore={() => { setArmed(false); setRevision(n => n + 1); }} />
       {personal ? <PersonalSettings key={revision} /> : <BusinessSettings key={revision} />}
+      <HometaxFolder settings />
       <section className="block">
         <h2>더 보기</h2>
         <ul className="link-rows"><li><Link to="/law"><span>세법 조문과 국세청 답변 찾기</span><ChevronRight size={20} aria-hidden /></Link></li></ul>

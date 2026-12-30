@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
 import JSZip from "jszip";
 
 export async function transfer({ page, base, state, seed, api, look }) {
@@ -432,6 +433,185 @@ export async function materials({ page, base, state, today, seed, api, look }) {
 }
 
 const lockedSheet = () => readFile(new URL("../../../packages/tax-core/src/__tests__/fixtures/locked-900131.xlsx", import.meta.url));
+
+export async function hometax({ page, base, state, today, seed, api, look, downloads }) {
+  const { createBook, createPersonalBook } = await import("@taxflow/tax-core");
+  const year = Number(today.slice(0, 4)) - 1;
+  state.business = createBook(today);
+  state.business.period = { year, half: 2 };
+  state.business.autoPeriod = false;
+  state.personal = createPersonalBook(today);
+  state.personal.year = year;
+  state.personal.answers.job = "employee";
+  await seed();
+  const button = name => page.getByRole("button", { name, exact: true });
+  const nav = name => page.getByRole("link", { name, exact: true }).click();
+  const panel = page.getByRole("region", { name: "홈택스 자료" });
+  const report = page.locator(".report");
+  const folder = page.getByLabel("브라우저 다운로드 폴더");
+  const receive = `${base}/api/hometax/receive`;
+  const put = `${base}/api/hometax`;
+  const cash = day => `현금영수증 매입내역\n매입일시,가맹점명,공급가액,부가세,매입금액,승인번호\n${year}-08-${day} 10:00:00,합성마트,20000,2000,22000,1002003${day}\n`;
+  const drop = (name, data) => writeFile(path.join(downloads, name), data);
+  const visit = hidden => page.evaluate(hidden => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
+    document.dispatchEvent(new Event("visibilitychange"));
+    if (!hidden) window.dispatchEvent(new Event("focus"));
+  }, hidden);
+  // 새 탭은 실제 국세청에 접속하지 않고 클릭 안에서 열었는지만 확인한다.
+  await page.addInitScript(() => {
+    window.opened = [];
+    window.open = (...args) => { window.opened.push([...args, navigator.userActivation.isActive]); return null; };
+  });
+  await page.goto(base);
+  await panel.waitFor();
+  const title = await page.title();
+  assert.equal(await folder.count(), 0);
+  assert.match(await panel.innerText(), /사업용 신용카드 사용내역/);
+  assert.match(await panel.innerText(), new RegExp(`${year}년 7월 1일~12월 31일`));
+  await look("hometax-off", panel);
+  await button("홈택스에서 받기").click();
+  await panel.getByRole("alert").filter({ hasText: /폴더를 찾지 못했어요/ }).waitFor();
+  assert.equal(await folder.inputValue(), downloads);
+  await look("hometax-folder", panel);
+  await mkdir(downloads);
+  await drop("현금영수증 매입내역.csv", cash("05"));
+  await button("다시 받기").click();
+  await panel.getByText(/엑셀로 내려받으면/).waitFor();
+  assert.equal(await folder.count(), 0);
+  await visit(true);
+  const [reopen] = await Promise.all([page.waitForRequest(put), button("홈택스 다시 열기").click()]);
+  assert.deepEqual(reopen.postDataJSON(), { on: true });
+  assert.deepEqual(await page.evaluate(() => window.opened), Array(2).fill(["https://hometax.go.kr", "_blank", "noopener,noreferrer", true]));
+  await report.locator(".good").waitFor();
+  await panel.getByText(/현금영수증 매입/).locator("strong").waitFor();
+  await drop("홈택스 둘.csv", cash("06"));
+  await drop("홈택스 셋.csv", cash("07"));
+  await report.getByText("3개를 읽어서 넣었어요").waitFor();
+  assert.equal(await page.title(), `3개 받음 · ${title}`);
+  await visit(false);
+  assert.equal(await page.title(), title);
+  await look("hometax-on", panel);
+  await button("되돌리기").click();
+  await page.getByText("되돌렸어요").waitFor();
+  const kept = (await api("/api/state")).business.docs.length;
+  assert.ok(kept === 1 || kept === 2);
+  assert.ok(await report.locator(".good").isVisible());
+  await nav("자료");
+  await drop("현금영수증 매입내역 (1).csv", cash("05"));
+  await report.getByText(/이미 올린 파일 1개/).waitFor();
+  assert.equal((await api("/api/state")).business.docs.length, kept);
+  await drop("홈택스 잠금.xlsx", await lockedSheet());
+  await nav("절세");
+  const password = page.getByLabel("파일 암호");
+  await password.waitFor();
+  await look("hometax-password", report);
+  for (const value of ["synthetic-wrong", "900131"]) {
+    await password.fill(value);
+    const [request] = await Promise.all([page.waitForRequest(r => r.url() === receive && !!r.postData()), password.press("Enter")]);
+    assert.deepEqual(request.postDataJSON(), { password: value });
+    if (value !== "900131") {
+      await report.getByText("암호가 맞지 않아요").waitFor();
+      assert.equal(await password.inputValue(), "");
+    }
+  }
+  await password.waitFor({ state: "hidden" });
+  await report.getByText(`${kept + 1}개를 읽어서 넣었어요`).waitFor();
+  await report.getByText(/이미 올린 파일 1개/).waitFor();
+  await nav("설정");
+  assert.equal(await folder.inputValue(), downloads);
+
+  // 빈 응답을 잡아 둬도 저장은 먼저 끝나고, 포커스가 여러 번 돌아와도 요청은 하나다.
+  const pause = Promise.withResolvers();
+  let calls = 0;
+  await page.route(receive, async route => {
+    calls++;
+    await pause.promise;
+    await route.abort("failed");
+  });
+  await Promise.all([page.waitForRequest(receive), visit(false)]);
+  await visit(false);
+  await page.getByLabel("상호", { exact: true }).fill("합성가게");
+  await Promise.all([page.waitForResponse("**/api/profile"), page.getByLabel("상호", { exact: true }).blur()]);
+  assert.equal((await api("/api/state")).business.profile.name, "합성가게");
+  assert.equal(calls, 1);
+  const failed = page.waitForEvent("requestfailed", r => r.url() === receive);
+  pause.resolve();
+  await failed;
+  await page.unroute(receive);
+  await page.waitForResponse(receive);
+  assert.equal(await page.getByText(/연결이 끊겼어요/).count(), 0);
+
+  // 새 파일이 있는 응답도 저장보다 늦게 도착할 수 있다.
+  const resume = Promise.withResolvers();
+  const received = Promise.withResolvers();
+  await page.route(receive, async route => {
+    const response = await route.fetch();
+    if ((await response.json()).results.length) {
+      received.resolve();
+      await resume.promise;
+    }
+    await route.fulfill({ response });
+  });
+  await drop("홈택스 넷.csv", cash("08"));
+  await Promise.race([received.promise, page.waitForTimeout(10000).then(() => assert.fail("새 파일이 오지 않음"))]);
+  const name = page.getByLabel("상호", { exact: true });
+  await name.fill("나중에 저장한 상호");
+  await Promise.all([page.waitForResponse("**/api/profile"), name.blur()]);
+  resume.resolve();
+  await report.getByText(`${kept + 2}개를 읽어서 넣었어요`).waitFor();
+  await page.unroute(receive);
+  await nav("홈");
+  await nav("설정");
+  assert.equal(await name.inputValue(), "나중에 저장한 상호");
+  await nav("홈");
+  await button("개인").click();
+  await panel.getByText(/PDF로 내려받으면/).waitFor();
+  assert.equal(await report.count(), 0);
+  const { PDFDocument } = await import("pdf-lib");
+  const pdf = await PDFDocument.create();
+  pdf.registerFontkit((await import("@pdf-lib/fontkit")).default);
+  const font = await pdf.embedFont(await readFile(new URL("../../../data/fonts/Pretendard-Regular.ttf", import.meta.url)), { subset: true });
+  pdf.addPage().drawText(`${year}년 귀속 연말정산 간소화 [보장성보험]\n인별합계금액 900000`, { font, size: 16, x: 50, y: 750 });
+  await drop("연말정산 간소화.pdf", await pdf.save());
+  await report.getByText(/공제 항목 1개/).waitFor();
+  await panel.getByText(/✓ 받음/).waitFor();
+  const after = await api("/api/state");
+  assert.equal(after.personal.items[0].amount, 900000);
+  assert.equal(after.business.docs.length, kept + 2);
+  await look("hometax-personal", panel);
+  await button("끄기").click();
+  await button("홈택스에서 받기").waitFor();
+  assert.equal((await api("/api/state")).hometax.on, false);
+  await nav("설정");
+  const other = path.join(downloads, "다른 폴더");
+  await mkdir(other);
+  await folder.fill(other);
+  await Promise.all([page.waitForResponse(put), button("폴더 바꾸기").click()]);
+  assert.deepEqual((await api("/api/state")).hometax, { on: false, folder: other });
+  await nav("홈");
+  await button("홈택스에서 받기").click();
+  await panel.getByText(/PDF로 내려받으면/).waitFor();
+  await page.reload();
+  await page.waitForResponse(receive);
+  await button("끄기").click();
+  await button("홈택스에서 받기").waitFor();
+  const off = [];
+  page.on("request", r => { if (r.url() === receive) off.push(r.url()); });
+  await visit(false);
+  await page.route("**/api/state", async route => route.fulfill({ json: { ...after, hometax: null, shared: true } }));
+  await page.reload();
+  await page.locator(".upload-bar").waitFor();
+  assert.equal(await panel.count(), 0);
+  await nav("설정");
+  assert.equal(await folder.count(), 0);
+  await page.unroute("**/api/state");
+  await page.addInitScript(() => Object.defineProperty(navigator, "userAgent", { value: "iPhone Mobile" }));
+  await page.goto(`${base}/files`);
+  await page.locator(".upload-bar").waitFor();
+  assert.equal(await panel.count(), 0);
+  assert.deepEqual(off, []);
+}
 
 export async function lockedZip({ page, base, seed, api, look }) {
   await seed();

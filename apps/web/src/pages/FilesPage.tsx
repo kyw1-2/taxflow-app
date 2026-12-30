@@ -11,6 +11,7 @@ import {
 import { useBox, useUndo } from "../lib/box";
 import { comma, day, monthOf, toNumber, won } from "../lib/format";
 import { Field, MoneyForm, Segmented, Sheet, WonInput } from "../ui/base";
+import { HometaxImport } from "../ui/hometax";
 import { UploadButton, UploadReportCard } from "../ui/upload";
 
 const PREVIEW = new Set(["jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "pdf"]);
@@ -600,6 +601,7 @@ export function FilesPage() {
         <UploadButton />
         {!personal && <button type="button" className="button quiet" onClick={() => setWriting(true)}><Plus size={18} aria-hidden />거래 직접 적기</button>}
       </div>
+      <HometaxImport />
       {!personal && writing && <CashEntry onClose={() => setWriting(false)} />}
       <UploadReportCard />
       <Segmented label="보기" value={tab} onChange={(next) => setParams(next === "docs" ? { show: "docs" } : {})} options={[{ value: "read", label: personal ? "정리된 내용" : "거래" }, { value: "docs", label: `올린 파일 ${docs.length}${wait ? " · 확인 필요" : ""}` }]} />

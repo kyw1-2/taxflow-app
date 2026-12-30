@@ -2,6 +2,7 @@ import { type ReactNode, createContext, useCallback, useContext, useEffect, useM
 import { toast } from "sonner";
 import { calculatePersonal, calculateVat } from "@taxflow/tax-core";
 import { type Box, call, ConnectionError, useBox } from "./box";
+import { useHometax } from "./hometax";
 
 export interface UploadResult {
   docId: string | null;
@@ -13,6 +14,7 @@ export interface UploadResult {
 }
 export interface UploadReport {
   mode: Box["mode"];
+  hometax?: UploadResult[];
   results: UploadResult[];
   retry: File[];
   locked: File[];
@@ -22,12 +24,14 @@ export interface UploadReport {
 }
 interface UploadContext {
   busy: number;
+  hometax: ReturnType<typeof useHometax>;
   progress: string;
   report: UploadReport | null;
   dragging: boolean;
   pick: () => void;
   send: (files: File[], password?: string) => Promise<void>;
   dismiss: () => void;
+  dismissManual: () => void;
 }
 const Context = createContext<UploadContext | null>(null);
 const ACCEPT = "image/*,.heic,.pdf,.xlsx,.xls,.csv,.zip";
@@ -74,7 +78,17 @@ export function UploadProvider({ children }: { children: ReactNode }) {
   const [progress, setProgress] = useState("");
   const [reports, setReports] = useState<Partial<Record<NonNullable<Box["mode"]>, UploadReport>>>({});
   const mode = box.mode;
+  const hometax = useHometax(gainOf);
   const report = mode ? reports[mode] ?? null : null;
+  // 직접 올린 파일은 재시도할 때 File이 필요하다. 폴더에서 읽은 결과와는 보여 줄 때만 합친다.
+  const batches = hometax?.batches;
+  const combined = useMemo<UploadReport | null>(() => {
+    if (!batches?.length) return report;
+    const rows = batches.flatMap(batch => batch.results);
+    if (!rows.length) return report;
+    return { mode, retry: [], locked: [], failures: new Map(), ...report, hometax: rows,
+      results: [...report?.results ?? [], ...rows], gain: batches.reduce((sum, b) => sum + b.gain, report?.gain ?? 0) };
+  }, [batches, mode, report]);
   const [dragging, setDragging] = useState(false);
   const batch = useRef<File[]>([]);
   const refresh = useCallback(() => enqueue(async (_, publish) => {
@@ -188,10 +202,11 @@ export function UploadProvider({ children }: { children: ReactNode }) {
     };
   }, [ready, send]);
 
-  const value = useMemo<UploadContext>(() => ({
-    busy: progress ? batch.current.length : 0, progress, report, dragging, send, pick: () => input.current?.click(),
-    dismiss: () => { if (mode) setReports(previous => ({ ...previous, [mode]: undefined })); },
-  }), [progress, mode, report, dragging, send]);
+  const dismissManual = () => { if (mode) setReports(previous => ({ ...previous, [mode]: undefined })); };
+  const value: UploadContext = {
+    busy: progress ? batch.current.length : 0, progress, report: combined, dragging, send, hometax, pick: () => input.current?.click(),
+    dismissManual, dismiss: () => { dismissManual(); hometax?.dismiss(); },
+  };
 
   return (
     <Context.Provider value={value}>
