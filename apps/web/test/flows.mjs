@@ -63,6 +63,28 @@ export async function home({ page, base, state, seed, api, look }) {
   assert.equal(await page.getByLabel("소득 연도").inputValue(), String(year));
 }
 
+export async function taxpayer({ page, base, state, seed, api, look }) {
+  state.business.answers.vatPrepaid = 54321;
+  await seed();
+  await page.goto(`${base}/settings`);
+  const type = page.getByRole("combobox", { name: "과세유형", exact: true });
+  const half = page.getByLabel("부가세 기간");
+  const prepaid = page.getByLabel(/미리 낸 부가세/);
+  await page.getByText(/제목 바로 아래 괄호/).waitFor();
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "사업자등록증 올리기" }).click()]);
+  await chooser.setFiles([]);
+  for (const [value, title] of [["simplified", "간이과세자 부가세 신고서"], ["exempt", "사업장현황신고서"], ["general", "부가세는 반기별로"]]) {
+    await type.selectOption(value);
+    await page.getByText(new RegExp(title)).waitFor();
+    assert.equal((await api("/api/state")).business.profile.taxpayer, value);
+    assert.equal(await half.isVisible(), value === "general");
+    assert.equal(await prepaid.isVisible(), value === "general");
+    assert.equal(await page.getByText(/아직 없어요/).count(), 0);
+    if (value === "exempt") await look("exempt-settings", type);
+  }
+  assert.equal(await prepaid.inputValue(), "54,321");
+}
+
 export async function profile({ page, base, state, seed, look }) {
   Object.assign(state.business.profile, { name: "", owner: "", address: "", bizNo: "" });
   await seed();
