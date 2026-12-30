@@ -1,10 +1,12 @@
 import { useState } from "react";
+import { useLocation } from "react-router-dom";
 import { businessMaterials, personalMaterials, type Material } from "@taxflow/tax-core";
 import { useBox, useUndo } from "../lib/box";
 import { useUpload } from "../lib/upload";
 
 export function Materials() {
   const { box, act } = useBox();
+  const { hash } = useLocation();
   const { busy, pick } = useUpload();
   const undo = useUndo();
   const [saving, setSaving] = useState(false);
@@ -19,7 +21,7 @@ export function Materials() {
   };
   return <section className="materials" aria-label="신고 자료">
     {todo.length > 0 && <h2>더 필요한 자료 {todo.length}개</h2>}
-    {todo.map(m => <details key={m.id} className="more">
+    {todo.map(m => <details key={m.id} className="more" id={`material-${m.id}`} open={hash === `#material-${m.id}`}>
       <summary>{m.title}{m.state === "maybe" && <span className="tag warn">해당하면</span>}</summary>
       <div className="block">
         <p className="note">{m.why}</p><p>{m.how}</p>

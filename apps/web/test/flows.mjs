@@ -135,6 +135,8 @@ export async function profile({ page, base, state, seed, look }) {
   await page.goto(`${base}/forms/vat`);
   const number = page.getByLabel("사업자등록번호", { exact: true });
   const name = page.getByLabel("상호", { exact: true });
+  await page.getByRole("button", { name: "필수 빈칸 4개" }).click();
+  assert.ok(await number.evaluate(input => document.activeElement === input));
   await name.fill("합성 가게 ");
   await number.fill("123");
   await page.getByLabel("대표자 이름").fill("합성인");
@@ -274,6 +276,9 @@ export async function materials({ page, base, state, today, seed, api, look }) {
   state.business.entries = state.business.entries.filter(e => !e.date.startsWith(`${year}-09`));
   state.personal = createPersonalBook(today);
   await seed();
+  await page.goto(`${base}/forms/vat`);
+  await page.getByRole("link", { name: /9월 카드 이용내역/ }).click();
+  await page.locator("#material-card-9[open]").waitFor();
   await page.goto(base);
   const list = page.getByRole("region", { name: "신고 자료" });
   assert.equal(await list.locator("summary").first().textContent(), "사업자등록증");

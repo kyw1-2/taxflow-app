@@ -306,6 +306,9 @@ svg { flex: none; }
 .law-text > p:not(.note) { white-space: pre-wrap; }
 
 /* 신고서 */
+.remaining { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; }
+.remaining h2 { margin-right: 4px; }
+.remaining .button { white-space: normal; }
 .forms-nav { display: flex; align-items: center; gap: 10px; }
 .forms-nav > a { flex: none; margin-left: auto; padding-inline: 12px; }
 .forms-nav nav { min-width: 0; }
@@ -324,7 +327,6 @@ svg { flex: none; }
 .form-paper iframe { width: 100%; height: calc(100dvh - 140px); min-height: 520px; border: 1px solid var(--line); border-radius: var(--r-m); background: #fff; }
 .form-paper figcaption { color: var(--sub); font-size: 1rem; text-align: center; }
 .missing { padding: 18px; border-radius: var(--r-m); background: var(--warn-wash); display: grid; gap: 8px; }
-.missing h2 { color: var(--warn); font-size: 1rem; }
 .missing ul { display: grid; gap: 14px; }
 .missing li { display: grid; gap: 6px; }
 .missing li > span:first-child { font-weight: 600; }
