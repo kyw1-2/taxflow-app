@@ -1,0 +1,50 @@
+import { createCipheriv, createHash, createHmac, randomBytes } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { afterAll, expect, it, vi } from "vitest";
+import * as XLSX from "xlsx";
+
+vi.stubEnv("TAXFLOW_NO_AUTOSTART", "1");
+const { closeOcr, PasswordError, readDocument } = await import("../../../../services/api/src/read");
+const { unlockWorkbook } = await import("../../../../services/api/src/unlock");
+afterAll(async () => { await closeOcr(); vi.unstubAllEnvs(); });
+
+const rows = [["카드이용내역"], ["이용일", "가맹점", "이용금액"], ["2025-09-03", "한빛문구", "33000"]];
+const plain = () => {
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), "내역");
+  return XLSX.write(book, { type: "buffer", bookType: "xlsx" }) as Buffer;
+};
+const sha = (...parts: Uint8Array[]) => parts.reduce((h, p) => h.update(p), createHash("sha512")).digest();
+const int32 = (n: number) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };
+const seal = (key: Buffer, iv: Buffer, data: Buffer) => {
+  const cipher = createCipheriv("aes-256-cbc", key, iv.subarray(0, 16)).setAutoPadding(false);
+  return Buffer.concat([cipher.update(Buffer.concat([data, Buffer.alloc((16 - data.length % 16) % 16)])), cipher.final()]);
+};
+/** 엑셀 2010 이후가 저장하는 모양. LibreOffice 24.2에서도 같은 암호로 열리는 것을 확인했다. */
+function lock(data: Buffer, password: string) {
+  const [salt, dataSalt, key, verifier] = [randomBytes(16), randomBytes(16), randomBytes(32), randomBytes(16)];
+  let digest = sha(salt, Buffer.from(password, "utf16le"));
+  for (let i = 0; i < 100_000; i += 1) digest = sha(int32(i), digest);
+  const under = (purpose: string, value: Buffer) => seal(sha(digest, Buffer.from(purpose, "hex")).subarray(0, 32), salt, value).toString("base64");
+  const body = [Buffer.concat([int32(data.length), int32(0)])];
+  for (let at = 0, n = 0; at < data.length; at += 4096, n += 1) body.push(seal(key, sha(dataSalt, int32(n)), data.subarray(at, at + 4096)));
+  const packed = Buffer.concat(body);
+  const mac = randomBytes(64);
+  const signed = (purpose: string, value: Buffer) => seal(key, sha(dataSalt, Buffer.from(purpose, "hex")), value).toString("base64");
+  const shape = 'saltSize="16" blockSize="16" keyBits="256" hashSize="64" cipherAlgorithm="AES" cipherChaining="ChainingModeCBC" hashAlgorithm="SHA512"';
+  const xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n<encryption xmlns="http://schemas.microsoft.com/office/2006/encryption" xmlns:p="http://schemas.microsoft.com/office/2006/keyEncryptor/password"><keyData ${shape} saltValue="${dataSalt.toString("base64")}"/><dataIntegrity encryptedHmacKey="${signed("5fb2ad010cb9e1f6", mac)}" encryptedHmacValue="${signed("a0677f02b22c8433", createHmac("sha512", mac).update(packed).digest())}"/><keyEncryptors><keyEncryptor uri="http://schemas.microsoft.com/office/2006/keyEncryptor/password"><p:encryptedKey spinCount="100000" ${shape} saltValue="${salt.toString("base64")}" encryptedVerifierHashInput="${under("fea7d2763b4b9e79", verifier)}" encryptedVerifierHashValue="${under("d7aa0f6d3061344e", sha(verifier))}" encryptedKeyValue="${under("146e0be7abacd0d6", key)}"/></keyEncryptor></keyEncryptors></encryption>`;
+  const box = XLSX.CFB.utils.cfb_new();
+  XLSX.CFB.utils.cfb_add(box, "/EncryptionInfo", Buffer.concat([Buffer.from([4, 0, 4, 0, 0x40, 0, 0, 0]), Buffer.from(xml)]));
+  XLSX.CFB.utils.cfb_add(box, "/EncryptedPackage", packed);
+  return Buffer.from(XLSX.CFB.write(box, { type: "buffer" }) as Buffer);
+}
+
+it("암호를 건 xlsx는 맞는 암호로만 열고, 처음 내용과 한 바이트도 다르지 않다", async () => {
+  const source = plain();
+  const locked = lock(source, "900131");
+  if (process.env.KEEP_LOCKED) { mkdirSync(process.env.KEEP_LOCKED, { recursive: true }); writeFileSync(`${process.env.KEEP_LOCKED}/agile.xlsx`, locked); }
+  expect(unlockWorkbook(locked, ["19900131"])).toBeNull();
+  expect(unlockWorkbook(locked, ["19900131", "900131"])!.equals(source)).toBe(true);
+  await expect(readDocument(locked, "급여.xlsx", { passwords: ["1"] })).rejects.toBeInstanceOf(PasswordError);
+  expect(await readDocument(locked, "급여.xlsx", { passwords: ["900131"] })).toMatchObject({ kind: "table", sheets: [rows.map(row => [...row, "", ""].slice(0, 3))] });
+});

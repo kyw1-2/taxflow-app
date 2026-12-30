@@ -8,6 +8,7 @@ import { inflateRawSync } from "node:zlib";
 import * as XLSX from "xlsx";
 import type { Cell } from "@taxflow/tax-core";
 import { REPO_ROOT } from "./store";
+import { unlockWorkbook } from "./unlock";
 
 /** 화면에 그대로 보여줄 수 있는 실패 이유 */
 export class ReadError extends Error {}
@@ -409,9 +410,12 @@ function readTable(buffer: Buffer, ext: string, passwords: string[]): Cell[][][]
         book = XLSX.read(buffer,options);
       } catch (error) {
         if (!/password/i.test(String(error))) throw error;
-        // 이 판의 SheetJS는 구형 XLS XOR만 지원한다. 암호화 OOXML은 별도 안내한다.
+        // SheetJS가 풀 수 있는 것은 구형 XLS XOR뿐이다. 암호를 건 xlsx는 먼저 풀어서 다시 검사하고 읽는다.
         if (buffer.includes(Buffer.from("EncryptedPackage","utf16le"))) {
-          throw new ReadError("이 엑셀은 암호를 풀고 다시 저장해서 올려 주세요.");
+          const plain = unlockWorkbook(buffer,passwords);
+          if (!plain) throw new PasswordError("암호가 필요해요.");
+          if (plain.readUInt32LE(0) !== 0x04034b50) throw new ReadError("엑셀을 열지 못했어요. 파일이 깨졌는지 확인해 주세요.");
+          return readTable(plain,"xlsx",[]);
         }
         let opened: XLSX.WorkBook | undefined;
         for (const password of passwords) {
