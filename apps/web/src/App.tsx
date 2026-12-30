@@ -24,12 +24,20 @@ const TABS = { business: [HOME, FILES, SAVINGS, FORMS], personal: [HOME, FILES, 
 export function App() {
   const { box, act } = useBox();
   const { dismissManual, busy } = useUpload();
-  const { pathname, hash } = useLocation();
+  const { pathname, hash, search } = useLocation();
   useEffect(() => {
-    const target = hash ? document.getElementById(decodeURIComponent(hash.slice(1))) : null;
-    if (target) target.scrollIntoView({ block: "center" });
-    else window.scrollTo(0, 0);
-  }, [pathname, hash]);
+    const target = hash && document.getElementById(hash.slice(1));
+    if (target) {
+      (target.querySelector<HTMLElement>("summary, h2, button") ?? target).focus({ preventScroll: true });
+      target.scrollIntoView({ block: "start" });
+    } else if (pathname !== "/files" || !document.activeElement?.closest(".filters, .segmented, .chips")) {
+      window.scrollTo(0, 0);
+      if (pathname === "/files") {
+        const show = new URLSearchParams(search).get("show");
+        if (show === "docs" || show === "review") document.querySelector<HTMLElement>(".rows button")?.focus();
+      }
+    }
+  }, [pathname, hash, search]);
 
   const { mode } = box;
   if (!mode) return <StartPage />;
@@ -51,7 +59,7 @@ export function App() {
               <NavLink key={to} to={to} end={to === "/"}><Icon size={22} aria-hidden /><span>{label}</span></NavLink>
             ))}
           </nav>
-          <Segmented<Mode> small label="누구의 세금인가요" value={mode} onChange={change} options={[{ value: "personal", label: "개인" }, { value: "business", label: "사업자" }]} />
+          <Segmented<Mode> label="누구의 세금인가요" value={mode} onChange={change} options={[{ value: "personal", label: "개인" }, { value: "business", label: "사업자" }]} />
           <NavLink to="/settings" className="icon-button" aria-label="설정"><Settings size={22} /></NavLink>
         </div>
       </header>

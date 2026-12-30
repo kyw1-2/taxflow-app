@@ -133,8 +133,9 @@ export async function remaining({ page, base, state, seed }) {
   state.personal.answers.job = "freelancer";
   await seed();
   await page.goto(`${base}/forms`);
-  await page.getByRole("link", { name: "남은 질문에 답하기" }).click();
-  await page.locator("#questions").waitFor();
+  assert.equal(await page.locator(".form-tabs").count(), 0);
+  await page.getByRole("link", { name: "남은 질문에 답하기" }).press("Enter");
+  await page.locator("#question-title:focus").waitFor();
   state.mode = "business";
   const book = state.business = createDemoBook("2025-12-31");
   book.entries = book.entries.filter(row => row.use !== "ask");
@@ -142,12 +143,12 @@ export async function remaining({ page, base, state, seed }) {
   book.docs[0].status = "failed";
   await seed();
   await page.goto(`${base}/forms/vat`);
-  await page.getByRole("link", { name: "파일 확인 1개" }).click();
-  await page.locator(".docs").waitFor();
+  await page.getByRole("link", { name: "파일 확인 1개" }).press("Enter");
+  await page.locator(".docs button:focus").waitFor();
   book.docs[0].status = "done";
   await seed();
   await page.goto(`${base}/forms/vat`);
-  await page.getByRole("button", { name: "계산 근거 확인" }).click();
+  await page.getByRole("button", { name: "계산 근거 확인" }).press("Space");
   await page.locator(".form-side .notes:focus").waitFor();
   book.answers.consumerFacing = false;
   await seed();
@@ -401,8 +402,8 @@ export async function materials({ page, base, state, today, seed, api, look }) {
   state.personal = createPersonalBook(today);
   await seed();
   await page.goto(`${base}/forms/vat`);
-  await page.getByRole("link", { name: /9월 카드 이용내역/ }).click();
-  await page.locator("#material-card-9[open]").waitFor();
+  await page.getByRole("link", { name: /9월 카드 이용내역/ }).press("Enter");
+  await page.locator("#material-card-9[open] summary:focus").waitFor();
   await page.goto(base);
   const list = page.getByRole("region", { name: "신고 자료" });
   assert.equal(await list.locator("summary").first().textContent(), "사업자등록증");
@@ -801,7 +802,7 @@ export function access() {
     if (!rect.width || !rect.height) continue;
     const label = el.className || el.tagName;
     if (el.matches("button,a,input,select,summary")) {
-      if (rect.width < 44 || rect.height < 44) issues.add(`${label} 44px 미만`);
+      if (rect.width < 44 || rect.height < 44) issues.add(`${label} ${rect.width}×${rect.height} 44px 미만`);
       if (!el.getAttribute("aria-label") && !el.textContent.trim() && !el.labels?.length && !el.querySelector("img[alt]")) issues.add(`${label} 이름 없음`);
     }
     if (![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) && !el.matches("input,select")) continue;

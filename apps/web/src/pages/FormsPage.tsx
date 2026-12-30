@@ -95,7 +95,7 @@ function Remaining({ form, fields, hasReport }: { form: FormView; fields: Missin
   const jump = (selector: string) => {
     const target = document.querySelector<HTMLElement>(selector);
     target?.focus({ preventScroll: true });
-    target?.scrollIntoView({ block: "center" });
+    target?.scrollIntoView({ block: target.matches(".notes") ? "start" : "center" });
   };
   if (!reviews.length && !fields.length && !first && !upload && !notes && !docs.length && !hasReport) {
     return <p>{form.estimateOnly ? "아래 예상 계산을 세무사와 확인하세요." : form.id === "deduction" ? "공제신고서를 확인하고 회사에 내세요." : "아래 표와 홈택스 금액을 대조한 뒤 신고하세요."}</p>;
@@ -103,7 +103,7 @@ function Remaining({ form, fields, hasReport }: { form: FormView; fields: Missin
   const go = <ChevronRight size={20} aria-hidden />;
   return <section className="card remaining" aria-label="신고 전에 남은 일">
     <h2>신고 전에 남은 일</h2>
-    {hasReport ? <button type="button" onClick={() => jump(".report input, .report:not(:has(input)) button")}>올린 결과 확인{go}</button>
+    {hasReport ? <button type="button" onClick={() => jump(".report input, .report:not(:has(input))")}>올린 결과 확인{go}</button>
       : docs.length > 0 && <Link to="/files?show=docs">파일 확인 {docs.length}개{go}</Link>}
     {checks.length > 0 && <Link to="/files?show=review">{checks.map(item => item.label.replace(/^원본 확인 전 /, "확인 전 ")).join(" · ")}{go}</Link>}
     {required.length > 0 && <button type="button" onClick={() => jump(".missing li:not(.optional) input, .missing li:not(.optional):not(:has(input)) button")}>필수 빈칸 {required.length}개{go}</button>}
@@ -266,9 +266,9 @@ function Detail({ form, stamp, missing, hasReport }: { form: FormView; stamp: st
 }
 
 function Downloads({ forms }: { forms: FormView[] }) {
-  const pdf = forms.some(item => !item.estimateOnly);
+  const pdf = forms.filter(item => !item.estimateOnly).length;
   return <div className="form-downloads" role="group" aria-label="지금 장부 내려받기">
-    {pdf && <a className="button quiet" href="/api/forms.pdf?download=1" aria-label="신고서 PDF 모두 받기"><Download size={18} aria-hidden />신고서 PDF</a>}
+    {pdf > 0 && <a className="button quiet" href="/api/forms.pdf?download=1" aria-label="신고서 PDF 모두 받기"><Download size={18} aria-hidden />{pdf > 1 ? "전체 PDF" : "신고서 PDF"}</a>}
     <a className="button quiet" href="/api/export.xlsx" aria-label="장부·계산 엑셀로 받기"><FileSpreadsheet size={18} aria-hidden />엑셀</a>
     <a className="button quiet" href="/api/bundle.zip" title={`엑셀${pdf ? " · 신고서 PDF" : ""} · 월별 원본`}
       aria-label={`세무사용 묶음 받기 · 엑셀${pdf ? ", 신고서 PDF" : ""}, 월별 원본`}><FileArchive size={18} aria-hidden />세무사용 묶음</a>

@@ -1,6 +1,5 @@
 import { type FormEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
-import clsx from "clsx";
 import { comma, toNumber } from "../lib/format";
 
 /** 가운데(휴대폰에서는 아래)에 뜨는 창. <dialog>라서 초점·Esc 처리는 브라우저가 해 준다. */
@@ -61,11 +60,10 @@ interface SegmentedProps<T extends string> {
   value: T | null;
   options: { value: T; label: string }[];
   onChange: (value: T) => void;
-  small?: boolean;
 }
-export function Segmented<T extends string>({ label, value, options, onChange, small }: SegmentedProps<T>) {
+export function Segmented<T extends string>({ label, value, options, onChange }: SegmentedProps<T>) {
   return (
-    <div className={clsx("segmented", small && "small")} role="group" aria-label={label}>
+    <div className="segmented" role="group" aria-label={label}>
       {options.map((option) => (
         <button key={option.value} type="button" aria-pressed={option.value === value} onClick={() => { if (option.value !== value) onChange(option.value); }}>
           {option.label}
