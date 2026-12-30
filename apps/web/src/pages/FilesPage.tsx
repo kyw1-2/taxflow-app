@@ -526,7 +526,7 @@ function PersonalItems() {
                 <button type="button" onClick={() => row.check ? start(row) : setOpen({ type: "pay", id: row.id })}>
                   <Tile look={PAY_LOOK} />
                   <span className="row-main"><b>{row.payer || PAY_KIND[row.kind]}</b><span>{PAY_KIND[row.kind]} · {row.dateMissing ? "귀속일 미확인" : monthOf(row.date)}</span></span>
-                  <span className="row-side"><b>{won(row.gross)}</b>{row.check ? <span className="tag warn">원본 확인</span> : !row.date.startsWith(String(book.year)) ? <span>다른 연도 · 제외</span> : <span>이미 낸 소득세 {won(row.tax)}</span>}</span>
+                  <span className="row-side"><b>{won(row.gross)}</b>{row.check ? <span className="tag warn">원본 확인</span> : !row.date.startsWith(String(book.year)) ? <span>다른 연도 · 제외</span> : <span>낸 소득세 {won(row.tax)}</span>}</span>
                 </button>
               </li>
             ))}
