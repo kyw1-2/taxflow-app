@@ -13,7 +13,6 @@ export function day(date: string): string {
   return `${Number(month)}월 ${Number(rest)}일`;
 }
 export const monthOf = (date: string) => `${date.slice(0, 4)}년 ${Number(date.slice(5, 7))}월`;
-export const halfLabel = (half: 1 | 2) => (half === 1 ? "상반기" : "하반기");
 
 export function personalYears(today: string, year: number) {
   const current = Math.min(2035, Number(today.slice(0, 4)));

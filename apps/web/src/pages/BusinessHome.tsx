@@ -1,9 +1,9 @@
 import { useMemo } from "react";
 import { ArrowRight, ChevronRight } from "lucide-react";
 import { Link } from "react-router-dom";
-import { buildQuestions, buildSavings, calculateIncome, calculateVat, daysUntil, incomeDue, periodRange, vatDue } from "@taxflow/tax-core";
+import { buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, daysUntil } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
-import { about, comma, day, dday, halfLabel } from "../lib/format";
+import { about, comma, day, dday } from "../lib/format";
 import { Rolling } from "../ui/base";
 import { Materials } from "../ui/materials";
 import { Deadline } from "../ui/deadline";
@@ -21,7 +21,8 @@ export function BusinessHome() {
   const { box, act } = useBox();
   const { business: book, today } = box;
   const view = useMemo(() => ({
-    vat: calculateVat(book), income: calculateIncome(book), questions: buildQuestions(book),
+    filings: businessFilings(book), vat: book.profile.taxpayer === "general" ? calculateVat(book) : null,
+    income: calculateIncome(book), questions: buildQuestions(book),
     savings: buildSavings(book, today).filter((saving) => saving.state !== "done" && saving.id !== "review").slice(0, 3),
   }), [book, today]);
 
@@ -39,16 +40,18 @@ export function BusinessHome() {
     );
   }
 
-  const { vat, income, questions, savings } = view;
-  const checks = [...new Set([...vat.review, ...income.gifts.review])];
-  const general = book.profile.taxpayer === "general";
-  const range = periodRange(book.period);
-  const { end } = range;
-  const start = book.profile.openDate > range.start && book.profile.openDate <= end ? book.profile.openDate : range.start;
-  const pending = book.entries.some(e => e.check && (e.dateMissing || (e.date >= range.start && e.date <= end)));
-  const incomePending = book.entries.some(e => e.check && (e.dateMissing || e.date.startsWith(`${income.year}-`)));
-  const due = vatDue(book.period);
-  const owed = vat.payable;
+  const { filings, vat, income, questions, savings } = view;
+  const [first, ...rest] = filings;
+  const checks = [...new Set([...filings.flatMap(f => f.review), ...income.gifts.review])];
+  const { end, due, amount } = first;
+  const start = book.profile.openDate > first.start && book.profile.openDate <= end ? book.profile.openDate : first.start;
+  const pending = book.entries.some(e => e.check && (e.dateMissing || (e.date >= first.start && e.date <= end)));
+  const annual = rest.find(f => f.id === "income");
+  const incomePending = annual && book.entries.some(e => e.check && (e.dateMissing || (e.date >= annual.start && e.date <= annual.end)));
+  const deadlines = rest.map(f => <div key={f.id}>
+    <dt>{vat && f.id === "income" ? "소득세 신고" : f.form ? <Link className="text-link" to={`/forms/${f.form}`}>{f.title}</Link> : f.title}</dt>
+    <dd><Deadline date={f.due} kind={f.id} /></dd>
+  </div>);
   const asks: Ask[] = questions.map((question) => ({
     id: question.id, title: question.title, detail: question.detail, type: "choice", options: question.options,
     answer: (value) => question.kind === "entry"
@@ -58,20 +61,18 @@ export function BusinessHome() {
   return (
     <div className="page">
       <UploadReportCard />
-      {general ? (
-        <section className="hero">
-          <p>{book.period.year}년 {halfLabel(book.period.half)} 부가세 <span>{day(start)}~{day(end)}</span></p>
-          <h1><small>{pending && "확인 전 거래 제외 · "}{owed >= 0 ? "예상 납부액" : "예상 환급액"}</small><b><Rolling value={Math.abs(owed)} /></b>원</h1>
-          <ReviewNotice />
-          <p className="hero-due"><Deadline date={due} kind="vat" /> 신고 · <strong>{dday(daysUntil(due, today))}</strong></p>
-          {vat.lines["9"]!.count === 0 && <p className="hero-note">매출이 빠져 있어요. 카드 매출이나 매출 세금계산서를 올려 주세요.</p>}
-        </section>
-      ) : <section className="hero">
-        <p>{income.year}년 종합소득세</p>
-        <h1><small>{incomePending && "확인 전 거래 제외 · "}{income.payable >= 0 ? "예상 납부액" : "예상 환급액"}</small>{about(Math.abs(income.payable))}</h1>
+      <section className="hero">
+        <p>{first.start.slice(0, 4)}년 {first.title} <span>{day(start)}~{day(end)}</span></p>
+        {amount === null ? <h1 className="hero-wait">{first.id === "income" ? "거래 자료를 올려 주세요" : "낼 세금 없음 · 신고만 해요"}</h1> :
+          <h1><small>{pending && "확인 전 거래 제외 · "}{amount >= 0 ? "예상 납부액" : "예상 환급액"}</small>
+            {first.id === "income" ? about(Math.abs(amount)) : <><b><Rolling value={Math.abs(amount)} /></b>원</>}
+          </h1>}
+        {first.note && <p>{first.note}</p>}
         <ReviewNotice />
-        <p className="hero-due"><Deadline date={incomeDue(income.year)} kind="income" /> 신고</p>
-      </section>}
+        <p className="hero-due"><Deadline date={due} kind={first.id} /> 신고 · <strong>{dday(daysUntil(due, today))}</strong></p>
+        {vat && vat.lines["9"]!.count === 0 && <p className="hero-note">매출이 빠져 있어요. 카드 매출이나 매출 세금계산서를 올려 주세요.</p>}
+        {!vat && rest.length > 0 && <dl className="facts">{deadlines}</dl>}
+      </section>
       <Materials />
       {checks.length > 0 && <details className="more"><summary>확인할 계산 근거 {checks.length}건</summary>
         <ul className="notes">{checks.map(reason => <li key={reason}>{reason}</li>)}</ul>
@@ -79,17 +80,19 @@ export function BusinessHome() {
       <UploadButton />
       <Questions asks={asks} title="남은 질문" />
 
-      <dl className="facts">
-        {general && <div><dt>판 돈에 붙은 부가세</dt><dd>{comma(vat.outputVat)}원</dd></div>}
-        {vat.gifts.count > 0 && <div><dt>그중 재고 사용·증여 매출세액</dt><dd>{comma(vat.gifts.vat)}원</dd></div>}
-        {general && <div><dt>쓴 돈에서 공제되는 부가세</dt><dd>{comma(vat.inputVat)}원</dd></div>}
-        {general && <div><dt>전자신고 공제 <Link className="text-link" to="/settings">{vat.filingDate} 기준</Link></dt><dd>{comma(vat.lines["19"]!.vat)}원</dd></div>}
-        {general && <div><dt>카드 매출 공제</dt><dd>{comma(vat.lines["20"]!.vat)}원</dd></div>}
-        {general && <div><dt>미리 고지된 부가세 <small>예정고지 세액</small></dt><dd>{comma(vat.lines["24"]!.vat)}원</dd></div>}
-        {general && <div><dt>{income.year}년 소득세 예상{incomePending && " (확인 전 거래 제외)"}</dt><dd>{income.payable >= 0 ? "" : "환급 "}{about(Math.abs(income.payable))}</dd></div>}
+      {(vat || annual?.amount != null || income.gifts.revenue > 0) && <dl className="facts">
+        {vat && <>
+          <div><dt>판 돈에 붙은 부가세</dt><dd>{comma(vat.outputVat)}원</dd></div>
+          {vat.gifts.count > 0 && <div><dt>그중 재고 사용·증여 매출세액</dt><dd>{comma(vat.gifts.vat)}원</dd></div>}
+          <div><dt>쓴 돈에서 공제되는 부가세</dt><dd>{comma(vat.inputVat)}원</dd></div>
+          <div><dt>전자신고 공제 <Link className="text-link" to="/settings">{vat.filingDate} 기준</Link></dt><dd>{comma(vat.lines["19"]!.vat)}원</dd></div>
+          <div><dt>카드 매출 공제</dt><dd>{comma(vat.lines["20"]!.vat)}원</dd></div>
+          <div><dt>미리 고지된 부가세 <small>예정고지 세액</small></dt><dd>{comma(vat.lines["24"]!.vat)}원</dd></div>
+        </>}
+        {annual?.amount != null && <div><dt>{income.year}년 소득세 예상{incomePending && " (확인 전 거래 제외)"}</dt><dd>{annual.amount >= 0 ? "" : "환급 "}{about(Math.abs(annual.amount))}</dd></div>}
         {income.gifts.revenue > 0 && <div><dt>재고 사용·증여 총수입 산입</dt><dd>{comma(income.gifts.revenue)}원</dd></div>}
-        {general && <div><dt>소득세 신고</dt><dd><Deadline date={incomeDue(income.year)} kind="income" /></dd></div>}
-      </dl>
+        {vat && deadlines}
+      </dl>}
 
       {savings.length > 0 && (
         <section className="block">
@@ -107,7 +110,7 @@ export function BusinessHome() {
           </ul>
         </section>
       )}
-      <Link to="/forms" className="button big quiet">신고서 보기 <ArrowRight size={20} aria-hidden /></Link>
+      <Link to={!vat && first.form ? `/forms/${first.form}` : "/forms"} className="button big quiet">신고서 보기 <ArrowRight size={20} aria-hidden /></Link>
     </div>
   );
 }
