@@ -56,7 +56,7 @@ import {
 } from "./store";
 import { ArchiveError, FILE_BYTES } from "./archive";
 import { backup, backupLimit, bundle, inheritLedger, readBackup } from "./transfer";
-import { type UploadResult, ingestUpload, looksLikeTable, markRemoved, refreshTables } from "./upload";
+import { type UploadResult, ingestUpload, markRemoved, refreshTables } from "./upload";
 
 const WEB_DIST = process.env.TAXFLOW_WEB_DIST
   ? path.resolve(process.env.TAXFLOW_WEB_DIST)
@@ -263,9 +263,8 @@ export async function buildServer(): Promise<FastifyInstance> {
       const action = actionFor(visitor);
       const results: UploadResult[] = [];
       for await (const file of receive(mode, password !== undefined)) {
-        if (file.source !== "hometax" && !await looksLikeTable(file)) continue;
-        const rows = await ingestUpload(visitor, { name: file.name, buffer: file.buffer, password }, mode, action);
-        if (rows.some(row => row.reason === "password")) keepLocked(file, mode);
+        const rows = await ingestUpload(visitor, { ...file, password }, mode, action);
+        keepLocked(file, mode, rows);
         results.push(...rows);
       }
       return { results, state: results.length ? view(await loadWorkspace(visitor)) : null };

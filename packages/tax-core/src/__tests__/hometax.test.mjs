@@ -183,3 +183,59 @@ it.runIf(supported)("개인에서 받기를 다시 켜도 사업자 암호 대�
   await json("mode",{mode:"business"});
   expect((await take()).results[0]?.reason).toBe("password");
 });
+
+it.runIf(supported)("폴더를 바꿨다 되돌아오면 실행 취소한 파일을 다시 넣지 않는다", async () => {
+  const drop = await startFolder("되돌리기");
+  await drop("원본.csv", cash("133000123","18"), HOME);
+  expect((await take()).results).toHaveLength(1);
+  expect((await json("undo",undefined,"POST")).business.docs).toHaveLength(0);
+  await startFolder("옆폴더");
+  await take();
+  await json("hometax",{on:true,folder:path.join(folder,"되돌리기")},"PUT");
+  expect(await take()).toMatchObject({results:[], state:null});
+});
+
+it.runIf(supported)("공식 판매자 파일 중 매출표만 사업자 장부에 한 번 넣는다", async () => {
+  const drop = await startFolder("판매자");
+  const from = "https://sell.smartstore.naver.com/report";
+  await drop("부가세.csv","세금신고기준일,과세매출금액,면세매출금액,신용카드 매출전표,현금영수증,기타\n2026-09,11000,0,11000,0,0",from);
+  await drop("수령인.csv","거래일,거래처,금액\n2026-09-01,합성,12000",from);
+  await drop("정산.csv","거래일,거래처,금액,정산액\n2026-09-01,합성,12000,9000",from);
+  await json("mode",{mode:"personal"});
+  expect((await take()).results).toEqual([]);
+  await json("mode",{mode:"business"});
+  const received=await take();
+  expect(received.results.map(r=>r.name)).toEqual(["부가세.csv"]);
+  expect(received.state.business.entries.map(e=>e.total)).toEqual([11000]);
+  expect((await take()).results).toEqual([]);
+});
+
+it.runIf(supported)("홈택스 조회 기간이 겹치는 월별·건별 내역은 겹친 거래를 한 번만 센다",async()=>{
+  const drop=await startFolder("기간중복");
+  const header="승인년월,자료구분,매출액계,신용카드 결제,구매전용카드 결제,비과세금액\n";
+  const month=n=>"2026-0"+n+",신용카드 자료,11000,11000,0,0\n";
+  const detail=day=>cash("1330001"+day,day).split("\n")[2]+"\n";
+  await drop("상세1.csv",cash("133000116","16")+detail("17"),HOME);
+  await drop("상세2.csv",cash("133000117","17")+detail("18"),HOME);
+  await drop("78.csv",header+month(7)+month(8),HOME);
+  await drop("89.csv",header+month(8)+month(9),HOME);
+  const {state}=await take();
+  const rows=state.business.entries.filter(e=>!e.check);
+  expect(rows.filter(r=>r.direction==="purchase")).toHaveLength(3);
+  expect(rows.filter(r=>r.direction==="sale")).toHaveLength(3);
+  expect(rows.reduce((n,r)=>n+r.total,0)).toBe(99000);
+});
+
+it.runIf(supported)("ZIP 암호 재시도 시 이미 되돌린 일반 항목은 복원하지 않는다",async()=>{
+  const drop = await startFolder("압축파일");
+  const {default: JSZip}=await import("jszip");
+  const zip=new JSZip();
+  zip.file("먼저.csv",cash("133000124","18"));
+  zip.file("잠금.xlsx",await readFile(path.join(import.meta.dirname,"fixtures/locked-900131.xlsx")));
+  await drop("장부.zip",await zip.generateAsync({type:"nodebuffer"}),HOME);
+  const got=await take();
+  expect(got.results.map(r=>r.reason)).toEqual([undefined,"password"]);
+  await json("undo",undefined,"POST");
+  const next=await take({password:"900131"});
+  expect(next.state.business.docs.map(d=>d.name)).toEqual(["잠금.xlsx"]);
+},10000);

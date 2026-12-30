@@ -24,6 +24,9 @@ import { type ReadResult, ReadError, BusyError, PasswordError, readDocument, sni
 import { CapacityError, type Mode, type Workspace, type UndoAction, loadWorkspace, saveOriginal, todayKst, withWorkspace } from "./store";
 
 export interface UploadFile {
+  /** 자동 수신은 복호화 후에도 거래 표인 경우에만 저장한다. */
+  source?: "hometax" | "seller" | "card";
+  retryMembers?: number[];
   password?: string;
   name: string;
   buffer: Buffer;
@@ -97,7 +100,18 @@ export function refreshTables(workspace: Workspace) {
   update(workspace.personal.docs, workspace.personal.items);
 }
 
-function apply(workspace: Workspace, read: ReadResult, name: string, docId: string): Outcome {
+type Sheet = Extract<ReadResult, { kind: "table" }>;
+function transactionTables(read: Sheet, name: string, own: string, source?: UploadFile["source"]) {
+  return read.sheets.flatMap((sheet, i) => {
+    const table = parseTable(sheet, name + " " + read.names[i], own);
+    if (!table) return [];
+    if (source === "seller" && !table.rows.some(r => r.sales && r.sales.source !== "매출표")) return [];
+    if (source === "card" && !table.rows.length) return [];
+    return [table];
+  });
+}
+
+function apply(workspace: Workspace, read: ReadResult, name: string, docId: string, checked?: ReturnType<typeof transactionTables>): Outcome {
   const today = todayKst();
   const { business, personal } = workspace;
   if (read.kind === "pages") {
@@ -106,11 +120,7 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
       ? ingestPersonal(personal, found, docId, today).doc
       : ingestExtraction(business, found, docId, today).doc;
   }
-  const tables = read.sheets.flatMap((sheet, i) => {
-    const title = name + " " + read.names[i];
-    const table = parseTable(sheet, title, workspace.mode === "personal" ? "" : business.profile.bizNo);
-    return table ? [table] : [];
-  });
+  const tables = checked ?? transactionTables(read, name, workspace.mode === "personal" ? "" : business.profile.bizNo);
   if (tables.length === 0) {
     return failure("거래일과 금액이 있는 카드 이용내역이나 결제수단별 부가세 신고 자료를 엑셀로 받아 올려 주세요.");
   }
@@ -182,7 +192,7 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
 }
 
 /** 파일을 읽는 일(느림)은 동시에, 장부에 넣는 일(빠름)은 한 줄로 한다. */
-export async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode, action: UndoAction): Promise<UploadResult> {
+async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode, action: UndoAction): Promise<UploadResult | null> {
   const name = file.name.normalize("NFC").replace(/[\\/\u0000-\u001f]/g, " ").slice(0, 160) || "이름 없는 파일";
   const sha256 = createHash("sha256").update(file.buffer).digest("hex");
   const current = await loadWorkspace(visitor);
@@ -195,7 +205,7 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
   const passwords = new Set<string>();
   if (!demo) {
     const known = findPrior(docs);
-    if (known && !known.removed?.length) return {docId:known.id,name,status:"same",message:"이미 올린 파일이에요."};
+    if (known && (file.source || !known.removed?.length)) return {docId:known.id,name,status:"same",message:"이미 올린 파일이에요."};
     if (!known && docs.length>=limit) return full;
     const birth = (mode==="business" ? current.business.profile.birth : current.personal.person.birth)?.replace(/\D/g,"");
     if (birth?.length===8) passwords.add(birth.slice(2)).add(birth);
@@ -216,7 +226,12 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
       message: file.password ? "암호가 맞지 않아요" : "파일 암호를 입력해 주세요." };
     problem = error instanceof ReadError ? error.message : "파일을 읽는 중에 문제가 생겼어요. 다시 올려 주세요.";
   }
+  const filtered = file.source === "seller" || file.source === "card";
+  if (filtered && read?.kind !== "table") return null;
   const saved = await withWorkspace(visitor, async (workspace) => {
+    const tables = filtered && read?.kind === "table"
+      ? transactionTables(read, name, mode === "personal" ? "" : workspace.business.profile.bizNo, file.source) : undefined;
+    if (tables && !tables.some(t => t.rows.some(r => mode === "business" || r.direction === "purchase"))) return "ignored" as const;
     if (workspace.mode !== mode || (workspace[mode].demo && !demo)) return "changed" as const;
     // 읽기에 성공하기 전에 예시나 직전 작업의 복원본을 지우지 않는다.
     if (workspace[mode].demo) {
@@ -258,7 +273,7 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
     }
     book.docs = book.docs.filter((doc) => doc.sha256 !== sha256);
     if (book.docs.length >= limit) return "full" as const;
-    const outcome = read ? apply(workspace, read, name, docId) : failure(problem);
+    const outcome = read ? apply(workspace, read, name, docId, tables) : failure(problem);
     const doc: Doc = {
       id: docId, name, ext: sniff(file.buffer, name), size: file.buffer.length, sha256, uploadedAt: new Date().toISOString(), ...outcome,
     };
@@ -274,18 +289,11 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
     }
     return doc;
   }, action);
+  if (saved === "ignored") return null;
   if (saved === null) return { docId: null, name, status: "same", message: "이미 올린 파일이에요." };
   if (saved === "changed") return changed;
   if (saved === "full") return full;
   return { docId: saved.id, name, status: saved.status, message: saved.message };
-}
-
-/** 거래 내역 표인지 먼저 본다. 암호가 걸려 있으면 사용자에게 물어야 하므로 맞다고 본다. */
-export async function looksLikeTable({ name, buffer }: UploadFile): Promise<boolean> {
-  try {
-    const read = await readDocument(buffer, name, {});
-    return read.kind === "table" && read.sheets.some((sheet, i) => parseTable(sheet, name + " " + read.names[i])?.rows.length);
-  } catch (error) { return error instanceof PasswordError; }
 }
 
 /** 파일 하나를 넣는다. ZIP이면 안의 파일을 하나씩 넣는다. */
@@ -295,12 +303,17 @@ export async function ingestUpload(visitor: string | null, file: UploadFile, mod
   if (buffer.length > FILE_BYTES) return [failed(name, "파일 하나는 25MB까지 올릴 수 있어요.")];
   const results: UploadResult[] = [];
   try {
-    if (!/\.zip$/i.test(name)) return [await ingestFile(visitor, file, mode, action)];
-    for (const member of members(buffer)) {
+    if (!/\.zip$/i.test(name)) {
+      const row = await ingestFile(visitor, file, mode, action);
+      return row ? [row] : [];
+    }
+    for (const [index, member] of members(buffer).entries()) {
+      if (file.retryMembers && !file.retryMembers.includes(index)) continue;
       const inner = member.name.split("/").at(-1)!.slice(0,160);
       try {
         if (/\.zip$/i.test(inner)) throw new ArchiveError("안쪽 ZIP은 따로 올려 주세요.");
-        results.push(await ingestFile(visitor, { name: inner, buffer: await member.read(), password }, mode, action));
+        const row = await ingestFile(visitor, { name: inner, buffer: await member.read(), password, source: file.source }, mode, action);
+        if (row) results.push(row);
       } catch (error) {
         results.push(failed(inner, error instanceof ArchiveError || error instanceof CapacityError ? error.message : "파일을 읽지 못했어요."));
       }

@@ -32,7 +32,7 @@ export function downloadTask<T>(task: () => Promise<T>) {
 }
 const handled = new Set<string>();
 /** 암호를 물어보는 중인 파일과, 그 파일을 넣을 장부 */
-const locked = new Map<string, Mode>();
+const locked = new Map<string, { mode: Mode; members: number[] }>();
 
 export const hometaxView = () => ({ on, folder });
 
@@ -136,7 +136,7 @@ export function sourceOf([url, ref]: string[], file: string): Source | null {
   return null;
 }
 
-export interface Received { id: string; name: string; buffer: Buffer; source: Source }
+export interface Received { id: string; name: string; buffer: Buffer; source: Source; retryMembers?: number[] }
 
 function version(file: string, info: Stats) {
   return JSON.stringify([file, info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs, info.birthtimeMs]);
@@ -165,24 +165,23 @@ export async function* receive(mode: Mode, retryLocked: boolean): AsyncGenerator
   const names = [...all].filter(name => KINDS.test(name) && !name.startsWith(".") && !name.startsWith("~$") &&
     ![".part", ".download", ".crdownload"].some(ext => all.has(name + ext)));
   const candidates: { file: string; name: string; id: string; size: number; at: number }[] = [];
-  const active = new Set<string>();
+
   for (let i = 0; i < names.length; i += 32) {
     await Promise.all(names.slice(i, i + 32).map(async name => {
       const file = path.join(folder, name);
       const info = await lstat(file).catch(() => null);
       if (!info?.isFile() || !info.size || info.size > FILE_BYTES) return;
       const id = version(file, info);
-      active.add(id);
+
       const waiting = locked.get(id);
-      if (waiting && waiting !== mode) return;
+      if (waiting && waiting.mode !== mode) return;
       const at = Math.max(info.birthtimeMs, info.mtimeMs);
       if (retryLocked ? !waiting : handled.has(id) || (!waiting && at < since)) return;
       if (Date.now() - info.mtimeMs < SETTLE_MS) return;
       candidates.push({ file, name, id, size: info.size, at });
     }));
   }
-  for (const key of handled) if (!active.has(key)) handled.delete(key);
-  for (const key of locked.keys()) if (!active.has(key)) locked.delete(key);
+  // 다른 폴더로 잠깐 바꿨다고 되돌린 파일이나 암호 대기의 소속을 잊지 않는다.
   let processed = 0;
   for (const { file, name, id, size } of candidates.sort((a,b) => a.at - b.at || a.name.localeCompare(b.name)).slice(0, 64)) {
     const source = sourceOf(await originOf(file), name);
@@ -194,12 +193,16 @@ export async function* receive(mode: Mode, retryLocked: boolean): AsyncGenerator
     if (source === "seller" && mode !== "business") continue;
     const buffer = await readStable(file, id, size).catch(() => undefined);
     if (!buffer) continue;
+    const retryMembers = locked.get(id)?.members;
     locked.delete(id);
-    yield { id, name, buffer, source };
+    yield { id, name, buffer, source, retryMembers };
     handled.add(id);
     if (++processed >= 10) break;
   }
 }
 
 /** 암호 문자열이나 파일 내용은 저장하지 않는다. */
-export const keepLocked = ({ id }: Received, mode: Mode) => { locked.set(id, mode); };
+export function keepLocked({ id, retryMembers }: Received, mode: Mode, rows: { reason?: string }[]) {
+  const members = rows.flatMap((row, i) => row.reason === "password" ? [retryMembers?.[i] ?? i] : []);
+  if (members.length) locked.set(id, { mode, members });
+}
