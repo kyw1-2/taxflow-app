@@ -211,7 +211,8 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
       "1": line1, "3": line3, "4": line4, "5": line5, "9": line9,
       "10": line10, "12": line12, "15": line15, "16": line16, "17": line17, "18": line18,
       "net": only(net),
-      "19": line19, "20": line20, "21": line21, "24": line24, "30": only(payable),
+      // 별지 제21호: (19) 그 밖의 경감·공제세액(별도 항목 없음), (57) 전자신고 세액공제, (63) 그 밖의 공제 합계.
+      "19": only(0), "20": line20, "21": line21, "24": line24, "30": only(payable),
       "44": line44, "45": line45, "52": line15, "53": line17, "56": line17, "57": line19, "63": line19,
     },
     payable,

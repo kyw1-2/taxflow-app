@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  type Book, type Entry, addEntries, calculateVat, createBook, entriesFromTable, parseTable, selectPeriod,
+  type Book, type Entry, addEntries, businessForms, calculateVat, createBook, entriesFromTable, parseTable, selectPeriod,
 } from "../index";
 
 function shop(year = 2026) {
@@ -69,7 +69,7 @@ describe("부가가치세법 제46조 발행공제", () => {
     sale(book, "2026-07-02", 100_000, { vat: 0, total: 100_000 });
     const result = calculateVat(book);
     expect(result.lines["3"]!.supply).toBe(0);
-    expect(result.lines["19"]!.vat).toBe(0);
+    expect(result.lines["57"]!.vat).toBe(0);
     expect(result.payable).toBe(0);
     expect(result.review.join(" ")).toContain("면세");
   });
@@ -141,7 +141,7 @@ describe("조세특례제한법 시행령 제36127호 부칙 제25조", () => {
   it("같은 과세기간의 개별 연장 확정신고도 2026-02-27 전후를 구분한다", () => {
     const book = shop(2025);
     sale(book, "2025-12-31");
-    expect(calculateVat(book).lines["19"]!.vat).toBe(10_000);
+    expect(calculateVat(book).lines["57"]!.vat).toBe(10_000);
     book.vatFilingDates = { "2025-2": "2026-02-26" };
     expect(calculateVat(book).payable).toBe(75_700);
     book.vatFilingDates["2025-2"] = "2026-02-27";
@@ -149,18 +149,33 @@ describe("조세특례제한법 시행령 제36127호 부칙 제25조", () => {
     expect(calculateVat(book).review.join(" ")).toContain("기한 연장");
     selectPeriod(book, { year: 2025, half: 1 });
     expect(calculateVat(book).filingDate).toBe("2025-07-25");
-    expect(calculateVat(book).lines["19"]!.vat).toBe(0);
+    expect(calculateVat(book).lines["57"]!.vat).toBe(0);
     selectPeriod(book, { year: 2025, half: 2 });
-    expect(calculateVat(book).lines["19"]!.vat).toBe(5_000);
+    expect(calculateVat(book).lines["57"]!.vat).toBe(5_000);
     book.answers.selfFiling = false;
-    expect(calculateVat(book).lines["19"]!.vat).toBe(0);
+    expect(calculateVat(book).lines["57"]!.vat).toBe(0);
   });
 
   it.each(["2025-12-31", "2026-02-29", "2026-3-1"])("유효하지 않은 신고일 %s에는 전자신고 공제를 보류한다", date => {
     const book = shop(2025);
     sale(book, "2025-12-31");
     book.vatFilingDates = { "2025-2": date };
-    expect(calculateVat(book).lines["19"]!.vat).toBe(0);
+    expect(calculateVat(book).lines["57"]!.vat).toBe(0);
     expect(calculateVat(book).review.join(" ")).toContain("확정신고일");
+  });
+
+  it("전자신고 세액공제는 (57)에만 적고 (19) 그 밖의 경감·공제세액은 0으로 둔다", () => {
+    const book = shop(2026);
+    book.profile.openDate = "2020-01-01";
+    sale(book, "2026-07-01");
+    const result = calculateVat(book);
+    expect(result.lines["19"]!.vat).toBe(0);
+    expect(result.lines["57"]!.vat).toBe(5_000);
+    expect(result.lines["63"]!.vat).toBe(5_000);
+    expect(result.lines["21"]!.vat).toBe(result.lines["20"]!.vat + 5_000);
+    const form = businessForms(book).find(f => f.id === "vat")!;
+    expect(form.lines.find(l => l.no === "19")?.tax ?? 0).toBe(0);
+    expect(form.lines.find(l => l.no === "57")).toMatchObject({ label: "전자신고 세액공제", tax: 5_000 });
+    expect(form.lines.find(l => l.no === "63")).toMatchObject({ label: "그 밖의 공제 합계", tax: 5_000 });
   });
 });

@@ -364,7 +364,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
     }
   }
 
-  const vatEfile = simple ? (simple.exempt ? 0 : simple.filingCredit) : vat.lines["19"]!.vat;
+  const vatEfile = simple ? (simple.exempt ? 0 : simple.filingCredit) : vat.lines["57"]!.vat;
   if (vatEfile || income.credits.efile) {
     const paper = { ...book, answers: { ...answers, selfFiling: false } };
     const saved = calculateIncome(paper).finalTax - income.finalTax
