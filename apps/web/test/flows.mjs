@@ -566,7 +566,7 @@ export async function hometax({ page, base, state, today, seed, api, look, downl
   assert.equal(await name.inputValue(), "나중에 저장한 상호");
   await nav("홈");
   await button("개인").click();
-  await panel.getByText(/PDF로 내려받으면/).waitFor();
+  await panel.getByText(/PDF나 카드사 엑셀을 내려받으면/).waitFor();
   assert.equal(await report.count(), 0);
   const { PDFDocument } = await import("pdf-lib");
   const pdf = await PDFDocument.create();
@@ -591,7 +591,7 @@ export async function hometax({ page, base, state, today, seed, api, look, downl
   assert.deepEqual((await api("/api/state")).hometax, { on: false, folder: other });
   await nav("홈");
   await button("홈택스에서 받기").click();
-  await panel.getByText(/PDF로 내려받으면/).waitFor();
+  await panel.getByText(/PDF나 카드사 엑셀을 내려받으면/).waitFor();
   await page.reload();
   await page.waitForResponse(receive);
   await button("끄기").click();

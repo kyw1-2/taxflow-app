@@ -32,6 +32,7 @@ function DownloadList() {
     <p>{period.year}년 {day(from)}~{day(end)}</p>
     <ul>
       <li>사업용 신용카드 사용내역<Received done={cards && !gaps.length} />{gaps.length > 0 && ` · ${gaps.join(", ")} 확인`}</li>
+      <li>홈택스에 등록하지 않은 카드는 카드사 이용내역</li>
       <li>현금영수증 매입<Received done={has("purchase", "cash_receipt")} /> · 매출<Received done={has("sale", "cash_receipt")} /></li>
       <li>전자세금계산서 목록: 매입<Received done={has("purchase", "tax_invoice")} /> · 매출<Received done={has("sale", "tax_invoice")} /></li>
     </ul>
@@ -68,7 +69,7 @@ export function HometaxImport() {
     void configure(true);
   };
   return <section className="block hometax" aria-label="홈택스 자료">
-    {on && !problem && <strong role="status">홈택스에서 {box.mode === "personal" ? "PDF" : "엑셀"}로 내려받으면 여기에 바로 들어와요.</strong>}
+    {on && !problem && <strong role="status">홈택스{box.mode === "personal" ? " PDF나 카드사 엑셀을" : "나 카드사에서 엑셀로"} 내려받으면 여기에 바로 들어와요.</strong>}
     <div className="form-actions">
       <button type="button" className="button quiet" disabled={busy} onClick={open}>
         {on ? "홈택스 다시 열기" : "홈택스에서 받기"}<ExternalLink size={18} aria-hidden />

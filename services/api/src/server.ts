@@ -56,7 +56,7 @@ import {
 } from "./store";
 import { ArchiveError, FILE_BYTES } from "./archive";
 import { backup, backupLimit, bundle, inheritLedger, readBackup } from "./transfer";
-import { type UploadResult, ingestUpload, markRemoved, refreshTables } from "./upload";
+import { type UploadResult, ingestUpload, looksLikeTable, markRemoved, refreshTables } from "./upload";
 
 const WEB_DIST = process.env.TAXFLOW_WEB_DIST
   ? path.resolve(process.env.TAXFLOW_WEB_DIST)
@@ -245,7 +245,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     return { results, state: view(await loadWorkspace(visitor)) };
   });
 
-  /** 홈택스에서 받기. 이 컴퓨터의 다운로드 폴더를 보므로 여러 사람이 쓰는 서버에서는 열지 않는다. */
+  /** 홈택스·카드사에서 받기. 이 컴퓨터의 다운로드 폴더를 보므로 여러 사람이 쓰는 서버에서는 열지 않는다. */
   const ownComputer = () => { if (SHARED) throw new UserError("내 컴퓨터에 설치한 TaxFlow에서만 쓸 수 있어요.", 404); };
   app.put("/api/hometax", async (request, reply) => {
     ownComputer();
@@ -258,16 +258,17 @@ export async function buildServer(): Promise<FastifyInstance> {
     const visitor = visitorOf(request, reply);
     const { password } = parse(z.object({ password: z.string().max(100).optional() }), request.body ?? {});
     const { mode } = await loadWorkspace(visitor);
-    const files = mode ? await receive(password !== undefined) : [];
+    const files = mode ? await receive(mode, password !== undefined) : [];
     if (!mode || !files.length) return { results: [], state: null };
     const action = actionFor(visitor);
     const results: UploadResult[] = [];
     for (const file of files) {
+      if (file.source === "card" && !await looksLikeTable(file)) continue;
       const rows = await ingestUpload(visitor, { name: file.name, buffer: file.buffer, password }, mode, action);
-      if (rows.some(row => row.reason === "password")) keepLocked(file);
+      if (rows.some(row => row.reason === "password")) keepLocked(file, mode);
       results.push(...rows);
     }
-    return { results, state: view(await loadWorkspace(visitor)) };
+    return { results, state: results.length ? view(await loadWorkspace(visitor)) : null };
   });
 
   app.get("/api/documents/:id/file", async (request, reply) => {

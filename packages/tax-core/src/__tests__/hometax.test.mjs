@@ -74,10 +74,36 @@ it("켜기 전에는 폴더를 보지 않고, 켜면 홈택스에서 받은 파�
   expect((await readdir(folder)).length).toBe(mac ? 7 : 4);
 }, 30000);
 
+it.runIf(mac)("카드사에서 받은 이용내역도 넣고, 홈택스와 겹친 거래는 한 번만 센다", async () => {
+  const count = async () => (await json("state")).business.entries.length;
+  const before = await count();
+  await download("사용내역조회.csv", "사업용 신용카드 사용내역\n승인일자,카드사,카드번호,가맹점명,공급가액,세액,합계,공제여부결정\n2026-08-11,합성카드,9410-1234-5678-1234,합성문구,10000,1000,11000,공제\n", HOME);
+  await until(got => got.results.length);
+  await download("excel.csv", "카드 이용내역\n이용일,카드번호,가맹점,이용금액\n2026-08-11,9410-****-****-1234,합성문구,11000\n2026-08-12,9410-****-****-1234,합성식당,33000\n", "https://www.shinhancard.com/a");
+  expect((await until(got => got.results.length)).results.map(r => r.name)).toEqual(["excel.csv"]);
+  expect(await count()).toBe(before + 2);
+  // 카드사에서 받았어도 거래 내역이 아니면 넣지 않는다. 은행 파일은 카드 내역일 때만 본다.
+  await download("가맹점 안내.csv", "구분,내용\n안내,합성\n", "https://card.kbcard.com/a");
+  await download("약관.pdf", "%PDF-1.4", "https://www.samsungcard.com/a");
+  await download("거래내역.csv", "이용일,가맹점,이용금액\n2026-08-13,합성은행,44000\n", "https://www.ibk.co.kr/a");
+  await download("카드이용내역.csv", "이용일,가맹점,이용금액\n2026-08-14,합성서점,55000\n", "https://www.ibk.co.kr/a");
+  const names = [];
+  await until(got => names.push(...got.results.map(r => r.name)) && names.includes("카드이용내역.csv"));
+  names.push(...(await take()).results.map(r => r.name));
+  expect(names).toEqual(["카드이용내역.csv"]);
+  expect(await count()).toBe(before + 3);
+}, 20000);
+
 it("암호가 걸린 파일은 맞는 암호를 받을 때까지 기억했다가 한 번만 넣는다", async () => {
   await download("홈택스 카드.xlsx", await readFile(path.join(import.meta.dirname, "fixtures/locked-900131.xlsx")), HOME);
   expect((await until(got => got.results.length)).results).toMatchObject([{ status: "failed", reason: "password" }]);
   expect(await take()).toMatchObject({ results: [] });
+  // 다른 장부에서 보낸 암호로는 열지 않는다. 화면을 새로 열어 다시 켜면 암호를 다시 묻는다.
+  await json("mode", { mode: "personal" });
+  expect(await take({ password: "900131" })).toMatchObject({ results: [] });
+  await json("mode", { mode: "business" });
+  await json("hometax", { on: true }, "PUT");
+  expect((await until(got => got.results.length)).results).toMatchObject([{ reason: "password" }]);
   expect((await take({ password: "1" })).results).toMatchObject([{ reason: "password", message: "암호가 맞지 않아요" }]);
   const opened = await take({ password: "900131" });
   expect(opened.results).toHaveLength(1);

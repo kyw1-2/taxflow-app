@@ -39,8 +39,6 @@ export function useHometax(gainOf: (before: Box, after: Box) => number) {
   const pending = useRef<Promise<void> | null>(null);
   const unseen = useRef(0);
   const title = useRef(document.title);
-  // 서버의 암호 대기 목록은 폴더 전체에 하나다. 두 장부의 파일을 섞어 다시 읽지 않는다.
-  const locked = useRef(new Set<Mode>());
 
   const receive = useCallback(async (before: Box, password?: string) => {
     const book = before.mode!;
@@ -61,8 +59,6 @@ export function useHometax(gainOf: (before: Box, after: Box) => number) {
           publish(next);
         }
       }
-      if (password) locked.current.delete(book);
-      if (current.hometax?.on && results.some(row => row.reason === "password")) locked.current.add(book);
       const batch = { results, gain: changed || !saved.length ? 0 : gainOf(before, state) };
       const retry = password !== undefined;
       setBatches(all => {
@@ -70,7 +66,7 @@ export function useHometax(gainOf: (before: Box, after: Box) => number) {
         return { ...all, [book]: current.hometax?.on ? merged : expirePasswords(merged) };
       });
       if (saved.length && !changed) {
-        undo(`홈택스 파일 ${saved.length}개를 넣었어요`, () => setBatches(all => ({ ...all,
+        undo(`내려받은 파일 ${saved.length}개를 넣었어요`, () => setBatches(all => ({ ...all,
           [book]: all[book].filter(b => !b.results.includes(saved[0]!)),
         })));
       }
@@ -132,8 +128,7 @@ export function useHometax(gainOf: (before: Box, after: Box) => number) {
       try {
         await enqueue(async (_, publish) => {
           publish(await call<Box>("PUT", "/api/hometax", { on: enable, folder }), true);
-          if (!enable && locked.current.size) {
-            locked.current.clear();
+          if (!enable) {
             setBatches(all => ({ business: expirePasswords(all.business), personal: expirePasswords(all.personal) }));
           }
           setProblem("");
@@ -148,10 +143,6 @@ export function useHometax(gainOf: (before: Box, after: Box) => number) {
       setBusy(true);
       try {
         await pending.current;
-        if (locked.current.size !== 1 || !locked.current.has(mode)) {
-          toast.error("장부가 섞이지 않도록 이 파일은 직접 올려 주세요.");
-          return;
-        }
         await check(password);
       } finally { setBusy(false); }
     },

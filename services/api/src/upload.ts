@@ -275,6 +275,14 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
   return { docId: saved.id, name, status: saved.status, message: saved.message };
 }
 
+/** 거래 내역 표인지 먼저 본다. 암호가 걸려 있으면 사용자에게 물어야 하므로 맞다고 본다. */
+export async function looksLikeTable({ name, buffer }: UploadFile): Promise<boolean> {
+  try {
+    const read = await readDocument(buffer, name, {});
+    return read.kind === "table" && read.sheets.some(sheet => parseTable(sheet, name)?.rows.length);
+  } catch (error) { return error instanceof PasswordError; }
+}
+
 /** 파일 하나를 넣는다. ZIP이면 안의 파일을 하나씩 넣는다. */
 export async function ingestUpload(visitor: string | null, file: UploadFile, mode: Mode, action: UndoAction): Promise<UploadResult[]> {
   const { name, buffer, password } = file;
