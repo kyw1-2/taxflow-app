@@ -1,5 +1,5 @@
 import { it, expect } from "vitest";
-import { createPersonalBook, calculatePersonal, personalQuestions, type Pay } from "../index";
+import { createBook, buildQuestions, calculateVat, type Entry, createPersonalBook, calculatePersonal, personalQuestions, type Pay } from "../index";
 
 const day = "2026-12-30";
 const wages = (gross: number) => {
@@ -46,4 +46,36 @@ it("단순경비율이 이미 제외되면 적용 여부와 업종을 또 묻지
   expect(keys(b)).not.toContain("freelanceCode");
   b.answers.bigFreelance=false;
   expect(keys(b)).toContain("freelanceCode");
+});
+
+function sale(patch: Partial<Entry> = {}): Entry {
+  return { id:"s", date:"2026-09-02", docIds:[], merchant:"합성", account:"sales", use:"business",
+    reason:"", direction:"sale", evidence:"cash_receipt_personal", supply:1_000_000, vat:100_000, total:1_100_000, ...patch };
+}
+it.each([1,2] as const)("일반 %i기 소득공제용 현금영수증 매출에도 발행공제 질문이 있다",half=>{
+  const b=createBook(day);
+  b.period={year:2026,half};
+  b.entries=[sale({date:half===1?"2026-04-02":"2026-09-02"})];
+  expect(buildQuestions(b).map(q=>q.answerKey)).toContain("consumerFacing");
+  const before=calculateVat(b).payable;
+  b.answers.consumerFacing=true;
+  expect(calculateVat(b).payable).toBeLessThan(before);
+});
+it("반기가 다르거나 공제할 카드 매출이 없으면 업종 질문을 하지 않는다",()=>{
+  const b=createBook(day);
+  b.period={year:2026,half:2};
+  for(const patch of [{date:"2026-02-01"},{vat:0},{vat:1},{vat:100,supply:1000,total:1100}]){
+    b.entries=[sale({evidence:"card",...patch})];
+    expect(buildQuestions(b)).toHaveLength(0);
+    expect(calculateVat(b).review.join()).not.toContain("대상 업종");
+  }
+});
+it.each(["general","simplified"] as const)("%s 차량 종류로 공제가 달라지는 거래만 묻는다",taxpayer=>{
+  const b=createBook(day);
+  Object.assign(b.profile,{taxpayer,bizType:"소매업"});
+  const e=sale({account:"vehicle",direction:"purchase",evidence:"card",vatBlocked:"불공제"});
+  b.entries=[e];
+  expect(buildQuestions(b)).toHaveLength(0);
+  delete e.vatBlocked;
+  expect(buildQuestions(b)[0]?.answerKey).toBe("vehicle");
 });

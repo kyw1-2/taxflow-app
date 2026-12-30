@@ -2,7 +2,7 @@ import { inYear } from "./ledger";
 import { needsCheck, SALES_INCLUDED } from "./sales";
 import { filingDay, type Book, type Entry } from "./model";
 import { cardIssueRule, vatFilingCredit } from "./rates";
-import { eligiblePurchase } from "./tax";
+import { calculateVat, consumerReview, eligiblePurchase } from "./tax";
 
 export const industries = {
   "15": "소매·재생재료 수집 판매·음식점",
@@ -75,10 +75,10 @@ function issueRules(book: Book) {
 
 export function needsConsumerAnswer(book: Book) {
   if (book.answers.consumerFacing !== null || book.profile.taxpayer === "exempt") return false;
+  if (book.profile.taxpayer === "general") return calculateVat(book).review.includes(consumerReview);
   const { consumer, halves } = issueRules(book);
   return book.entries.some(e => inYear(e, book.period.year) && e.direction === "sale" &&
-    (book.profile.taxpayer === "general" ? e.evidence === "card" || e.evidence === "cash_receipt"
-      : slip(e) && consumer === null && halves[Number(e.date.slice(5, 7)) > 6 ? 1 : 0] !== "영수증"));
+    slip(e) && consumer === null && halves[Number(e.date.slice(5, 7)) > 6 ? 1 : 0] !== "영수증");
 }
 
 export function annualReview(book: Book) {
