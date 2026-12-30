@@ -36,6 +36,7 @@ import {
 import { version } from "../package.json";
 import { renderExcel } from "./excel";
 import { type FormId, FORM_FILES, renderAllForms, renderForm } from "./forms-pdf";
+import { HometaxError, PROVIDERS, type Provider, fetchFiles, forgetKey, hometaxReady, loadKey, requestApproval, saveKey } from "./hometax";
 import { getArticle, getCorpusMetadata, searchLawCorpus } from "./law-corpus";
 import { getNtsQaMetadata, searchNtsQa } from "./nts-qa";
 import { closeOcr, ocrName } from "./read";
@@ -131,6 +132,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "warn" }, bodyLimit: 1024 * 1024, trustProxy: SHARED ? "127.0.0.1" : false });
   await app.register(fastifyMultipart, { throwFileSizeLimit: false, limits: { fileSize: FILE_BYTES + 1, files: 50, fieldSize: 1024, fields: 4 } });
   app.addHook("onClose", closeOcr);
+  if (!SHARED) await loadKey();
 
   app.addHook("onRequest", async (request, reply) => {
     reply.headers({
@@ -166,7 +168,8 @@ export async function buildServer(): Promise<FastifyInstance> {
     request.headers.cookie = `tf_box=${id}`;
     return id;
   };
-  const view = ({ before: _before, ...workspace }: Workspace) => ({ ...workspace, today: todayKst(), shared: SHARED, appVersion: VERSION });
+  const view = ({ before: _before, ...workspace }: Workspace) => ({ ...workspace, today: todayKst(), shared: SHARED, appVersion: VERSION,
+    hometax: SHARED ? null : { ready: hometaxReady() } });
   // 같은 묶음의 저장이 끝날 때마다 만료를 연장한다. 이전 타이머가 새 작업을 지우지 않게 한다.
   const undoing = new Map<string | null, NodeJS.Timeout>();
   app.addHook("onClose", () => undoing.forEach(timer => clearTimeout(timer)));
@@ -292,6 +295,49 @@ export async function buildServer(): Promise<FastifyInstance> {
       const doc = business.docs.find((item) => item.id === idOf(request));
       if (doc) delete doc.unsure;
     }));
+
+  /** 홈택스에서 바로 가져오기. 개인정보와 유료 키를 쓰므로 여러 사람이 쓰는 서버에서는 열지 않는다. */
+  const ownComputer = () => { if (SHARED) throw new UserError("내 컴퓨터에 설치한 TaxFlow에서만 쓸 수 있어요.", 404); };
+  app.put("/api/hometax/key", async (request, reply) => {
+    ownComputer();
+    const { key } = parse(z.object({ key: z.string().trim().regex(/^[\w-]{8,200}$/) }), request.body);
+    await saveKey(key);
+    return view(await loadWorkspace(visitorOf(request, reply)));
+  });
+  app.delete("/api/hometax/key", async (request, reply) => {
+    ownComputer();
+    await forgetKey();
+    return view(await loadWorkspace(visitorOf(request, reply)));
+  });
+  app.post("/api/hometax/request", async (request, reply) => {
+    ownComputer();
+    const person = parse(z.object({
+      provider: z.enum(Object.keys(PROVIDERS) as [Provider, ...Provider[]]),
+      name: text.min(2), birth: z.iso.date(), phone: z.string().transform(v => v.replace(/\D/g, "")).pipe(z.string().regex(/^01\d{8,9}$/)),
+    }), request.body);
+    const { mode, business } = await loadWorkspace(visitorOf(request, reply));
+    if (mode !== "business" || business.demo) throw new UserError("내 사업자 장부에서 가져와 주세요.", 409);
+    await requestApproval(person, business.profile.bizNo);
+    // 다음에는 다시 적지 않도록 비어 있던 칸만 채운다.
+    return change(request, reply, ({ business: { profile } }) => {
+      profile.owner ||= person.name;
+      profile.birth ||= person.birth;
+      profile.mobile ||= person.phone.replace(/^(\d{3})(\d{3,4})(\d{4})$/, "$1-$2-$3");
+    });
+  });
+  app.post("/api/hometax/fetch", async (request, reply) => {
+    ownComputer();
+    const visitor = visitorOf(request, reply);
+    const { mode, business } = await loadWorkspace(visitor);
+    if (mode !== "business" || business.demo) throw new UserError("내 사업자 장부에서 가져와 주세요.", 409);
+    const action = actionFor(visitor);
+    const results: UploadResult[] = [];
+    for (const { name, buffer, message } of await fetchFiles(business, todayKst())) {
+      if (buffer) results.push(await ingestFile(visitor, { name, buffer }, "business", action));
+      else if (message) results.push({ docId: null, name, status: "failed", message });
+    }
+    return { results, state: view(await loadWorkspace(visitor)) };
+  });
 
   /** 원본이 없는 거래. 하루치나 한 달치 현금 매출을 한 줄로 적는다. */
   app.post("/api/entries", (request, reply) =>
@@ -562,6 +608,7 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   app.setErrorHandler((error: FastifyError | UserError, request, reply) => {
     if (error instanceof CapacityError) return reply.code(507).send({ message: error.message });
+    if (error instanceof HometaxError) return reply.code(502).send({ message: error.message });
     if (error instanceof UserError) return reply.code(error.status).send({ message: error.message });
     const code = (error as FastifyError).code;
     if (code === "FST_REQ_FILE_TOO_LARGE") return reply.code(413).send({ message: "파일 하나는 25MB까지 올릴 수 있어요." });
