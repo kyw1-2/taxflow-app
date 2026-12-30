@@ -296,9 +296,11 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   /** 원본이 없는 거래. 하루치나 한 달치 현금 매출을 한 줄로 적는다. */
   app.post("/api/entries", (request, reply) =>
-    change(request, reply, ({ business }) => {
+    change(request, reply, (workspace) => {
       const body = parse(z.object({ direction: z.enum(["sale", "purchase"]), date, merchant: text.default(""), total: money.min(1), evidence }), request.body);
       if (body.date > todayKst()) throw new UserError("오늘까지의 날짜를 골라 주세요.");
+      if (workspace.business.demo) workspace.business = createBook(todayKst());
+      const { business } = workspace;
       addManual(business, body);
       settlePeriod(business, todayKst());
     }));
@@ -428,7 +430,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     change(request, reply, (workspace) => {
       const { mode } = parse(modeSchema, request.body);
       const book = mode === "personal" ? workspace.personal : workspace.business;
-      const manual = mode === "personal" && (workspace.personal.items.length > 0 || workspace.personal.answers.gross !== null);
+      const manual = mode === "personal" ? workspace.personal.items.length > 0 || workspace.personal.answers.gross !== null : workspace.business.entries.length > 0;
       if ((manual || book.docs.length > 0) && !book.demo) throw new UserError("내 자료가 있어서 예시를 열지 않았어요.", 409);
       workspace.mode = mode;
       if (mode === "personal") workspace.personal = createDemoPersonal(todayKst());

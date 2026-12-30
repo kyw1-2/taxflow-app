@@ -186,3 +186,10 @@ it("증빙 없는 지출은 비용에서 제외", async () => {
   expect(calculateIncome(await business()).expenseTotal).toBe(0);
   expect((await business()).entries[0]?.id).toBe(cost.id);
 });
+it("직접 적은 거래는 예시로 덮이지 않는다", async () => {
+  await send("POST","/api/mode",{mode:"business"});
+  await send("POST","/api/clear",{mode:"business"});
+  const cost = await write({direction:"purchase",merchant:"문구점"});
+  expect((await send("POST","/api/demo",{mode:"business"})).statusCode).toBe(409);
+  expect((await business()).entries[0]?.id).toBe(cost.id);
+});
