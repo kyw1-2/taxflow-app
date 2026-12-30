@@ -133,6 +133,24 @@ it.each(["general", "simplified"] as const)("%s 무실적도 주업종 01 한 �
   expect((await efile.efileView(book)).askPremises).toBe(false);
 });
 
+function foodSales(total: number) {
+  return demo(book => {
+    Object.assign(book.profile, { taxpayer: "simplified", openDate: "2024-01-01", bizType: "음식점", bizItem: "한식점" });
+    book.entries = [{ ...book.entries.find(e => e.direction === "sale")!, date: "2026-11-01",
+      evidence: "card", supply: total / 11 * 10, vat: total / 11, total }];
+  });
+}
+
+it("간이 음식점 납부면제 · 재고납부세액이 없으면 310 공제를 쓰지 않는다", async () => {
+  const result = await build(foodSales(11_000_000));
+  const rows = read(result.path);
+  expect(result.payable).toBe(0);
+  expect(Number(rows[1]!.fields["산출세액"])).toBe(165_000);
+  expect(Number(rows[1]!.fields["공제세액"])).toBe(143_000);
+  expect(rows.some(r => r.fields["공제감면코드"] === "310")).toBe(false);
+  expect(rows.some(r => r.record === "I104400.14")).toBe(true);
+});
+
 it("긴 이름은 글자를 깨지 않고 칸 크기에 맞춘다", () => {
   expect(efile.fit("가나다라마바사 아자", 15)).toBe("가나다라마바사");
   expect(efile.fit("  A 가 나 ", 6)).toBe("A 가");
