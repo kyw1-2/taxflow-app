@@ -888,7 +888,7 @@ export async function family({ page, base, state, seed, look }) {
   await page.getByRole("button", { name: "선택 저장" }).click();
   await page.getByRole("button", { name: /배우자.*2명.*바꾸기/ }).waitFor();
   assert.equal(patches.length, 2);
-  await page.getByText(/올해 태어나거나/).waitFor();
+  await page.getByText(`${state.personal.year}년에 태어나거나`).waitFor();
 }
 
 // 브라우저의 실제 글자색과 가장 가까운 불투명 배경, 클릭 영역을 검사한다.

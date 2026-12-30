@@ -108,7 +108,7 @@ ${year} 07 20,000,000 3 600,000 60,000 660,000`));
 
   // ── 사업자: 올리면 끝
   await page.getByRole("button", { name: /사업해요/ }).click();
-  await page.getByText("영수증을 찍거나 고르세요").waitFor();
+  await page.getByText("사진·파일 고르기").waitFor();
   await upload(["커피.png", "image/png", coffee], ["세금계산서.csv", "text/csv", INVOICES]);
   let state = await api("/api/state");
   const cafe = state.business.entries.find((entry) => entry.merchant.replace(/\s/g, "").includes("스타벅스"));
@@ -118,7 +118,7 @@ ${year} 07 20,000,000 3 600,000 60,000 660,000`));
   assert.ok(state.business.entries.filter(e => e.merchant.includes("한빛상사")).every(e => e.check), "미확인 방향의 매입세액은 보류한다");
   step("사진과 표를 한 번에 올리면 거래 3건이 생긴다");
   await upload(["커피 복사본.png", "image/png", coffee]);
-  await page.getByText("한 번만 셈했어요").waitFor();
+  await page.getByText("다시 넣지 않았어요").waitFor();
   assert.equal((await api("/api/state")).business.entries.length, state.business.entries.length);
   step("같은 파일은 두 번 셈하지 않는다");
 
@@ -165,7 +165,7 @@ ${year} 07 20,000,000 3 600,000 60,000 660,000`));
     const exported = new ExcelJS.Workbook();
     await exported.xlsx.load(await (await context.request.get(`${base}/api/export.xlsx`)).body());
     const row = exported.getWorksheet("재고 사용·증여").getRow(2);
-    assert.deepEqual(row.values.slice(1, 7), ["2026-07-01", "매입세금계산서.csv", "합성 비교거래", 100000, 10000, 95000]);
+    assert.deepEqual([row.getCell(1).value.toISOString().slice(0, 10), ...row.values.slice(2, 7)], ["2026-07-01", "매입세금계산서.csv", "합성 비교거래", 100000, 10000, 95000]);
     assert.match(row.getCell(8).text, /2024구합53918/);
     await patch("/api/period", { year: 2025, half: 2 });
     await page.goto(`${base}/settings`);
