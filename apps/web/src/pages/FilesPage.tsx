@@ -55,21 +55,24 @@ const needsReview = (row: ReviewRow) => !!row.check || ("use" in row && row.use 
 
 /** 처음 누른 행부터 한 바퀴. 저장 후 서버가 함께 정리한 행도 건너뛴다. */
 function useReviews(rows: ReviewRow[], docs: Doc[]) {
-  const [order, setOrder] = useState<string[] | null>(null);
+  const [order, setOrder] = useState<{ ids: string[]; originalsFirst: boolean } | null>(null);
   const start = (row: ReviewRow) => {
     const index = rows.indexOf(row);
-    setOrder([...rows.slice(index), ...rows.slice(0, index)].filter(needsReview).map(r => r.id));
+    const ids = [...rows.slice(index), ...rows.slice(0, index)].filter(needsReview).map(r => r.id);
+    setOrder({ ids, originalsFirst: !!row.check });
   };
-  const pending = new Map(rows.filter(needsReview).map(r => [r.id, r]));
-  const ids = order?.filter(id => pending.has(id));
-  const row = ids?.length ? pending.get(ids[0]!) : null;
+  const pending = new Map(order ? rows.filter(needsReview).map(r => [r.id, r] as const) : []);
+  const ids = order?.ids.filter(id => pending.has(id)) ?? [];
+  // 원본을 대조해도 업무용인지 모르는 거래는 다른 원본을 먼저 끝내고 묻는다.
+  const next = order?.originalsFirst ? ids.find(id => pending.get(id)?.check) ?? ids[0] : ids[0];
+  const row = pending.get(next);
   const close = () => setOrder(null);
   useEffect(() => {
     if (order && !row) { setOrder(null); toast.success("확인을 모두 마쳤어요"); }
   }, [order, row]);
   const sheet = !row ? null : "merchant" in row && !row.check
-    ? <EntrySheet key={row.id} entry={row} onClose={close} remaining={ids?.length} />
-    : <ReviewSheet key={row.id} row={row} docs={docs} onClose={close} remaining={ids!.length} />;
+    ? <EntrySheet key={row.id} entry={row} onClose={close} remaining={ids.length} />
+    : <ReviewSheet key={row.id} row={row} docs={docs} onClose={close} remaining={ids.length} />;
   return { start, sheet };
 }
 
@@ -96,6 +99,7 @@ function ReviewSheet({ row, docs, onClose, remaining }: { row: ReviewRow; docs: 
   const url = `/api/${"merchant" in row ? "entries" : "payer" in row ? "pays" : "items"}/${row.id}`;
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (busy) return;
     const form = new FormData(event.currentTarget);
     const body = Object.fromEntries(form.entries());
     const values = Object.fromEntries(Object.entries(body).map(([key, value]) =>
@@ -198,6 +202,9 @@ function EntrySheet({ entry, onClose, remaining }: { entry: Entry; onClose: () =
   const sale = entry.direction === "sale";
   return (
     <Sheet title={entry.merchant} onClose={onClose} remaining={remaining} focus={remaining ? ".segmented button" : undefined}>
+      <div className="review-pair">
+      <aside><Original docs={book.docs.filter((doc) => entry.docIds.includes(doc.id))} /></aside>
+      <div className="review-form">
       <p className="sheet-amount">{won(entry.total)}</p>
       <p className="note">{entry.reason}</p>
       {!sale && (
@@ -214,7 +221,6 @@ function EntrySheet({ entry, onClose, remaining }: { entry: Entry; onClose: () =
           </p>
         </>
       )}
-      <Original docs={book.docs.filter((doc) => entry.docIds.includes(doc.id))} />
       {(entry.gift || (!sale && entry.account === "goods")) && <InventoryForm entry={entry} />}
       <details className="more">
         <summary>읽은 값 고치기</summary>
@@ -231,6 +237,8 @@ function EntrySheet({ entry, onClose, remaining }: { entry: Entry; onClose: () =
         <Segmented label="판 돈인가요, 쓴 돈인가요" value={entry.direction} onChange={(direction) => void patch({ direction })} options={[{ value: "purchase", label: "쓴 돈" }, { value: "sale", label: "판 돈" }]} />
       </details>
       <button type="button" className="button danger" onClick={() => void remove(`/api/entries/${entry.id}`, "거래를")}><Trash2 size={18} aria-hidden /> 이 거래 지우기</button>
+      </div>
+      </div>
     </Sheet>
   );
 }

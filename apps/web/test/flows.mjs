@@ -228,6 +228,7 @@ export async function reviews({ page, base, state, look }) {
   assert.equal(await supply.inputValue(), "12,000");
   await page.getByRole("button", { name: /크게 보기/ }).click();
   await page.locator(".zoom[open]").waitFor();
+  assert.ok(await page.locator(".zoom img").evaluate(img => img.height > document.querySelector(".original > button img").height));
   await page.keyboard.press("Escape");
   await page.locator('[name=supply]').focus();
   await look("reviews");

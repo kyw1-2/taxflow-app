@@ -45,7 +45,7 @@ export function WonInput({ name, value, signed, zero, onValue }: {
       const input = e.currentTarget;
       const raw = input.value.replaceAll(",", "");
       const valid = (signed ? /^-?\d+$/ : /^\d+$/).test(raw) && Math.abs(Number(raw)) <= 1e12 && (zero || Number(raw) !== 0);
-      input.setCustomValidity(!raw || valid ? "" : "원 단위 금액을 확인해 주세요.");
+      input.setCustomValidity(!input.value || valid ? "" : "원 단위 금액을 확인해 주세요.");
       if (!valid) return;
       const right = input.value.slice(input.selectionStart ?? input.value.length).replaceAll(",", "").length;
       input.value = comma(Number(raw));
