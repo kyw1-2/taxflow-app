@@ -283,3 +283,26 @@ it("문자 금액이나 범위 밖 과세 유형을 복원하지 않는다", asy
   }
   expect(await business()).toEqual(before);
 });
+
+it("보관함끼리 같은 원본 번호도 분리하고 원본 폴더 밖은 읽지 않는다", async () => {
+  const store = await import("../../../../services/api/src/store");
+  const {readBackup} = await import("../../../../services/api/src/transfer");
+  const a = store.newVisitorId(), b = store.newVisitorId();
+  const id = "00000000-0000-4000-8000-000000000001";
+  await store.saveOriginal(b,id,Buffer.from("다른 합성 자료"));
+  const data = Buffer.from("첫 합성 자료");
+  const book = createBook("2026-03-10");
+  book.docs.push({id,name:"합성.csv",ext:"csv",size:data.length,sha256:createHash("sha256").update(data).digest("hex"),
+    uploadedAt:"2026-03-10",status:"done",type:"table",fields:[],message:"",entryCount:0,duplicateCount:0});
+  const zip = new JSZip();
+  zip.file("workspace.json",JSON.stringify({version:2,mode:"business",business:book}));
+  zip.file("originals/"+id,data);
+  const restored = await readBackup(await zip.generateAsync({type:"nodebuffer"}),1024*1024);
+  await restored.save(a);
+  const newId = restored.books.business!.docs[0]!.id;
+  expect(newId).not.toBe(id);
+  expect(await store.readOriginal(a,newId)).toEqual(data);
+  expect(String(await store.readOriginal(b,id))).toBe("다른 합성 자료");
+  await expect(store.readOriginal(a,id)).rejects.toThrow();
+  await expect(store.readOriginal(a,"../../"+b+"/originals/"+id)).rejects.toThrow();
+});

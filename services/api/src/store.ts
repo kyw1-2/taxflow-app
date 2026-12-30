@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, open, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { constants, mkdir, open, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { type Book, type PersonalBook, createBook, createPersonalBook } from "@taxflow/tax-core";
 
@@ -204,7 +204,16 @@ export function withWorkspace<T>(visitor: string | null, work: (workspace: Works
   });
 }
 
+// 복원 시 다시 매긴 번호와 예전 장부의 단일 파일 이름만 허용한다.
+function originalPath(visitor: string | null, id: string) {
+  if ((visitor !== null && !isVisitorId(visitor)) || typeof id !== "string" || !/^[\w-]{1,80}$/.test(id)) {
+    throw new Error("잘못된 원본 번호예요.");
+  }
+  return path.join(uploadsDir(visitor),id);
+}
+
 export async function saveOriginal(visitor: string | null, id: string, buffer: Buffer): Promise<void> {
+  const file = originalPath(visitor,id);
   const dir = uploadsDir(visitor);
   if (visitor) {
     await reserve(visitor);
@@ -215,12 +224,15 @@ export async function saveOriginal(visitor: string | null, id: string, buffer: B
     if (bytes > MAX_ORIGINALS_BYTES) throw new CapacityError("보관함 용량(128MB)을 넘었어요. 필요 없는 파일을 지워 주세요.");
   }
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  await writeFile(path.join(dir, id), buffer, { mode: 0o600, flag: "wx", flush: true });
+  await writeFile(file, buffer, { mode: 0o600, flag: "wx", flush: true });
   await syncDirectory(dir);
   await syncDirectory(dirOf(visitor));
 }
-export const readOriginal = (visitor: string | null, id: string) => readFile(path.join(uploadsDir(visitor), id));
-export const deleteOriginal = (visitor: string | null, id: string) => rm(path.join(uploadsDir(visitor), id), { force: true });
+export async function readOriginal(visitor: string | null, id: string) {
+  const file = await open(originalPath(visitor,id),constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try { return await file.readFile(); } finally { await file.close(); }
+}
+export const deleteOriginal = async (visitor: string | null, id: string) => rm(originalPath(visitor,id), { force: true });
 
 /** 하루 지난 방문자 보관함을 지운다. */
 export async function sweepVisitors(now = Date.now()): Promise<number> {
