@@ -1,37 +1,45 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import JSZip from "jszip";
 
-export async function transfer({ page, base, state, look }) {
-  const original = state.business.profile.name;
-  await page.route("**/api/backup.zip", r => r.fulfill({ contentType: "application/zip", body: "synthetic archive" }));
-  await page.route("**/api/restore", route => {
-    assert.equal(route.request().method(), "POST");
-    assert.match(route.request().postDataBuffer().toString(), /name="file"; filename="backup.zip"/);
-    state.business.profile.name = "옮긴 가게";
-    return route.fulfill({ json: state });
-  });
-  await page.route("**/api/undo", route => {
-    state.business.profile.name = original;
-    return route.fulfill({ json: state });
-  });
+export async function transfer({ page, base, state, seed, api, look }) {
+  state.personal.person.name = "합성인";
+  await seed();
   await page.goto(`${base}/settings`);
-  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "백업 받기" }).click()]);
-  assert.equal(download.suggestedFilename(), "backup.zip");
-  await look("transfer");
-  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "백업 넣기" }).click()]);
-  await chooser.setFiles({ name: "backup.zip", mimeType: "application/zip", buffer: Buffer.from("synthetic archive") });
+  const switcher = page.getByRole("group", { name: "누구의 세금인가요" });
   const back = page.getByRole("button", { name: "되돌리기", exact: true });
-  await back.waitFor();
-  const name = page.getByLabel("상호", { exact: true });
-  assert.equal(await name.inputValue(), "옮긴 가게");
-  await back.click();
-  await page.getByText("되돌렸어요").waitFor();
-  assert.equal(await name.inputValue(), original);
+  const settings = async name => {
+    await page.getByRole("heading", { name: `${name} 설정` }).waitFor();
+    assert.equal(await switcher.getByRole("button", { pressed: true }).textContent(), name);
+    assert.equal(await page.getByRole("link", { name: "절세", exact: true }).isVisible(), name === "사업자");
+  };
+  await look("transfer");
+  for (const [mode, name, other, otherName, label, value] of [
+    ["business", "사업자", "personal", "개인", "상호", state.business.profile.name],
+    ["personal", "개인", "business", "사업자", "이름", state.personal.person.name],
+  ]) {
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "백업 받기" }).click()]);
+    assert.match(download.suggestedFilename(), new RegExp(`${name} 장부.*\\.zip$`));
+    const buffer = await readFile(await download.path());
+    await api("/api/clear", { mode });
+    await switcher.getByRole("button", { name: otherName }).click();
+    await settings(otherName);
+    const before = await api("/api/state");
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "백업 넣기" }).click()]);
+    await chooser.setFiles({ name: "backup.zip", mimeType: "application/zip", buffer });
+    await settings(name);
+    assert.equal(await page.getByLabel(label, { exact: true }).inputValue(), value);
+    assert.deepEqual((await api("/api/state"))[other], before[other]);
+    await back.click();
+    await settings(otherName);
+    assert.deepEqual(await api("/api/state"), before);
+  }
 }
 
-export async function home({ page, base, state, look }) {
+export async function home({ page, base, state, seed, api, look }) {
+  await seed();
   await page.goto(base);
-  await page.locator(".hero ~ details.more").waitFor();
+  await page.locator(".hero").waitFor();
   await look("business-home");
   const due = page.getByRole("link", { name: /부가세 신고 마감/ });
   const download = page.waitForEvent("download");
@@ -43,32 +51,24 @@ export async function home({ page, base, state, look }) {
   assert.match(calendar, /BEGIN:VCALENDAR\r\n/);
   assert.ok(calendar.includes(`DTSTART;VALUE=DATE:${file.suggestedFilename().slice(0, 10).replaceAll("-", "")}`));
   assert.match(calendar, /SUMMARY:부가세 신고 마감\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n$/);
-  state.mode = "personal";
-  await page.route("**/api/personal", r => {
-    assert.equal(r.request().method(), "PATCH");
-    assert.deepEqual(r.request().postDataJSON(), { year: 2025 });
-    state.personal.year = 2025;
-    return r.fulfill({ json: state });
-  });
+  await api("/api/mode", { mode: "personal" });
   await page.reload();
   await page.getByText("소득세 계산 내역").click();
   await page.getByText("결정세액", { exact: true }).waitFor();
   await look("personal-home");
-  await page.getByLabel("소득 연도").selectOption("2025");
+  const year = state.personal.year - 1;
+  await page.getByLabel("소득 연도").selectOption(String(year));
   await page.locator(".hero-wait").waitFor();
-  assert.equal(await page.getByLabel("소득 연도").inputValue(), "2025");
+  assert.equal((await api("/api/state")).personal.year, year);
+  assert.equal(await page.getByLabel("소득 연도").inputValue(), String(year));
 }
 
-export async function profile({ page, base, state, look }) {
+export async function profile({ page, base, state, seed, look }) {
   Object.assign(state.business.profile, { name: "", owner: "", address: "", bizNo: "" });
+  await seed();
   const patches = [];
-  await page.route("**/api/forms/*.pdf*", r => r.fulfill({ contentType: "text/html", body: "합성 서식" }));
-  await page.route("**/api/profile", route => {
-    const patch = route.request().postDataJSON();
-    patches.push(patch);
-    if (patch.bizNo) return route.fulfill({ status: 400, json: { message: "번호 확인" } });
-    Object.assign(state.business.profile, patch);
-    return route.fulfill({ json: state });
+  page.on("request", req => {
+    if (req.url() === `${base}/api/profile`) patches.push(req.postDataJSON());
   });
   await page.goto(`${base}/forms/vat`);
   const number = page.getByLabel("사업자등록번호", { exact: true });
@@ -78,7 +78,7 @@ export async function profile({ page, base, state, look }) {
   await page.getByLabel("대표자 이름").fill("합성인");
   await look("profile", name);
   await number.press("Enter");
-  await page.getByText("번호 확인").waitFor();
+  await page.getByText(/사업자등록번호가 맞지 않아요/).waitFor();
   assert.equal(await name.inputValue(), "합성 가게 ");
   await number.fill("");
   await page.getByText("적은 칸 저장").click();
@@ -87,15 +87,16 @@ export async function profile({ page, base, state, look }) {
   assert.equal(await page.locator(".profile-fields input").count(), 2);
 }
 
-export async function copyForms({ page, base, look }) {
+export async function copyForms({ page, base, seed, look }) {
+  await seed();
+  // 컴퓨터의 클립보드는 읽거나 덮어쓰지 않는다.
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText: async text => { window.copied = text; } } });
   });
-  await page.route("**/api/forms/*.pdf*", r => r.fulfill({ contentType: "text/html", body: "합성 서식" }));
-  await page.route("**/api/forms.pdf?download=1", r => r.fulfill({ headers: { "Content-Disposition": "attachment; filename=forms.pdf" }, body: "test" }));
   await page.goto(`${base}/forms/vat`);
   const [pdf] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "모두 받기" }).click()]);
-  assert.equal(pdf.suggestedFilename(), "forms.pdf");
+  assert.match(pdf.suggestedFilename(), /신고서 모두\.pdf$/);
+  assert.equal((await readFile(await pdf.path())).subarray(0, 5).toString(), "%PDF-");
   const buttons = page.locator(".lines .copy");
   const first = buttons.first();
   const value = await first.textContent();
@@ -113,15 +114,13 @@ export async function copyForms({ page, base, look }) {
   assert.equal(await page.locator(".lines .lucide-check").count(), 0);
 }
 
-export async function cash({ page, base, state, look }) {
+export async function cash({ page, base, state, today, seed, api, look }) {
+  const { createBook } = await import("@taxflow/tax-core");
   const sent = [];
-  const sample = state.business.entries[0];
-  Object.assign(state.business, { entries: [], docs: [], demo: false });
-  await page.route("**/api/entries", route => {
-    const data = route.request().postDataJSON();
-    sent.push(data);
-    state.business.entries.push({ ...sample, ...data, id: `sale-${sent.length}`, merchant: data.merchant || "현금 매출", docIds: [] });
-    return route.fulfill({ json: state });
+  state.business = createBook(today);
+  await seed();
+  page.on("request", req => {
+    if (req.url() === `${base}/api/entries`) sent.push(req.postDataJSON());
   });
   await page.goto(`${base}/files`);
   await page.getByText("거래 직접 적기").click();
@@ -131,125 +130,217 @@ export async function cash({ page, base, state, look }) {
   await amount.press("Enter");
   await page.getByText(/총 1건/).waitFor();
   assert.equal(await amount.inputValue(), "");
-  assert.deepEqual(sent, [{ direction: "sale", date: state.today, total: 18000, evidence: "etc", merchant: "" }]);
+  assert.deepEqual(sent, [{ direction: "sale", date: today, total: 18000, evidence: "etc", merchant: "" }]);
   await amount.fill("26000");
   await page.getByLabel("거래처 (선택)").fill("합성상사");
   await page.getByRole("button", { name: "저장", exact: true }).click();
   await page.getByText(/총 2건/).waitFor();
   assert.equal(sent[1].merchant, "합성상사");
   await page.keyboard.press("Escape");
-  await page.getByText("현금 매출").waitFor();
+  await page.locator(".rows").getByText("현금 매출").click();
+  const sheet = page.getByRole("dialog");
+  assert.equal(await sheet.locator("aside:visible").count(), 0);
+  await look("cash-detail");
+  await sheet.getByText("직접 적은 값 고치기").click();
+  const merchant = sheet.getByLabel("거래처", { exact: true });
+  await merchant.fill("합성 매장");
+  await merchant.press("Enter");
+  await sheet.getByRole("heading", { name: "합성 매장" }).waitFor();
+  const edited = (await api("/api/state")).business.entries;
+  assert.equal(edited.find(e => e.total === 18000).merchant, "합성 매장");
+  await sheet.getByRole("button", { name: "이 거래 지우기" }).click();
+  const back = page.getByRole("button", { name: "되돌리기", exact: true });
+  await back.waitFor();
+  assert.equal((await api("/api/state")).business.entries.length, 1);
+  assert.equal(await page.locator(".rows").getByText("합성 매장").count(), 0);
+  await back.click();
+  await page.locator(".rows").getByText("합성 매장").waitFor();
+  assert.deepEqual((await api("/api/state")).business.entries, edited);
   await page.goto(base);
   await page.locator(".hero").waitFor();
-  state.mode = "personal";
+  await api("/api/mode", { mode: "personal" });
   await page.goto(`${base}/files`);
   await page.getByText("금액 직접 적기").waitFor();
   assert.equal(await page.getByText("거래 직접 적기").count(), 0);
 }
 
-export async function materials({ page, base, state, look }) {
-  // 공통 틀은 빈 배열을 준다. 브라우저에서만 합성 목록으로 바꾼다.
-  await page.route(/\/tax-core\/src\/materials\.ts(\?.*)?$/, r => r.fulfill({ contentType: "text/javascript", body: `
-    export const businessMaterials = book => book.fixture ?? [];
-    export const personalMaterials = book => book.fixture ?? [];
-  ` }));
+export async function overlap({ page, base, seed, today, api, look }) {
+  await seed();
+  await api("/api/clear", { mode: "business" });
+  await page.goto(`${base}/files`);
+  const sales = `카드매출내역\n승인일,가맹점,공급가액,부가세,합계,승인번호\n${today},손님,50000,5000,55000,12345678\n`;
+  await page.getByTestId("file-input").setInputFiles({ name: "매출.csv", mimeType: "text/csv", buffer: Buffer.from(sales) });
+  await page.locator(".report .good").waitFor();
+  await page.getByText("거래 직접 적기").click();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByLabel("증빙").selectOption("card");
+  await sheet.getByLabel("거래처 (선택)").fill("합성 거래");
+  await sheet.locator("[name=total]").fill("110000");
+  await sheet.getByRole("button", { name: "저장" }).click();
+  await sheet.getByText(/겹칠 수 있는 1건은 계산에서 뺐어요/).waitFor();
+  await look("overlap-saved");
+  await sheet.getByRole("button", { name: "닫기" }).click();
+  const before = (await api("/api/state")).business.entries;
+  assert.ok(before.find(e => e.manual).check);
+  await page.goto(`${base}/forms/vat`);
+  await page.getByRole("link", { name: /확인 전 계산에서 제외한 거래 1건/ }).waitFor();
   await page.goto(base);
-  await page.locator(".hero").waitFor();
-  assert.equal(await page.locator(".materials").count(), 0);
-  const rows = ["done", "maybe", "missing"].map((status, i) => ({ id: status, state: status, title: ["등록증", "임대차 계약서", "9월 카드 이용내역"][i],
-    skippable: i === 2, why: "9월 내역이 없어요.", how: "카드사 앱 → 이용내역 → 엑셀 받기" }));
-  state.business.fixture = rows;
-  await page.route("**/api/materials/missing/skip", route => {
-    assert.equal(route.request().method(), "POST");
-    state.business.fixture = rows.slice(0, 2);
-    return route.fulfill({ json: state });
-  });
-  await page.route("**/api/undo", route => { state.business.fixture = rows; return route.fulfill({ json: state }); });
-  await page.reload();
-  const first = page.locator(".materials summary").first();
-  assert.equal(await first.textContent(), rows[2].title);
-  assert.equal(await page.locator(".materials li").isVisible(), false);
-  await first.click();
-  await page.locator(".materials details[open]").getByText(rows[2].how).waitFor();
-  await look("materials", first);
-  const chooser = page.waitForEvent("filechooser");
-  await page.locator(".materials").getByRole("button", { name: "자료 올리기", exact: true }).click();
-  assert.ok((await chooser).isMultiple());
-  await page.getByRole("button", { name: "해당 없음", exact: true }).click();
-  await page.getByText(rows[2].title, { exact: true }).waitFor({ state: "hidden" });
-  await page.getByRole("button", { name: "되돌리기" }).click();
-  await page.getByText(rows[2].title, { exact: true }).waitFor();
-  state.mode = "personal";
-  state.personal.fixture = [rows[0]];
-  await page.reload();
-  await page.getByText("준비한 자료 1개").click();
-  assert.equal(await page.locator(".materials summary").count(), 1);
-  assert.ok(await page.locator(".materials li").isVisible());
+  await page.getByRole("link", { name: /거래 확인 1건/ }).click();
+  const row = page.locator(".rows button").filter({ hasText: "중복 확인" });
+  await row.click();
+  await sheet.getByText(/카드 매출.*110,000원은 계산에서 뺐어요/).waitFor();
+  assert.equal(await sheet.locator("aside:visible").count(), 0);
+  await look("overlap");
+  await sheet.getByRole("button", { name: /같은 거래예요/ }).click();
+  const undo = page.getByRole("button", { name: "되돌리기", exact: true });
+  await undo.waitFor();
+  assert.deepEqual((await api("/api/state")).business.entries, before.filter(e => !e.manual));
+  await undo.click();
+  await row.click();
+  await sheet.getByRole("button", { name: /따로 판 돈이에요/ }).click();
+  await row.waitFor({ state: "hidden" });
+  const { business } = await api("/api/state");
+  assert.equal(business.entries.find(e => e.manual).check, undefined);
+  assert.deepEqual(business.entries.map(e => e.total), [55000, 110000]);
 }
 
-export async function lockedFiles({ page, base, state, look }) {
+export async function materials({ page, base, state, today, seed, api, look }) {
+  const { createDemoBook, createPersonalBook } = await import("@taxflow/tax-core");
+  const year = Number(today.slice(0, 4)) - 1;
+  state.business = createDemoBook(`${year}-12-20`);
+  state.business.profile.name = "";
+  state.business.entries = state.business.entries.filter(e => !e.date.startsWith(`${year}-09`));
+  state.personal = createPersonalBook(today);
+  await seed();
+  await page.goto(base);
+  const list = page.getByRole("region", { name: "신고 자료" });
+  assert.equal(await list.locator("summary").first().textContent(), "사업자등록증");
+  const gap = list.locator("details").filter({ hasText: "9월 카드 이용내역" });
+  await gap.getByText("해당하면").click();
+  await gap.getByText(/매입세액 공제금액 조회/).waitFor();
+  await look("materials", gap);
+  const chooser = page.waitForEvent("filechooser");
+  await gap.getByRole("button", { name: "자료 올리기" }).click();
+  assert.ok((await chooser).isMultiple());
+  await gap.getByRole("button", { name: "해당 없음" }).click();
+  await gap.waitFor({ state: "hidden" });
+  assert.deepEqual((await api("/api/state")).business.materialSkips[`${year}-2`], ["card-9"]);
+  await page.getByRole("button", { name: "되돌리기" }).click();
+  await gap.waitFor();
+  assert.equal(await list.locator("li").first().isVisible(), false);
+  await list.getByText("준비한 자료 3개").click();
+  await list.getByText(/✓ 사업용 카드 내역/).waitFor();
+  await api("/api/mode", { mode: "personal" });
+  await page.reload();
+  const employee = page.getByRole("button", { name: "회사에 다녀요" });
+  await employee.waitFor();
+  assert.equal(await list.count(), 0);
+  await employee.click();
+  await list.getByText(state.personal.year === year ? "근로소득 원천징수영수증" : "급여명세서").waitFor();
+  assert.equal(await list.getByText("사업자등록증").count(), 0);
+}
+
+const lockedSheet = () => readFile(new URL("../../../packages/tax-core/src/__tests__/fixtures/locked-900131.xlsx", import.meta.url));
+
+export async function lockedZip({ page, base, seed, api, look }) {
+  await seed();
+  await api("/api/clear", { mode: "business" });
+  const zip = new JSZip()
+    .file("카드매출.csv", "카드매출내역\n승인일,가맹점,공급가액,부가세,합계,승인번호\n2025-09-11,손님,50000,5000,55000,12345678\n")
+    .file("세금계산서.csv", "작성일자,승인번호,공급자사업자등록번호,상호,공급받는자사업자등록번호,상호,합계금액,공급가액,세액,품목명\n2025-09-03,20250903-1,120-81-47521,합성상사,123-45-67890,합성가게,110000,100000,10000,원두")
+    .file("내역/잠금.xlsx", await lockedSheet());
+  await page.goto(`${base}/files`);
+  await page.getByTestId("file-input").setInputFiles({ name: "자료.zip", mimeType: "application/zip", buffer: await zip.generateAsync({ type: "nodebuffer" }) });
+  const report = page.locator(".report");
+  await report.getByText("잠금.xlsx").waitFor();
+  for (const password of ["111111", "222222", "900131"]) {
+    await report.getByLabel("파일 암호").fill(password);
+    const response = page.waitForResponse("**/api/documents");
+    await report.getByRole("button", { name: "모두 다시 읽기" }).click();
+    const { results } = await (await response).json();
+    assert.deepEqual(results.slice(0, 2).map(r => r.status), ["same", "same"]);
+    await report.getByText(password === "900131" ? "2개를 읽어서 넣었어요" : "암호가 맞지 않아요").waitFor();
+    await report.getByText("세금계산서.csv").waitFor();
+    assert.equal(await report.getByText(/이미 올린 파일/).count(), 0);
+  }
+  await look("locked-zip", report);
+  await report.getByRole("link", { name: "원본 확인하기" }).click();
+  await page.locator(".rows").getByText("합성상사").waitFor();
+  const { business } = await api("/api/state");
+  assert.equal(business.docs.length, 3);
+  assert.equal(business.entries.length, 3);
+}
+
+export async function lockedFiles({ page, base, seed, api, look }) {
+  await seed();
+  await api("/api/clear", { mode: "business" });
+  const locked = await lockedSheet();
+  const table = name => `카드이용내역\n이용일,가맹점,이용금액,공급가액,부가세\n2025-09-10,${name},11000,10000,1000\n`;
+  const zip = new JSZip().file("one.csv", table("가게하나")).file("two.csv", table("가게둘"));
   const sent = [];
-  await page.route("**/api/documents", route => {
-    const body = route.request().postDataBuffer().toString();
-    const name = body.match(/filename="([^"]+)"/)[1];
+  page.on("request", req => {
+    if (req.url() !== `${base}/api/documents`) return;
+    const body = req.postDataBuffer();
     const password = body.indexOf('name="password"');
-    assert.ok(password < body.indexOf('name="files"'));
-    assert.equal(body.match(/filename=/g).length, 1);
-    sent.push([name, password >= 0]);
-    const done = name => ({ name, status: "done", message: name });
-    const results = name === "all.zip" ? [done("one.csv"), done("two.csv")]
-      : !name.endsWith(".pdf") || body.includes("synthetic-ok") ? [done(name)]
-      : [{ name, status: "failed", reason: "password", message: password >= 0 ? "암호가 맞지 않아요" : "암호 필요" }];
-    return route.fulfill({ json: { results, state } });
+    const file = body.indexOf('name="files"');
+    assert.ok(file > password && file === body.lastIndexOf('name="files"'));
+    sent.push([body.subarray(file, file + 120).toString().match(/filename="([^"]+)"/)[1], password >= 0]);
   });
   await page.goto(`${base}/files`);
   const input = page.getByTestId("file-input");
   assert.match(await input.getAttribute("accept"), /\.zip/);
-  await input.setInputFiles(["a.pdf", "b.pdf", "all.zip"].map(name => ({ name, mimeType: "application/octet-stream", buffer: Buffer.from(name) })));
+  await input.setInputFiles([{ name: "locked.xlsx", mimeType: "application/octet-stream", buffer: locked },
+    { name: "all.zip", mimeType: "application/zip", buffer: await zip.generateAsync({ type: "nodebuffer" }) }]);
   await page.getByText("2개를 읽어서 넣었어요").waitFor();
   await look("locked", page.locator(".report"));
   const field = page.getByLabel("파일 암호");
-  await field.fill("synthetic-wrong");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await field.fill("synthetic-wrong");
+    const response = page.waitForResponse("**/api/documents");
+    await field.press("Enter");
+    assert.equal((await (await response).json()).results[0].reason, "password");
+    await page.getByText("암호가 맞지 않아요").waitFor();
+    assert.equal(await field.inputValue(), "");
+  }
+  await field.fill("900131");
   await field.press("Enter");
-  await page.getByText("암호가 맞지 않아요").waitFor();
-  assert.equal(await field.inputValue(), "");
-  await field.fill("synthetic-ok");
-  await field.press("Enter");
-  await page.getByText("4개를 읽어서 넣었어요").waitFor();
-  assert.deepEqual(sent, [["a.pdf", false], ["b.pdf", false], ["all.zip", false], ["a.pdf", true], ["b.pdf", true], ["a.pdf", true], ["b.pdf", true]]);
-  assert.equal(await page.evaluate(() => /synthetic-/.test(JSON.stringify([localStorage, sessionStorage]))), false);
-  await page.evaluate(() => {
-    const file = name => ({ name, isFile: true, file: ok => ok(new File([name], name)) });
+  await page.getByText("3개를 읽어서 넣었어요").waitFor();
+  assert.deepEqual(sent, [["locked.xlsx", false], ["all.zip", false], ...Array(3).fill(["locked.xlsx", true])]);
+  assert.equal((await api("/api/state")).business.entries.length, 3);
+  assert.equal(await page.evaluate(() => /synthetic-|900131/.test(JSON.stringify([localStorage, sessionStorage]))), false);
+  await page.evaluate(csv => {
+    const file = name => ({ name, isFile: true, file: ok => ok(new File([csv.replace("가게", name)], name)) });
     const folder = batches => ({ name: "folder", isDirectory: true, createReader: () => ({ readEntries: ok => ok(batches.shift() ?? []) }) });
     const root = folder([[file("first.csv"), file(".hidden.pdf")], [folder([[file("second.csv")]])]]);
     const event = new Event("drop");
     Object.defineProperty(event, "dataTransfer", { value: { types: ["Files"], items: [{ kind: "file", webkitGetAsEntry: () => root }] } });
     window.dispatchEvent(event);
-  });
+  }, table("가게"));
   await page.getByText("2개를 읽어서 넣었어요").waitFor();
-  assert.deepEqual(sent.slice(7), [["first.csv", false], ["second.csv", false]]);
+  assert.deepEqual(sent.slice(5), [["first.csv", false], ["second.csv", false]]);
 }
 
-export async function reviews({ page, base, state, look }) {
+export async function reviews({ page, base, state, today, seed, saveOriginal, api, look }) {
   const sample = state.business.entries[0];
-  const rows = state.business.entries = ["금액 확인", "구분 확인"].map((check, i) => ({
-    ...sample, check, id: `row${i}`, merchant: `합성 가게 ${i}`, use: "business", date: state.today,
+  state.business.entries = ["금액 확인", "구분 확인"].map((check, i) => ({
+    ...sample, check, id: `row${i}`, merchant: `합성 가게 ${i}`, use: "business", date: today,
     supply: 12000, vat: 1200, total: 13200, docIds: ["receipt"],
   }));
   state.business.docs = [{ ...state.business.docs[0], id: "receipt", size: 100, ext: "png", name: "거래.png" }];
-  const image = await page.evaluate(() => {
+  const image = await page.evaluate(date => {
     const paper = document.createElement("canvas"); paper.width = 480; paper.height = 440;
     const c = paper.getContext("2d"); c.fillStyle = "white"; c.fillRect(0, 0, 480, 440);
     c.fillStyle = "black"; c.font = "24px sans-serif";
-    ["합성 가게", "2026-10-14", "공급가액  12,000", "부가세   1,200", "합계   13,200"].forEach((s, i) => c.fillText(s, 64, 64 + i * 72));
+    ["합성 가게", date, "공급가액  12,000", "부가세   1,200", "합계   13,200"].forEach((s, i) => c.fillText(s, 64, 64 + i * 72));
     return paper.toDataURL().split(",")[1];
-  });
-  await page.route("**/api/documents/receipt/file", r => r.fulfill({ contentType: "image/png", body: Buffer.from(image, "base64") }));
+  }, today);
+  const personal = [state.personal.pays[0], state.personal.items[0]];
+  for (const row of personal) Object.assign(row, { check: "거래일 확인", dateMissing: true, date: `${state.personal.year}-01-01` });
+  await saveOriginal(null, "receipt", Buffer.from(image, "base64"));
+  await seed();
   const saved = [];
-  await page.route("**/api/entries/*", route => {
-    const row = rows.find(row => route.request().url().endsWith(row.id));
-    saved.push(route.request().postDataJSON()); delete row.check;
-    return route.fulfill({ json: state });
+  page.on("request", req => {
+    if (req.url().startsWith(`${base}/api/entries/`)) saved.push(req.postDataJSON());
   });
   await page.goto(`${base}/files?show=review`);
   await page.locator(".rows button").first().press("Enter");
@@ -270,13 +361,7 @@ export async function reviews({ page, base, state, look }) {
   await page.keyboard.press("Enter");
   await page.getByText("확인을 모두 마쳤어요").waitFor();
   assert.deepEqual(saved.map(v => [v.supply, v.vat, v.confirm]), [[13000, 1200, true], [12000, 1200, true]]);
-  state.mode = "personal";
-  const personal = [state.personal.pays[0], state.personal.items[0]];
-  for (const row of personal) Object.assign(row, { check: "거래일 확인", dateMissing: true });
-  await page.route(/\/api\/(pays|items)\//, r => {
-    delete personal.find(row => r.request().url().endsWith(row.id)).check;
-    return r.fulfill({ json: state });
-  });
+  await api("/api/mode", { mode: "personal" });
   await page.reload();
   await page.locator(".rows button").first().press("Enter");
   for (const row of personal) {
@@ -287,22 +372,20 @@ export async function reviews({ page, base, state, look }) {
   await page.getByText("확인을 모두 마쳤어요").waitFor();
 }
 
-export async function family({ page, base, state, look }) {
+export async function family({ page, base, state, seed, look }) {
   state.mode = "personal";
+  await seed();
   const patches = [];
-  await page.route("**/api/personal", route => {
-    const { answers } = route.request().postDataJSON();
-    patches.push(answers);
-    Object.assign(state.personal.answers, answers);
-    return route.fulfill({ json: state });
+  page.on("request", req => {
+    if (req.url() === `${base}/api/personal`) patches.push(req.postDataJSON().answers);
   });
   await page.goto(base);
   const child = page.getByLabel(/자녀 · .*부터 출생/);
   assert.equal(await child.inputValue(), "1", "예전 답 유지");
   await look("family", page.locator(".family"));
-  await page.getByRole("button", { name: "해당 없음", exact: true }).click();
+  await page.locator(".family-head").getByRole("button", { name: "해당 없음", exact: true }).click();
   await page.getByRole("button", { name: /가족 공제 · 해당 없음/ }).click();
-  assert.deepEqual(patches, [{ spouse: false, olderChildren: 0, youngerChildren: 0, parents: 0, married: false, newborn: null }]);
+  assert.deepEqual(patches, [{ spouse: false, olderChildren: 0, youngerChildren: 0, parents: 0, ...(state.personal.year <= 2026 ? { married: false } : {}), newborn: null }]);
   await child.selectOption("2");
   await page.getByRole("button", { name: "소득이 적은 배우자" }).click();
   await page.getByRole("button", { name: "선택 저장" }).click();

@@ -52,6 +52,8 @@ function ZoomImage({ url, name }: { url: string; name: string }) {
 
 type ReviewRow = Entry | Pay | DeductItem;
 const needsReview = (row: ReviewRow) => !!row.check || ("use" in row && row.use === "ask");
+const manualOnly = (entry: Entry) => entry.manual && !entry.docIds.length;
+const saleOverlap = (entry: Entry) => manualOnly(entry) && entry.direction === "sale" && entry.check?.includes("올린 매출");
 
 /** 처음 누른 행부터 한 바퀴. 저장 후 서버가 함께 정리한 행도 건너뛴다. */
 function useReviews(rows: ReviewRow[], docs: Doc[]) {
@@ -96,6 +98,7 @@ function ReviewSheet({ row, docs, onClose, remaining }: { row: ReviewRow; docs: 
   const [supply, setSupply] = useState("supply" in row ? row.supply : 0);
   const [vat, setVat] = useState("vat" in row ? row.vat : 0);
   const name = "merchant" in row ? row.merchant : "payer" in row ? row.payer : row.name;
+  const overlap = "merchant" in row && saleOverlap(row);
   const url = `/api/${"merchant" in row ? "entries" : "payer" in row ? "pays" : "items"}/${row.id}`;
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -124,8 +127,10 @@ function ReviewSheet({ row, docs, onClose, remaining }: { row: ReviewRow; docs: 
     <input type="date" name="date" defaultValue={row.dateMissing ? "" : row.date} required />
   </label>;
   return (
-    <Sheet title={name || "원본 확인"} onClose={onClose} remaining={remaining} focus={`[name="${suspect(row)}"]`}>
-      <p className="alert"><CircleAlert size={20} aria-hidden />{row.check}</p>
+    <Sheet title={name || "원본 확인"} onClose={onClose} remaining={remaining} focus={overlap ? undefined : `[name="${suspect(row)}"]`}>
+      <p className="alert"><CircleAlert size={20} aria-hidden />{overlap
+        ? `올린 ${row.evidence === "card" ? "카드" : "현금영수증"} 매출 중 같은 달 거래와 겹칠 수 있어요. 직접 적은 ${won(row.total)}은 계산에서 뺐어요.`
+        : row.check}</p>
       <div className="review-pair">
       <aside><Original docs={docs.filter((doc) => row.docIds.includes(doc.id))} /></aside>
       <form onSubmit={save} className="review-form" onKeyDown={e => {
@@ -152,10 +157,10 @@ function ReviewSheet({ row, docs, onClose, remaining }: { row: ReviewRow; docs: 
           {number("health", "건강보험", row.health)}
           {number("employment", "고용보험", row.employment)}
         </> : number("amount", "금액", row.amount)}
-        <p className="note">확인하면 계산에 넣어요. 분류와 공제 요건은 따로 확인하세요.</p>
+        {!overlap && <p className="note">확인하면 계산에 넣어요. 분류와 공제 요건은 따로 확인하세요.</p>}
         {error && <p role="alert" className="alert">{error}</p>}
-        <button type="submit" className="button" disabled={busy} aria-keyshortcuts="Control+Enter Meta+Enter">원본과 대조했어요</button>
-        <button type="button" className="button danger" disabled={busy} onClick={() => void remove(url, "이 내역을")}>이 내역 지우기</button>
+        <button type="submit" className="button" disabled={busy} aria-keyshortcuts="Control+Enter Meta+Enter">{overlap ? "따로 판 돈이에요 · 계산에 넣기" : "원본과 대조했어요"}</button>
+        <button type="button" className="button danger" disabled={busy} onClick={() => void remove(url, "이 내역을")}>{overlap ? "같은 거래예요 · 직접 적은 내역 지우기" : "이 내역 지우기"}</button>
       </form>
       </div>
     </Sheet>
@@ -228,7 +233,7 @@ function EntrySheet({ entry, onClose, remaining }: { entry: Entry; onClose: () =
       )}
       {(entry.gift || (!sale && entry.account === "goods")) && <InventoryForm entry={entry} />}
       <details className="more">
-        <summary>읽은 값 고치기</summary>
+        <summary>{manualOnly(entry) ? "직접 적은 값 고치기" : "읽은 값 고치기"}</summary>
         <Field label="거래처" value={entry.merchant} onSave={(merchant) => patch({ merchant })} />
         <Field label="날짜" type="date" value={entry.date} onSave={(date) => patch({ date })} />
         <Field label="부가세 뺀 금액" hint="공급가액" money value={comma(entry.supply)} onSave={(value) => patch({ supply: toNumber(value) })} />
@@ -274,6 +279,7 @@ function CashEntry({ onClose }: { onClose: () => void }) {
   const { box, act } = useBox();
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState({ count: 0, total: 0 });
+  const overlaps = box.business.entries.filter(saleOverlap).length;
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy) return;
@@ -309,6 +315,7 @@ function CashEntry({ onClose }: { onClose: () => void }) {
       <label className="field"><span>거래처 (선택)</span><input name="merchant" maxLength={120} autoComplete="off" /></label>
       <button type="submit" className="button big" disabled={busy}>저장</button>
       {saved.count > 0 && <p role="status" className="vat-line ok">{won(saved.total)} 저장했어요 · 총 {saved.count}건</p>}
+      {saved.count > 0 && overlaps > 0 && <p role="status" className="alert">올린 매출과 겹칠 수 있는 {overlaps}건은 계산에서 뺐어요. ‘확인할 것’에서 확인해 주세요.</p>}
     </fieldset></form>
   </Sheet>;
 }
@@ -388,7 +395,7 @@ const EntryRow = memo(function EntryRow({ entry, year, deductible, choose }: {
       <span className="row-main"><b>{entry.merchant}</b><span>{entry.dateMissing ? "날짜 미확인" : day(entry.date)} · {entry.use === "personal" ? "개인용" : ACCOUNTS[entry.account].label}</span></span>
       <span className="row-side">
         <b className={sale ? "plus" : undefined}>{sale ? "+" : ""}{won(entry.total)}</b>
-        {needsReview(entry) ? <span className="tag warn">{entry.check ? "원본 확인" : "용도 확인"}</span>
+        {needsReview(entry) ? <span className="tag warn">{saleOverlap(entry) ? "중복 확인" : entry.check ? "원본 확인" : "용도 확인"}</span>
           : !entry.date.startsWith(`${year}-`) ? <span>다른 연도 · 제외</span>
           : !sale && <span className={deductible ? "ok" : undefined}>{deductible ? `부가세 ${won(entry.vat)} 공제` : "부가세 공제 안 됨"}</span>}
       </span>

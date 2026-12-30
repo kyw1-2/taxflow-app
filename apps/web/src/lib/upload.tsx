@@ -100,7 +100,13 @@ export function UploadProvider({ children }: { children: ReactNode }) {
     for (const file of files) failures.delete(file);
     const results = retrying ? report.results.filter(r => !replaced.has(r)) : [];
     let gain = retrying ? report.gain : 0;
-    const record = (file: File, rows: UploadResult[]) => {
+    const record = (file: File, incoming: UploadResult[]) => {
+      // 같은 ZIP을 다시 보내면 먼저 읽은 파일도 same으로 온다. 그 파일의 확인 안내와 성공 건수를 유지한다.
+      const prior = retrying && report.failures.get(file);
+      const rows = prior ? incoming.map((row, index) => {
+        const old = prior[index];
+        return row.status === "same" && row.docId && old?.docId === row.docId && (old.status === "done" || old.status === "check") ? old : row;
+      }) : incoming;
       results.push(...rows);
       if (rows.some(r => r.status === "failed" || r.reason === "password")) failures.set(file, rows);
     };

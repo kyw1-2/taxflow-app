@@ -148,7 +148,7 @@ function Transfer({ onRestore }: { onRestore: () => void }) {
   };
   return <section className="block" aria-label="장부 옮기기">
     <h2>장부 옮기기</h2>
-    <p className="note">현재 {box.mode === "personal" ? "개인" : "사업자"} 장부와 원본을 ZIP으로 받아요. 백업을 넣으면 지금 장부가 바뀌어요.</p>
+    <p className="note">{box.mode === "personal" ? "개인" : "사업자"} 장부와 원본을 ZIP으로 받아요. 백업을 넣으면 파일에 든 장부만 바뀌어요.</p>
     <div className="form-actions">
       <a className="button quiet" href="/api/backup.zip" download><Download size={18} aria-hidden />백업 받기</a>
       <button type="button" className="button quiet" disabled={restoring || !!busy} onClick={() => file.current?.click()}>

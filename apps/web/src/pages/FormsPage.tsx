@@ -155,7 +155,7 @@ function Detail({ form, stamp }: { form: FormView; stamp: string }) {
           <p className="note"><Deadline date={form.due} kind={form.id === "deduction" ? "deduction" : ["income", "income-simple", "ledger"].includes(form.id) ? "income" : "vat"} /> · {form.where}</p>
         </header>
         {form.estimateOnly && <p className="alert">단순경비율을 쓸 수 없어 예상 금액만 보여 드려요.</p>}
-        {pending && <Link className="review-link" to="/files?show=review">{pending.label}<b>원본 확인</b></Link>}
+        {pending && <Link className="review-link" to="/files?show=review">{pending.label.replace(/^원본 확인 전 /, "확인 전 ")}<b>확인하기</b></Link>}
         {form.notes.some(note => note.startsWith("검토 필요:")) && <p className="alert">추정한 금액이 있어요. 신고 전에 계산 근거와 증빙을 확인하세요.</p>}
         {!form.estimateOnly && <div className="form-actions">
           <button type="button" className="button big" onClick={print}><Printer size={20} aria-hidden /> 인쇄</button>
