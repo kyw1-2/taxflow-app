@@ -163,3 +163,25 @@ export async function sportsDate({page,base,state,seed,api}) {
   await saved;
   assert.equal(calculatePersonal((await api("/api/state")).personal).card.total,100_000);
 }
+
+export async function legacyDirection({page,base,state,seed,api}) {
+  const { createBook, calculateIncome }=await import("@taxflow/tax-core");
+  const b=state.business=createBook("2026-12-30");
+  const row={id:"s",docIds:["d"],edited:true,date:"2026-09-02",merchant:"합성거래처",use:"business",direction:"purchase",supply:100_000,vat:10_000,total:110_000,account:"goods",reason:"",evidence:"card"};
+  b.entries=[row,{...row,id:"o",docIds:["other"],merchant:"다른 자료"}];
+  b.docs=[{id:"d",name:"예전 표",type:"table",status:"done",unsure:true,fields:[],message:"방향 확인",size:0,entryCount:1,duplicateCount:0,ext:"csv",sha256:"",uploadedAt:""}];
+  await seed();
+  await page.goto(base+"/files?show=docs");
+  const unsure=page.locator(".unsure");
+  await unsure.waitFor();
+  assert.equal(await unsure.getByRole("button",{name:"판 돈",exact:true}).count(),0,"수정된 자료에 실패하는 일괄 변경을 제안하지 않는다");
+  await unsure.getByRole("link",{name:"이 파일의 거래 확인"}).click();
+  assert.equal(await page.locator(".rows button").count(),1);
+  await page.getByText("합성거래처",{exact:true}).click();
+  const sheet=page.getByRole("dialog");
+  await sheet.getByText("읽은 값 고치기").click();
+  const saved=page.waitForResponse("**/api/entries/s");
+  await sheet.getByRole("button",{name:"판 돈",exact:true}).click();
+  await saved;
+  assert.equal(calculateIncome((await api("/api/state")).business).revenue,100_000);
+}

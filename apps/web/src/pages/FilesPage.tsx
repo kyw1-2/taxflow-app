@@ -389,12 +389,14 @@ function Entries() {
   const [openId, setOpenId] = useState<string | null>(null);
   const general = book.profile.taxpayer === "general";
   const filters = SHOWS.filter(item => general ? item.value !== "purchase" : !vatFilter(item.value));
+  const source = params.get("doc");
   const requested = (params.get("show") ?? "all") as Show;
   // 이전 유형에서 열어 둔 링크로 돌아와도 숨긴 필터를 적용하지 않는다.
   const show = filters.some(item => item.value === requested) || requested === "simple_receipt" || requested === "asset" ? requested : "all";
   const ordered = useMemo(() => {
     return book.entries
       .filter((entry) => {
+        if (source) return entry.docIds.includes(source);
         if (show === "review") return needsReview(entry);
         if (show !== "all" && !entry.date.startsWith(`${book.period.year}-`)) return false;
         if (show === "sale" || show === "purchase") return entry.direction === show;
@@ -405,7 +407,7 @@ function Entries() {
         return true;
       })
       .sort((a, b) => b.date.localeCompare(a.date));
-  }, [book, show]);
+  }, [book, show, source]);
   const word = query.trim().toLowerCase().replaceAll(",", "");
   const list = useMemo(() => !word ? ordered : ordered.filter(entry =>
     `${entry.merchant} ${ACCOUNTS[entry.account].label} ${entry.total}`.toLowerCase().includes(word)), [ordered, word]);
@@ -443,7 +445,7 @@ function Entries() {
     </section>);
   }, [book, general, list, limit, choose]);
   const reviews = useMemo(() => book.entries.filter(needsReview).length, [book]);
-  const extra = show === "simple_receipt" ? "간이영수증" : show === "asset" ? "장비·비품" : null;
+  const extra = source ? "선택한 파일" : show === "simple_receipt" ? "간이영수증" : show === "asset" ? "장비·비품" : null;
   return (
     <>
       <div className="filters">
@@ -451,7 +453,7 @@ function Entries() {
         <div className="chips wrap" role="group" aria-label="골라 보기">
           {extra && <button type="button" className="chip" aria-pressed>{extra}</button>}
           {filters.map((item) => (
-            <button key={item.value} type="button" className="chip" aria-pressed={show === item.value} onClick={() => { setLimit(STEP); setParams(item.value === "all" ? {} : { show: item.value }, { replace: true }); }}>{item.label}{item.value === "review" && reviews > 0 && <b className="count">{reviews}</b>}</button>
+            <button key={item.value} type="button" className="chip" aria-pressed={!source && show === item.value} onClick={() => { setLimit(STEP); setParams(item.value === "all" ? {} : { show: item.value }, { replace: true }); }}>{item.label}{item.value === "review" && reviews > 0 && <b className="count">{reviews}</b>}</button>
           ))}
         </div>
       </div>
@@ -631,7 +633,14 @@ function DocSheet({ doc, onClose }: { doc: Doc; onClose: () => void }) {
 }
 
 function Docs({ docs }: { docs: Doc[] }) {
-  const { act } = useBox();
+  const { act, box } = useBox();
+  const linked = new Set<string>(), flippable = new Set<string>();
+  if (box.mode === "business" && docs.some(d => d.unsure)) {
+    for (const row of box.business.entries) for (const id of row.docIds) {
+      linked.add(id);
+      if (!row.edited && row.docIds.length === 1) flippable.add(id);
+    }
+  }
   const [openId, setOpenId] = useState<string | null>(null);
   const open = docs.find((doc) => doc.id === openId);
   if (docs.length === 0) return <p className="nothing">아직 올린 파일이 없어요.</p>;
@@ -648,9 +657,10 @@ function Docs({ docs }: { docs: Doc[] }) {
               </button>
               {doc.unsure && (
                 <div className="unsure">
-                  <span>이 목록은 쓴 돈인가요, 판 돈인가요?</span>
-                  <button type="button" className="button choice" onClick={() => void act("POST", `/api/documents/${doc.id}/sure`)}>쓴 돈</button>
-                  <button type="button" className="button choice" onClick={() => void act("POST", `/api/documents/${doc.id}/flip`, undefined, "판 돈으로 바꿨어요")}>판 돈</button>
+                  <span>{flippable.has(doc.id) ? "이 목록은 쓴 돈인가요, 판 돈인가요?" : "고치거나 합친 거래는 하나씩 확인해 주세요."}</span>
+                  <button type="button" className="button choice" onClick={() => void act("POST", `/api/documents/${doc.id}/sure`)}>{flippable.has(doc.id) ? "쓴 돈" : "확인했어요"}</button>
+                  {flippable.has(doc.id) ? <button type="button" className="button choice" onClick={() => void act("POST", `/api/documents/${doc.id}/flip`, undefined, "판 돈으로 바꿨어요")}>판 돈</button>
+                    : linked.has(doc.id) && <Link className="text-link" to={"/files?doc="+encodeURIComponent(doc.id)}>이 파일의 거래 확인</Link>}
                 </div>
               )}
             </li>
