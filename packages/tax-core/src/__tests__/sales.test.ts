@@ -179,3 +179,25 @@ it.each([true,false])("기타매출과 같은 금액을 직접 적으면 보류�
   removeDoc(b,"월별.xlsx");
   expect(calculateIncome(b).revenue).toBe(11000);
 });
+
+it("정산 안내 시트와 가맹점 이름 때문에 정상 카드 지출을 거절하지 않는다",()=>{
+  expect(parseTable([["부가세 신고 안내"]],"배민 2026.09.xlsx 안내")).toBeNull();
+  const header=["이용일자","가맹점","이용금액","승인번호"];
+  const row=["2026-09-01","합성 정산금액 서비스",33000,"112233"];
+  for(const file of ["카드 사용내역.csv","쿠팡 카드 사용내역.csv"])
+    expect(parseTable([header,row],file)?.rows[0]).toMatchObject({total:33000,direction:"purchase"});
+  expect(parseTable([["거래일","상호","금액"],["2026-09-01","합성",9900]],"입금 예정.xlsx")?.rows).toEqual([]);
+});
+
+it("조회기간이 한 달 안에 있을 때만 날짜 없는 배민 합계를 사용한다",()=>{
+  const report=(end:string)=>parseTable([["조회 기간","2026-09-01 ~ "+end],["매출구분","공급가액","부가세","합계"],
+    ["기타매출",10000,1000,11000]],"배민 신고자료.xlsx");
+  expect(report("2026-09-30")?.rows[0]?.date).toBe("2026-09-30");
+  expect(report("2026-10-01")?.rows).toEqual([]);
+});
+
+it("홈택스 승인년월 날짜 셀도 월 합계로 처리한다",()=>{
+  const r=cardRow("2026-09-01",11000);
+  const row=parseTable([cardHead,r],"홈택스.xlsx")!.rows[0]!;
+  expect([row.date,row.sales?.month]).toEqual(["2026-09-30",true]);
+});

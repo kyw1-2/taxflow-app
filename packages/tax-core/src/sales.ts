@@ -41,6 +41,11 @@ function split(rows:TableRow[], period:Period, sales:SalesInfo, amounts:number[]
 function periodOfReport(rows:Cell[][],index:number,name:string) {
   const before=rows.slice(0,index).map(r=>r.map(clean).join(" ")).filter(s=>s.includes("조회기간"));
   const periodText=(before.length?before.join(" "):name).normalize("NFC");
+  const range=periodText.match(/^조회기간\s*:?\s*(20\d\d[./-]\d{1,2}[./-]\d{1,2})\s*[~〜]\s*(20\d\d[./-]\d{1,2}[./-]\d{1,2})$/);
+  if (range) {
+    const from=parseDate(range[1]), to=parseDate(range[2]);
+    return from && to && from<=to && from.slice(0,7)===to.slice(0,7) ? salesDate(from.slice(0,7)) : null;
+  }
   const months=new Set(Array.from(periodText.matchAll(/(?<!\d)(20\d\d)\s*(?:년|[./-])?\s*(0?[1-9]|1[012])월?(?!\d)/g),
     m=>m[1]+"-"+m[2]!.padStart(2,"0")));
   return months.size===1 && !/반기|분기|[~〜]|20\d{6}|20\d\d[./-]\d{1,2}[./-]\d/.test(periodText) ? salesDate([...months][0]) : null;
@@ -142,7 +147,8 @@ function homeSales(rows: Cell[][], start: number, h: string[], card: boolean) {
   for (let j=start+1;j<rows.length;j++) {
     const r=rows[j]!;
     if (!r || r.some(c=>/합계|소계|총계/.test(clean(c)))) continue;
-    const period=salesDate(r[indexes[0]!]);
+    const date=salesDate(r[indexes[0]!]);
+    const period=date && salesDate(date.date.slice(0,7));
     if (!period) {
       if (parseWon(r[indexes[2]!])!==null) issue="연도와 월을 확인할 수 있는 홈택스 월별 매출자료를 올려 주세요.";
       continue;
@@ -170,7 +176,6 @@ function homeSales(rows: Cell[][], start: number, h: string[], card: boolean) {
 
 /** 수수료를 뺀 정산표는 날짜와 금액이 있어도 매출로 읽지 않는다. */
 export function salesTable(rows:Cell[][],fileName:string): TableResult | null {
-  let settlement=false;
   for (let i=0;i<rows.length;i++) {
     const raw=rows[i]!.map(clean);
     if (["매출구분","공급가액","부가세","합계"].every(s=>raw.includes(s)) &&
@@ -183,7 +188,6 @@ export function salesTable(rows:Cell[][],fileName:string): TableResult | null {
       const both=raw.map((s,k)=>s+clean(rows[i+1]![k]));
       if (cardFields.every(s=>both.includes(s))) return homeSales(rows,i+1,both,true);
     }
-    if (raw.some(x=>/정산금액|정산액|정산예정|입금예정금액/.test(x))) settlement=true;
     if (raw.includes("구분") && raw.includes("결제수단") && raw.includes("합계") &&
         rows.slice(i+1,i+12).some(r=>r.some(c=>/신용·체크카드|현금영수증발행분|정규영수증외매출분/.test(clean(c))))) {
       return toss(rows,i,raw,fileName);
@@ -233,9 +237,17 @@ export function salesTable(rows:Cell[][],fileName:string): TableResult | null {
     }
     return result(source,data,invalid || !data.length ? source+"에서 매출 날짜와 결제수단별 금액이 보이는 내역을 다시 받아 주세요." : undefined);
   }
-  if ((settlement || /정산|배달의민족|배민|쿠팡|요기요|스마트스토어|11번가|이니시스|토스페이먼츠/.test(clean(fileName))) &&
-      !/세금계산서|카드이용내역|사업용신용카드/.test(clean(fileName))) return result("정산",[],guide);
   return null;
+}
+
+// 안내 시트와 본문의 가맹점 이름은 정산표 판단에 쓰지 않는다.
+export function settlementWarning(label:string, header:string):TableResult | null {
+  if (/세금계산서|계산서목록/.test(label)) return null;
+  const name=clean(label);
+  const net=/정산금액|정산액|정산예정|입금예정/.test(header) || /정산|입금예정/.test(name);
+  const vendor=/배달의민족|배민|쿠팡|요기요|스마트스토어|11번가|이니시스|토스페이먼츠/.test(name);
+  const purchase=/사용내역|이용내역|사업용신용카드|매입내역|카드청구명세서/.test(name);
+  return net || (vendor && !purchase) ? result("정산",[],guide) : null;
 }
 
 export const SALES_OVERLAP = "같은 달의 다른 매출 자료에 들어 있을 수 있어요. 따로 판 돈이면 확인해 주세요.";

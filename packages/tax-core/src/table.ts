@@ -1,4 +1,4 @@
-import { isSalesReport, salesTable, type SalesInfo } from "./sales";
+import { isSalesReport, salesTable, settlementWarning, type SalesInfo } from "./sales";
 import type { Direction, Evidence } from "./model";
 import { formatBizNo, isBizNo, parseDate, parseWon } from "./parse";
 
@@ -133,6 +133,8 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
   const label = `${fileName.normalize("NFC")} ${heading}`;
   const headerText = (rows[header.index] ?? []).map(key).join(" ");
   const isInvoice = columns.has("supplierNo") || columns.has("buyerNo") || /세금계산서|계산서목록/.test(label);
+  const warning = !isInvoice && settlementWarning(label,headerText);
+  if (warning) return warning;
   const isFreeInvoice = isInvoice && /(?<!세금)계산서/.test(label) && !/세금계산서/.test(label);
   const cashSales = ["발행구분","매출일시","총금액","승인번호","발급수단","거래구분"].every(s=>headerText.split(" ").includes(s));
   const isCash = cashSales || /현금영수증/.test(label);
@@ -143,7 +145,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
   const body = rows.slice(header.index + 1);
 
   let fileDirection: Direction | null = null;
-  if (/매출|판매내역|입금예정/.test(label) || /매출일자|매출금액|입금예정/.test(headerText)) fileDirection = "sale";
+  if (/매출|판매내역/.test(label) || /매출일자|매출금액/.test(headerText)) fileDirection = "sale";
   if (/매입|사용내역|이용내역|지출|이용대금명세서|카드청구명세서|카드이용명세서/.test(key(label))) fileDirection = "purchase";
 
   if (cashSales || merchantSales) fileDirection="sale";
