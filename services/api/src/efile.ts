@@ -175,8 +175,8 @@ export function efileInput(book: Book, settings: Settings, today: string) {
   const slips = { card: gross(["card"]), cash_receipt: gross(["cash_receipt", "cash_receipt_personal"]) };
   const saleInvoices = taxInvoices(groupInvoices(book, "sale", "tax_invoice")), buyInvoices = taxInvoices(groupInvoices(book, "purchase", "tax_invoice"));
   const cards = cardPurchases(book);
-  // 올해 개업했으면 과세기간은 개업일부터다.
-  const opened = profile.openDate > start && profile.openDate <= end ? { start: profile.openDate } : {};
+  // 부가가치세법 제5조②. 간이의 annualRange는 이미 개업일부터 시작한다.
+  const opened = profile.openDate >= start && profile.openDate <= end ? { start: profile.openDate } : {};
   const base = { taxpayer, written_on: today, ...(needsPremises(code) && settings.premises ? { premises: settings.premises } : {}) };
   const tables = { ...some("tax_invoices", Object.keys(buyInvoices), () => buyInvoices) };
 

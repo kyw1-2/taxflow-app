@@ -97,6 +97,17 @@ it("간이과세자는 1년치 .102를 만든다", async () => {
   expect(made.payable).toBe(simpleVat(book).payable);
 });
 
+it("연중 개업한 간이과세자의 과세기간은 개업일부터다", async () => {
+  const book = demo(next => {
+    next.profile.taxpayer = "simplified";
+    next.profile.openDate = "2026-05-03";
+    next.entries = next.entries.filter(e => e.date >= next.profile.openDate && !e.evidence.includes("invoice"));
+  });
+  const head = read((await build(book)).path)[0]!.fields;
+  expect(head["과세기간시작일자"]).toBe("20260503");
+  expect(head["과세기간종료일자"]).toBe("20261231");
+});
+
 it("긴 이름은 글자를 깨지 않고 칸 크기에 맞춘다", () => {
   expect(efile.fit("가나다라마바사 아자", 15)).toBe("가나다라마바사");
   expect(efile.fit("  A 가 나 ", 6)).toBe("A 가");
