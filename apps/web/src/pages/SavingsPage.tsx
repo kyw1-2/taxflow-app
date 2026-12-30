@@ -8,14 +8,22 @@ import { UploadReportCard } from "../ui/upload";
 export function SavingsPage() {
   const { box } = useBox();
   const [params] = useSearchParams();
-  const savings = useMemo(() => buildSavings(box.business, box.today), [box]);
+  const { taxpayer } = box.business.profile;
+  const savings = useMemo(() => buildSavings(box.business, box.today).map(saving => {
+    if (taxpayer === "general" || saving.id !== "review") return saving;
+    // 일반과세자가 아닐 때 업무용 분류의 절세액은 소득세 차이만 포함한다.
+    return { ...saving, why: "용도가 불분명한 지출을 모두 업무용으로 봤을 때 줄어드는 소득세예요.",
+      steps: ["홈의 ‘남은 질문’에서 업무용인지 개인용인지 고르세요."],
+      basis: saving.basis.filter(item => item.law !== "부가가치세법") };
+  }), [box, taxpayer]);
   const open = savings.filter((saving) => saving.state !== "done");
   const done = savings.filter((saving) => saving.state === "done");
-  const first = params.get("open") ?? open[0]?.id;
+  const first = open.find(saving => saving.id === params.get("open"))?.id ?? open[0]?.id;
   return (
     <div className="page">
       <header className="page-head">
-        <h1>세금 줄이는 방법</h1>
+        <h1>{taxpayer === "general" ? "세금" : "소득세"} 줄이는 방법</h1>
+        {taxpayer === "simplified" && <p>간이과세자는 영수증에 적힌 부가세를 그대로 빼지 않아요. 업무용 지출은 소득세를 줄일 수 있어요.</p>}
         <p>여러 공제를 함께 받으면 예상 금액의 합보다 적을 수 있어요.</p>
       </header>
       <UploadReportCard />

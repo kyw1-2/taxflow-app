@@ -85,6 +85,46 @@ export async function taxpayer({ page, base, state, seed, api, look }) {
   assert.equal(await prepaid.inputValue(), "54,321");
 }
 
+export async function deductions({ page, base, state, seed, look }) {
+  const { createDemoBook } = await import("@taxflow/tax-core");
+  state.business = createDemoBook("2025-12-31");
+  state.business.answers.consumerFacing = null;
+  const filter = name => page.getByRole("button", { name, exact: true });
+  const rows = page.locator(".month .rows");
+  for (const [type, stale] of [["simplified", "deduct"], ["exempt", "blocked"], ["general", "deduct"]]) {
+    state.business.profile.taxpayer = type;
+    await seed();
+    await page.goto(`${base}/files?show=${stale}`);
+    await rows.first().waitFor();
+    const general = type === "general";
+    assert.equal(await filter("부가세 공제").isVisible(), general);
+    assert.equal(await filter("공제 안 됨").isVisible(), general);
+    assert.equal(await filter(general ? "부가세 공제" : "전체").getAttribute("aria-pressed"), "true");
+    assert.equal(await rows.getByText(/부가세.*공제/).count() > 0, general);
+    if (!general) {
+      assert.ok(await rows.getByText("카드 매출").count());
+      await filter("쓴 돈").click();
+      await page.getByRole("button", { name: "쓴 돈", pressed: true }).waitFor();
+      assert.equal(await rows.getByText("카드 매출").count(), 0);
+    }
+    await rows.getByText("가온빌딩").first().click();
+    const sheet = page.getByRole("dialog");
+    await sheet.getByRole("button", { name: "업무용" }).waitFor();
+    assert.equal(await sheet.locator(".vat-line").isVisible(), general);
+    await page.keyboard.press("Escape");
+    await page.goto(`${base}/savings?open=review`);
+    await page.locator("#review .saving-body").waitFor();
+    const body = await page.locator("#review .saving-body").innerText();
+    assert.match(body, /소득세/);
+    assert.equal(/부가세|부가가치세법/.test(body), general);
+    if (type === "simplified") await look("simple-savings");
+    await filter("남은 질문에 답하기").click();
+    await page.locator("#questions").waitFor();
+    assert.equal(await page.getByText("카드 매출 공제 대상인가요?").isVisible(), general);
+    if (!general) assert.doesNotMatch(await page.locator("#questions").innerText(), /부가세|카드 매출 공제/);
+  }
+}
+
 export async function profile({ page, base, state, seed, look }) {
   Object.assign(state.business.profile, { name: "", owner: "", address: "", bizNo: "" });
   await seed();

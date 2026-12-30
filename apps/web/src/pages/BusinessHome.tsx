@@ -22,7 +22,8 @@ export function BusinessHome() {
   const { business: book, today } = box;
   const view = useMemo(() => ({
     filings: businessFilings(book), vat: book.profile.taxpayer === "general" ? calculateVat(book) : null,
-    income: calculateIncome(book), questions: buildQuestions(book),
+    income: calculateIncome(book), questions: buildQuestions(book).filter(q => book.profile.taxpayer === "general"
+      || (q.answerKey !== "vehicle" && q.answerKey !== "consumerFacing")),
     savings: buildSavings(book, today).filter((saving) => saving.state !== "done" && saving.id !== "review").slice(0, 3),
   }), [book, today]);
 
@@ -96,7 +97,7 @@ export function BusinessHome() {
 
       {savings.length > 0 && (
         <section className="block">
-          <h2>세금 줄이는 방법</h2>
+          <h2>{vat ? "세금" : "소득세"} 줄이는 방법</h2>
           <ul className="link-rows">
             {savings.map((saving) => (
               <li key={saving.id}>

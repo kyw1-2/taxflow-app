@@ -206,7 +206,7 @@ function EntrySheet({ entry, onClose, remaining }: { entry: Entry; onClose: () =
   const { box, act } = useBox();
   const remove = useDelete(onClose);
   const { business: book } = box;
-  const status = vatStatus(entry, book);
+  const status = book.profile.taxpayer === "general" ? vatStatus(entry, book) : null;
   const otherYear = !entry.date.startsWith(`${book.period.year}-`);
   const patch = (body: object) => act("PATCH", `/api/entries/${entry.id}`, body);
   const sale = entry.direction === "sale";
@@ -226,12 +226,12 @@ function EntrySheet({ entry, onClose, remaining }: { entry: Entry; onClose: () =
               {EXPENSE_ACCOUNTS.map((code) => <option key={code} value={code}>{ACCOUNTS[code].label}</option>)}
             </select>
           </label>
-          <p className={clsx("vat-line", status.ok && "ok")}>
+          {status && <p className={clsx("vat-line", status.ok && "ok")}>
             {otherYear ? "다른 연도 자료예요. 해당 연도로 바꿔 공제 여부를 확인하세요." : status.ok ? `매입세액 ${won(entry.vat)} 공제 추정` : status.why}
-          </p>
+          </p>}
         </>
       )}
-      {(entry.gift || (!sale && entry.account === "goods")) && <InventoryForm entry={entry} />}
+      {(entry.gift || (status && !sale && entry.account === "goods")) && <InventoryForm entry={entry} />}
       <details className="more">
         <summary>{manualOnly(entry) ? "직접 적은 값 고치기" : "읽은 값 고치기"}</summary>
         <Field label="거래처" value={entry.merchant} onSave={(merchant) => patch({ merchant })} />
@@ -253,9 +253,11 @@ function EntrySheet({ entry, onClose, remaining }: { entry: Entry; onClose: () =
   );
 }
 
-type Show = "all" | "review" | "deduct" | "blocked" | "sale" | "simple_receipt" | "asset";
+type Show = "all" | "review" | "deduct" | "blocked" | "purchase" | "sale" | "simple_receipt" | "asset";
+const vatFilter = (show: Show) => show === "deduct" || show === "blocked";
 const SHOWS: { value: Show; label: string }[] = [
-  { value: "all", label: "전체" }, { value: "review", label: "확인할 것" }, { value: "deduct", label: "부가세 공제" }, { value: "blocked", label: "공제 안 됨" }, { value: "sale", label: "판 돈" },
+  { value: "all", label: "전체" }, { value: "review", label: "확인할 것" }, { value: "deduct", label: "부가세 공제" }, { value: "blocked", label: "공제 안 됨" },
+  { value: "purchase", label: "쓴 돈" }, { value: "sale", label: "판 돈" },
 ];
 const STEP = 100;
 
@@ -327,13 +329,17 @@ function Entries() {
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(STEP);
   const [openId, setOpenId] = useState<string | null>(null);
-  const show = (params.get("show") ?? "all") as Show;
+  const general = book.profile.taxpayer === "general";
+  const filters = SHOWS.filter(item => general ? item.value !== "purchase" : !vatFilter(item.value));
+  const requested = (params.get("show") ?? "all") as Show;
+  // 이전 유형에서 열어 둔 링크로 돌아와도 숨긴 필터를 적용하지 않는다.
+  const show = filters.some(item => item.value === requested) || requested === "simple_receipt" || requested === "asset" ? requested : "all";
   const ordered = useMemo(() => {
     return book.entries
       .filter((entry) => {
         if (show === "review") return needsReview(entry);
         if (show !== "all" && !entry.date.startsWith(`${book.period.year}-`)) return false;
-        if (show === "sale") return entry.direction === "sale";
+        if (show === "sale" || show === "purchase") return entry.direction === show;
         if (show === "deduct") return vatStatus(entry, book).ok;
         if (show === "blocked") return entry.direction === "purchase" && !vatStatus(entry, book).ok;
         if (show === "simple_receipt") return entry.evidence === "simple_receipt";
@@ -361,10 +367,10 @@ function Entries() {
       <h2>{month}</h2>
       <ul className="rows">
         {entries.map(entry => <EntryRow key={entry.id} entry={entry} year={book.period.year}
-          deductible={vatStatus(entry, book).ok} choose={choose} />)}
+          deductible={general ? vatStatus(entry, book).ok : null} choose={choose} />)}
       </ul>
     </section>);
-  }, [book, list, limit, choose]);
+  }, [book, general, list, limit, choose]);
   const extra = show === "simple_receipt" ? "간이영수증" : show === "asset" ? "장비·비품" : null;
   return (
     <>
@@ -372,7 +378,7 @@ function Entries() {
         <label className="search"><Search size={20} aria-hidden /><input type="search" aria-label="거래 찾기" placeholder="거래처, 분류, 금액" value={query} onChange={(event) => { setQuery(event.target.value); setLimit(STEP); }} /></label>
         <div className="chips" role="group" aria-label="골라 보기">
           {extra && <button type="button" className="chip" aria-pressed>{extra}</button>}
-          {SHOWS.map((item) => (
+          {filters.map((item) => (
             <button key={item.value} type="button" className="chip" aria-pressed={show === item.value} onClick={() => { setLimit(STEP); setParams(item.value === "all" ? {} : { show: item.value }, { replace: true }); }}>{item.label}</button>
           ))}
         </div>
@@ -387,7 +393,7 @@ function Entries() {
 }
 
 const EntryRow = memo(function EntryRow({ entry, year, deductible, choose }: {
-  entry: Entry; year: number; deductible: boolean; choose: (entry: Entry) => void;
+  entry: Entry; year: number; deductible: boolean | null; choose: (entry: Entry) => void;
 }) {
   const sale = entry.direction === "sale";
   return <li>
@@ -397,7 +403,7 @@ const EntryRow = memo(function EntryRow({ entry, year, deductible, choose }: {
         <b className={sale ? "plus" : undefined}>{sale ? "+" : ""}{won(entry.total)}</b>
         {needsReview(entry) ? <span className="tag warn">{saleOverlap(entry) ? "중복 확인" : entry.check ? "원본 확인" : "용도 확인"}</span>
           : !entry.date.startsWith(`${year}-`) ? <span>다른 연도 · 제외</span>
-          : !sale && <span className={deductible ? "ok" : undefined}>{deductible ? `부가세 ${won(entry.vat)} 공제` : "부가세 공제 안 됨"}</span>}
+          : !sale && deductible !== null && <span className={deductible ? "ok" : undefined}>{deductible ? `부가세 ${won(entry.vat)} 공제` : "부가세 공제 안 됨"}</span>}
       </span>
     </button>
   </li>;
