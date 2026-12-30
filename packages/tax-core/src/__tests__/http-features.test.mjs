@@ -1,4 +1,4 @@
-import { afterAll,beforeAll,expect,it } from "vitest";
+import { afterAll,beforeAll,beforeEach,expect,it } from "vitest";
 import { readFile } from "node:fs/promises";
 import { request } from "node:http";
 import { once } from "node:events";
@@ -10,6 +10,9 @@ import { localApi } from "./local-api.mjs";
 let server,call;
 beforeAll(async()=>{ server=await localApi(); call=server.client(); },15000);
 afterAll(async()=>{ await server?.stop(); });
+beforeEach(async()=>{
+  for (const mode of ["business","personal"]) await json("clear",{mode});
+});
 async function json(route,body,method) {
   const r=await call(route,body,method);
   expect(r.status,route).toBe(200);
@@ -71,8 +74,7 @@ it("HTTP 자료 건너뛰기 두 번과 다른 장부 복원 뒤 원래 상태 �
 });
 
 it("HTTP ZIP 재전송과 암호 재시도 뒤 한 요청 단위로 되돌림",async()=>{
-  await mode("business");
-  const before=await json("clear",{mode:"business"});
+  const before=await mode("business");
   const zip=new JSZip();
   zip.file("folder/a.csv",csv(11000));
   zip.file("folder/b.csv",csv(22000));
@@ -119,8 +121,7 @@ async function cut(route) {
   await delay(100);
 }
 it("HTTP 업로드와 복원을 전송 도중 끊어도 장부·되돌리기·다음 복원 유지",async()=>{
-  await mode("business");
-  const before=await json("clear",{mode:"business"});
+  const before=await mode("business");
   const zip=await (await call("backup.zip")).arrayBuffer();
   const skipped=await json("materials/registration/skip",undefined,"POST");
   for(const route of ["documents","restore"]) {
@@ -145,7 +146,6 @@ it("HTTP 예시에서 암호를 다시 보내면 같은 엑셀을 연다",async(
 
 it("HTTP 복원은 파일 하나의 전송이 모두 끝난 뒤에만 적용",async()=>{
   await mode("business");
-  await json("clear",{mode:"business"});
   const data=await (await call("backup.zip")).arrayBuffer();
   const before=await json("entries",entry);
   const double=form("backup.zip",data);
