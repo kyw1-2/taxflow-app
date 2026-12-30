@@ -1,5 +1,31 @@
 import assert from "node:assert/strict";
 
+export async function copyForms({ page, base, look }) {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async text => { window.copied = text; } } });
+  });
+  await page.route("**/api/forms/*.pdf*", r => r.fulfill({ contentType: "text/html", body: "합성 서식" }));
+  await page.route("**/api/forms.pdf?download=1", r => r.fulfill({ headers: { "Content-Disposition": "attachment; filename=forms.pdf" }, body: "test" }));
+  await page.goto(`${base}/forms/vat`);
+  const [pdf] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "모두 받기" }).click()]);
+  assert.equal(pdf.suggestedFilename(), "forms.pdf");
+  const buttons = page.locator(".lines .copy");
+  const first = buttons.first();
+  const value = await first.textContent();
+  await first.click();
+  await page.locator(".copy:focus[aria-current=step]").waitFor();
+  assert.equal(await page.evaluate(() => window.copied), value.replaceAll(",", ""));
+  assert.equal(await buttons.nth(1).getAttribute("aria-current"), "step");
+  await page.keyboard.press("Enter");
+  await page.locator(".lines .lucide-check").nth(1).waitFor();
+  await page.reload();
+  await page.locator(".lines .lucide-check").nth(1).waitFor();
+  assert.ok(await page.locator(".lines i").first().isVisible());
+  await look("copy", buttons.nth(2));
+  await page.getByText("표시 지우기").click();
+  assert.equal(await page.locator(".lines .lucide-check").count(), 0);
+}
+
 export async function cash({ page, base, state, look }) {
   const sent = [];
   const sample = state.business.entries[0];

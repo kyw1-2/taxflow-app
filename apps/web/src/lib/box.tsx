@@ -1,6 +1,7 @@
 import { type ReactNode, type RefObject, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { Book, PersonalBook } from "@taxflow/tax-core";
+import { clearCells } from "./copyProgress";
 
 export type Mode = "business" | "personal";
 export interface Box {
@@ -49,6 +50,7 @@ export function BoxProvider({ children }: { children: ReactNode }) {
   const reading = useRef(Promise.resolve());
   const publish = useCallback((next: Box) => {
     toast.dismiss("undo");
+    if (latest.current) clearCells();
     latest.current = next;
     setBox(next);
   }, []);

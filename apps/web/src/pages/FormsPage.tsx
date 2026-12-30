@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Copy, Download, FileSpreadsheet, Printer } from "lucide-react";
+import { Check, Copy, Download, FileSpreadsheet, Printer } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { type FormView, type Missing, businessForms, personalForms } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { comma, day, won } from "../lib/format";
 import { useUpload } from "../lib/upload";
+import { copiedCells, saveCells } from "../lib/copyProgress";
 import { CountButtons, MoneyForm, TextForm } from "../ui/base";
 
 const PLACEHOLDER: Record<string, string> = { bizNo: "숫자 10자리", birth: "1990-01-31", openDate: "2024-03-02", industryCode: "숫자 6자리" };
@@ -37,23 +38,69 @@ function MissingItem({ item }: { item: Missing }) {
   );
 }
 
-function CopyValue({ value, label }: { value: number; label: string }) {
-  const copy = async () => {
+function Lines({ form }: { form: FormView }) {
+  const { box } = useBox();
+  const scope = `${box.mode}:${box.mode === "personal" ? box.personal.year : `${box.business.period.year}-${box.business.period.half}`}:${form.id}`;
+  const [copied, setCopied] = useState(() => copiedCells(scope));
+  const table = useRef<HTMLTableElement>(null);
+  const hasAmount = form.lines.some(line => line.amount !== undefined);
+  const hasTax = form.lines.some(line => line.tax !== undefined);
+  const tax = form.id === "deduction" ? "공제액" : "세액";
+  const cells = form.lines.flatMap((line, i) => [line.amount, line.tax].flatMap((v, j) => v === undefined ? [] : [2 * i + j]));
+  const following = (ids: number[]) => {
+    const start = cells.indexOf(ids.at(-1) ?? -1) + 1;
+    const done = new Set(ids);
+    return [...cells.slice(start), ...cells.slice(0, start)].find(id => !done.has(id));
+  };
+  const next = following(copied);
+  const update = (ids: number[]) => { setCopied(ids); saveCells(scope, ids); };
+  const copy = async (id: number, value: number) => {
     try {
       await navigator.clipboard.writeText(String(Math.round(value)));
-      toast.success(`${comma(value)} 복사했어요`);
     } catch {
       toast.error("복사하지 못했어요. 숫자를 직접 옮겨 적어 주세요.");
+      return;
     }
+    if (!table.current) return;
+    const ids = [...copied.filter(cell => cell !== id), id];
+    update(ids);
+    const button = table.current.querySelector<HTMLButtonElement>(`[data-cell="${following(ids)}"]`);
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView({ block: "nearest" });
   };
-  return <button type="button" className="copy" onClick={() => void copy()} aria-label={`${label} ${comma(value)} 복사`}>{comma(value)}<Copy size={15} aria-hidden /></button>;
+  const field = (id: number, value: number, label: string) => {
+    const done = copied.includes(id);
+    const Icon = done ? Check : Copy;
+    return <button type="button" className="copy" data-cell={id} aria-current={next === id ? "step" : undefined}
+      aria-label={`${label} ${comma(value)} ${done ? "복사 완료 · 다시 복사" : "복사"}`} onClick={() => void copy(id, value)}>
+      {comma(value)}<Icon size={18} aria-hidden />
+    </button>;
+  };
+  return <section>
+    <h2>{form.estimateOnly ? "예상 계산 내역" : "신고서에 적을 값"}</h2>
+    <div className="copy-guide">
+      <span role="status">{!copied.length ? "숫자를 누르면 복사돼요" : next === undefined ? "모두 복사했어요" : `${copied.length}/${cells.length}칸 복사 · 다음은 ${next % 2 ? tax : "금액"}`}</span>
+      {!!copied.length && <button className="text-link" type="button" onClick={() => update([])}>표시 지우기</button>}
+    </div>
+    <table className="lines" ref={table}>
+      <thead><tr><th scope="col">항목</th>{hasAmount && <th scope="col">금액</th>}{hasTax && <th scope="col">{tax}</th>}</tr></thead>
+      <tbody>
+        {form.lines.map((line, index) => {
+          const label = `${line.no} ${line.label}`;
+          return <tr key={`${line.label}-${index}`} className={line.strong ? "strong" : undefined}>
+            <th scope="row">{line.no && <i>{line.no}</i>}{line.label}</th>
+            {hasAmount && <td data-label="금액">{line.amount !== undefined ? field(index * 2, line.amount, `${label} 금액`) : line.text ?? ""}</td>}
+            {hasTax && <td data-label={tax}>{line.tax !== undefined ? field(index * 2 + 1, line.tax, `${label} ${tax}`) : ""}</td>}
+          </tr>;
+        })}
+      </tbody>
+    </table>
+  </section>;
 }
 
 function Detail({ form, stamp }: { form: FormView; stamp: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const url = `/api/forms/${form.id}.pdf`;
-  const hasAmount = form.lines.some((line) => line.amount !== undefined);
-  const hasTax = form.lines.some((line) => line.tax !== undefined);
   const pending = form.missing.some(item => item.key === "ocr");
   const print = () => {
     const target = frame.current;
@@ -84,21 +131,7 @@ function Detail({ form, stamp }: { form: FormView; stamp: string }) {
             <ul>{form.missing.map((item) => <MissingItem key={item.key} item={item} />)}</ul>
           </section>
         )}
-        <section>
-          <h2>{form.estimateOnly ? "예상 계산 내역" : "신고서에 적을 값"}</h2>
-          <table className="lines">
-            <thead><tr><th scope="col">항목</th>{hasAmount && <th scope="col">금액</th>}{hasTax && <th scope="col">{form.id === "deduction" ? "공제액" : "세액"}</th>}</tr></thead>
-            <tbody>
-              {form.lines.map((line, index) => (
-                <tr key={`${line.label}-${index}`} className={line.strong ? "strong" : undefined}>
-                  <th scope="row">{line.no && <i>{line.no}</i>}{line.label}</th>
-                  {hasAmount && <td>{line.amount !== undefined ? <CopyValue value={line.amount} label={line.label} /> : line.text ?? ""}</td>}
-                  {hasTax && <td>{line.tax !== undefined ? <CopyValue value={line.tax} label={`${line.label} 세액`} /> : ""}</td>}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
+        <Lines key={stamp} form={form} />
         {form.notes.length > 0 && <ul className="notes">{form.notes.map((note) => <li key={note}>{note}</li>)}</ul>}
         <a className="text-link export" href="/api/export.xlsx"><FileSpreadsheet size={18} aria-hidden /> 장부와 계산을 엑셀로 받기</a>
       </div>
@@ -126,11 +159,12 @@ export function FormsPage() {
   if (!form) return <div className="page"><p className="nothing">이 과세유형은 만들어 드릴 신고서가 아직 없어요.</p></div>;
   return (
     <div className="page wide">
-      {forms.length > 1 && (
-        <nav className="chips form-tabs" aria-label="신고서 고르기">
+      <div className="forms-nav">
+        {forms.length > 1 && <nav className="chips form-tabs" aria-label="신고서 고르기">
           {forms.map((item) => <Link key={item.id} to={`/forms/${item.id}`} replace className="chip" aria-current={item.id === form.id ? "page" : undefined}>{item.title}</Link>)}
-        </nav>
-      )}
+        </nav>}
+        {forms.some(item => !item.estimateOnly) && <a className="button quiet" href="/api/forms.pdf?download=1"><Download size={19} aria-hidden />모두 받기</a>}
+      </div>
       <Detail key={form.id} form={form} stamp={stamp} />
     </div>
   );
