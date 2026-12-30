@@ -419,12 +419,13 @@ export function personalForms(book: PersonalBook): FormView[] {
   const { sums, credits, deductions, year } = result;
   const { person } = book;
   const pending = [...book.pays, ...book.items].filter((item) => item.check && (item.dateMissing || item.date.startsWith(`${year}-`))).length;
+  const questions = personalQuestions(book, result).length;
   const reviews = result.reviewReasons.map(reason => `검토 필요: ${reason}`);
   const open: Missing[] = [
     ...(pending ? [{ kind: "review" as const, key: "ocr", label: `원본 확인 전 계산에서 제외한 자료 ${pending}건` }] : []),
     ...(person.name ? [] : [{ key: "name", label: "이름", kind: "person" as const }]),
     ...(result.ready ? [] : [{ key: "income", label: "급여명세서나 원천징수영수증", kind: "upload" as const }]),
-    ...(personalQuestions(book).length ? [{ key: "review", label: `답하지 않은 질문 ${personalQuestions(book).length}개`, kind: "review" as const }] : []),
+    ...(questions ? [{ key: "review", label: `답하지 않은 질문 ${questions}개`, kind: "review" as const }] : []),
   ];
   const refund = { label: result.refund >= 0 ? "돌려받을 소득세" : "더 낼 소득세", amount: Math.abs(result.refund) };
   const of = (key: keyof typeof sums) => sums[key] ?? 0;

@@ -860,7 +860,7 @@ export interface PersonalQuestion {
 const yesNo = (yes = "네", no = "아니요") => [{ label: yes, value: "true" }, { label: no, value: "false" }];
 
 /** 한 번에 하나씩 묻는다. 자료로 알 수 있는 건 묻지 않고, 답에 따라 필요 없는 질문은 건너뛴다. */
-export function personalQuestions(book: PersonalBook): PersonalQuestion[] {
+export function personalQuestions(book: PersonalBook, result = calculatePersonal(book)): PersonalQuestion[] {
   const { answers, year } = book;
   const pays = yearPays(book);
   const list: PersonalQuestion[] = [];
@@ -875,24 +875,27 @@ export function personalQuestions(book: PersonalBook): PersonalQuestion[] {
   });
   const wage = answers.job === "employee" || answers.job === "both" || hasWage;
   ask(wage && !hasWage, { key: "gross", type: "money", title: `${year}년 세전 연봉은 얼마예요?`, detail: "급여명세서나 원천징수영수증을 올리면 자동으로 채워져요." });
-  ask(wage && !pays.some((pay) => pay.kind !== "freelance"), { key: "withheld", type: "money", title: "올해 월급에서 뗀 소득세는요?", detail: "급여명세서 '소득세'를 1년치 더한 금액이에요. 모르면 0으로 두세요." });
-  ask(hasFree, {
+  ask(result.gross > 0 && !pays.some((pay) => pay.kind !== "freelance"), { key: "withheld", type: "money", title: `${year}년 월급에서 뗀 소득세는요?`, detail: "급여명세서 '소득세'를 1년치 더한 금액이에요. 모르면 0으로 두세요." });
+  ask(hasFree && result.simpleOk, {
     key: "freelanceCode", type: "choice", title: "어떤 일을 하세요?", detail: "직업마다 자동으로 인정되는 비용이 달라요.",
     options: FREELANCE_CODES.map((item) => ({ label: item.label, value: item.code })),
   });
-  ask(hasFree, { key: "bigFreelance", type: "choice", title: "작년 3.3% 수입이 3,600만원 이상이었나요?", detail: "미만이거나 올해 처음이면 영수증 없이도 비용을 크게 인정받아요.", options: yesNo("네, 이상이에요", "아니요") });
+  ask(hasFree && result.simpleOk, { key: "bigFreelance", type: "choice", title: `${year - 1}년 3.3% 수입이 3,600만원 이상이었나요?`, detail: `미만이거나 ${year}년에 처음이면 영수증 없이도 비용을 크게 인정받아요.`, options: yesNo("네, 이상이에요", "아니요") });
   ask(true, { group: "family", none: false, key: "spouse", type: "choice", title: "소득이 거의 없는 배우자가 있나요?", detail: `배우자 소득금액이 ${year <= 2026 ? "100만원(월급만 있으면 총급여 500만원)" : "300만원(월급만 있으면 총급여 750만원)"} 이하면 150만원을 공제받아요.`, options: yesNo("있어요", "없어요") });
   ask(true, { group: "family", none: 0, key: "olderChildren", type: "count", title: `${childCutoff(year)}년 12월 31일까지 태어난 자녀는 몇 명인가요?`, detail: "기본공제 대상인 20세 이하 자녀·손자녀만 세어 주세요." });
   ask(true, { group: "family", none: 0, key: "youngerChildren", type: "count", title: `${childCutoff(year) + 1}년부터 태어난 자녀는 몇 명인가요?`, detail: "기본공제 대상인 자녀·손자녀만 세어 주세요." });
   ask((answers.youngerChildren ?? 0) > 0 && year <= 2026, {
-    key: "newborn", type: "choice", title: "올해 태어나거나 입양한 아이가 있나요?", detail: "첫째 30만원, 둘째 50만원, 셋째부터 70만원이에요.",
+    key: "newborn", type: "choice", title: `${year}년에 태어나거나 입양한 아이가 있나요?`, detail: "첫째 30만원, 둘째 50만원, 셋째부터 70만원이에요.",
     options: [{ label: "없어요", value: "0" }, { label: "첫째", value: "1" }, { label: "둘째", value: "2" }, { label: "셋째 이상", value: "3" }],
   });
   ask(true, { group: "family", none: 0, key: "parents", type: "count", title: "60세 이상이고 소득이 거의 없는 부모님은요?", detail: "따로 살아도 생활비를 드리면 돼요. 형제가 이미 공제받으면 빼 주세요." });
   ask((answers.parents ?? 0) > 0, { key: "seniors", type: "count", title: "그중 70세 이상은 몇 분인가요?", detail: "한 분마다 100만원을 더 공제받아요." });
   ask(year >= 2024 && year <= 2026, { group: "family", none: false, key: "married", type: "choice", title: `${year}년에 혼인신고하고 처음으로 혼인공제를 받으시나요?`, detail: "혼인신고한 해에 생애 한 번, 산출세액에서 최대 50만원을 공제해요.", options: yesNo("네", "아니요") });
-  ask(wage, { key: "noHouse", type: "choice", title: "집이 없는 세대의 세대주인가요?", detail: "월세와 주택청약 공제를 받을 수 있는지 확인해요.", options: yesNo("네", "아니요") });
-  ask(wage, {
+  // 금액이 들어온 뒤에만 묻는다. 표준공제와 한도는 실제 계산과 같은 방법으로 비교한다.
+  const housing = answers.noHouse === null && result.gross > 0 && !!(result.sums.rent || result.sums.housingSavings)
+    && calculatePersonal({ ...book, answers: { ...answers, noHouse: true } }).finalTax < result.finalTax;
+  ask(housing, { key: "noHouse", type: "choice", title: "집이 없는 세대의 세대주인가요?", detail: "월세와 주택청약 공제를 받을 수 있는지 확인해요.", options: yesNo("네", "아니요") });
+  ask(result.wageTax > 1, {
     key: "smallCompany", type: "choice", title: "중소기업 취업자 감면 대상인가요?", detail: "회사에서 대상 업종과 감면 기간을 확인해 주세요. 급여 전액이 감면 대상이라고 가정해요.",
     options: [{ label: "네, 34세 이하에 입사", value: "youth" }, { label: "네, 60세 이상·장애인·경력단절", value: "other" }, { label: "아니요", value: "no" }],
   });

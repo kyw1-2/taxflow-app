@@ -17,9 +17,10 @@ export function PersonalHome() {
   const { box, act } = useBox();
   const { hash } = useLocation();
   const { personal: book, today } = box;
-  const { result, questions, savings } = useMemo(() => ({
-    result: calculatePersonal(book), questions: personalQuestions(book), savings: personalSavings(book, today),
-  }), [book, today]);
+  const { result, questions, savings } = useMemo(() => {
+    const result = calculatePersonal(book);
+    return { result, questions: personalQuestions(book, result), savings: personalSavings(book, today) };
+  }, [book, today]);
   const yearPicker = <select className="year" aria-label="소득 연도" value={book.year}
     onChange={e => void act("PATCH", "/api/personal", { year: Number(e.target.value) })}>
     {personalYears(today, book.year).map(year => <option key={year} value={year}>{year}년</option>)}
