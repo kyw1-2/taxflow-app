@@ -51,8 +51,8 @@
 
 ### 다른 활성 작업 트리(읽기 전용 점검)
 
-- `astra/9.13-input` MicMute: terminate/sleep/session-resign에서 PTT가 연 hold만 해제하는 observer·테스트가 일관됨. 별도 수정 없음. 실제 NotificationCenter 경로는 CI 몫.
-- `duet/9.10` DSH Codex usage: `~/.dsh/.credentials.yaml`의 `llm-pi-ai/openai-codex`를 읽어 사용량 API를 호출하는 흐름은 문서·소스와 일치. 다만 `DSH_HOME` 환경변수와 credential-local 사용자 경로를 무시하고 항상 기본 home만 읽는 호환성 결함 소지가 있어 수정하지 않고 보고한다.
+- `astra/9.13-input` MicMute (`874f1558`): terminate/sleep/session-resign에서 PTT가 연 hold만 해제하는 observer·테스트가 일관됨을 확인해 커밋·푸시했다. `xcrun swiftc -parse` 통과, GitHub Actions `tests.yml` 실행 `52758597666`에서 `test-and-package` 성공(작성 시점 `release-compile` 진행 중).
+- `duet/9.10` DSH Codex usage: Codex grant 읽기·사용량 API 호출 흐름은 DSH 설치본 문서·소스와 일치하나, 기본 home 고정은 `DSH_HOME` 환경변수를 무시하는 호환성 결함이 있었다. `DSH_HOME` 우선 해석(`defaultHome`)과 회귀 테스트를 추가했다. 원래 9.10 WIP 브랜치 커밋 `ee570067`은 기존 9.10 투명도 값이 최신 AOM78 테스트 기대와 달라 `test-and-package`가 실패했는데(원인: `AOMTokens.swift`의 9.10 값 (0.78,0.90)/(0.58,0.78)/(0.40,0.66) vs `MenuBarRepresentationTests` 0.5/0.87 기준, DSH 변경과 무관), 같은 패치를 최신 main에 깨끗이 cherry-pick한 `duet/dsh-home-main` 브랜치(`6913dadd`, push 완료)를 추가해 CI 실행 `52763256726`을 돌렸다. 프로필의 사용자 지정 `dshHome`/`path`까지 읽는 것은 후속 작업으로 남긴다.
 
 ## 4. 오라클 REA·공식 자료 조사
 
@@ -67,5 +67,5 @@
 2. 일반 (15) "그 밖의 공제매입세액" 의미와 카드 불공제 매입의 (15)/(17) 처리 범위 확장.
 3. 간이 FormView 누락 줄(11,12,14,16~18,20,23,25,27,28) 계산·표시 확장.
 4. 종합소득세 2025귀속 5차(2026-09-14) 변환파일 생성기.
-5. AOM `duet/9.10`의 `DSH_HOME`/credential-local 경로 지원.
+5. AOM `duet/9.10`의 프로필 사용자 지정 `dshHome`/credential-local `path` 지원(현재는 `DSH_HOME`과 `~/.dsh`만).
 6. `hometax.ts` locked 맵 정리, `read.ts` OCR 임시폴더 정리 등 자원 누수 후보(경미).
