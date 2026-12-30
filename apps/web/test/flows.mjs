@@ -153,6 +153,46 @@ export async function cash({ page, base, state, today, seed, api, look }) {
   assert.equal(await page.getByText("거래 직접 적기").count(), 0);
 }
 
+export async function overlap({ page, base, seed, today, api, look }) {
+  await seed();
+  await api("/api/clear", { mode: "business" });
+  await page.goto(`${base}/files`);
+  const sales = `카드매출내역\n승인일,가맹점,공급가액,부가세,합계,승인번호\n${today},손님,50000,5000,55000,12345678\n`;
+  await page.getByTestId("file-input").setInputFiles({ name: "매출.csv", mimeType: "text/csv", buffer: Buffer.from(sales) });
+  await page.locator(".report .good").waitFor();
+  await page.getByText("거래 직접 적기").click();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByLabel("증빙").selectOption("card");
+  await sheet.getByLabel("거래처 (선택)").fill("합성 거래");
+  await sheet.locator("[name=total]").fill("110000");
+  await sheet.getByRole("button", { name: "저장" }).click();
+  await sheet.getByText(/겹칠 수 있는 1건은 계산에서 뺐어요/).waitFor();
+  await look("overlap-saved");
+  await sheet.getByRole("button", { name: "닫기" }).click();
+  const before = (await api("/api/state")).business.entries;
+  assert.ok(before.find(e => e.manual).check);
+  await page.goto(`${base}/forms/vat`);
+  await page.getByRole("link", { name: /확인 전 계산에서 제외한 거래 1건/ }).waitFor();
+  await page.goto(base);
+  await page.getByRole("link", { name: /거래 확인 1건/ }).click();
+  const row = page.locator(".rows button").filter({ hasText: "중복 확인" });
+  await row.click();
+  await sheet.getByText(/카드 매출.*110,000원은 계산에서 뺐어요/).waitFor();
+  assert.equal(await sheet.locator("aside:visible").count(), 0);
+  await look("overlap");
+  await sheet.getByRole("button", { name: /같은 거래예요/ }).click();
+  const undo = page.getByRole("button", { name: "되돌리기", exact: true });
+  await undo.waitFor();
+  assert.deepEqual((await api("/api/state")).business.entries, before.filter(e => !e.manual));
+  await undo.click();
+  await row.click();
+  await sheet.getByRole("button", { name: /따로 판 돈이에요/ }).click();
+  await row.waitFor({ state: "hidden" });
+  const { business } = await api("/api/state");
+  assert.equal(business.entries.find(e => e.manual).check, undefined);
+  assert.deepEqual(business.entries.map(e => e.total), [55000, 110000]);
+}
+
 export async function materials({ page, base, state, today, seed, api, look }) {
   const { createDemoBook, createPersonalBook } = await import("@taxflow/tax-core");
   const year = Number(today.slice(0, 4)) - 1;

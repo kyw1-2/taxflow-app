@@ -98,13 +98,14 @@ export function ReviewNotice() {
   const personal = box.mode === "personal";
   const rows = personal ? [...box.personal.pays, ...box.personal.items] : box.business.entries;
   const pending = rows.filter((row) => row.check).length;
+  const manual = !personal && box.business.entries.some(row => row.check && row.manual && !row.docIds.length);
   const docs = (personal ? box.personal.docs : box.business.docs).filter((doc) => doc.unsure || doc.status === "failed");
   const { report } = useUpload();
   if ((!pending && !docs.length) || report?.results.some((item) => item.status === "check")) return null;
   return (
     <Link className="review-link" to={pending ? "/files?show=review" : "/files?show=docs"}>
       <CircleAlert size={21} aria-hidden />
-      <span>{pending ? `원본 확인 ${pending}건` : `파일 확인 ${docs.length}개`}</span>
+      <span>{pending ? `${manual ? "거래" : "원본"} 확인 ${pending}건` : `파일 확인 ${docs.length}개`}</span>
       <b>확인하기</b>
     </Link>
   );
