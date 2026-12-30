@@ -46,3 +46,25 @@ it("개인 합산 신고는 월급 중복과 보류 급여를 구분하고 사�
   expect.soft(wb.getWorksheet("받은 돈")!.getCell("J2").text).toContain("제외");
   expect(wb.getWorksheet("원본 확인 전 제외")?.rowCount).toBe(2);
 });
+
+it("간이·면세 엑셀은 일반과세자용 열을 빼고 이름에 신고 내용을 적는다", async () => {
+  for (const [taxpayer, title] of [["simplified", /연간 간이과세 부가세와 소득세/], ["exempt", /연간 사업장현황과 소득세/]] as const) {
+    const s = fresh();
+    s.business.profile.taxpayer = taxpayer;
+    s.business.entries.push({ date, id: "a", docIds: [], merchant: "합성", reason: "", use: "business", account: "sales", direction: "sale", supply: 20000, vat: 2000, total: 22000, evidence: "card" });
+    const { name, buffer } = await renderExcel({ ...s, mode: "business" });
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(Uint8Array.from(buffer).buffer);
+    expect.soft(name).toMatch(title);
+    const ledger = wb.getWorksheet("장부")!;
+    const heads = (ledger.getRow(1).values as string[]).slice(1);
+    expect.soft(heads.filter(head => /\d기|부가세 기간|부가세 공제/.test(head))).toEqual([]);
+    expect(ledger.getRow(2).getCell(heads.indexOf("연간 매출") + 1).value).toBe(22000);
+    const column = (sheet: string, at: number) => { const found: string[] = []; wb.getWorksheet(sheet)!.eachRow(row => found.push(row.getCell(at).text)); return found; };
+    const blanks: string[] = [];
+    wb.getWorksheet("요약")!.eachRow(row => { if (row.getCell(1).text === "필수 빈칸") blanks.push(row.getCell(4).text); });
+    expect.soft(blanks.length).toBeGreaterThan(0);
+    expect.soft(new Set(blanks).size).toBe(blanks.length);
+    expect.soft(column("근거와 검토", 2).filter(label => blanks.includes(label))).toEqual([]);
+  }
+});

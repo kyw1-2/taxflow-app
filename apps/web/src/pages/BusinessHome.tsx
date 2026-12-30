@@ -5,8 +5,8 @@ import { buildQuestions, buildSavings, businessFilings, calculateIncome, calcula
 import { useBox } from "../lib/box";
 import { about, comma, day, dday } from "../lib/format";
 import { Rolling } from "../ui/base";
-import { HometaxImport } from "../ui/hometax";
-import { Materials } from "../ui/materials";
+import { HometaxButton, HometaxPanel } from "../ui/hometax";
+import { Backing, Materials } from "../ui/materials";
 import { Deadline } from "../ui/deadline";
 import { type Ask, Questions } from "../ui/questions";
 import { ReviewNotice, UploadButton, UploadHero, UploadReportCard } from "../ui/upload";
@@ -33,7 +33,7 @@ export function BusinessHome() {
       <div className="page empty">
         <UploadReportCard />
         <UploadHero title="영수증을 찍거나 고르세요" hint="카드 내역, 세금계산서, 사업자등록증도 함께 올릴 수 있어요." />
-        <HometaxImport />
+        <div className="block"><HometaxButton /><HometaxPanel list /></div>
         <Materials />
         <p className="empty-help">
           사업자등록증을 올리면 상호와 주소도 채워져요.{" "}
@@ -76,13 +76,12 @@ export function BusinessHome() {
         {vat && vat.lines["9"]!.count === 0 && <p className="hero-note">매출이 빠져 있어요. 카드 매출이나 매출 세금계산서를 올려 주세요.</p>}
         {!vat && rest.length > 0 && <dl className="facts">{deadlines}</dl>}
       </section>
-      <Materials />
-      {checks.length > 0 && <details className="more"><summary>확인할 계산 근거 {checks.length}건</summary>
-        <ul className="notes">{checks.map(reason => <li key={reason}>{reason}</li>)}</ul>
-        <Link className="text-link" to="/files">거래·증빙 확인</Link></details>}
-      <UploadButton />
-      <HometaxImport />
       <Questions asks={asks} title="남은 질문" />
+      <div className="block">
+        <div className="file-actions"><UploadButton /><HometaxButton /></div>
+        <HometaxPanel list />
+      </div>
+      <Materials />
 
       {(vat || annual?.amount != null || income.gifts.revenue > 0) && <dl className="facts">
         {vat && <>
@@ -97,6 +96,7 @@ export function BusinessHome() {
         {income.gifts.revenue > 0 && <div><dt>재고 사용·증여 총수입 산입</dt><dd>{comma(income.gifts.revenue)}원</dd></div>}
         {vat && deadlines}
       </dl>}
+      <Backing reasons={checks}><Link className="text-link" to="/files">거래·증빙 확인</Link></Backing>
 
       {savings.length > 0 && (
         <section className="block">

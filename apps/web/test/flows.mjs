@@ -246,7 +246,7 @@ export async function downloads({ page, base, state, seed, look }) {
     assert.deepEqual(await group.locator("a").evaluateAll(links => links.map(a => a.getAttribute("href"))),
       ["/api/forms.pdf?download=1", "/api/export.xlsx", "/api/bundle.zip"]);
     await look(`downloads-${mode}`, group);
-    const [bundle] = await Promise.all([page.waitForEvent("download"), group.getByRole("link", { name: /세무사에게 보낼 묶음/ }).click()]);
+    const [bundle] = await Promise.all([page.waitForEvent("download"), group.getByRole("link", { name: /세무사용 묶음/ }).click()]);
     assert.equal(bundle.suggestedFilename(), "test.zip");
     const [excel] = await Promise.all([page.waitForEvent("download"), group.getByRole("link", { name: /장부·계산 엑셀/ }).click()]);
     assert.match(excel.suggestedFilename(), /\.xlsx$/);
@@ -420,8 +420,8 @@ export async function materials({ page, base, state, today, seed, api, look }) {
   await page.getByRole("button", { name: "되돌리기" }).click();
   await gap.waitFor();
   assert.equal(await list.locator("li").first().isVisible(), false);
-  await list.getByText("준비한 자료 3개").click();
-  await list.getByText(/✓ 사업용 카드 내역/).waitFor();
+  await page.getByText("준비한 자료 3개").click();
+  await page.getByText(/✓ 사업용 카드 내역/).waitFor();
   await api("/api/mode", { mode: "personal" });
   await page.reload();
   const employee = page.getByRole("button", { name: "회사에 다녀요" });
@@ -467,7 +467,9 @@ export async function hometax({ page, base, state, today, seed, api, look, downl
   await panel.waitFor();
   const title = await page.title();
   assert.equal(await folder.count(), 0);
-  assert.match(await panel.innerText(), /사업용 신용카드 사용내역/);
+  assert.match(await panel.innerText(), /사업용 신용카드[\s\S]*카드사 이용내역/);
+  const got = panel.getByRole("listitem").filter({ has: page.getByRole("img", { name: "받음" }) });
+  assert.equal(await got.count(), 0);
   assert.match(await panel.innerText(), new RegExp(`${year}년 7월 1일~12월 31일`));
   await look("hometax-off", panel);
   await button("홈택스에서 받기").click();
@@ -477,14 +479,14 @@ export async function hometax({ page, base, state, today, seed, api, look, downl
   await mkdir(downloads);
   await drop("현금영수증 매입내역.csv", cash("05"));
   await button("다시 받기").click();
-  await panel.getByText(/엑셀로 내려받으면/).waitFor();
+  await panel.getByRole("status").filter({ hasText: /엑셀로 내려받으면/ }).waitFor();
   assert.equal(await folder.count(), 0);
   await visit(true);
   const [reopen] = await Promise.all([page.waitForRequest(put), button("홈택스 다시 열기").click()]);
   assert.deepEqual(reopen.postDataJSON(), { on: true });
   assert.deepEqual(await page.evaluate(() => window.opened), Array(2).fill(["https://hometax.go.kr", "_blank", "noopener,noreferrer", true]));
   await report.locator(".good").waitFor();
-  await panel.getByText(/현금영수증 매입/).locator("strong").waitFor();
+  await got.filter({ hasText: "현금영수증 매입" }).waitFor();
   await drop("홈택스 둘.csv", cash("06"));
   await drop("홈택스 셋.csv", cash("07"));
   await report.getByText("3개를 읽어서 넣었어요").waitFor();
@@ -565,8 +567,17 @@ export async function hometax({ page, base, state, today, seed, api, look, downl
   await nav("설정");
   assert.equal(await name.inputValue(), "나중에 저장한 상호");
   await nav("홈");
+  // 홈택스에 등록하지 않은 카드는 카드사 파일로 받는다. 업무용인지는 바로 묻는다.
+  await drop("합성카드 이용내역.csv", `신용카드 이용내역\n이용일자,이용카드,가맹점명,승인금액,부가세,승인번호\n${year}-08-11,본인1234,합성잡화점,55000,5000,10020041\n`);
+  await report.getByText(`${kept + 3}개를 읽어서 넣었어요`).waitFor();
+  await got.filter({ hasText: "카드사 이용내역" }).waitFor();
+  await page.locator("#questions").getByText(/합성잡화점/).waitFor();
+  await look("hometax-card", panel);
+  await button("되돌리기").click();
+  await page.locator("#questions").getByText(/합성잡화점/).waitFor({ state: "detached" });
+  assert.equal((await api("/api/state")).business.docs.length, kept + 2);
   await button("개인").click();
-  await panel.getByText(/PDF나 카드사 엑셀을 내려받으면/).waitFor();
+  await panel.getByRole("status").filter({ hasText: /PDF나 카드사 엑셀을 내려받으면/ }).waitFor();
   assert.equal(await report.count(), 0);
   const { PDFDocument } = await import("pdf-lib");
   const pdf = await PDFDocument.create();
@@ -575,7 +586,7 @@ export async function hometax({ page, base, state, today, seed, api, look, downl
   pdf.addPage().drawText(`${year}년 귀속 연말정산 간소화 [보장성보험]\n인별합계금액 900000`, { font, size: 16, x: 50, y: 750 });
   await drop("연말정산 간소화.pdf", await pdf.save());
   await report.getByText(/공제 항목 1개/).waitFor();
-  await panel.getByText(/✓ 받음/).waitFor();
+  await got.filter({ hasText: "간소화 PDF" }).waitFor();
   const after = await api("/api/state");
   assert.equal(after.personal.items[0].amount, 900000);
   assert.equal(after.business.docs.length, kept + 2);
@@ -591,7 +602,7 @@ export async function hometax({ page, base, state, today, seed, api, look, downl
   assert.deepEqual((await api("/api/state")).hometax, { on: false, folder: other });
   await nav("홈");
   await button("홈택스에서 받기").click();
-  await panel.getByText(/PDF나 카드사 엑셀을 내려받으면/).waitFor();
+  await panel.getByRole("status").filter({ hasText: /PDF나 카드사 엑셀을 내려받으면/ }).waitFor();
   await page.reload();
   await page.waitForResponse(receive);
   await button("끄기").click();

@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Copy, Download, FileArchive, FileSpreadsheet, Printer } from "lucide-react";
+import { Check, ChevronRight, Copy, Download, FileArchive, FileSpreadsheet, Plus, Printer } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { type FormView, type Missing, businessFilings, businessForms, businessMaterials, materialPeriod, periodLabel, periodRange, personalForms, personalMaterials } from "@taxflow/tax-core";
@@ -99,17 +99,18 @@ function Remaining({ form, fields, hasReport }: { form: FormView; fields: Missin
   if (!reviews.length && !fields.length && !first && !upload && !notes && !docs.length && !hasReport) {
     return <p>{form.estimateOnly ? "아래 예상 계산을 세무사와 확인하세요." : form.id === "deduction" ? "공제신고서를 확인하고 회사에 내세요." : "아래 표와 홈택스 금액을 대조한 뒤 신고하세요."}</p>;
   }
+  const go = <ChevronRight size={20} aria-hidden />;
   return <section className="remaining" aria-label="신고 전에 남은 일">
     <h2>신고 전에 남은 일</h2>
-    {hasReport ? <button type="button" className="text-link" onClick={() => jump(".report input, .report:not(:has(input)) button")}>올린 결과 확인</button>
-      : docs.length > 0 && <Link className="text-link" to="/files?show=docs">파일 확인 {docs.length}개</Link>}
-    {checks.length > 0 && <Link className="text-link" to="/files?show=review">{checks.map(item => item.label.replace(/^원본 확인 전 /, "확인 전 ")).join(" · ")}</Link>}
-    {required.length > 0 && <button type="button" className="text-link" onClick={() => jump(".missing li:not(.optional) input, .missing li:not(.optional):not(:has(input)) button")}>필수 빈칸 {required.length}개</button>}
-    {optional > 0 && <button type="button" className="text-link" onClick={() => jump(".missing .optional input, .missing .optional button")}>선택 항목 {optional}개</button>}
-    {questions && <Link className="text-link" to="/#questions">남은 질문에 답하기</Link>}
-    {first && <Link className="text-link" to={`/#material-${first.id}`}>{first.state === "maybe" ? "해당하면" : "빠진 자료"} · {first.title}{materials.length > 1 && ` 외 ${materials.length - 1}개`}</Link>}
-    {(first || upload) && <button type="button" className="button quiet" disabled={!!busy} onClick={pick}>{first ? "자료 올리기" : `${upload?.label} 올리기`}</button>}
-    {notes && <button type="button" className="text-link" onClick={() => jump(".form-side .notes")}>계산 근거 확인</button>}
+    {hasReport ? <button type="button" onClick={() => jump(".report input, .report:not(:has(input)) button")}>올린 결과 확인{go}</button>
+      : docs.length > 0 && <Link to="/files?show=docs">파일 확인 {docs.length}개{go}</Link>}
+    {checks.length > 0 && <Link to="/files?show=review">{checks.map(item => item.label.replace(/^원본 확인 전 /, "확인 전 ")).join(" · ")}{go}</Link>}
+    {required.length > 0 && <button type="button" onClick={() => jump(".missing li:not(.optional) input, .missing li:not(.optional):not(:has(input)) button")}>필수 빈칸 {required.length}개{go}</button>}
+    {questions && <Link to="/#questions">남은 질문에 답하기{go}</Link>}
+    {first && <Link to={`/#material-${first.id}`}>{first.state === "maybe" ? "해당하면" : "빠진 자료"} · {first.title}{materials.length > 1 && ` 외 ${materials.length - 1}개`}{go}</Link>}
+    {(first || upload) && <button type="button" disabled={!!busy} onClick={pick}>{first ? "자료 올리기" : `${upload?.label} 올리기`}<Plus size={20} aria-hidden /></button>}
+    {optional > 0 && <button type="button" className="light" onClick={() => jump(".missing .optional input, .missing .optional button")}>선택 항목 {optional}개{go}</button>}
+    {notes && <button type="button" className="light" onClick={() => jump(".form-side .notes")}>계산 근거 확인{go}</button>}
   </section>;
 }
 
@@ -214,7 +215,7 @@ function FilingPath({ form }: { form: FormView }) {
   </p>;
 }
 
-function Detail({ form, stamp, missing }: { form: FormView; stamp: string; missing: Missing[] }) {
+function Detail({ form, stamp, missing, hasReport }: { form: FormView; stamp: string; missing: Missing[]; hasReport: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const url = `/api/forms/${form.id}.pdf`;
   const kind = deadlineKind(form.id);
@@ -238,11 +239,7 @@ function Detail({ form, stamp, missing }: { form: FormView; stamp: string; missi
           <FilingPath form={form} />
         </header>
         {form.estimateOnly && <p className="alert">단순경비율을 쓸 수 없어 예상 금액만 보여 드려요. {form.where}</p>}
-        {!form.estimateOnly && <div className="form-actions">
-          <button type="button" className="button big" onClick={print}><Printer size={20} aria-hidden /> 서식 인쇄</button>
-          <a className="button big quiet" href={`${url}?download=1`}><Download size={20} aria-hidden /> PDF 받기</a>
-          <a className="button big quiet only-small" href={url} target="_blank" rel="noreferrer">서식 보기</a>
-        </div>}
+        <Remaining form={form} fields={missing} hasReport={hasReport} />
         {missing.length > 0 && (
           <section className="missing" aria-label="신고서 빈칸">
             <ul>
@@ -251,6 +248,11 @@ function Detail({ form, stamp, missing }: { form: FormView; stamp: string; missi
             </ul>
           </section>
         )}
+        {!form.estimateOnly && <div className="form-actions">
+          <button type="button" className="button big" onClick={print}><Printer size={20} aria-hidden /> 서식 인쇄</button>
+          <a className="button big quiet" href={`${url}?download=1`}><Download size={20} aria-hidden /> PDF 받기</a>
+          <a className="button big quiet only-small" href={url} target="_blank" rel="noreferrer">서식 보기</a>
+        </div>}
         {form.lines.length > 0 && <Lines key={stamp} form={form} />}
         {form.notes.length > 0 && <ul className="notes" tabIndex={-1}>{form.notes.map((note) => <li key={note}>{note}</li>)}</ul>}
       </div>
@@ -265,12 +267,10 @@ function Detail({ form, stamp, missing }: { form: FormView; stamp: string; missi
 function Downloads({ forms }: { forms: FormView[] }) {
   const pdf = forms.some(item => !item.estimateOnly);
   return <div className="form-downloads" role="group" aria-label="지금 장부 내려받기">
-    {pdf && <a className="button quiet" href="/api/forms.pdf?download=1"><Download size={20} aria-hidden />신고서 모두 받기 (PDF)</a>}
-    <a className="button quiet" href="/api/export.xlsx"><FileSpreadsheet size={20} aria-hidden />장부·계산 엑셀</a>
-    <a className="button quiet bundle" href="/api/bundle.zip">
-      <FileArchive size={20} aria-hidden />
-      <span>세무사에게 보낼 묶음 (ZIP)<span className="note">엑셀{pdf && " · 신고서 PDF"} · 월별 원본</span></span>
-    </a>
+    {pdf && <a className="button quiet" href="/api/forms.pdf?download=1" aria-label="신고서 PDF 모두 받기"><Download size={18} aria-hidden />신고서 PDF</a>}
+    <a className="button quiet" href="/api/export.xlsx" aria-label="장부·계산 엑셀로 받기"><FileSpreadsheet size={18} aria-hidden />엑셀</a>
+    <a className="button quiet" href="/api/bundle.zip" title={`엑셀${pdf ? " · 신고서 PDF" : ""} · 월별 원본`}
+      aria-label={`세무사용 묶음 받기 · 엑셀${pdf ? ", 신고서 PDF" : ""}, 월별 원본`}><FileArchive size={18} aria-hidden />세무사용 묶음</a>
   </div>;
 }
 
@@ -301,13 +301,14 @@ export function FormsPage() {
   const hasReport = !!report?.results.some(item => item.status === "failed" || item.reason === "password");
   return (
     <div className="page wide filing-page">
-      <Remaining form={form} fields={fields} hasReport={hasReport} />
       {hasReport && <UploadReportCard />}
-      <Downloads forms={forms} />
+      <div className="form-bar">
       {forms.length > 1 && <nav className="chips form-tabs" aria-label="신고서 고르기">
         {forms.map((item) => <Link key={item.id} to={`/forms/${item.id}`} replace className="chip" aria-current={item.id === form.id ? "page" : undefined}>{item.title}</Link>)}
       </nav>}
-      <Detail key={form.id} form={form} stamp={stamp} missing={fields} />
+      <Downloads forms={forms} />
+      </div>
+      <Detail key={form.id} form={form} stamp={stamp} missing={fields} hasReport={hasReport} />
     </div>
   );
 }

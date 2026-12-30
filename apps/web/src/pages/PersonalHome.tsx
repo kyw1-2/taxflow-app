@@ -5,8 +5,8 @@ import { calculatePersonal, daysUntil, incomeDue, personalQuestions, personalSav
 import { useBox } from "../lib/box";
 import { dday, personalYears, won } from "../lib/format";
 import { Rolling } from "../ui/base";
-import { HometaxImport } from "../ui/hometax";
-import { Materials } from "../ui/materials";
+import { HometaxButton, HometaxPanel } from "../ui/hometax";
+import { Backing, Materials } from "../ui/materials";
 import { Deadline } from "../ui/deadline";
 import { type Ask, Questions } from "../ui/questions";
 import { SavingList } from "../ui/savings";
@@ -34,7 +34,7 @@ export function PersonalHome() {
         <UploadHero title="소득·공제 자료 올리기" hint={book.answers.job === "freelancer"
           ? "3.3% 소득은 사업소득 원천징수영수증을 올려 주세요."
           : "급여명세서, 원천징수영수증, 간소화 PDF, 병원·안경 영수증"} />
-        <HometaxImport />
+        <div className="block"><HometaxButton /><HometaxPanel list /></div>
         <Materials />
         <Questions key={book.year} asks={questions.filter((item) => item.key === "job" || item.key === "gross").map((item) => toAsk(item))} title="질문" />
         <p className="empty-help">
@@ -104,12 +104,12 @@ export function PersonalHome() {
           <><h1 className="hero-wait">소득 자료가 있어야<br />세금을 예상할 수 있어요</h1><ReviewNotice /></>
         )}
       </section>
-      <Materials key={book.year} />
-      {result.reviewReasons.length > 0 && <details className="more"><summary>확인할 계산 근거 {result.reviewReasons.length}건</summary>
-        <ul className="notes">{result.reviewReasons.map(reason => <li key={reason}>{reason}</li>)}</ul></details>}
-      <UploadButton />
-      <HometaxImport />
       <Questions key={`questions-${book.year}`} asks={asks} title="남은 질문" />
+      <div className="block">
+        <div className="file-actions"><UploadButton /><HometaxButton /></div>
+        <HometaxPanel list />
+      </div>
+      <Materials key={book.year} />
       {!family && <FamilyAnswers key={`family-${book.year}`} />}
       {open.length > 0 && result.ready && (
         <section className="block">
@@ -123,6 +123,7 @@ export function PersonalHome() {
           <SavingList savings={done} />
         </section>
       )}
+      <Backing reasons={result.reviewReasons} />
       <Link to="/forms" className="button big quiet">신고서 보기 <ArrowRight size={20} aria-hidden /></Link>
     </div>
   );

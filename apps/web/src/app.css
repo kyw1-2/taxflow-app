@@ -57,7 +57,7 @@ svg { flex: none; }
 .tabs a.active { color: var(--ink); background: var(--wash); }
 .icon-button { flex: none; width: 44px; height: 44px; display: inline-grid; place-items: center; border-radius: var(--r-s); color: var(--sub); }
 .icon-button:hover, .icon-button.active { background: var(--wash); color: var(--ink); }
-.demo-bar { background: var(--warn-wash); color: var(--warn); padding: 10px 20px; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0 12px; font-size: 1rem; }
+.demo-bar { background: var(--warn-wash); color: var(--warn); padding: 2px 20px; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0 12px; font-size: 1rem; }
 .demo-bar .text-link { color: inherit; }
 
 /* 쪽 */
@@ -126,9 +126,21 @@ svg { flex: none; }
 .progress { position: absolute; left: 0; bottom: 0; height: 5px; width: 40%; background: currentColor; border-radius: 3px; animation: slide 1.3s infinite var(--ease); }
 @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
 .empty-help { color: var(--sub); text-align: center; }
-.hometax { margin-top: -16px; gap: 8px; }
-.hometax strong { color: var(--accent-ink); }
-.hometax .form-actions .button + .button { flex: none; }
+.hometax { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+.hometax-state { display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 16px; border-radius: var(--r-m); background: var(--accent-wash); }
+.hometax-state p { flex: 1; min-width: 0; }
+.hometax-state strong { color: var(--accent-ink); }
+.hometax-state .button { flex: none; background: var(--bg); }
+.wanted { display: grid; gap: 8px; }
+.wanted ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 12px; }
+.wanted li { display: flex; gap: 8px; color: var(--sub); }
+.wanted li svg { margin-top: 2px; }
+.wanted li.done { color: var(--ink); font-weight: 600; }
+.wanted li.done svg { color: var(--accent-ink); }
+.wanted li:only-child { grid-column: 1 / -1; }
+.wanted small { display: block; font-size: 1rem; }
+.wanted-all { display: flex; gap: 8px; font-weight: 600; }
+.wanted-all svg { flex: none; margin-top: 2px; color: var(--accent-ink); }
 .hometax-folder [role="alert"] { color: var(--bad); }
 .hometax-folder .inline-form { align-items: end; }
 .hometax-folder .field { flex: 1 1 220px; }
@@ -157,13 +169,12 @@ svg { flex: none; }
 .hero-due { color: var(--sub); }
 .deadline { gap: 6px; vertical-align: middle; }
 .year { font-weight: 600; min-height: 44px; padding: 0 12px; background: var(--wash); border: 0; border-radius: var(--r-s); margin-right: 4px; }
-.facts dt:has(small) { font-weight: 600; color: var(--ink); font-size: 1.0625rem; }
 .facts small, .field span small { display: block; font-weight: 400; font-size: 1rem; color: var(--sub); }
-.facts div:has(.deadline) { align-items: center; padding-block: 4px; }
+.facts div:has(.text-link) { padding-block: 2px; }
 .hero-due strong { color: var(--ink); }
 .hero-note { margin-top: 8px; padding: 12px 14px; border-radius: var(--r-s); background: var(--wash); }
 .facts { display: grid; }
-.facts div { display: flex; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.facts div { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .facts dt { color: var(--sub); }
 .facts dd { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
 
@@ -207,6 +218,7 @@ svg { flex: none; }
 .link-rows a:hover span, .saving-head:hover .saving-title { text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
 .saving-head { width: 100%; min-height: 64px; display: flex; align-items: center; gap: 12px; padding: 10px 0; }
 .saving-title { flex: 1; font-weight: 600; font-size: 1.0625rem; }
+.saving-amount { text-align: right; }
 .saving-amount small { display: block; font-size: 1rem; font-weight: 500; color: var(--sub); text-align: right; }
 .saving-head svg { transition: transform 0.2s var(--ease); }
 .saving.open .saving-head svg { transform: rotate(180deg); }
@@ -222,11 +234,13 @@ svg { flex: none; }
 /* 자료 */
 .file-actions { display: flex; gap: 10px; }
 .file-actions .upload-bar { flex: 1; }
+.file-actions .button { flex: none; min-height: 64px; border-radius: var(--r-m); }
 .file-actions:has(.button) .upload-bar span:not(.progress) { display: none; }
 .entry-kind { display: grid; grid-template-columns: 2fr 3fr; gap: 10px; }
 @media (max-width: 480px) {
-  .file-actions { display: grid; }
-  .file-actions .upload-bar { min-height: 54px; justify-content: center; }
+  .file-actions { flex-wrap: wrap; gap: 8px; }
+  .file-actions .upload-bar { flex-basis: 100%; min-height: 56px; justify-content: center; }
+  .file-actions .button { flex: 1 0 auto; min-height: 48px; padding: 0 12px; }
 }
 .filters { display: grid; gap: 12px; }
 .chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -20px; padding: 2px 20px; }
@@ -271,14 +285,13 @@ svg { flex: none; }
 .field input, .field select { width: 100%; min-width: 0; }
 .more { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .more summary { min-height: 52px; display: flex; align-items: center; font-weight: 600; cursor: pointer; }
-.more summary::after { content: ""; margin-left: auto; width: 9px; height: 9px; border: solid var(--sub); border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-3px, -3px); }
-.more[open] summary::after { transform: rotate(225deg); }
+.more summary::after, .breakdown summary::after { flex: none; margin-right: 6px; content: ""; margin-left: auto; width: 9px; height: 9px; border: solid var(--sub); border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-3px, -3px); }
+.more[open] summary::after, .breakdown[open] summary::after { transform: rotate(225deg); }
 .more[open] { padding-bottom: 18px; }
 .materials h2 { margin-bottom: 12px; }
-.materials .more + .more { border-top: 0; }
+.more + .more { border-top: 0; }
 .materials summary { gap: 12px; }
 .materials .tag { flex: none; }
-.materials .more summary::after { flex: none; margin-right: 6px; }
 .materials .form-actions .button { flex-basis: 120px; }
 .more .field, .more .segmented { margin-top: 12px; }
 .original { border-radius: var(--r-m); overflow: hidden; background: var(--wash); }
@@ -312,14 +325,17 @@ svg { flex: none; }
 .law-text > p:not(.note) { white-space: pre-wrap; }
 
 /* 신고서 */
-.remaining { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; }
-.remaining h2 { margin-right: 4px; }
-.remaining .button { white-space: normal; }
-.form-downloads { display: flex; flex-wrap: wrap; gap: 8px; }
-.form-downloads .button { flex: 1 1 140px; white-space: normal; padding: 6px 10px; text-align: center; }
-.form-downloads .bundle { flex: 1.4 1 280px; }
-.form-downloads .note { display: block; font-weight: 400; }
-.form-tabs { margin: 0; padding: 2px 0; }
+.remaining { display: grid; grid-template-columns: minmax(0, 1fr); }
+.remaining h2 { margin-bottom: 4px; }
+.remaining > :not(h2) { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 8px 6px 8px 0; border-bottom: 1px solid var(--line); font-weight: 600; }
+.remaining > :not(h2):hover { background: var(--wash); }
+.remaining > .light { font-weight: 400; color: var(--sub); }
+.remaining svg { color: var(--sub); }
+.form-bar { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px 16px; }
+.form-downloads { flex: none; display: flex; gap: 8px; }
+.form-downloads .button { min-height: 44px; padding: 0 14px; }
+.filing-path .text-link { margin-block: -10px; white-space: nowrap; }
+.form-tabs { margin: 0; padding: 2px 0; min-width: 0; flex-wrap: wrap; }
 .form-tabs .chip { max-width: 100%; padding-block: 6px; }
 .form-detail { display: grid; grid-template-columns: minmax(0, 520px) minmax(0, 1fr); gap: 32px; align-items: start; }
 .form-side { display: grid; gap: 24px; grid-template-columns: minmax(0, 1fr); }
@@ -392,6 +408,8 @@ svg { flex: none; }
 
 /* 설정·찾기 */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 16px; }
+.grid.tight { grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); }
+.grid.tight :is(.wide, .field:has(small)) { grid-column: 1 / -1; }
 .danger-ask { display: grid; gap: 10px; justify-items: start; padding: 16px; border-radius: var(--r-m); background: var(--bad-wash); }
 .block > .button { justify-self: start; }
 .block > .button.danger { margin-left: -20px; }
@@ -406,6 +424,8 @@ svg { flex: none; }
   .form-detail { grid-template-columns: minmax(0, 1fr); }
   .form-side { max-width: 720px; width: 100%; margin: 0 auto; }
   .form-paper { display: none; }
+  .form-tabs { flex-wrap: nowrap; }
+  .form-bar { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 720px; width: 100%; margin: 0 auto; }
   .form-actions .only-small { display: inline-flex; flex-basis: 100%; }
 }
 @media (max-width: 760px) {
@@ -417,6 +437,8 @@ svg { flex: none; }
   .page { padding: 24px 20px 120px; }
   .upload-bar span:not(.progress) { display: none; }
   .button.big { width: 100%; }
+  .form-downloads .button { flex: 1 1 auto; padding: 0 8px; }
+  .form-downloads svg { display: none; }
   .form-actions .button.big { width: auto; }
   .sheet { margin: auto 0 0; width: 100vw; height: fit-content; max-height: 92dvh; border-radius: var(--r-l) var(--r-l) 0 0; }
   .sheet[open] { animation-name: from-below; }
@@ -439,7 +461,7 @@ svg { flex: none; }
 .field input[aria-invalid="true"] { border-color: var(--bad); }
 .field [role="alert"] { color: var(--bad); }
 .breakdown { margin-top: 8px; border-radius: var(--r-m); background: var(--wash); padding: 0 16px; }
-.breakdown summary { cursor: pointer; font-weight: 600; padding: 12px 0; min-height: 48px; }
+.breakdown summary { display: flex; align-items: center; cursor: pointer; font-weight: 600; min-height: 48px; }
 .breakdown[open] { padding-bottom: 16px; }
 .breakdown .note { margin-top: 12px; }
 .breakdown .facts dd { flex: none; }

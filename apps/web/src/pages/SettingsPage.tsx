@@ -9,10 +9,10 @@ import { Field } from "../ui/base";
 import { HometaxFolder } from "../ui/hometax";
 import { UploadReportCard } from "../ui/upload";
 
-const PROFILE: { key: keyof Profile; label: string; type?: "date" | "email" | "tel"; hint?: string }[] = [
+const PROFILE: { key: keyof Profile; label: string; type?: "date" | "email" | "tel"; hint?: string; wide?: true }[] = [
   { key: "name", label: "상호" }, { key: "owner", label: "대표자 이름" }, { key: "bizNo", label: "사업자등록번호" }, { key: "birth", label: "생년월일", type: "date" },
-  { key: "openDate", label: "개업일", type: "date" }, { key: "address", label: "사업장 주소" }, { key: "bizType", label: "업태" }, { key: "bizItem", label: "종목" },
-  { key: "industryCode", label: "업종코드", hint: "홈택스에서 '기준·단순경비율' 검색으로 찾을 수 있어요." }, { key: "phone", label: "사업장 전화", type: "tel" }, { key: "mobile", label: "휴대전화", type: "tel" }, { key: "email", label: "이메일", type: "email" },
+  { key: "openDate", label: "개업일", type: "date" }, { key: "address", label: "사업장 주소", wide: true }, { key: "bizType", label: "업태" }, { key: "bizItem", label: "종목" },
+  { key: "industryCode", label: "업종코드", hint: "홈택스에서 '기준·단순경비율' 검색으로 찾을 수 있어요." }, { key: "phone", label: "사업장 전화", type: "tel" }, { key: "mobile", label: "휴대전화", type: "tel" }, { key: "email", label: "이메일", type: "email", wide: true },
 ];
 const MONEY: { key: keyof Answers; label: string }[] = [
   { key: "vatPrepaid", label: "미리 낸 부가세 (예정고지)" }, { key: "incomePrepaid", label: "미리 낸 소득세 (중간예납)" }, { key: "nationalPension", label: "국민연금" }, { key: "healthInsurance", label: "건강보험료" },
@@ -61,7 +61,7 @@ function BusinessSettings() {
     <>
       <section className="block">
         <h2>신고할 기간</h2>
-        <div className="grid">
+        <div className="grid tight">
           <Choice label="연도" value={String(period.year)} options={years.map((year) => [String(year), `${year}년`])} onChange={(year) => void act("PATCH", "/api/period", { year: Number(year) })} />
           {general && <Choice label="부가세 기간" value={String(period.half)} options={[["1", "상반기 (1~6월)"], ["2", "하반기 (7~12월)"]]} onChange={(half) => void act("PATCH", "/api/period", { half: Number(half) })} />}
           <Choice label="과세유형" value={profile.taxpayer} options={[["general", "일반과세자"], ["simplified", "간이과세자"], ["exempt", "면세사업자"]]} onChange={(taxpayer) => void act("PATCH", "/api/profile", { taxpayer })} />
@@ -77,8 +77,8 @@ function BusinessSettings() {
       </section>
       <section className="block">
         <h2>사업자 정보</h2>
-        <div className="grid">
-          {PROFILE.map(({ key, label, type, hint }) => <Field key={key} label={label} type={type} hint={hint} value={profile[key]} onSave={(value) => act("PATCH", "/api/profile", { [key]: value })} />)}
+        <div className="grid tight">
+          {PROFILE.map(({ key, label, type, hint, wide }) => <Field key={key} label={label} type={type} hint={hint} wide={wide} value={profile[key]} onSave={(value) => act("PATCH", "/api/profile", { [key]: value })} />)}
         </div>
       </section>
       <section className="block">
@@ -184,9 +184,9 @@ export function SettingsPage() {
   return (
     <div className="page">
       <header className="page-head"><h1>{personal ? "개인" : "사업자"} 설정</h1></header>
-      <Transfer onRestore={() => { setArmed(false); setRevision(n => n + 1); }} />
       {personal ? <PersonalSettings key={revision} /> : <BusinessSettings key={revision} />}
       <HometaxFolder settings />
+      <Transfer onRestore={() => { setArmed(false); setRevision(n => n + 1); }} />
       <section className="block">
         <h2>더 보기</h2>
         <ul className="link-rows"><li><Link to="/law"><span>세법 조문과 국세청 답변 찾기</span><ChevronRight size={20} aria-hidden /></Link></li></ul>

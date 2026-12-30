@@ -112,7 +112,8 @@ export async function renderExcel(workspace: Workspace): Promise<{ name: string;
       return form.lines.map(line => [form.title, line.no, line.label, line.amount ?? line.text ?? "", line.tax ?? "", period, status]);
     }));
     sheet(book, "근거와 검토", [["서식", 34], ["확인 사항", 96]], forms.flatMap(form =>
-      [...form.notes, ...form.missing.filter(m => m.kind !== "upload" || !coveredUpload(m.key)).map(m => m.label)].map(note => [form.title, note])));
+      // 빈칸은 서식마다 되풀이하지 않고 요약에 한 번만 적는다.
+      [...form.notes, ...form.missing.filter(m => m.kind === "review" || (m.kind === "upload" && !coveredUpload(m.key))).map(m => m.label)].map(note => [form.title, note])));
   };
   const names = new Map(current.docs.map(d => [d.id, d.name]));
   const sources = (row: { docIds: string[]; manual?: true; source?: string }) => {
@@ -144,7 +145,11 @@ export async function renderExcel(workspace: Workspace): Promise<{ name: string;
   exportForms(forms);
   const vat = forms.some(f => f.id === "vat");
   const year = `${business.period.year}-`;
-  sheet(book, "장부", [["날짜", 16, DATE], ["매출/비용", 14], ["거래처", 28], ["사업자번호", 15], ["증빙", 20], ["분류", 20], ["공급가액", 20, MONEY], ["부가세", 20, MONEY], ["합계", 20, MONEY], ["부가세 공제", 16], ["이유", 48], ["원본 파일 이름", 32], ["부가세 기간", 18], [`${half} 과세·영세 매출`, 30, MONEY], ["연간 매출", 20, MONEY], ["연간 비용 (한도 적용 전)", 28, MONEY], [`${half} 매입세액 공제`, 30, MONEY]],
+  sheet(book, "장부", [["날짜", 16, DATE], ["매출/비용", 14], ["거래처", 28], ["사업자번호", 15], ["증빙", 20], ["분류", 20], ["공급가액", 20, MONEY], ["부가세", 20, MONEY], ["합계", 20, MONEY],
+    // 매입세액 공제와 반기 구분은 일반과세자 신고에만 쓴다.
+    ...(vat ? [["부가세 공제", 16], ["이유", 48]] as [string, number][] : []), ["원본 파일 이름", 32],
+    ...(vat ? [["부가세 기간", 18], [`${half} 과세·영세 매출`, 30, MONEY]] as [string, number, string?][] : []), ["연간 매출", 20, MONEY], ["연간 비용 (한도 적용 전)", 28, MONEY],
+    ...(vat ? [[`${half} 매입세액 공제`, 30, MONEY]] as [string, number, string][] : [])],
     business.entries.filter(entry => !entry.check && !entry.dateMissing && entry.date.startsWith(year)).sort((a, b) => a.date.localeCompare(b.date)).map((entry) => {
       const status = vatStatus(entry, business);
       const sale = entry.direction === "sale";
@@ -152,20 +157,21 @@ export async function renderExcel(workspace: Workspace): Promise<{ name: string;
       const kind = sale ? "매출" : entry.use === "personal" ? "개인" : entry.use === "ask" ? "확인 필요" : entry.account === "asset" ? "장비" : "비용";
       const taxed = entry.evidence !== "invoice" && (entry.vat !== 0 || !["card", "cash_receipt", "cash_receipt_personal"].includes(entry.evidence));
       return [entry.date, kind, entry.merchant, entry.merchantNo ?? "", EVIDENCE_LABEL[entry.evidence], ACCOUNTS[entry.account].label, entry.supply, entry.vat, entry.total,
-        !selected || sale ? "" : status.ok ? "O" : "X", selected ? status.why : "", sources(entry), !vat ? "해당 없음" : selected ? half : "다른 반기",
-        selected && sale && taxed ? entry.supply : "", sale ? (business.profile.taxpayer === "general" ? entry.supply : entry.total) : "",
-        kind === "비용" ? costOf(entry, business) : "", selected && status.ok ? entry.vat : ""];
+        ...(vat ? [!selected || sale ? "" : status.ok ? "O" : "X", selected ? status.why : ""] : []), sources(entry),
+        ...(vat ? [selected ? half : "다른 반기", selected && sale && taxed ? entry.supply : ""] : []), sale ? (business.profile.taxpayer === "general" ? entry.supply : entry.total) : "",
+        kind === "비용" ? costOf(entry, business) : "", ...(vat ? [selected && status.ok ? entry.vat : ""] : [])];
     }));
   pending(business.entries.filter(e => e.check && (e.dateMissing || e.date.startsWith(year))).map(e =>
     [e.dateMissing ? "날짜 미상" : e.date, e.direction === "sale" ? "매출" : "매입", e.merchant, e.total, e.check!, sources(e)]));
   const { start, end } = periodRange(business.period);
   const gifts = business.entries.filter(e => e.gift?.date.startsWith(year));
-  if (gifts.length) sheet(book, "재고 사용·증여", [["발생일", 16, DATE], ["원본 파일 이름", 32], ["시가 근거", 36], ["공급가액", 16, MONEY], ["매출세액", 16, MONEY], ["총수입 산입", 16, MONEY], ["판정", 74], ["출처", 62], ["부가세 기간", 18]],
+  if (gifts.length) sheet(book, "재고 사용·증여", [["발생일", 16, DATE], ["원본 파일 이름", 32], ["시가 근거", 36], ["공급가액", 16, MONEY], ["매출세액", 16, MONEY], ["총수입 산입", 16, MONEY], ["판정", 74], ["출처", 62], ...(vat ? [["부가세 기간", 18]] as [string, number][] : [])],
     gifts.map(entry => {
       const decision = giftDecision(business, entry)!;
       return [entry.gift!.date, sources(entry), entry.gift!.basis, decision.supply, decision.vat, decision.revenue,
         `${decision.why} ${decision.incomeReview}`, entry.gift!.kind === "rental" ? `${GIFT_SOURCE.name} · ${RENTAL_CASE.name}` : GIFT_SOURCE.name,
-        !vat ? "해당 없음" : entry.gift!.date >= start && entry.gift!.date <= end ? half : "다른 반기"];
+        ...(vat ? [entry.gift!.date >= start && entry.gift!.date <= end ? half : "다른 반기"] : [])];
     }));
-  return { name: `${vat ? `${half} 부가세와 연간` : annual} 소득세 자료.xlsx`, buffer: Buffer.from(await book.xlsx.writeBuffer()) };
+  const kind = { general: `${half} 부가세와 연간`, simplified: `${annual} 간이과세 부가세와`, exempt: `${annual} 사업장현황과` }[business.profile.taxpayer];
+  return { name: `${kind} 소득세 자료.xlsx`, buffer: Buffer.from(await book.xlsx.writeBuffer()) };
 }
