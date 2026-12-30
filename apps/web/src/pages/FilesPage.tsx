@@ -1,5 +1,5 @@
 import { type FormEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, CircleAlert, FileSpreadsheet, FileText, Image, Plus, Search, Trash2 } from "lucide-react";
+import { ChevronRight, CircleAlert, Plus, Search, Trash2 } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import clsx from "clsx";
 import { toast } from "sonner";
@@ -12,6 +12,7 @@ import { useBox, useUndo } from "../lib/box";
 import { comma, day, monthOf, toNumber, won } from "../lib/format";
 import { Field, MoneyForm, Segmented, Sheet, WonInput } from "../ui/base";
 import { HometaxButton, HometaxPanel } from "../ui/hometax";
+import { ACCOUNT_LOOK, deductLook, fileLook, PAY_LOOK, PERSONAL_USE, Tile } from "../ui/tile";
 import { UploadButton, UploadReportCard } from "../ui/upload";
 
 const PREVIEW = new Set(["jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "pdf"]);
@@ -368,7 +369,7 @@ function Entries() {
       if (group) group.push(entry);
       else groups.set(month, [entry]);
     }
-    return [...groups].map(([month, entries]) => <section className="month" key={month}>
+    return [...groups].map(([month, entries]) => <section className="card month" key={month}>
       <h2>{month}</h2>
       <ul className="rows">
         {entries.map(entry => <EntryRow key={entry.id} entry={entry} year={book.period.year}
@@ -403,12 +404,13 @@ const EntryRow = memo(function EntryRow({ entry, year, deductible, choose }: {
   const sale = entry.direction === "sale";
   return <li>
     <button type="button" onClick={() => choose(entry)}>
+      <Tile look={entry.use === "personal" ? PERSONAL_USE : ACCOUNT_LOOK[entry.account]} />
       <span className="row-main"><b>{entry.merchant}</b><span>{entry.dateMissing ? "날짜 미확인" : day(entry.date)} · {entry.use === "personal" ? "개인용" : ACCOUNTS[entry.account].label}</span></span>
       <span className="row-side">
         <b className={sale ? "plus" : undefined}>{sale ? "+" : ""}{won(entry.total)}</b>
         {needsReview(entry) ? <span className="tag warn">{saleOverlap(entry) ? "중복 확인" : entry.check ? "원본 확인" : "용도 확인"}</span>
           : !entry.date.startsWith(`${year}-`) ? <span>다른 연도 · 제외</span>
-          : !sale && deductible !== null && <span className={deductible ? "ok" : undefined}>{deductible ? `부가세 ${won(entry.vat)} 공제` : "부가세 공제 안 됨"}</span>}
+          : !sale && deductible !== null && <span className={deductible ? "ok" : undefined}>{deductible ? `공제 ${won(entry.vat)}` : "공제 안 됨"}</span>}
       </span>
     </button>
   </li>;
@@ -502,6 +504,7 @@ function PersonalItems() {
     const status = statuses.get(row)!;
     return <li key={row.id} className={status.ok || row.check ? undefined : "off"}>
       <button type="button" onClick={() => row.check ? start(row) : setOpen({ type: "item", id: row.id })}>
+        <Tile look={deductLook(row.category)} />
         <span className="row-main"><b>{row.category === "none" ? row.name : itemLabel(row)}</b><span>{row.source === "receipt" ? `${row.name} · ${row.dateMissing ? "날짜 미확인" : day(row.date)}` : row.name}</span></span>
         <span className="row-side"><b>{won(row.amount)}</b>{row.check ? <span className="tag warn">원본 확인</span> : <span className={status.ok ? "ok" : undefined}>{status.ok ? "계산에 포함" : "계산에서 제외"}</span>}</span>
       </button>
@@ -515,12 +518,13 @@ function PersonalItems() {
       </div>
       {review && !pays.length && !items.length && <p className="nothing">확인할 자료가 없어요.</p>}
       {pays.length > 0 && (
-        <section className="month">
+        <section className="card month">
           <h2>받은 돈</h2>
           <ul className="rows">
             {pays.map((row) => (
               <li key={row.id}>
                 <button type="button" onClick={() => row.check ? start(row) : setOpen({ type: "pay", id: row.id })}>
+                  <Tile look={PAY_LOOK} />
                   <span className="row-main"><b>{row.payer || PAY_KIND[row.kind]}</b><span>{PAY_KIND[row.kind]} · {row.dateMissing ? "귀속일 미확인" : monthOf(row.date)}</span></span>
                   <span className="row-side"><b>{won(row.gross)}</b>{row.check ? <span className="tag warn">원본 확인</span> : !row.date.startsWith(String(book.year)) ? <span>다른 연도 · 제외</span> : <span>이미 낸 소득세 {won(row.tax)}</span>}</span>
                 </button>
@@ -529,7 +533,7 @@ function PersonalItems() {
           </ul>
         </section>
       )}
-      {(!review || items.length > 0) && <section className="month">
+      {(!review || items.length > 0) && <section className="card month">
         <h2>공제받을 것</h2>
         {book.items.length === 0 && <p className="nothing">간소화 PDF나 영수증을 올리면 여기에 정리돼요.</p>}
         <ul className="rows">{deductions}</ul>
@@ -556,7 +560,6 @@ function DocSheet({ doc, onClose }: { doc: Doc; onClose: () => void }) {
   );
 }
 
-const iconOf = (ext: string) => (["xlsx", "xls", "csv"].includes(ext) ? FileSpreadsheet : ext === "pdf" ? FileText : Image);
 function Docs({ docs }: { docs: Doc[] }) {
   const { act } = useBox();
   const [openId, setOpenId] = useState<string | null>(null);
@@ -564,13 +567,12 @@ function Docs({ docs }: { docs: Doc[] }) {
   if (docs.length === 0) return <p className="nothing">아직 올린 파일이 없어요.</p>;
   return (
     <>
-      <ul className="rows docs">
+      <ul className="card rows docs">
         {[...docs].sort((a, b) => Number(b.status === "failed") - Number(a.status === "failed")).map((doc) => {
-          const Icon = iconOf(doc.ext);
           return (
             <li key={doc.id}>
               <button type="button" onClick={() => setOpenId(doc.id)}>
-                <Icon size={24} strokeWidth={1.7} aria-hidden />
+                <Tile look={fileLook(doc.ext)} />
                 <span className="row-main"><b>{doc.name}</b><span className={doc.status === "failed" ? "bad" : undefined}>{doc.status === "failed" ? "" : `${DOC_LABEL[doc.type]} · `}{doc.message}</span></span>
                 <ChevronRight size={20} aria-hidden />
               </button>
@@ -601,14 +603,14 @@ export function FilesPage() {
   return (
     <div className="page">
       <header className="page-head"><h1>자료</h1></header>
-      <div className="block">
+      <section className="card">
         <div className="file-actions">
           <UploadButton />
           <HometaxButton />
           {!personal && <button type="button" className="button quiet" onClick={() => setWriting(true)}><Plus size={18} aria-hidden />거래 직접 적기</button>}
         </div>
         <HometaxPanel />
-      </div>
+      </section>
       {!personal && writing && <CashEntry onClose={() => setWriting(false)} />}
       <UploadReportCard />
       <Segmented label="보기" value={tab} onChange={(next) => setParams(next === "docs" ? { show: "docs" } : {})} options={[{ value: "read", label: personal ? "정리된 내용" : "거래" }, { value: "docs", label: `올린 파일 ${docs.length}${wait ? " · 확인 필요" : ""}` }]} />

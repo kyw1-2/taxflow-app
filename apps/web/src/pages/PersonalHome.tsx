@@ -1,13 +1,12 @@
 import { useMemo } from "react";
-import { ArrowRight } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
-import { calculatePersonal, daysUntil, incomeDue, personalQuestions, personalSavings } from "@taxflow/tax-core";
+import { calculatePersonal, incomeDue, personalQuestions, personalSavings } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
-import { dday, personalYears, won } from "../lib/format";
+import { personalYears, won } from "../lib/format";
 import { Rolling } from "../ui/base";
 import { HometaxButton, HometaxPanel } from "../ui/hometax";
 import { Backing, Materials } from "../ui/materials";
-import { Deadline } from "../ui/deadline";
+import { Deadline, Left } from "../ui/deadline";
 import { type Ask, Questions } from "../ui/questions";
 import { SavingList } from "../ui/savings";
 import { FamilyAnswers, FamilyCard } from "../ui/family";
@@ -35,7 +34,7 @@ export function PersonalHome() {
           ? "3.3% 소득은 사업소득 원천징수영수증을 올려 주세요."
           : "급여명세서, 원천징수영수증, 간소화 PDF, 병원·안경 영수증"} />
         <Questions key={book.year} asks={questions.filter((item) => item.key === "job" || item.key === "gross").map((item) => toAsk(item))} title="질문" />
-        <div className="block"><HometaxButton /><HometaxPanel list /></div>
+        <section className="card"><HometaxButton /><HometaxPanel list /></section>
         <Materials />
         <p className="empty-help">
           {book.answers.job !== "freelancer" && "간소화 PDF는 홈택스에서 받을 수 있어요. "}
@@ -65,16 +64,17 @@ export function PersonalHome() {
   const asks = questions.filter(q => !q.group || q === family).map(q => q === family
     ? { id: "family", card: <FamilyCard /> } : toAsk(q));
   return (
-    <div className="page">
+    <div className="page home">
+      <div className="col">
       <UploadReportCard />
-      <section className="hero">
+      <section className="card hero">
         <p>{yearPicker} {may ? "종합소득세" : "연말정산"}</p>
         {result.ready ? (
           <>
             <h1><small>{pending && "확인 전 자료 제외 · "}{back ? "예상 환급액" : "예상 추가 납부액"}</small><b><Rolling value={Math.abs(result.refund)} /></b>원</h1>
             <ReviewNotice />
             <p className="hero-due">
-              {may ? <><Deadline date={incomeDue(result.year)} kind="income" /> 신고 · <strong>{dday(daysUntil(incomeDue(result.year), today))}</strong></> : `${result.year + 1}년 1~2월 회사 연말정산 기준`}
+              {may ? <><Left date={incomeDue(result.year)} today={today} /><Deadline date={incomeDue(result.year)} kind="income" /> 신고</> : `${result.year + 1}년 1~2월 회사 연말정산 기준`}
               {" · "}지방소득세 별도
             </p>
             {result.payMonths < 12 && <p className="hero-note">급여 {result.payMonths}개월치를 1년으로 환산했어요. <Link className="text-link" to="/settings">실제 연봉 입력</Link></p>}
@@ -103,28 +103,31 @@ export function PersonalHome() {
         ) : (
           <><h1 className="hero-wait">소득 자료가 있어야<br />세금을 예상할 수 있어요</h1><ReviewNotice /></>
         )}
+        <Link to="/forms" className="button big weak wide">신고서 보기</Link>
       </section>
       <Questions key={`questions-${book.year}`} asks={asks} title="남은 질문" />
-      <div className="block">
+      <section className="card">
         <div className="file-actions"><UploadButton /><HometaxButton /></div>
         <HometaxPanel list />
-      </div>
+      </section>
       <Materials key={book.year} />
       {!family && <FamilyAnswers key={`family-${book.year}`} />}
+      </div>
+      <div className="col">
       {open.length > 0 && result.ready && (
-        <section className="block">
+        <section className="card">
           <h2>세금 줄이는 방법</h2>
           <SavingList savings={open} />
         </section>
       )}
       {done.length > 0 && result.ready && (
-        <section className="block">
+        <section className="card">
           <h2>계산에 넣은 공제</h2>
           <SavingList savings={done} />
         </section>
       )}
       <Backing reasons={result.reviewReasons} />
-      <Link to="/forms" className="button big quiet">신고서 보기 <ArrowRight size={20} aria-hidden /></Link>
+      </div>
     </div>
   );
 }

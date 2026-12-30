@@ -1,5 +1,6 @@
-import { Store, UserRound } from "lucide-react";
+import { ChevronRight, Store, UserRound } from "lucide-react";
 import { type Mode, useBox } from "../lib/box";
+import { Tile } from "../ui/tile";
 
 export function StartPage() {
   const { box, act } = useBox();
@@ -8,18 +9,18 @@ export function StartPage() {
   return (
     <main className="start">
       <img src="/favicon.svg" alt="" width={56} height={56} />
-      <h1>누구의 세금을 볼까요?</h1>
+      <h1>누구의 세금을 <br />볼까요?</h1>
       <p>자료를 올리면 예상 세금과 신고서를 볼 수 있어요.</p>
       <div className="start-choices">
         <button type="button" className="start-card" onClick={() => start("personal")}>
-          <UserRound size={32} strokeWidth={1.8} aria-hidden />
-          <strong>개인이에요</strong>
-          <span>연말정산, 3.3% 소득</span>
+          <Tile look={[UserRound, "blue"]} />
+          <span><strong>개인이에요</strong>연말정산, 3.3% 소득</span>
+          <ChevronRight size={22} aria-hidden />
         </button>
         <button type="button" className="start-card" onClick={() => start("business")}>
-          <Store size={32} strokeWidth={1.8} aria-hidden />
-          <strong>사업해요</strong>
-          <span>부가세, 종합소득세</span>
+          <Tile look={[Store, "orange"]} />
+          <span><strong>사업해요</strong>부가세, 종합소득세</span>
+          <ChevronRight size={22} aria-hidden />
         </button>
       </div>
       <p className="start-demo">

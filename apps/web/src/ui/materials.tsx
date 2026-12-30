@@ -18,7 +18,7 @@ export function Materials() {
     setSaving(false);
   };
   if (!todo.length) return null;
-  return <section className="materials" aria-label="신고 자료">
+  return <section className="card materials" aria-label="신고 자료">
     <h2>더 필요한 자료 {todo.length}개</h2>
     {todo.map(m => <details key={m.id} className="more" id={`material-${m.id}`} open={hash === `#material-${m.id}`}>
       <summary>{m.title}{m.state === "maybe" && <span className="tag warn">해당하면</span>}</summary>
@@ -39,7 +39,7 @@ export function Backing({ reasons, children }: { reasons: string[]; children?: R
   const list = box.mode === "personal" ? personalMaterials(box.personal, box.today) : businessMaterials(box.business, box.today);
   const done = list.filter(m => m.state === "done");
   if (!done.length && !reasons.length) return null;
-  return <div className="backing">
+  return <div className="card backing">
     {reasons.length > 0 && <details className="more"><summary>확인할 계산 근거 {reasons.length}건</summary>
       <ul className="notes">{reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>{children}</details>}
     {done.length > 0 && <details className="more"><summary>준비한 자료 {done.length}개</summary>

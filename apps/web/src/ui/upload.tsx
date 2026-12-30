@@ -1,4 +1,4 @@
-import { Camera, CheckCircle2, CircleAlert, Files, Plus, X } from "lucide-react";
+import { CheckCircle2, ChevronRight, CircleAlert, Files, Plus, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { won } from "../lib/format";
@@ -10,9 +10,9 @@ export function UploadHero({ title, hint }: { title: string; hint: string }) {
   const { pick, busy, progress } = useUpload();
   return (
     <button type="button" className="upload-hero" onClick={pick} disabled={busy > 0}>
-      <span className="upload-icon"><Camera size={34} strokeWidth={1.8} aria-hidden /></span>
       <strong role="status">{progress || title}</strong>
       <span>{busy ? "글자를 읽고 있어요. 사진은 한 장에 몇 초 걸려요." : hint}</span>
+      <span className="button big wide" aria-hidden>{busy ? "읽는 중" : "사진·파일 고르기"}</span>
       {busy > 0 && <span className="progress" aria-hidden />}
     </button>
   );
@@ -71,7 +71,7 @@ export function UploadReportCard() {
   const good = results.filter((item) => item.status === "done");
   const same = results.filter((item) => item.status === "same").length;
   return (
-    <section className="report" aria-live="polite" ref={card}>
+    <section className="card report" aria-live="polite" ref={card}>
       <button type="button" className="icon-button" onClick={dismiss} aria-label="결과 닫기"><X size={20} /></button>
       <Password rows={locked} busy={!!busy} retry={password => void send(report.locked, password)} />
       {hometax?.on && <Password rows={downloaded} busy={hometax.busy} retry={password => void hometax.unlock(password)} />}
@@ -119,7 +119,7 @@ export function ReviewNotice() {
     <Link className="review-link" to={pending ? "/files?show=review" : "/files?show=docs"}>
       <CircleAlert size={21} aria-hidden />
       <span>{pending ? `${manual ? "거래" : "원본"} 확인 ${pending}건` : `파일 확인 ${docs.length}개`}</span>
-      <b>확인하기</b>
+      <ChevronRight size={20} aria-hidden />
     </Link>
   );
 }

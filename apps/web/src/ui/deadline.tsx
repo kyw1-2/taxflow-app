@@ -1,6 +1,6 @@
 import { CalendarPlus } from "lucide-react";
-import type { Filing } from "@taxflow/tax-core";
-import { day } from "../lib/format";
+import { daysUntil, type Filing } from "@taxflow/tax-core";
+import { day, dday } from "../lib/format";
 
 const events: Record<Filing["id"] | "deduction", string> = {
   vat: "부가세 신고 마감",
@@ -9,6 +9,12 @@ const events: Record<Filing["id"] | "deduction", string> = {
   income: "종합소득세 신고 마감",
   deduction: "연말정산 회사 제출일 확인",
 };
+
+/** 마감까지 남은 날. 일주일 안이면 빨갛게 보인다. */
+export function Left({ date, today }: { date: string; today: string }) {
+  const days = daysUntil(date, today);
+  return <strong className={days <= 7 ? "badge red" : "badge"}>{dday(days)}</strong>;
+}
 
 /** 날짜만 있는 종일 일정이라 기기 시간대가 달라도 신고일이 바뀌지 않는다. */
 export function Deadline({ date, kind }: { date: string; kind: keyof typeof events }) {
@@ -21,6 +27,6 @@ export function Deadline({ date, kind }: { date: string; kind: keyof typeof even
   const label = `${date.slice(0, 4)}년 ${day(date)}`;
   return <a className="text-link deadline" href={`data:text/calendar;charset=utf-8,${encodeURIComponent(file)}`}
     download={`${date} ${title}.ics`} aria-label={`${label} ${title} · 캘린더에 추가`} title="캘린더에 추가">
-    <CalendarPlus size={19} aria-hidden />{label}{kind === "deduction" ? " 기준" : "까지"}
+    {label}{kind === "deduction" ? " 기준" : "까지"}<CalendarPlus size={18} aria-hidden />
   </a>;
 }

@@ -19,7 +19,7 @@ export function Questions({ asks, title }: { asks: (Ask | { id: string; card: Re
   if (asks.length === 0) return null;
   if (!ask) {
     return (
-      <section className="question rest" id="questions">
+      <section className="card question rest" id="questions">
         <p>미룬 질문 {asks.length}개</p>
         <button type="button" className="button quiet" onClick={() => setLater([])}>다시 보기</button>
       </section>
@@ -31,8 +31,8 @@ export function Questions({ asks, title }: { asks: (Ask | { id: string; card: Re
     setBusy(false);
   };
   return (
-    <section className="question" id="questions" aria-labelledby="question-title">
-      <p className="question-count">{title} <b>{asks.length}</b></p>
+    <section className="card question" id="questions" aria-labelledby="question-title">
+      <p className="question-count"><span className="badge">{title} {asks.length}</span></p>
       {"card" in ask ? ask.card : <div key={ask.id} className="question-main">
         <h2 id="question-title">{ask.title}</h2>
         <p>{ask.detail}</p>

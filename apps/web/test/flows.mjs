@@ -101,7 +101,7 @@ export async function deductions({ page, base, state, seed, look }) {
     assert.equal(await filter("부가세 공제").isVisible(), general);
     assert.equal(await filter("공제 안 됨").isVisible(), general);
     assert.equal(await filter(general ? "부가세 공제" : "전체").getAttribute("aria-pressed"), "true");
-    assert.equal(await rows.getByText(/부가세.*공제/).count() > 0, general);
+    assert.equal(await rows.getByText(/^공제 (안 됨|[\d,]+원)$/).count() > 0, general);
     if (!general) {
       assert.ok(await rows.getByText("카드 매출").count());
       await filter("쓴 돈").click();

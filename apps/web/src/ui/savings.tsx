@@ -5,6 +5,7 @@ import { type DeductCategory, type Saving, DEDUCT_LABEL } from "@taxflow/tax-cor
 import { type Box, call, useBox } from "../lib/box";
 import { about, won } from "../lib/format";
 import { useUpload } from "../lib/upload";
+import { savingLook, Tile } from "./tile";
 import { CountButtons, MoneyForm, Sheet } from "./base";
 
 interface Article { law: string; article: string; heading: string; text: string; effective: string; url: string }
@@ -92,8 +93,9 @@ export function SavingList({ savings, openFirst }: { savings: Saving[]; openFirs
           return (
             <li key={saving.id} className={shown ? "saving open" : "saving"} id={saving.id}>
               <button type="button" className="saving-head" aria-expanded={shown} onClick={() => setOpen(shown ? null : saving.id)}>
-                <span className="saving-title">{saving.title}</span>
-                <span className="saving-amount">{saving.amount ? (saving.state === "done" ? won(saving.amount) : about(saving.amount)) : "조건 확인"}{saving.state === "check" && saving.amount ? <small>조건이 맞으면</small> : null}</span>
+                <Tile look={savingLook(saving)} />
+                <span className="saving-title">{saving.title}
+                <b>{saving.amount ? (saving.state === "done" ? won(saving.amount) : about(saving.amount)) : "조건 확인"}{saving.state === "check" && saving.amount ? <small> · 조건이 맞으면</small> : null}</b></span>
                 <ChevronDown size={20} aria-hidden />
               </button>
               {shown && (

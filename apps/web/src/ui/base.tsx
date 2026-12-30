@@ -3,7 +3,7 @@ import { X } from "lucide-react";
 import clsx from "clsx";
 import { comma, toNumber } from "../lib/format";
 
-/** 오른쪽(휴대폰에서는 아래)에서 열리는 창. <dialog>라서 초점·Esc 처리는 브라우저가 해 준다. */
+/** 가운데(휴대폰에서는 아래)에 뜨는 창. <dialog>라서 초점·Esc 처리는 브라우저가 해 준다. */
 export function Sheet({ title, onClose, children, focus, remaining }: { title: string; onClose: () => void; children: ReactNode; focus?: string; remaining?: number }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();

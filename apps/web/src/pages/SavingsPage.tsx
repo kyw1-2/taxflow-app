@@ -28,9 +28,9 @@ export function SavingsPage() {
       </header>
       <UploadReportCard />
       {open.length > 0
-        ? <section className="block"><SavingList key={first} savings={open} openFirst={first} /></section>
+        ? <section className="card"><SavingList key={first} savings={open} openFirst={first} /></section>
         : <p className="nothing">지금 더 할 일은 없어요. 자료를 올리면 새로 찾아 드려요.</p>}
-      {done.length > 0 && <section className="block"><h2>계산에 넣은 항목</h2><SavingList savings={done} /></section>}
+      {done.length > 0 && <section className="card"><h2>계산에 넣은 항목</h2><SavingList savings={done} /></section>}
     </div>
   );
 }

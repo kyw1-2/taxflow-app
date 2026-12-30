@@ -59,7 +59,7 @@ function BusinessSettings() {
   const answer = (patch: Partial<Answers>) => void act("PATCH", "/api/answers", patch);
   return (
     <>
-      <section className="block">
+      <section className="card">
         <h2>신고할 기간</h2>
         <div className="grid tight">
           <Choice label="연도" value={String(period.year)} options={years.map((year) => [String(year), `${year}년`])} onChange={(year) => void act("PATCH", "/api/period", { year: Number(year) })} />
@@ -75,13 +75,13 @@ function BusinessSettings() {
         <button type="button" className="button quiet" disabled={!!busy} onClick={pick}>{progress || "사업자등록증 올리기"}</button>
         <UploadReportCard />
       </section>
-      <section className="block">
+      <section className="card">
         <h2>사업자 정보</h2>
         <div className="grid tight">
           {PROFILE.map(({ key, label, type, hint, wide }) => <Field key={key} label={label} type={type} hint={hint} wide={wide} value={profile[key]} onSave={(value) => act("PATCH", "/api/profile", { [key]: value })} />)}
         </div>
       </section>
-      <section className="block">
+      <section className="card">
         <h2>세금 계산에 쓰는 값</h2>
         <p className="note">{general && "예정고지 부가세는 선택한 반기, 나머지는 연도별로 저장해요. "}전자신고 공제는 직접 신고할 때만 적용하세요.</p>
         <div className="grid" key={periodLabel(period)}>
@@ -111,7 +111,7 @@ function PersonalSettings() {
   const freelance = pays.some((pay) => pay.kind === "freelance");
   return (
     <>
-      <section className="block">
+      <section className="card">
         <h2>개인 정보와 소득</h2>
         <div className="grid">
           <Choice label="소득 연도" value={String(year)} options={years.map((item) => [String(item), `${item}년`])} onChange={(value) => void act("PATCH", "/api/personal", { year: Number(value) })} />
@@ -124,7 +124,7 @@ function PersonalSettings() {
           {freelance && <>{text("mobile", "휴대전화")}{text("address", "주소")}</>}
         </div>
       </section>
-      <section className="block">
+      <section className="card">
         <h2>가족과 상황</h2>
         <div className="grid">
           {flag("spouse", "소득이 적은 배우자")}{count("olderChildren", `${childCutoff(year)}년까지 태어난 자녀`)}{count("youngerChildren", `${childCutoff(year)+1}년부터 태어난 자녀`)}
@@ -157,7 +157,7 @@ function Transfer({ onRestore }: { onRestore: () => void }) {
     }
     setRestoring(false);
   };
-  return <section className="block" aria-label="장부 옮기기">
+  return <section className="card" aria-label="장부 옮기기">
     <h2>장부 옮기기</h2>
     <p className="note">{box.mode === "personal" ? "개인" : "사업자"} 장부와 원본을 ZIP으로 받아요. 백업을 넣으면 파일에 든 장부만 바뀌어요.</p>
     <div className="form-actions">
@@ -187,11 +187,11 @@ export function SettingsPage() {
       {personal ? <PersonalSettings key={revision} /> : <BusinessSettings key={revision} />}
       <HometaxFolder settings />
       <Transfer onRestore={() => { setArmed(false); setRevision(n => n + 1); }} />
-      <section className="block">
+      <section className="card">
         <h2>더 보기</h2>
         <ul className="link-rows"><li><Link to="/law"><span>세법 조문과 국세청 답변 찾기</span><ChevronRight size={20} aria-hidden /></Link></li></ul>
       </section>
-      <section className="block">
+      <section className="card">
         <h2>내 자료</h2>
         <p className="note">
           {box.shared

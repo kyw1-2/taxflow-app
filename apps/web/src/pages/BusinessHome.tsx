@@ -1,14 +1,15 @@
 import { useMemo } from "react";
-import { ArrowRight, ChevronRight } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { Link } from "react-router-dom";
-import { buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, daysUntil } from "@taxflow/tax-core";
+import { buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
-import { about, comma, day, dday } from "../lib/format";
+import { about, comma, day } from "../lib/format";
 import { Rolling } from "../ui/base";
 import { HometaxButton, HometaxPanel } from "../ui/hometax";
 import { Backing, Materials } from "../ui/materials";
-import { Deadline } from "../ui/deadline";
+import { Deadline, Left } from "../ui/deadline";
 import { type Ask, Questions } from "../ui/questions";
+import { savingLook, Tile } from "../ui/tile";
 import { ReviewNotice, UploadButton, UploadHero, UploadReportCard } from "../ui/upload";
 
 const ENTRY_ANSWER: Record<string, object> = {
@@ -33,7 +34,7 @@ export function BusinessHome() {
       <div className="page empty">
         <UploadReportCard />
         <UploadHero title="영수증을 찍거나 고르세요" hint="카드 내역, 세금계산서, 사업자등록증도 함께 올릴 수 있어요." />
-        <div className="block"><HometaxButton /><HometaxPanel list /></div>
+        <section className="card"><HometaxButton /><HometaxPanel list /></section>
         <Materials />
         <p className="empty-help">
           사업자등록증을 올리면 상호와 주소도 채워져요.{" "}
@@ -62,9 +63,10 @@ export function BusinessHome() {
       : act("PATCH", "/api/answers", { [question.answerKey!]: value === "true" ? true : value === "false" ? false : value }),
   }));
   return (
-    <div className="page">
+    <div className="page home">
+      <div className="col">
       <UploadReportCard />
-      <section className="hero">
+      <section className="card hero">
         <p>{first.start.slice(0, 4)}년 {first.title} <span>{day(start)}~{day(end)}</span></p>
         {amount === null ? <h1 className="hero-wait">{first.id === "income" ? "거래 자료를 올려 주세요" : "낼 세금 없음 · 신고만 해요"}</h1> :
           <h1><small>{pending && "확인 전 거래 제외 · "}{amount >= 0 ? "예상 납부액" : "예상 환급액"}</small>
@@ -72,18 +74,20 @@ export function BusinessHome() {
           </h1>}
         {first.note && <p>{first.note}</p>}
         <ReviewNotice />
-        <p className="hero-due"><Deadline date={due} kind={first.id} /> 신고 · <strong>{dday(daysUntil(due, today))}</strong></p>
+        <p className="hero-due"><Left date={due} today={today} /><Deadline date={due} kind={first.id} /> 신고</p>
         {vat && vat.lines["9"]!.count === 0 && <p className="hero-note">매출이 빠져 있어요. 카드 매출이나 매출 세금계산서를 올려 주세요.</p>}
         {!vat && rest.length > 0 && <dl className="facts">{deadlines}</dl>}
+        <Link to={!vat && first.form ? `/forms/${first.form}` : "/forms"} className="button big weak wide">신고서 보기</Link>
       </section>
       <Questions asks={asks} title="남은 질문" />
-      <div className="block">
+      <section className="card">
         <div className="file-actions"><UploadButton /><HometaxButton /></div>
         <HometaxPanel list />
-      </div>
+      </section>
       <Materials />
-
-      {(vat || annual?.amount != null || income.gifts.revenue > 0) && <dl className="facts">
+      </div>
+      <div className="col">
+      {(vat || annual?.amount != null || income.gifts.revenue > 0) && <section className="card"><h2>이렇게 계산했어요</h2><dl className="facts">
         {vat && <>
           <div><dt>판 돈에 붙은 부가세</dt><dd>{comma(vat.outputVat)}원</dd></div>
           {vat.gifts.count > 0 && <div><dt>그중 재고 사용·증여 매출세액</dt><dd>{comma(vat.gifts.vat)}원</dd></div>}
@@ -95,18 +99,17 @@ export function BusinessHome() {
         {annual?.amount != null && <div><dt>{income.year}년 소득세 예상{incomePending && " (확인 전 거래 제외)"}</dt><dd>{annual.amount >= 0 ? "" : "환급 "}{about(Math.abs(annual.amount))}</dd></div>}
         {income.gifts.revenue > 0 && <div><dt>재고 사용·증여 총수입 산입</dt><dd>{comma(income.gifts.revenue)}원</dd></div>}
         {vat && deadlines}
-      </dl>}
-      <Backing reasons={checks}><Link className="text-link" to="/files">거래·증빙 확인</Link></Backing>
+      </dl></section>}
 
       {savings.length > 0 && (
-        <section className="block">
+        <section className="card">
           <h2>{vat ? "세금" : "소득세"} 줄이는 방법</h2>
           <ul className="link-rows">
             {savings.map((saving) => (
               <li key={saving.id}>
                 <Link to={`/savings?open=${encodeURIComponent(saving.id)}`}>
-                  <span>{saving.title}</span>
-                  <b>{saving.amount ? about(saving.amount) : "조건 확인"}</b>
+                  <Tile look={savingLook(saving)} />
+                  <span className="saving-title">{saving.title}<b>{saving.amount ? about(saving.amount) : "조건 확인"}</b></span>
                   <ChevronRight size={20} aria-hidden />
                 </Link>
               </li>
@@ -114,7 +117,8 @@ export function BusinessHome() {
           </ul>
         </section>
       )}
-      <Link to={!vat && first.form ? `/forms/${first.form}` : "/forms"} className="button big quiet">신고서 보기 <ArrowRight size={20} aria-hidden /></Link>
+      <Backing reasons={checks}><Link className="text-link" to="/files">거래·증빙 확인</Link></Backing>
+      </div>
     </div>
   );
 }

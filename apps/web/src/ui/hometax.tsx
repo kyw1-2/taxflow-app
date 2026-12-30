@@ -51,7 +51,7 @@ export function HometaxFolder({ settings = false }: { settings?: boolean }) {
   const { hometax } = useUpload();
   if (!hometax || (!settings && !hometax.problem)) return null;
   const { on, problem, folder, busy, configure } = hometax;
-  return <section className="block hometax-folder">
+  return <section className={settings ? "card hometax-folder" : "block hometax-folder"}>
     {settings && <h2>홈택스·카드사 파일을 받는 폴더</h2>}
     {problem && <p role="alert">{problem}</p>}
     <form className="inline-form" onSubmit={event => {
@@ -75,7 +75,7 @@ export function HometaxButton() {
     window.open("https://hometax.go.kr", "_blank", "noopener,noreferrer");
     void configure(true);
   };
-  return <button type="button" className="button quiet" disabled={busy} onClick={open}>
+  return <button type="button" className="button weak" disabled={busy} onClick={open}>
     {on ? "홈택스 다시 열기" : "홈택스에서 받기"}<ExternalLink size={18} aria-hidden />
   </button>;
 }

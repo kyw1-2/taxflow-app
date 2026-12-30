@@ -100,7 +100,7 @@ function Remaining({ form, fields, hasReport }: { form: FormView; fields: Missin
     return <p>{form.estimateOnly ? "아래 예상 계산을 세무사와 확인하세요." : form.id === "deduction" ? "공제신고서를 확인하고 회사에 내세요." : "아래 표와 홈택스 금액을 대조한 뒤 신고하세요."}</p>;
   }
   const go = <ChevronRight size={20} aria-hidden />;
-  return <section className="remaining" aria-label="신고 전에 남은 일">
+  return <section className="card remaining" aria-label="신고 전에 남은 일">
     <h2>신고 전에 남은 일</h2>
     {hasReport ? <button type="button" onClick={() => jump(".report input, .report:not(:has(input)) button")}>올린 결과 확인{go}</button>
       : docs.length > 0 && <Link to="/files?show=docs">파일 확인 {docs.length}개{go}</Link>}
@@ -154,7 +154,7 @@ function Lines({ form }: { form: FormView }) {
   };
   const period = box.mode === "personal" ? `${box.personal.year}년` : deadlineKind(form.id) === "vat"
     ? periodLabel(box.business.period) : `${box.business.period.year}년`;
-  return <section className="form-values">
+  return <section className="card form-values">
     <div className="values-heading">
       <h2>{form.estimateOnly ? "예상 계산 내역" : "신고서에 적을 값"}</h2>
       <button type="button" className="text-link" onClick={() => window.print()}>표 인쇄</button>
@@ -231,7 +231,7 @@ function Detail({ form, stamp, missing, hasReport }: { form: FormView; stamp: st
   return (
     <div className="form-detail">
       <div className="form-side">
-        <header>
+        <header className="card">
           <h1>{form.title}</h1>
           {form.result && <p className="form-result">{pending ? "확인 전 자료 제외 · 예상 " : form.estimateOnly ? "예상 " : ""}{form.result.label} <b>{won(form.result.amount)}</b></p>}
           {kind === "exempt-status" && <p>낼 세금 없이 사업장 현황만 신고해요.</p>}
@@ -241,7 +241,7 @@ function Detail({ form, stamp, missing, hasReport }: { form: FormView; stamp: st
         {form.estimateOnly && <p className="alert">단순경비율을 쓸 수 없어 예상 금액만 보여 드려요. {form.where}</p>}
         <Remaining form={form} fields={missing} hasReport={hasReport} />
         {missing.length > 0 && (
-          <section className="missing" aria-label="신고서 빈칸">
+          <section className="card missing" aria-label="신고서 빈칸">
             <ul>
               {profile.length > 0 && <MissingProfile items={profile} />}
               {missing.filter(item => item.kind !== "profile").map(item => <MissingItem key={item.key} item={item} />)}
@@ -254,9 +254,9 @@ function Detail({ form, stamp, missing, hasReport }: { form: FormView; stamp: st
           <a className="button big quiet only-small" href={url} target="_blank" rel="noreferrer">서식 보기</a>
         </div>}
         {form.lines.length > 0 && <Lines key={stamp} form={form} />}
-        {form.notes.length > 0 && <ul className="notes" tabIndex={-1}>{form.notes.map((note) => <li key={note}>{note}</li>)}</ul>}
+        {form.notes.length > 0 && <ul className="card notes" tabIndex={-1}>{form.notes.map((note) => <li key={note}>{note}</li>)}</ul>}
       </div>
-      {!form.estimateOnly && <figure className="form-paper">
+      {!form.estimateOnly && <figure className="card form-paper">
         <iframe ref={frame} key={stamp} src={`${url}?v=${stamp}#toolbar=0&navpanes=0&view=FitH`} title={`${form.title} 공식 서식`} />
         <figcaption>{form.official}</figcaption>
       </figure>}

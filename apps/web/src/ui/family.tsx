@@ -22,8 +22,8 @@ export function FamilyAnswers() {
     const value = personal.answers[key];
     return value ? [value === true ? label : `${label} ${value}명`] : [];
   });
-  return edit ? <section className="question"><FamilyCard close={() => setEdit(false)} /></section> :
-    <button type="button" className="family-summary" onClick={() => setEdit(true)}>
+  return edit ? <section className="card question"><FamilyCard close={() => setEdit(false)} /></section> :
+    <button type="button" className="card family-summary" onClick={() => setEdit(true)}>
       <span><b>가족 공제</b> · {summary.join(", ") || "해당 없음"}</span><strong>바꾸기</strong>
     </button>;
 }

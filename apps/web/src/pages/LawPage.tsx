@@ -25,7 +25,7 @@ export function LawPage() {
       </form>
       {found && found.law.length + found.qa.length === 0 && <p className="nothing">맞는 내용이 없어요. 낱말을 줄여서 다시 찾아 보세요.</p>}
       {found && found.law.length > 0 && (
-        <section className="block">
+        <section className="card">
           <h2>법 조문</h2>
           <ul className="results">
             {found.law.map((item) => <li key={`${item.documentTitle}${item.key}`}><button type="button" onClick={() => setOpen(item)}><b>{item.documentTitle} {item.key} {item.heading}</b><span>{item.snippet}</span></button></li>)}
@@ -33,7 +33,7 @@ export function LawPage() {
         </section>
       )}
       {found && found.qa.length > 0 && (
-        <section className="block">
+        <section className="card">
           <h2>국세청 답변</h2>
           <ul className="results">
             {found.qa.map((item) => <li key={item.id}><a href={item.sourceUrl} target="_blank" rel="noreferrer"><b>{item.title} <ExternalLink size={15} aria-hidden /></b><span>{item.snippet}</span><small>{item.docNo} · {item.registeredAt}</small></a></li>)}

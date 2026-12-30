@@ -14,6 +14,20 @@
 | 신고서 | 여러 파일 내려받기는 제목보다 큰 자리를 차지하지 않게 줄였다. 신고서 이름은 모두 보인다 | 83, 91, 103 |
 | 설정 | 신고할 기간을 맨 위로, 가끔 쓰는 장부 옮기기를 아래로 옮겼다. 짧은 칸은 휴대폰에서 두 개씩 놓는다 | 105, 108, 121, 129 |
 
+## 생김새: 토스 디자인을 따라 다시 짰다
+
+토스가 공개한 디자인 문서와 토스 화면을 분석한 글을 읽고 색·글자·목록·버튼의 규칙을 정했다. 토스의 로고, 전용 글꼴, 아이콘, 부품 코드는 쓰지 않았다. 앱인토스용 부품은 앱인토스 서비스 안에서만 쓸 수 있어서 모두 직접 만들었다.
+
+| 규칙 | 이 앱에서 | 읽은 곳 |
+|---|---|---|
+| 회색 바탕 위에 흰 카드, 테두리와 구분선 없음 | 모든 화면. 넓은 화면의 홈은 할 일과 계산을 두 칸으로 나눈다 | [색](https://tossmini-docs.toss.im/tds-mobile/foundation/colors/), [홈 화면 분석](https://velog.io/@wl3dms/TIL-%ED%94%BC%EA%B7%B8%EB%A7%88.-%ED%86%A0%EC%8A%A4%ED%99%88-%ED%81%B4%EB%A1%A0-%EB%94%94%EC%9E%90%EC%9D%B8) |
+| 금액이 가장 크고 설명은 그 옆의 회색 글자 | 홈과 신고서의 금액 | [화면 규칙 분석](https://kdesignmd.com/designs/toss/), [글자 단계](https://tossmini-docs.toss.im/tds-mobile/foundation/typography/) |
+| 파랑은 누를 수 있는 것에만. 진한 버튼은 한 곳, 나머지는 연한 버튼 | 자료 올리기만 진하고 홈택스·신고서 보기는 연하다. 들어온 돈의 금액은 예외로 파랗다 | [버튼](https://tossmini-docs.toss.im/tds-mobile/components/button/), [화면 규칙 분석](https://kdesignmd.com/designs/toss/) |
+| 목록은 왼쪽 그림, 가운데 글, 오른쪽 값 | 거래, 공제, 파일, 절세 | [목록 줄](https://tossmini-docs.toss.im/tds-mobile/components/ListRow/list-row-overview/), [목록 줄의 구성](https://tossmini-docs.toss.im/tds-mobile/components/ListRow/list-row-components/) |
+| 큰 버튼은 높이 56, 모서리 16 | 큰 버튼과 고르는 답 | [수치 정리](https://oh-my-design.kr/design-systems/toss) |
+
+토스와 다르게 한 것: 파랑은 흰 글자가 잘 읽히도록 조금 진하게 했다. 글자는 16px보다 작게 쓰지 않는다. 한 화면에 일 하나씩 나누는 방식은 누르는 횟수가 늘어 쓰지 않았다.
+
 쓰지 않은 것: 한 화면에 질문 하나만 두고 넘기는 방식(1, 89, 95)은 홈의 질문 카드에만 쓴다. 전체를 단계로 나누면 누르는 횟수가 늘어난다. 확인 창과 진행률 막대도 넣지 않았다.
 
 ## 사례
