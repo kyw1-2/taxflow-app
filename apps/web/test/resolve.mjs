@@ -146,3 +146,20 @@ export async function refundRoute({page,base,state,seed,api}) {
   assert.ok(after.items.every(i=>!i.check));
   assert.equal(calculatePersonal(after).card.total,0);
 }
+
+export async function sportsDate({page,base,state,seed,api}) {
+  state.mode="personal";
+  const b=state.personal=createPersonalBook("2025-12-30");
+  b.answers.gross=50_000_000;
+  b.items=[{id:"sport",docIds:[],source:"receipt",date:"2025-05-03",amount:100_000,pay:"card",category:"culture",sportsCandidate:true,reason:"",name:"합성수영장"}];
+  assert.equal(calculatePersonal(b).card.total,0);
+  await seed();
+  await page.goto(base+"/files");
+  await page.getByText(/합성수영장/).first().click();
+  const sheet=page.getByRole("dialog");
+  assert.equal(await sheet.getByText(/간소화 자료에 없어요/).count(),0,"날짜상 빠진 건에 중복 해제 버튼을 보이지 않는다");
+  const saved=page.waitForResponse("**/api/items/sport");
+  await sheet.getByRole("combobox").selectOption("usage");
+  await saved;
+  assert.equal(calculatePersonal((await api("/api/state")).personal).card.total,100_000);
+}

@@ -496,7 +496,7 @@ function ItemSheet({ item, onClose }: { item: DeductItem; onClose: () => void })
     <Sheet title={item.name || itemLabel(item)} onClose={onClose}>
       <p className="sheet-amount">{won(item.amount)}</p>
       <p className={clsx("vat-line", status.ok && "ok")}>{status.why}</p>
-      {!status.ok && item.category !== "none" && item.date.startsWith(String(book.year)) && (
+      {!status.ok && itemStatus({ ...item, keep: true }, book).ok && (
         <button type="button" className="button" onClick={() => void patch({ keep: true })}>간소화 자료에 없어요. 넣어 주세요</button>
       )}
       <label className="field">
