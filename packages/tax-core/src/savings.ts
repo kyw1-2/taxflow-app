@@ -1,4 +1,4 @@
-import { industries, needsConsumerAnswer, sector } from "./annual";
+import { simpleVat, industries, needsConsumerAnswer, sector } from "./annual";
 import { ACCOUNTS, isMeal } from "./accounts";
 import type { Answers, Book, Entry } from "./model";
 import { inPeriod, inYear, learnedKey } from "./ledger";
@@ -90,13 +90,13 @@ export function buildQuestions(book: Book): Question[] {
 
   const { answers } = book;
   const vehicles = book.entries.filter((entry) => inYear(entry, book.period.year) && entry.account === "vehicle" && entry.use === "business" && entry.vat > 0);
-  if (answers.vehicle === null && vehicles.length > 0) {
+  if (book.profile.taxpayer !== "exempt" && answers.vehicle === null && vehicles.length > 0) {
     questions.unshift({
       id: "answer:vehicle",
       kind: "answer",
       answerKey: "vehicle",
       title: "주유·정비한 차는 어떤 차인가요?",
-      detail: "경차·화물차·9인승 이상이면 부가세를 돌려받아요.",
+      detail: book.profile.taxpayer==="simplified" ? "차 종류에 따라 매입 공제가 달라져요." : "경차·화물차·9인승 이상이면 부가세를 돌려받아요.",
       count: vehicles.length,
       amount: vehicles.reduce((acc, entry) => acc + entry.total, 0),
       options: [
@@ -151,12 +151,18 @@ export function buildSavings(book: Book, today: string): Saving[] {
   const answerGain = (patch: Partial<Answers>) =>
     income.finalTax - calculateIncome({ ...book, answers: { ...answers, ...patch } }).finalTax;
   const general = profile.taxpayer === "general";
+  const simple = profile.taxpayer==="simplified" ? simpleVat(book) : null;
+  const vatChange = (changed:Book) => {
+    if (general) return calculateVat(changed).payable - vat.payable;
+    if (simple?.payable==null) return 0;
+    return (simpleVat(changed).payable ?? simple.payable) - simple.payable;
+  };
   // 매입세액을 돌려받으면 필요경비도 바뀐다. 홈에 표시한 반기 부가세와 연간 소득세를 함께 비교한다.
   const purchaseGain = (rows: Entry[], patch: Partial<Entry>) => {
     const targets = new Set(rows);
     const changed = { ...book, entries: book.entries.map(e => targets.has(e) ? { ...e, ...patch } : e) };
     return income.finalTax - calculateIncome(changed).finalTax
-      + (general ? vat.payable - calculateVat(changed).payable : 0);
+      - vatChange(changed);
   };
 
   const asks = purchases.filter(entry => entry.use === "ask");
@@ -164,7 +170,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
     list.push({
       id: "review",
       title: `업무용인지 고르기 · ${asks.length}건`,
-      why: "식당·마트처럼 이름만으로 알 수 없는 지출이에요. 현재 분류 그대로 모두 업무용일 때의 연간 소득세와 이번 기 부가세 차액이에요.",
+      why: !general ? "모두 업무용으로 골랐을 때 연간 세금 차이예요." : "식당·마트처럼 이름만으로 알 수 없는 지출이에요. 현재 분류 그대로 모두 업무용일 때의 연간 소득세와 이번 기 부가세 차액이에요.",
       amount: purchaseGain(asks, { use: "business" }),
       state: "todo",
       action: { type: "review" },
@@ -356,11 +362,11 @@ export function buildSavings(book: Book, today: string): Saving[] {
     }
   }
 
-  const vatEfile = vat.lines["19"]!.vat;
+  const vatEfile = simple ? (simple.exempt ? 0 : simple.filingCredit) : vat.lines["19"]!.vat;
   if (vatEfile || income.credits.efile) {
     const paper = { ...book, answers: { ...answers, selfFiling: false } };
     const saved = calculateIncome(paper).finalTax - income.finalTax
-      + (general ? calculateVat(paper).payable - vat.payable : 0);
+      + vatChange(paper);
     const applied = [vatEfile && `부가세 ${won(vatEfile)}`, income.credits.efile && `소득세 ${won(income.credits.efile)}`].filter(Boolean);
 
     list.push({

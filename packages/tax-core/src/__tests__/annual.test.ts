@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { entriesFromTable, parseTable, addEntries, businessForms, exemptStatus, changeProfile, ledgerLines, buildQuestions, businessFilings, businessMaterials, calculateIncome, createBook, extractDocument,
+import { changeAnswers, buildSavings, settlePeriod, entriesFromTable, parseTable, addEntries, businessForms, exemptStatus, changeProfile, ledgerLines, buildQuestions, businessFilings, businessMaterials, calculateIncome, createBook, extractDocument,
   ingestExtraction, removeDoc, selectPeriod, simpleVat, type Book, type Entry } from "../index";
 
 function store(taxpayer: Book["profile"]["taxpayer"] = "simplified", year = 2026) {
@@ -209,4 +209,45 @@ it("면세사업장의 세금계산서 매출은 기타 매출로 채우지 않�
   b.entries=[row(110_000,{evidence:"tax_invoice",supply:100_000,vat:10_000})];
   expect(businessForms(b)[0]).toMatchObject({estimateOnly:true,result:null});
   expect(businessFilings(b)[0]?.review.join(" ")).toContain("세금계산서");
+});
+
+it("면제자의 예정부과 고지만으로 환급을 확정하지 않는다",()=>{
+  const b=store();
+  b.entries=[row(30_000_000)];
+  const x=extractDocument([["부가가치세 예정부과 고지서","2026년 귀속","예정부과세액 500,000원"]]);
+  const {doc}=ingestExtraction(b,x,"d","2026-07-01");
+  b.docs.push({...doc,id:"d",name:"합성",ext:"pdf",sha256:"",size:1,uploadedAt:""});
+  expect(simpleVat(b).payable).toBeNull();
+  expect(simpleVat(b).review.join(" ")).toContain("납부");
+  changeAnswers(b,{vatPrepaid:500_000});
+  expect(simpleVat(b).payable).toBe(-500_000);
+});
+it("개업일이 없어도 어느 달에 시작했든 면제라면 보류하지 않는다",()=>{
+  const b=store();
+  b.profile.openDate="";
+  b.entries=[row(10_000_000)];
+  expect(simpleVat(b).payable).toBe(0);
+  b.entries[0]!.date="2026-12-01";
+  expect(simpleVat(b).payable).toBeNull();
+});
+it("예정신고 세액은 한 번만 빼고 토요일 신고기한은 월요일로",()=>{
+  const b=store();
+  b.entries=[row(55_000_000,{evidence:"tax_invoice",supply:50_000_000,vat:5_000_000})];
+  b.answers.vatPrepaid=200_000;
+  expect(simpleVat(b).payable).toBe(620_000);
+  expect(simpleVat(b).notes.join(" ")).toContain("2026-07-27");
+});
+it("전자신고 절세액은 연간 신고를 종이로 다시 계산한 차액",()=>{
+  const b=store();
+  b.entries=[row(60_000_000)];
+  const cash=buildSavings(b,"2026-12-30").find(s=>s.id==="efile");
+  const before=calculateIncome(b).finalTax+simpleVat(b).payable!;
+  b.answers.selfFiling=false;
+  expect(cash?.amount).toBe(calculateIncome(b).finalTax+simpleVat(b).payable!-before);
+});
+it("2월 10일까지 면세사업자는 올해 매출이 들어와도 전년도 신고를 먼저 보여 준다",()=>{
+  const b=store("exempt");
+  b.entries=[row(50_000_000),row(2_000_000,{date:"2027-01-03"})];
+  settlePeriod(b,"2027-02-09");
+  expect(b.period.year).toBe(2026);
 });

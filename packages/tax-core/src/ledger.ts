@@ -1,7 +1,7 @@
 import { ACCOUNTS, classify, isVatExcludedMerchant } from "./accounts";
 import type { Extraction } from "./extract";
 import type { AccountCode, Book, Doc, DocField, Entry, Evidence, Period, Profile, Use } from "./model";
-import { DOC_LABEL, updateProfile, vatKey, defaultPeriod, periodOf, periodRange, selectPeriod } from "./model";
+import { filingDay, DOC_LABEL, updateProfile, vatKey, defaultPeriod, periodOf, periodRange, selectPeriod } from "./model";
 import { merchantKey, won } from "./parse";
 import { approvalKey, reconcileCards, REFUND_CHECK, sameCard, type TableRow } from "./table";
 
@@ -493,7 +493,11 @@ export function settlePeriod(book: Book, today?: string): boolean {
   // 기존 장부에서 직접 선택 여부를 알 수 없으면 표시 중인 거래를 우선한다.
   if (book.autoPeriod === undefined && ready.some(entry => inPeriod(entry, book.period))) return false;
   const due = today ? defaultPeriod(today) : null;
-  const current = due ? ready.filter((entry) => inPeriod(entry, due)) : [];
+  const year = Number(today?.slice(0,4));
+  const deadline = book.profile.taxpayer==="exempt" ? "-02-10" : "-01-25";
+  const current = today && book.profile.taxpayer!=="general"
+    ? ready.filter(e=>inYear(e,today<=filingDay(year+deadline)?year-1:year))
+    : due ? ready.filter((entry) => inPeriod(entry, due)) : [];
   const latest = (current.length ? current : ready).reduce((a, b) => (a.date > b.date ? a : b));
   if (inPeriod(latest, book.period)) return false;
   selectPeriod(book, periodOf(latest.date), true);

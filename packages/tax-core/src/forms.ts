@@ -202,7 +202,8 @@ function annualForm(book: Book, missing: Missing[]): FormView {
   const dueTax = v.payable;
   const row = Number(v.rate)/5+2;
   const base = 38+(row-5)*5;
-  if (book.answers.vatPrepaid == null) missing.push({kind:"answer",key:"vatPrepaid",label:year+"년 7월 예정부과 또는 예정신고 세액",optional:true});
+  if (book.answers.vatPrepaid == null || (v.notice && dueTax===null)) missing.push({kind:"answer",key:"vatPrepaid",
+    label: v.exempt && v.notice ? "7월에 실제 납부한 금액" : year+"년 7월 예정부과 또는 예정신고 세액",optional:true});
   if (!book.profile.openDate) missing.push({kind:"profile",key:"openDate",label:"개업일"});
   if (!book.profile.industryCode) missing.push({kind:"profile",key:"industryCode",label:"업종코드"});
   return {

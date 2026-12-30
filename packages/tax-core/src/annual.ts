@@ -27,7 +27,7 @@ export function sector(b: Book) {
   const text = activity(b);
   const rates = new Set<Rate>();
   const code = industryCodes[b.profile.industryCode];
-  if (code) rates.add(code);
+  if (Object.hasOwn(industryCodes,b.profile.industryCode) && code) rates.add(code);
   if (/소매(?!중개)|재생용?재료수집|음식점|한식점|커피전문점|카페|제과점|음식업/.test(text)) rates.add("15");
   const parcel = /소화물전문운송/;
   const photo = /인물사진|행사용?영상촬영/;
@@ -112,15 +112,18 @@ export function simpleVat(book: Book) {
     blocked.push("면세·영세율 매출과 공통매입을 나눠 확인해 주세요.");
   if (!Number.isSafeInteger(total) || !Number.isSafeInteger(purchases) || total<0 || purchases<0)
     blocked.push("취소 내역과 거래 합계를 확인해 주세요.");
-  if (!book.profile.openDate && total>0 && total<48_000_000 && !book.entries.some(e=>e.date<year+"-01-01"))
+  // 확인된 첫 매출일보다 늦게 개업할 수는 없다. 최단 영업기간으로도 면제면 날짜를 추정할 필요가 없다.
+  const minMonths = sales.reduce((n,e)=>Math.max(n,13-Number(e.date.slice(5,7))),1);
+  if (!book.profile.openDate && total>=minMonths*4_000_000 && total<48_000_000 && !book.entries.some(e=>!e.check && e.date<year+"-01-01"))
     blocked.push("납부 면제를 판단하려면 개업일이 필요해요.");
   const review:string[]=[];
   if (book.entries.some(e=>e.date.startsWith(year+"-") && e.check)) review.push("확인 중인 거래는 합계에서 뺐어요.");
   if (invoiced.some(e=>e.electronic)) notes.push("전자세금계산서 발급 공제는 전송 기한과 공제신고서를 확인한 뒤 (20)에 적어 주세요.");
   const prepaid=book.answers.vatPrepaid ?? 0;
+  const notice = book.docs.some(d=>d.applied?.key==="vatPrepaid" && !d.applied.half && d.applied.year===year);
   if (invoiced.some(e=>e.date<=year+"-06-30")) {
-    notes.push("상반기 세금계산서를 발급했다면 7월 25일까지 예정신고하고 (26)에 신고세액만 넣으세요.");
-    if (book.answers.vatPrepaid==null || book.docs.some(d=>d.applied?.key==="vatPrepaid" && d.applied.year===year))
+    notes.push("상반기 세금계산서를 발급했다면 "+filingDay(year+"-07-25")+"까지 예정신고하고 (26)에 신고세액만 넣으세요.");
+    if (book.answers.vatPrepaid==null || notice)
       blocked.push("상반기 세금계산서가 있어요. 고지액 대신 예정신고 세액을 확인해 주세요.");
   }
   const issued=gross(slips.filter(e=>consumer || halves[Number(e.date.slice(5,7))>6?1:0]==="영수증"));
@@ -128,6 +131,7 @@ export function simpleVat(book: Book) {
   const filingDate=book.vatFilingDates?.[year+"-simplified"] ?? due;
   if (filingDate<=end || filingDate>due) blocked.push("정기 확정신고 기간을 확인해 주세요.");
   const exempt=total<4_000_000*months(book,year);
+  if (exempt && notice) blocked.push("납부 면제예요. 고지서만으로 환급액을 알 수 없어 실제 납부액 확인이 필요해요.");
   const output=blocked.length ? 0 : perThousand(total,Number(rate));
   const purchaseCredit=blocked.length ? 0 : perThousand(purchases,5);
   const filingCredit=book.answers.selfFiling===false ? 0 : Math.min(vatFilingCredit(year,filingDate), Math.max(0,output-purchaseCredit));
@@ -137,7 +141,7 @@ export function simpleVat(book: Book) {
   const credits=Math.min(output,purchaseCredit+filingCredit+issueCredit);
   const payable=blocked.length ? null : (exempt ? 0 : output-credits)-prepaid;
   if (payable!==null && exempt) notes.push("납부의무가 면제돼도 신고해야 해요. 이미 낸 세금은 실제 납부액을 확인하세요.");
-  return { rate,total,invoice:gross(invoiced),slips:gross(slips),issued,output,purchases,purchaseCredit,filingCredit,
+  return { rate,total,notice,invoice:gross(invoiced),slips:gross(slips),issued,output,purchases,purchaseCredit,filingCredit,
     issueCredit,credits,prepaid,exempt,payable,notes,review:[...blocked,...review] };
 }
 
