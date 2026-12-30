@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { createDemoBook, createDemoPersonal } from "@taxflow/tax-core";
 
 // journeys.mjs가 만든 격리 장부에서만 실행. 네트워크 시간과 브라우저에서 멈춘 시간을 구분한다.
-export async function large(page, base) {
-  const { withWorkspace } = await import("../../../services/api/src/store.ts");
+export async function large(page, base, withWorkspace, rev) {
   const sample = createDemoBook("2026-12-30").entries.find(e => e.direction === "purchase" && e.use === "business");
   await withWorkspace(null, w => {
     w.mode = "business";
@@ -65,9 +64,14 @@ export async function large(page, base) {
   });
   assert.equal((await (await page.request.get(`${base}/api/state`)).json()).business.entries.length, 1006);
   console.log("1000건 · ms", JSON.stringify(metrics));
-  if (await page.locator(".rows button").count() === 100) {
-    await page.locator(".rows button").last().scrollIntoViewIfNeeded();
-    await page.locator(".rows button").nth(199).waitFor({ state: "attached" });
+  if (!rev) {
+    const buttons = page.locator(".rows button");
+    assert.equal(await buttons.count(), 100);
+    for (let n = 100; n <= 1000; n += 100) {
+      await buttons.nth(n - 1).scrollIntoViewIfNeeded();
+      await buttons.nth(Math.min(n + 100, 1006) - 1).waitFor({ state: "attached" });
+    }
+    assert.equal(await buttons.count(), 1006);
     const search = page.getByLabel("거래 찾기");
     await search.fill("합성문구점999");
     const single = page.locator(".rows button");

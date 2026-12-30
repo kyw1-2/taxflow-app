@@ -12,6 +12,8 @@ const web = path.resolve(import.meta.dirname, "..");
 const root = path.resolve(web, "../..");
 const args = process.argv.slice(2);
 const rev = ["026a8ad", "f2c17be"].includes(args[0]) ? args.shift() : null;
+// 연도가 바뀌어도 가족 공제 질문과 카드 내역의 기간이 같아야 한다.
+const today = "2026-12-30";
 const parent = realpathSync(path.join(web, "node_modules"));
 const dir = mkdtempSync(path.join(parent, ".journeys-"));
 const dist = path.join(dir, "web");
@@ -25,13 +27,12 @@ try {
       }
     } }] : [] });
   const { buildServer } = await import("../../../services/api/src/server.ts");
-  const { withWorkspace, todayKst } = await import("../../../services/api/src/store.ts");
+  const { withWorkspace } = await import("../../../services/api/src/store.ts");
   api = await buildServer();
   const base = await api.listen({ host: "127.0.0.1", port: 0 });
   const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find(p => p && existsSync(p));
   browser = await chromium.launch({ executablePath });
   for (const name of args.length ? args : ["salary", "design", "cafe", "shop"]) {
-    const today = todayKst();
     await withWorkspace(null, w => Object.assign(w, { mode: null, business: createBook(today), personal: createPersonalBook(today) }));
     const width = ["salary", "cafe"].includes(name) ? 390 : 1440;
     const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: width === 390, locale: "ko-KR", reducedMotion: "reduce" });
@@ -40,7 +41,7 @@ try {
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
     try {
-      if (name === "large") await (await import("./large.mjs")).large(page, base);
+      if (name === "large") await (await import("./large.mjs")).large(page, base, withWorkspace, rev);
       else await journey(name, page, base, today);
       assert.deepEqual(errors, []);
     } catch (error) {
@@ -141,6 +142,17 @@ async function journey(name, page, base, today) {
   }
   if (!personal) await click(button("없어요"));
   await page.locator(".missing").waitFor({ state: "hidden" });
+  const final = await state();
+  const form = personal ? (name === "salary" ? "deduction" : "income-simple") : "vat";
+  assert.equal(await page.getByRole("link", { name: "PDF 받기", exact: true }).getAttribute("href"), `/api/forms/${form}.pdf?download=1`);
+  if (personal) {
+    assert.equal(final.personal.person.name, values.이름);
+    assert.equal(final.business.entries.length, 0);
+  } else {
+    assert.equal(final.business.entries.filter(e => e.check).length, 0);
+    assert.equal(final.personal.pays.length, 0);
+    assert.equal(final.business.answers.vatPrepaid, 0);
+  }
   const download = page.waitForEvent("download");
   await click(page.getByRole("link", { name: "PDF 받기", exact: true }));
   const bytes = Buffer.concat(await Array.fromAsync(await (await download).createReadStream()));
