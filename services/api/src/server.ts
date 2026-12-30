@@ -564,7 +564,9 @@ export async function buildServer(): Promise<FastifyInstance> {
 
 async function start(): Promise<void> {
   if (!SHARED) {
-    const from = await inheritLedger().catch((error) => { console.error("예전 장부를 이어받지 못했어요.", error); return null; });
+    const from = await inheritLedger().catch(() => {
+      throw new Error("예전 장부를 다 복사하지 못했어요. 예전 앱을 닫고 원본과 저장 공간을 확인한 뒤 다시 켜 주세요.");
+    });
     if (from) console.log(`${from}의 장부를 복사해 이어서 써요. 예전 폴더는 그대로 있어요.`);
   }
   const app = await buildServer();

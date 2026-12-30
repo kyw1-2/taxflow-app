@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { copyFile, constants, mkdir, readFile, readdir, rename, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, writeFile, constants } from "node:fs/promises";
 import path from "node:path";
 import { crc32 } from "node:zlib";
 import {
@@ -8,7 +8,7 @@ import {
 } from "@taxflow/tax-core";
 import { z } from "zod";
 import { ArchiveError, type Member, members } from "./archive";
-import { type Mode, type Workspace, DATA_DIR, REPO_ROOT, readOriginal, saveOriginal, todayKst } from "./store";
+import { type Mode, type Workspace, DATA_DIR, REPO_ROOT, syncDirectory, readOriginal, saveOriginal, todayKst } from "./store";
 import { MAX_SHARED_DOCS, refreshTables } from "./upload";
 
 /** 받은 원본 크기 합계의 한도. 백업 하나를 메모리에 올려 읽을 수 있는 크기로 둔다. */
@@ -202,7 +202,15 @@ export async function readBackup(data: Buffer, limit: number) {
 }
 
 const RELEASE = /^taxflow-\d+(?:\.\d+)+(?: \d+)?$/;
-const text = (file: string) => readFile(file, "utf8").catch(() => null);
+const infoOf = (file: string) => lstat(file).catch((error: NodeJS.ErrnoException) => {
+  if (error.code === "ENOENT") return null;
+  throw error;
+});
+async function regular(file: string) {
+  if (!(await infoOf(file))?.isFile()) throw new Error("이어받을 원본을 찾지 못했어요.");
+  const handle = await open(file,constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try { return await handle.readFile(); } finally { await handle.close(); }
+}
 
 /**
  * 새 버전을 처음 켰는데 옆에 예전 버전 폴더가 있으면 가장 최근에 쓴 장부를 복사해 이어 쓴다.
@@ -210,38 +218,73 @@ const text = (file: string) => readFile(file, "utf8").catch(() => null);
  */
 export async function inheritLedger(root = REPO_ROOT, dir = DATA_DIR): Promise<string | null> {
   if (dir !== path.join(root, ".data") || !RELEASE.test(path.basename(root))) return null;
-  if ((await readdir(dir).catch(() => [])).length) return null;
+  const current = await infoOf(dir);
+  if (current && (!current.isDirectory() || (await readdir(dir)).length)) return null;
   const parent = path.dirname(root);
   const found: { from: string; name: string; at: number }[] = [];
   for (const name of await readdir(parent).catch(() => [] as string[])) {
     if (name === path.basename(root) || !RELEASE.test(name)) continue;
     const from = path.join(parent, name, ".data");
-    const info = await stat(path.join(from, "workspace.json")).catch(() => null);
+    if (!(await infoOf(path.join(parent,name)))?.isDirectory() || !(await infoOf(from))?.isDirectory()) continue;
+    const info = await infoOf(path.join(from, "workspace.json"));
     if (info?.isFile()) found.push({ from, name, at: info.mtimeMs });
   }
   const latest = found.sort((a, b) => b.at - a.at)[0];
   if (!latest) return null;
-  const draft = `${dir}.part`;
-  const source = path.join(latest.from, "workspace.json");
-  try {
-    for (let tries = 0; tries < 3; tries += 1) {
-      await rm(draft, { recursive: true, force: true });
-      await mkdir(path.join(draft, "originals"), { recursive: true, mode: 0o700 });
-      const before = await text(source);
-      if (before === null || (JSON.parse(before) as Workspace).version !== 2) return null;
-      await copyFile(source, path.join(draft, "workspace.json"));
-      for (const id of await readdir(path.join(latest.from, "originals")).catch(() => [] as string[])) {
-        await copyFile(path.join(latest.from, "originals", id), path.join(draft, "originals", id), constants.COPYFILE_FICLONE).catch((error: NodeJS.ErrnoException) => {
-          if (error.code !== "ENOENT") throw error;
-        });
-      }
-      // 예전 앱이 아직 켜져 있어 그사이 장부가 바뀌었으면 다시 복사한다.
-      if (await text(source) !== before || await text(path.join(draft, "workspace.json")) !== before) continue;
-      await rename(draft, dir);
-      return latest.name;
+  const source = path.join(latest.from,"workspace.json");
+  // 복사 중단 후 남은 임시 폴더는 입력으로 쓰지 않는다. 동시에 켠 앱과 작업 공간을 공유하지 않는다.
+  await mkdir(root,{recursive:true});
+  await rm(dir+".part",{recursive:true,force:true});
+  for (const name of await readdir(root)) {
+    const pid = name.match(/^\.data\.part-(\d+)-[a-zA-Z0-9]{6}$/)?.[1];
+    if (!pid) continue;
+    try { process.kill(Number(pid),0); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code==="ESRCH") await rm(path.join(root,name),{recursive:true,force:true});
     }
-    return null;
-  } finally {
-    await rm(draft, { recursive: true, force: true }).catch(() => undefined);
   }
+  for (let retry=0; retry<3; retry++) {
+    const draft = await mkdtemp(dir+".part-"+process.pid+"-");
+    const before = await regular(source).catch(async error => { await rm(draft,{recursive:true}); throw error; });
+    try {
+      const parsed = fileSchema.parse(JSON.parse(before.toString("utf8")));
+      if (!parsed.business || !parsed.personal) throw new Error(notBackup);
+      const dest = path.join(draft,"originals");
+      await mkdir(dest,{mode:0o700});
+      const origin = path.join(latest.from,"originals");
+      const originalDir = await infoOf(origin);
+      if (originalDir && !originalDir.isDirectory()) throw new Error(notBackup);
+      for (const book of [parsed.business,parsed.personal]) {
+        for (const doc of book.docs) {
+          if (book.demo && !doc.size) continue;
+          for (const id of [doc.id,doc.previewId]) {
+            if (!id) continue;
+            const data = await regular(path.join(origin,id));
+            if (id===doc.id && (doc.size !== data.length || createHash("sha256").update(data).digest("hex") !== doc.sha256)) {
+              throw new Error(notBackup);
+            }
+            await writeFile(path.join(dest,id),data,{flag:"wx",mode:0o600,flush:true});
+          }
+        }
+      }
+      await syncDirectory(dest);
+      // 삭제 직전의 임시 복원본은 새 앱으로 옮기지 않는다.
+      const {before: _undo,...snapshot} = parsed;
+      await writeFile(path.join(draft,"workspace.json"),JSON.stringify(snapshot),{mode:0o600,flush:true});
+      await syncDirectory(draft);
+      if (!(await regular(source)).equals(before)) continue;
+      try { await rename(draft,dir); }
+      catch (error) {
+        if ((await infoOf(path.join(dir,"workspace.json")))?.isFile()) return null;
+        throw error;
+      }
+      await syncDirectory(root);
+      return latest.name;
+    } catch (error) {
+      if ((await regular(source)).equals(before)) throw error;
+    } finally {
+      await rm(draft,{recursive:true,force:true});
+    }
+  }
+  throw new Error("복사하는 동안 장부가 계속 바뀌었어요.");
 }

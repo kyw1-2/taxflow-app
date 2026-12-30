@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, symlink, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import JSZip from "jszip";
 import { PDFDocument } from "pdf-lib";
-import { calculateIncome, calculateVat, type Book, type Entry } from "../index";
+import { createHash } from "node:crypto";
+import { createBook, createPersonalBook, calculateIncome, calculateVat, type Book, type Entry } from "../index";
 
 let dir: string;
 let app: FastifyInstance;
@@ -139,7 +140,10 @@ it("새 버전 폴더를 처음 켜면 가장 최근 장부를 복사하고 예�
   const make = async (version: string, name: string) => {
     const data = path.join(dir, `taxflow-${version}`, ".data");
     await mkdir(path.join(data, "originals"), { recursive: true });
-    await writeFile(path.join(data, "workspace.json"), JSON.stringify({ version: 2, name }));
+    const business = createBook("2026-02-01");
+    business.docs.push({id:"one",name,ext:"txt",size:Buffer.byteLength(name),sha256:createHash("sha256").update(name).digest("hex"),
+      uploadedAt:"2026-02-01",status:"done",type:"table",fields:[],message:"",entryCount:0,duplicateCount:0});
+    await writeFile(path.join(data, "workspace.json"), JSON.stringify({version:2,mode:"business",business,personal:createPersonalBook("2026-02-01")}));
     await writeFile(path.join(data, "originals", "one"), name);
     return data;
   };
@@ -226,4 +230,31 @@ it("복원 시 문서 번호와 같은 상호는 바꾸지 않는다", async () 
   const file = (await send("GET","/api/backup.zip")).rawPayload;
   const response = await sendFile("/api/restore","backup.zip",file);
   expect(response.json().business.profile.name).toBe(name);
+});
+
+it("이어받을 원본이 빠졌거나 링크이면 새 장부를 만들지 않고 다음 실행에서 재시도", async () => {
+  const parent = await mkdtemp(path.join(dir,"versions-"));
+  const old = path.join(parent,"taxflow-2.3.0",".data");
+  const root = path.join(parent,"taxflow-2.4.0");
+  const data = path.join(root,".data");
+  await mkdir(path.join(old,"originals"),{recursive:true});
+  await mkdir(root);
+  await send("POST","/api/mode",{mode:"business"});
+  await send("POST","/api/clear",{mode:"business"});
+  const raw = table("2025-09-11,손님,50000,5000,55000,12345678");
+  await sendFile("/api/documents","매출.csv",raw);
+  const snapshot = (await send("GET","/api/state")).json();
+  await writeFile(path.join(old,"workspace.json"),JSON.stringify(snapshot));
+  const file = path.join(old,"originals",snapshot.business.docs[0].id);
+  await expect(inheritLedger(root,data)).rejects.toThrow();
+  await writeFile(path.join(parent,"outside"),raw);
+  await symlink(path.join(parent,"outside"),file);
+  await expect(inheritLedger(root,data)).rejects.toThrow();
+  expect(await readdir(root)).not.toContain(".data");
+  await rm(file);
+  await writeFile(file,raw);
+  const results = await Promise.all([inheritLedger(root,data),inheritLedger(root,data)]);
+  expect(results.filter(Boolean)).toEqual(["taxflow-2.3.0"]);
+  expect(await readFile(path.join(data,"originals",path.basename(file)),"utf8")).toBe(raw);
+  expect(await readFile(file,"utf8")).toBe(raw);
 });

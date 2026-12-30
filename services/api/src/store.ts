@@ -119,7 +119,7 @@ async function readWorkspace(visitor: string | null): Promise<Workspace> {
   }
 }
 
-async function syncDirectory(dir: string) {
+export async function syncDirectory(dir: string) {
   if (process.platform === "win32") return;
   const handle = await open(dir, "r");
   try { await handle.sync(); } finally { await handle.close(); }
