@@ -1,6 +1,6 @@
 import { type FormEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, CircleAlert, Plus, Search, Trash2 } from "lucide-react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import clsx from "clsx";
 import { toast } from "sonner";
 import {
@@ -256,7 +256,8 @@ function EntrySheet({ entry, onClose, remaining }: { entry: Entry; onClose: () =
             </select>
           </label>
           {status && <p className={clsx("vat-line", status.ok && "ok")}>
-            {otherYear ? "다른 연도 자료예요. 해당 연도로 바꿔 공제 여부를 확인하세요." : status.ok ? `매입세액 ${won(entry.vat)} 공제 추정` : status.why}
+            {otherYear ? <Link className="text-link" to="/settings#period">다른 연도예요. 신고 연도 변경</Link> : status.ok ? `매입세액 ${won(entry.vat)} 공제 추정` : status.why}
+            {!otherYear && status.why.startsWith("차 종류") && <Link className="text-link" to="/settings#vehicle"> 차 종류 고르기</Link>}
           </p>}
         </>
       )}
@@ -363,7 +364,7 @@ export function CashEntry({ onClose }: { onClose: () => void }) {
       <label className="field"><span>거래처 (선택)</span><input name="merchant" maxLength={120} autoComplete="off" /></label>
       <button type="submit" className="button big" disabled={busy}>저장</button>
       {saved.count > 0 && <p role="status" className="vat-line ok">{won(saved.total)} 저장했어요 · 총 {saved.count}건</p>}
-      {saved.count > 0 && overlaps > 0 && <p role="status" className="alert">올린 매출과 겹칠 수 있는 {overlaps}건은 계산에서 뺐어요. ‘확인할 것’에서 확인해 주세요.</p>}
+      {saved.count > 0 && overlaps > 0 && <p role="status" className="alert">올린 매출과 겹칠 수 있는 {overlaps}건은 계산에서 뺐어요. <Link className="text-link" to="/files?show=review" onClick={onClose}>확인할 거래 보기</Link></p>}
     </fieldset></form>
   </Sheet>;
 }

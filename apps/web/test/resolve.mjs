@@ -88,3 +88,37 @@ export async function culturePayment({page,base,state,seed,api}) {
   assert.ok(after.refund>before.refund);
   assert.doesNotMatch(after.reviewReasons.join(),/문화체육 합계/);
 }
+
+export async function entryRoutes({page,base,state,seed,api}) {
+  const { createBook, calculateVat }=await import("@taxflow/tax-core");
+  const b=state.business=createBook("2026-12-30");
+  const row={id:"s",docIds:["d"],date:"2026-09-02",merchant:"합성판매",use:"business",direction:"sale",supply:100_000,vat:10_000,total:110_000,account:"sales",reason:"",evidence:"card"};
+  b.entries=[row,{...row,id:"v",direction:"purchase",merchant:"합성정비",account:"vehicle"}];
+  await seed();
+  await page.goto(base+"/files");
+  const sheet=page.getByRole("dialog");
+  const open=page.getByRole("button",{name:/거래 직접 적기/});
+  await open.first().click();
+  await sheet.locator('[name="total"]').fill("110000");
+  await sheet.locator('[name="date"]').fill(row.date);
+  await sheet.getByRole("button",{name:"저장",exact:true}).click();
+  await sheet.getByText(/올린 매출과/).waitFor();
+  const review=sheet.locator('a[href="/files?show=review"]');
+  assert.equal(await review.count(),1,"중복 안내에서 확인할 거래로 이동");
+  await review.click();
+  await page.locator(".rows button").first().click();
+  const done=page.waitForResponse("**/api/entries/*");
+  await sheet.getByRole("button",{name:/따로 판 돈/}).click();
+  await done;
+  const before=(await api("/api/state")).business;
+  assert.equal(calculateVat(before).outputVat,20_000);
+  await page.goto(base+"/files");
+  await page.getByText("합성정비",{exact:true}).first().click();
+  const vehicle=sheet.locator('a[href="/settings#vehicle"]');
+  assert.equal(await vehicle.count(),1,"차량 안내에서 차종 선택으로 이동");
+  await vehicle.click();
+  const saved=page.waitForResponse("**/api/answers");
+  await page.locator("#vehicle select").selectOption("deductible");
+  await saved;
+  assert.equal(calculateVat((await api("/api/state")).business).inputVat,10_000);
+}
