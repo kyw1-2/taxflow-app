@@ -61,6 +61,9 @@ it("간이·면세 엑셀은 일반과세자용 열을 빼고 이름에 신고 �
     expect.soft(heads.filter(head => /\d기|부가세 기간|부가세 공제/.test(head))).toEqual([]);
     expect(ledger.getRow(2).getCell(heads.indexOf("연간 매출") + 1).value).toBe(22000);
     const column = (sheet: string, at: number) => { const found: string[] = []; wb.getWorksheet(sheet)!.eachRow(row => found.push(row.getCell(at).text)); return found; };
+    const halves: string[] = [];
+    wb.eachSheet(sheet => sheet.eachRow(row => row.eachCell(cell => { if (/^\d{4}년 [12]기$/.test(cell.text)) halves.push(`${sheet.name} ${cell.address}`); })));
+    expect.soft(halves).toEqual([]);
     const blanks: string[] = [];
     wb.getWorksheet("요약")!.eachRow(row => { if (row.getCell(1).text === "필수 빈칸") blanks.push(row.getCell(4).text); });
     expect.soft(blanks.length).toBeGreaterThan(0);
