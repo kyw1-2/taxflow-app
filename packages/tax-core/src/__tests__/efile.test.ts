@@ -267,6 +267,23 @@ it("102 원시 바이트 · 음식점 카드매출과 0.5% 매입공제의 원 �
   expect(+main.slice(457, 472)).toBe(104_450);
 });
 
+it("주소·전화번호는 첨부 명세에서 요구할 때만 막는다", async () => {
+  const book = demo();
+  Object.assign(book.profile, { address: "", mobile: "", phone: "" });
+  book.entries = book.entries.filter(e => e.direction === "purchase" && e.use === "business").slice(0, 1);
+  buy(book, { evidence: "card", registered: true });
+  book.entries.shift();
+  const head = read((await build(book)).path)[0]!.fields;
+  expect(head["사업장소재지"]).toBe("");
+  expect(head["사업장전화번호"]).toBe("");
+  buy(book, {});
+  expect(efile.efileBlock(book, today)).toMatch(/주소/);
+  book.profile.address = "합성시";
+  expect(efile.efileBlock(book, today)).toBeNull();
+  buy(book, { evidence: "invoice", vat: 0, total: 100_000 });
+  expect(efile.efileBlock(book, today)).toMatch(/전화번호/);
+});
+
 it("긴 이름은 글자를 깨지 않고 칸 크기에 맞춘다", () => {
   expect(efile.fit("가나다라마바사 아자", 15)).toBe("가나다라마바사");
   expect(efile.fit("  A 가 나 ", 6)).toBe("A 가");

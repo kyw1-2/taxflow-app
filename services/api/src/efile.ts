@@ -91,16 +91,21 @@ export function efileBlock(book: Book, today = todayKst()): string | null {
   const key = `${book.period.year}-${general ? book.period.half : "simplified"}`;
   const due = [form.due, book.vatFilingDates?.[key] ?? ""].sort().at(-1)!;
   if (today > due) return `신고 기한(${day(due)})이 지났어요. 기한후신고는 가산세를 계산해야 해서 홈택스에서 직접 해 주세요.`;
-  const blanks = form.missing.filter(item => !item.optional && item.key !== "sales").map(item => item.label);
+  const rows = book.entries.filter(entry => entry.date >= start && entry.date <= end && entry.use !== "personal" && entry.check !== SALES_INCLUDED);
+  // HEAD 17·18은 공란 허용. 세금계산서 표지와 계산서 제출자 레코드에만 별도 요건이 있다.
+  const taxTable = rows.some(e => e.evidence === "tax_invoice");
+  const invoiceTable = rows.some(e => e.evidence === "invoice" && e.direction === "purchase");
+  const blanks = form.missing.filter(item => !item.optional && item.key !== "sales" && item.key !== "address").map(item => item.label);
   if (!isBizNo(digits(profile.bizNo))) blanks.push("사업자등록번호 10자리");
   if (!/^\d{6}$/.test(digits(profile.industryCode))) blanks.push("업종코드 6자리");
-  if (!/^\d{7,14}$/.test(digits(profile.phone) || digits(profile.mobile))) blanks.push("전화번호");
-  for (const [label, value] of [["상호", profile.name], ["대표자", profile.owner], ["사업장 주소", profile.address], ["업태", profile.bizType], ["종목", profile.bizItem]] as const)
+  if ((invoiceTable || taxTable) && !profile.address.trim()) blanks.push("사업장 주소");
+  const phone = digits(profile.phone) || digits(profile.mobile);
+  if ((invoiceTable || phone) && !/^\d{7,14}$/.test(phone)) blanks.push("전화번호");
+  for (const [label, value] of [["상호", profile.name], ["대표자", profile.owner], ["업태", profile.bizType], ["종목", profile.bizItem]] as const)
     if (!value.trim()) blanks.push(label);
   if (blanks.length) return `먼저 채워 주세요: ${[...new Set(blanks)].join(", ")}`;
   if (form.estimateOnly) return "아직 확인할 내용이 있어요. 아래 안내를 먼저 풀어 주세요.";
 
-  const rows = book.entries.filter(entry => entry.date >= start && entry.date <= end && entry.use !== "personal" && entry.check !== SALES_INCLUDED);
   const waiting = rows.filter(entry => entry.check);
   if (waiting.length) return `원본을 확인할 거래가 있어요: ${names(waiting)}`;
   const sales = rows.filter(entry => entry.direction === "sale"), buys = rows.filter(entry => entry.direction === "purchase");
