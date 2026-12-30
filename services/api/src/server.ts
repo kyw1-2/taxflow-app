@@ -628,7 +628,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   });
   app.get("/api/forms/:id", async (request, reply) => {
     const id = idOf(request).replace(/\.pdf$/, "") as FormId;
-    if (!(id in FORM_FILES)) throw new UserError("없는 서식이에요.", 404);
+    if (!Object.hasOwn(FORM_FILES, id)) throw new UserError("없는 서식이에요.", 404);
     const workspace = await loadWorkspace(visitorOf(request, reply));
     const { name, bytes } = await renderForm(id, workspace);
     const download = (request.query as { download?: string }).download === "1";
