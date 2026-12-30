@@ -149,9 +149,9 @@ export function SettingsPage() {
             ? "체험용 서버예요. 올린 자료는 이 브라우저에서만 보이고, 하루 동안 쓰지 않으면 지워져요."
             : "올린 파일과 계산은 이 컴퓨터에만 저장돼요. 바깥으로 보내지 않아요."} 원본 파일에는 주민등록번호도 남을 수 있어요. 민감한 정보는 가리고 올려 주세요.
         </p>
-        {(book.docs.length > 0 || (personal && (box.personal.answers.gross !== null || box.personal.items.length > 0))) && (armed ? (
+        {(book.docs.length > 0 || (personal ? box.personal.answers.gross !== null || box.personal.items.length > 0 : box.business.entries.length > 0)) && (armed ? (
           <div className="danger-ask">
-            <p>{personal ? "개인" : "사업자"} 자료 {book.docs.length}개와 답한 내용이 모두 지워져요. 되돌릴 수 없어요.</p>
+            <p>{personal ? "개인" : "사업자"} 장부에 올린 파일 {book.docs.length}개와 직접 적은 내역, 답한 내용이 모두 지워져요. 되돌릴 수 없어요.</p>
             <button type="button" className="button danger solid" onClick={() => { setArmed(false); void act("POST", "/api/clear", { mode }, "모두 지웠어요"); }}>모두 지우기</button>
             <button type="button" className="button quiet" onClick={() => setArmed(false)}>그대로 두기</button>
           </div>

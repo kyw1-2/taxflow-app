@@ -9,7 +9,7 @@ import * as flows from "./flows.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const today = "2026-10-14";
-const tests = ["family", "reviews", "lockedFiles", "materials"];
+const tests = ["family", "reviews", "lockedFiles", "materials", "cash"];
 const server = await createServer({ root, configFile: false, envDir: false, server: { host: "127.0.0.1", port: 0, hmr: false } });
 let browser;
 try {

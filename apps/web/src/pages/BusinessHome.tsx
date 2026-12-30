@@ -24,7 +24,7 @@ export function BusinessHome() {
     savings: buildSavings(book, today).filter((saving) => saving.state !== "done" && saving.id !== "review").slice(0, 3),
   }), [book, today]);
 
-  if (book.docs.length === 0) {
+  if (!book.docs.length && !book.entries.length) {
     return (
       <div className="page empty">
         <UploadReportCard />

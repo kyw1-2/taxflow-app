@@ -1,5 +1,39 @@
 import assert from "node:assert/strict";
 
+export async function cash({ page, base, state, look }) {
+  const sent = [];
+  const sample = state.business.entries[0];
+  Object.assign(state.business, { entries: [], docs: [], demo: false });
+  await page.route("**/api/entries", route => {
+    const data = route.request().postDataJSON();
+    sent.push(data);
+    state.business.entries.push({ ...sample, ...data, id: `sale-${sent.length}`, merchant: data.merchant || "현금 매출", docIds: [] });
+    return route.fulfill({ json: state });
+  });
+  await page.goto(`${base}/files`);
+  await page.getByText("거래 직접 적기").click();
+  const amount = page.locator("[name=total]:focus");
+  await amount.fill("18000");
+  await look("cash");
+  await amount.press("Enter");
+  await page.getByText(/총 1건/).waitFor();
+  assert.equal(await amount.inputValue(), "");
+  assert.deepEqual(sent, [{ direction: "sale", date: state.today, total: 18000, evidence: "etc", merchant: "" }]);
+  await amount.fill("26000");
+  await page.getByLabel("거래처 (선택)").fill("합성상사");
+  await page.getByRole("button", { name: "저장", exact: true }).click();
+  await page.getByText(/총 2건/).waitFor();
+  assert.equal(sent[1].merchant, "합성상사");
+  await page.keyboard.press("Escape");
+  await page.getByText("현금 매출").waitFor();
+  await page.goto(base);
+  await page.locator(".hero").waitFor();
+  state.mode = "personal";
+  await page.goto(`${base}/files`);
+  await page.getByText("금액 직접 적기").waitFor();
+  assert.equal(await page.getByText("거래 직접 적기").count(), 0);
+}
+
 export async function materials({ page, base, state, look }) {
   // 공통 틀은 빈 배열을 준다. 브라우저에서만 합성 목록으로 바꾼다.
   await page.route(/\/tax-core\/src\/materials\.ts(\?.*)?$/, r => r.fulfill({ contentType: "text/javascript", body: `

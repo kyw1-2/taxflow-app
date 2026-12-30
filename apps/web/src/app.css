@@ -208,6 +208,14 @@ svg { flex: none; }
 .basis { font-size: 0.9375rem; color: var(--sub); display: flex; flex-wrap: wrap; gap: 0 10px; align-items: center; }
 
 /* 자료 */
+.file-actions { display: flex; gap: 10px; }
+.file-actions .upload-bar { flex: 1; }
+.file-actions:has(.button) .upload-bar span:not(.progress) { display: none; }
+.entry-kind { display: grid; grid-template-columns: 2fr 3fr; gap: 10px; }
+@media (max-width: 480px) {
+  .file-actions { display: grid; }
+  .file-actions .upload-bar { min-height: 54px; justify-content: center; }
+}
 .filters { display: grid; gap: 12px; }
 .chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -20px; padding: 2px 20px; }
 .chip { flex: none; display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border-radius: 22px; background: var(--wash); font-weight: 600; font-size: 0.9375rem; }

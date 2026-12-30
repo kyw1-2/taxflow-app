@@ -241,6 +241,49 @@ const SHOWS: { value: Show; label: string }[] = [
 ];
 const STEP = 100;
 
+function CashEntry({ onClose }: { onClose: () => void }) {
+  const { box, act } = useBox();
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState({ count: 0, total: 0 });
+  const save = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (busy) return;
+    const form = event.currentTarget;
+    const amount = form.querySelector<HTMLInputElement>("[name=total]")!;
+    const total = Number(amount.value.replaceAll(",", ""));
+    const data = new FormData(form);
+    setBusy(true);
+    const ok = await act("POST", "/api/entries", {
+      direction: data.get("direction"), evidence: data.get("evidence"), date: data.get("date"),
+      merchant: String(data.get("merchant")).trim(), total,
+    });
+    setBusy(false);
+    if (ok) {
+      setSaved({ count: saved.count + 1, total });
+      amount.value = "";
+      form.querySelector<HTMLInputElement>("[name=merchant]")!.value = "";
+      requestAnimationFrame(() => amount.focus());
+    }
+  };
+  return <Sheet title="거래 직접 적기" onClose={onClose} focus="[name=total]">
+    <form onSubmit={save}><fieldset className="review-form" disabled={busy}>
+      <label className="field"><span>금액 (원)</span><WonInput name="total" /></label>
+      <div className="entry-kind">
+        <label className="field"><span>구분</span><select name="direction" defaultValue="sale">
+          <option value="sale">판 돈</option><option value="purchase">쓴 돈</option>
+        </select></label>
+        <label className="field"><span>증빙</span><select name="evidence" defaultValue="etc">
+          {Object.entries(EVIDENCE_LABEL).map(([key, label]) => <option value={key} key={key}>{key === "etc" ? "현금 · 기타" : label}</option>)}
+        </select></label>
+      </div>
+      <label className="field"><span>거래일</span><input type="date" name="date" required defaultValue={box.today} max={box.today} /></label>
+      <label className="field"><span>거래처 (선택)</span><input name="merchant" maxLength={120} autoComplete="off" /></label>
+      <button type="submit" className="button big" disabled={busy}>저장</button>
+      {saved.count > 0 && <p role="status" className="vat-line ok">{won(saved.total)} 저장했어요 · 총 {saved.count}건</p>}
+    </fieldset></form>
+  </Sheet>;
+}
+
 function Entries() {
   const { box } = useBox();
   const { business: book } = box;
@@ -488,6 +531,7 @@ function Docs({ docs }: { docs: Doc[] }) {
 
 export function FilesPage() {
   const { box } = useBox();
+  const [writing, setWriting] = useState(false);
   const personal = box.mode === "personal";
   const docs = personal ? box.personal.docs : box.business.docs;
   const wait = docs.some((doc) => doc.unsure || doc.status === "failed");
@@ -496,7 +540,11 @@ export function FilesPage() {
   return (
     <div className="page">
       <header className="page-head"><h1>자료</h1></header>
-      <UploadButton />
+      <div className="file-actions">
+        <UploadButton />
+        {!personal && <button type="button" className="button quiet" onClick={() => setWriting(true)}><Plus size={18} aria-hidden />거래 직접 적기</button>}
+      </div>
+      {!personal && writing && <CashEntry onClose={() => setWriting(false)} />}
       <UploadReportCard />
       <Segmented label="보기" value={tab} onChange={(next) => setParams(next === "docs" ? { show: "docs" } : {})} options={[{ value: "read", label: personal ? "정리된 내용" : "거래" }, { value: "docs", label: `올린 파일 ${docs.length}${wait ? " · 확인 필요" : ""}` }]} />
       {tab === "docs" ? <Docs docs={docs} /> : personal ? <PersonalItems /> : <Entries />}
