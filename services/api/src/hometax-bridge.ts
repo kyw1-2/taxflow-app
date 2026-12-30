@@ -119,11 +119,11 @@ async function open(site: Site) {
 
 interface Frame { session: string; context: number }
 interface Flow { root: string; moved: boolean; beforeClick?: Set<string>; mine: number }
-interface Look { signedIn: boolean; expired: boolean; menu: boolean; candidate: boolean; occupied: boolean }
+interface Look { vatMenu: boolean; signedIn: boolean; expired: boolean; menu: boolean; candidate: boolean; occupied: boolean }
 
 // 한 번에 한 화면 안에서만 찾는다. 다른 프레임의 안내문과 첨부 칸을 짝짓지 않는다.
 // 파일 칸은 숨겨져 있을 수 있다. 검증 단추는 보여야 하며 파일 선택 전 비활성일 수 있다.
-const inspect = (action: "look" | "menu" | "file") => `(() => {
+const inspect = (action: "look" | "menu" | "file", ext: string) => `(() => {
   const visible = e => e.getClientRects().length && getComputedStyle(e).visibility === "visible";
   for (let w = window; w !== w.top && w.frameElement; w = w.parent) if (!visible(w.frameElement)) return null;
   const compact = s => s.replace(/\\s+/g, "");
@@ -131,25 +131,26 @@ const inspect = (action: "look" | "menu" | "file") => `(() => {
   const expired = /로그인(이|시간이|시간|세션이)?(만료|필요)|세션(이)?만료|다시로그인|로그아웃되었/.test(text);
   const controls = [...document.querySelectorAll("a,button,input[type=button],[role=button],[role=tab]")].filter(visible);
   const label = e => compact(e.value || e.innerText || "");
-  const menus = controls.filter(e => /^파일변환신고(\\(회계프로그램\\))?$/.test(label(e)) && !e.matches(":disabled"));
+  const menus = controls.filter(e => /^파일변환신고(\\(회계프로그램\\)|회계프로그램)?$/.test(label(e)) && !e.matches(":disabled"));
   const buttons = controls.filter(e => /^형식검증(하기)?$/.test(label(e)));
   const files = [...document.querySelectorAll("input[type=file]:not(:disabled)")];
   const input = files[0];
   const vat = /부가가치세(과세)?(전자)?(파일)?변환신고/.test(text) &&
     !/(종합소득세|법인세|원천세)(전자)?(파일)?변환신고/.test(text);
-  const candidate = !expired && vat && buttons.length === 1 && files.length === 1 &&
+  const accepts = !input?.accept || input.accept.split(",").some(a => [${JSON.stringify(ext)}, "*/*", "application/octet-stream"].includes(a.trim().toLowerCase()));
+  const candidate = !expired && accepts && vat && buttons.length === 1 && files.length === 1 &&
     !input.multiple && (input.form ?? null) === (buttons[0].closest("form") ?? null);
   if ("${action}" === "file") return candidate && !input.files.length ? input : null;
   if ("${action}" === "menu") {
     if (expired || menus.length !== 1) return false;
     menus[0].click(); return true;
   }
-  return { signedIn: text.includes("로그아웃"), expired, menu: menus.length === 1,
+  return { vatMenu: compact(document.title).includes("부가가치세신고>부가가치세과세신고"), signedIn: text.includes("로그아웃"), expired, menu: menus.length === 1,
     candidate, occupied: candidate && !!input.files.length };
 })()`;
 
-const evaluate = async (browser: Chrome, frame: Frame, action: "look" | "menu" | "file") =>
-  (await browser.send("Runtime.evaluate", { contextId: frame.context, expression: inspect(action),
+const evaluate = async (browser: Chrome, frame: Frame, file: string, action: "look" | "menu" | "file") =>
+  (await browser.send("Runtime.evaluate", { contextId: frame.context, expression: inspect(action, path.extname(file).toLowerCase()),
     returnByValue: action !== "file", userGesture: action === "menu" }, frame.session)).result as Json;
 
 async function advance(browser: Chrome, site: Site, file: string, flow: Flow): Promise<UploadStep> {
@@ -171,7 +172,7 @@ async function advance(browser: Chrome, site: Site, file: string, flow: Flow): P
         if (!onSite(node.frame.url, site)) return;
         const world = await browser.send("Page.createIsolatedWorld", { frameId: node.frame.id, worldName: "taxflow" }, session);
         const frame = { session, context: world.executionContextId };
-        const look: Look | null = (await evaluate(browser, frame, "look")).value;
+        const look: Look | null = (await evaluate(browser, frame, file, "look")).value;
         if (!look) return;
         seen.push({ frame, look, root: target === root });
         for (const child of node.childFrames ?? []) await walk(child);
@@ -185,13 +186,15 @@ async function advance(browser: Chrome, site: Site, file: string, flow: Flow): P
       flow.moved = true;
     } else if (!flow.beforeClick) {
       const menus = seen.filter(s => s.root && s.look.menu);
-      if (root.url.split("#")[0] === site.filing && menus.length === 1 && (await evaluate(browser, menus[0]!.frame, "menu")).value)
+      // 홈택스의 공통 화면(index_pp) 안에서 열면 주소 대신 부가세 메뉴 제목으로 구분한다.
+      const vatMenu = root.url.split("#")[0] === site.filing || seen.some(s => s.root && s.look.vatMenu);
+      if (vatMenu && menus.length === 1 && (await evaluate(browser, menus[0]!.frame, file, "menu")).value)
         flow.beforeClick = new Set(targets.map(t => t.targetId));
     } else {
       const options = seen.filter(s => s.look.candidate);
       if (options.length !== 1 || options[0]!.look.occupied) return "menu";
       const { frame } = options[0]!;
-      const { objectId } = await evaluate(browser, frame, "file");
+      const { objectId } = await evaluate(browser, frame, file, "file");
       if (objectId && flow.mine === run) {
         await browser.send("DOM.setFileInputFiles", { objectId, files: [file] }, frame.session);
         await browser.send("Page.bringToFront", {}, frame.session).catch(() => undefined);

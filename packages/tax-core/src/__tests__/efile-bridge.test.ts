@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { createServer } from "node:http";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,11 +22,14 @@ const server = createServer((req, res) => {
     "/signed": `로그아웃<script>window.open("/tab")</script>`,
     "/tab": `로그아웃 ${form("tab")}`,
     "/vat": `로그아웃 ${input("outside")}<a href="/slow" target="${popup ? "_blank" : "box"}"
-      onclick="fetch('/event/menu')">파일 변환신고(회계프로그램)</a><iframe name="box"></iframe>`,
+      onclick="fetch('/event/menu')">${popup ? "<strong>파일변환신고</strong><p>회계프로그램</p>" : "파일 변환신고(회계프로그램)"}</a>
+      ${popup ? '<title>국세청 홈택스 - 세금신고 &gt; 부가가치세 신고 &gt; 부가가치세 과세신고(일반·간이·대리납부)</title><script>history.replaceState(null,"","/portal")</script>' : ""}
+      <iframe name="box"></iframe>`,
     "/slow": `<h1>종합소득세 파일변환신고</h1>${input("other")}${verify}
        <script>setTimeout(()=>location.replace("/expired"),300)</script>`,
     "/expired": `로그인이 만료되었습니다. ${form("expired")}<script>setTimeout(()=>location.replace("/many"),300)</script>`,
-    "/many": `${input("otherFile")}${form("ambiguous")}<script>setTimeout(()=>location.replace("/ready"),300)</script>`,
+    "/many": `${input("otherFile")}${form("ambiguous")}<script>setTimeout(()=>location.replace("/pdf"),300)</script>`,
+    "/pdf": `${form("pdf").replace("type=file", 'type=file accept=".pdf"')}<script>setTimeout(()=>location.replace("/ready"),300)</script>`,
     "/ready": form("vat"),
   };
   res.setHeader("content-type", "text/html;charset=utf-8");
@@ -46,8 +49,8 @@ beforeAll(async () => {
   const home = "http://127.0.0.1:" + address.port;
   site = { home, filing: home + "/vat", host: "127.0.0.1" };
 });
-afterAll(async () => {
-  await bridge?.closeHometax();
+afterEach(async () => { await bridge?.closeHometax(); });
+afterAll(() => {
   server.close();
   vi.unstubAllEnvs();
   rmSync(dir, { recursive: true, force: true });
