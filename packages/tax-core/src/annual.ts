@@ -131,3 +131,32 @@ export function simpleVat(book: Book) {
   return { rate,total,invoice:gross(invoiced),slips:gross(slips),issued,output,purchases,purchaseCredit,filingCredit,
     issueCredit,credits,prepaid,exempt,payable,notes,review:[...blocked,...review] };
 }
+
+/** 제19호 뒷면 작성방법 3. 같은 매출의 카드와 계산서는 계산서에 한 번만 적는다. */
+export function annualEvidence(e: Entry, book: Book) {
+  if (book.profile.taxpayer !== "exempt" || e.edited) return e.evidence;
+  const invoice = e.sources?.find(s=>s.evidence==="invoice" || s.evidence==="tax_invoice");
+  return invoice?.evidence ?? e.evidence;
+}
+
+export function exemptStatus(book: Book) {
+  const rows = book.entries.filter(e=>inYear(e,book.period.year));
+  const sales = rows.filter(e=>e.direction==="sale");
+  const buys = rows.filter(e=>e.direction==="purchase" && e.use==="business");
+  const amount = (kind: Entry["evidence"]) => gross(sales.filter(e=>annualEvidence(e,book)===kind));
+  const invoice = amount("invoice");
+  const card = amount("card");
+  const cash = amount("cash_receipt")+amount("cash_receipt_personal");
+  const total = gross(sales);
+  const eligible = buys.filter(e=>["invoice","tax_invoice","card","cash_receipt","cash_receipt_personal"].includes(annualEvidence(e,book)));
+  const received = (kind: Entry["evidence"], electronic:boolean) =>
+    gross(eligible.filter(e=>annualEvidence(e,book)===kind && e.electronic===electronic));
+  const review = annualReview(book);
+  if (sales.some(e=>annualEvidence(e,book)==="tax_invoice")) review.push("세금계산서 매출이 있어요. 과세 유형과 겸업 여부를 확인해 주세요.");
+  if (rows.some(e=>annualEvidence(e,book).endsWith("invoice") && e.electronic===undefined))
+    review.push("계산서의 전자·종이 구분이 없어요. 합계와 세부 내역을 대조해 주세요.");
+  return { total,invoice,card,cash,other:total-invoice-card-cash,proof:gross(eligible),
+    paper:received("invoice",false), electronic:received("invoice",true),
+    taxPaper:received("tax_invoice",false), taxElectronic:received("tax_invoice",true),
+    slips:gross(eligible.filter(e=>!annualEvidence(e,book).endsWith("invoice"))), review };
+}

@@ -164,7 +164,9 @@ export function addEntries(book: Book, entries: Entry[]): AddResult {
       matched.add(twin.id);
       rowIds.push(twin.id);
       duplicates += 1;
-      twin.sources = [...sourcesOf(twin), ...sourcesOf(entry).map(s => twin.manual ? { ...s, evidence: entry.evidence } : s)];
+      const preserve = book.profile.taxpayer==="exempt";
+      const originals = (row: Entry) => sourcesOf(row).map(s => preserve || twin.manual ? { evidence:row.evidence,...s } : s);
+      twin.sources = [...originals(twin), ...originals(entry)];
       twin.docIds = [...new Set([...twin.docIds, ...entry.docIds])];
       rebuild(twin);
       continue;

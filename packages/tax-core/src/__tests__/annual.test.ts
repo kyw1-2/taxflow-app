@@ -100,3 +100,45 @@ it("간이·면세 자료는 연간, 일반은 반기",()=>{
     expect(businessMaterials(b,"2027-01-01").find(m=>m.id==="sales")?.state).toBe(type==="general"?"maybe":"done");
   }
 });
+
+import { addEntries, businessForms, exemptStatus } from "../index";
+
+it("국세청 학원 작성 예시 2021년 수입 4,130만원·적격증명 320만원",()=>{
+  const b=store("exempt",2021);
+  b.profile.bizType="학원";
+  b.entries=[row(36_000_000,{date:"2021-01-01",evidence:"card"}),
+    row(5_300_000,{date:"2021-12-31",evidence:"cash_receipt"}),
+    row(1_000_000,{date:"2021-04-01",evidence:"invoice",electronic:false,direction:"purchase",account:"goods"}),
+    row(2_200_000,{date:"2021-07-01",evidence:"tax_invoice",electronic:false,direction:"purchase",account:"goods",supply:2_000_000,vat:200_000})];
+  expect(exemptStatus(b)).toMatchObject({total:41_300_000,card:36_000_000,cash:5_300_000,proof:3_200_000,paper:1_000_000,taxPaper:2_200_000});
+  const forms=businessForms(b);
+  expect(forms[0]).toMatchObject({id:"exempt-status",due:"2022-02-10",result:{amount:41_300_000}});
+  expect(forms.find(f=>f.id==="exempt-purchases")?.result?.amount).toBe(1_000_000);
+  expect(forms.find(f=>f.id==="purchase-invoices")?.lines.at(-1)).toMatchObject({amount:2_000_000,tax:200_000});
+  expect(calculateIncome(b)).toMatchObject({revenue:41_300_000,expenseTotal:3_200_000});
+});
+
+it.each([true,false])("계산서 우선과 삭제 복원, 계산서 먼저 %s",first=>{
+  const b=store("exempt");
+  const invoice=row(400,{id:"i",docIds:["i"],evidence:"invoice",electronic:false});
+  const slip=row(400,{id:"c",docIds:["c"],evidence:"card"});
+  for(const r of first?[invoice,slip]:[slip,invoice]) addEntries(b,[r]);
+  b.entries.push(row(100),row(200,{evidence:"cash_receipt_personal"}));
+  expect(exemptStatus(b)).toMatchObject({total:700,invoice:400,card:0,cash:200,other:100});
+  expect(businessForms(b).find(f=>f.id==="exempt-sales")?.result?.amount).toBe(400);
+  removeDoc(b,"i");
+  expect(exemptStatus(b)).toMatchObject({total:700,invoice:0,card:400});
+});
+
+it.each(["general","simplified","exempt"] as const)("신고 목록·신고서·장부와 두 반기 합계 %s",type=>{
+  const b=store(type);
+  b.entries=[row(55_000_000,{supply:50_000_000,vat:5_000_000}),row(11_000_000,{date:"2026-11-03",supply:10_000_000,vat:1_000_000})];
+  const [first,income]=businessFilings(b);
+  const forms=businessForms(b);
+  expect(forms[0]?.id).toBe(first!.form);
+  expect(first?.id).toBe(type==="general"?"vat":type==="simplified"?"vat-simple":"exempt-status");
+  expect(forms[0]?.due).toBe(first?.due);
+  expect(forms[0]?.result?.amount).toBe(type==="exempt"?66_000_000:first!.amount);
+  expect(income?.amount).toBe(calculateIncome(b).payable);
+  expect(calculateIncome(b).revenue).toBe(type==="general"?60_000_000:66_000_000);
+});
