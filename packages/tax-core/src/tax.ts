@@ -92,12 +92,19 @@ const isSlip = (entry: Entry) => entry.evidence === "card" || entry.evidence ===
 // 공급가액 × 10%와 세액 차이가 1원을 넘으면 혼합결제 또는 오인식 가능성. 법정 허용오차가 아니다.
 const mixedSlip = (entry: Entry) => entry.vatMissing || Math.abs(entry.supply - entry.vat * 10) > 10;
 
+export const consumerReview = "발행공제 보류: 부가가치세법 시행령 제73조의 대상 업종인지 확인해 주세요.";
+
 /** 제46조①·②, 시행령 제88조②·③. 사업장 하나의 연간 한도를 반기별로 배분한다. */
 function issueCredit(book: Book, slips: Entry[], limit: number, review: string[]): Money2 {
   const { year, half } = book.period;
   if (book.profile.taxpayer !== "general" || !slips.length || book.answers.consumerFacing === false) return only(0);
   if (!book.answers.consumerFacing) {
-    review.push("발행공제 보류: 부가가치세법 시행령 제73조의 대상 업종인지 확인해 주세요.");
+    // 답을 바꿔도 공제액이 0원이면 질문하지 않는다. 먼저 풀어야 하는 거래 보류만 남긴다.
+    if (limit <= 0) return only(0);
+    const reasons: string[] = [];
+    const eligible = { ...book, answers: { ...book.answers, consumerFacing: true } };
+    if (issueCredit(eligible, slips, limit, reasons).vat > 0) review.push(consumerReview);
+    else review.push(...reasons.filter(reason => reason.startsWith("발행공제 보류")));
     return only(0);
   }
   const prior = year - 1;

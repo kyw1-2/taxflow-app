@@ -89,7 +89,9 @@ export function buildQuestions(book: Book): Question[] {
     .sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
 
   const { answers } = book;
-  const vehicles = book.entries.filter((entry) => inYear(entry, book.period.year) && entry.account === "vehicle" && entry.use === "business" && entry.vat > 0);
+  const deductible = { profile: book.profile, answers: { ...answers, vehicle: "deductible" as const } };
+  const vehicles = book.entries.filter(entry => inYear(entry, book.period.year) && entry.account === "vehicle"
+    && vatStatus(entry, deductible).ok);
   if (book.profile.taxpayer !== "exempt" && answers.vehicle === null && vehicles.length > 0) {
     questions.unshift({
       id: "answer:vehicle",

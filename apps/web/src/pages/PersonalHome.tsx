@@ -10,15 +10,17 @@ import { Deadline, Left } from "../ui/deadline";
 import { type Ask, Questions } from "../ui/questions";
 import { SavingGroups, SavingList } from "../ui/savings";
 import { FamilyAnswers, FamilyCard } from "../ui/family";
+import { IncomeCorrection, ReviewLinks } from "../ui/review";
 import { ReviewNotice, UploadHero, UploadReportCard } from "../ui/upload";
 
 export function PersonalHome() {
   const { box, act } = useBox();
   const { hash } = useLocation();
   const { personal: book, today } = box;
-  const { result, questions, savings } = useMemo(() => ({
-    result: calculatePersonal(book), questions: personalQuestions(book), savings: personalSavings(book, today),
-  }), [book, today]);
+  const { result, questions, savings } = useMemo(() => {
+    const result = calculatePersonal(book);
+    return { result, questions: personalQuestions(book, result), savings: personalSavings(book, today) };
+  }, [book, today]);
   const yearPicker = <select className="year" aria-label="소득 연도" value={book.year}
     onChange={e => void act("PATCH", "/api/personal", { year: Number(e.target.value) })}>
     {personalYears(today, book.year).map(year => <option key={year} value={year}>{year}년</option>)}
@@ -34,6 +36,7 @@ export function PersonalHome() {
           ? "3.3% 소득은 사업소득 원천징수영수증을 올려 주세요."
           : "급여명세서, 원천징수영수증, 간소화 PDF, 병원·안경 영수증"} />
         <Questions key={book.year} asks={questions.filter((item) => item.key === "job" || item.key === "gross").map((item) => toAsk(item))} title="질문" />
+        <IncomeCorrection />
         <HomeUploads empty />
         <p className="empty-help">
           <button type="button" className="text-link" onClick={() => void act("POST", "/api/demo", { mode: "personal" })}>예시 먼저 보기</button>
@@ -77,14 +80,14 @@ export function PersonalHome() {
               {may ? <><Left date={incomeDue(result.year)} today={today} /><Deadline date={incomeDue(result.year)} kind="income" /></> : `${result.year + 1}년 1~2월 회사 연말정산 기준`}
               {" · "}지방소득세 별도
             </p>
-            {result.payMonths < 12 && <p className="hero-note">급여 {result.payMonths}개월치를 1년으로 환산했어요. <Link className="text-link" to="/settings">실제 연봉 입력</Link></p>}
+            {result.payMonths < 12 && <p className="hero-note">급여 {result.payMonths}개월치를 1년으로 환산했어요. <Link className="text-link" to="/settings#gross">실제 연봉 입력</Link></p>}
             {result.freelance > 0 && (!result.simpleOk || result.year !== 2025 || !book.answers.freelanceCode || book.answers.bigFreelance === null) &&
-              <p className="hero-note">{result.simpleOk ? "2025년 단순경비율로 추정했어요. 업종과 적용 요건을 확인해 주세요." : "단순경비율 대상이 아니어서 사업 경비를 반영하지 않았어요. 장부 확인이 필요해요."}</p>}
+              <p className="hero-note">{result.simpleOk ? "2025년 단순경비율로 추정했어요. 업종과 적용 요건을 확인해 주세요." : "단순경비율 대상이 아니어서 사업 경비를 반영하지 않았어요. 장부 확인이 필요해요."} <Link className="text-link" to={result.simpleOk ? "/settings#freelanceCode" : "/files"}>소득 확인</Link></p>}
             {(multipleJobs || mixed) && <p className="hero-note">
               {multipleJobs && "전 직장 급여를 두 번 더하지 않았는지 확인하세요. "}
               {mixed && "급여에서 이미 낸 세금은 연말정산 결정세액을 써요. 없으면 원천징수액으로 추정해요. "}
               <Link className="text-link" to="/files">급여 자료 확인</Link>{" "}
-              {multipleJobs && <Link className="text-link" to="/settings">회사 이름 확인</Link>}
+              {multipleJobs && <Link className="text-link" to="/settings#company">회사 이름 확인</Link>}
             </p>}
             <details className="breakdown">
               <summary>소득세 계산 내역</summary>
@@ -106,7 +109,7 @@ export function PersonalHome() {
             </details>
           </>
         ) : (
-          <><h1 className="hero-wait">소득 자료가 있어야<br />세금을 예상할 수 있어요</h1><ReviewNotice /></>
+          <><h1 className="hero-wait">소득 자료가 있어야<br />세금을 예상할 수 있어요</h1><ReviewNotice /><IncomeCorrection /></>
         )}
         <Link to="/forms" className="button big weak wide">신고서 보기</Link>
       </section>
@@ -124,7 +127,7 @@ export function PersonalHome() {
           <SavingList savings={done} />
         </section>
       )}
-      <Backing reasons={result.reviewReasons} />
+      <Backing reasons={result.reviewReasons}><ReviewLinks reasons={result.reviewReasons} /></Backing>
       </div>
     </div>
   );

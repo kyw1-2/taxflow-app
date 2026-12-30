@@ -58,6 +58,7 @@ export interface Entry {
   manual?: true;
   separateSale?: boolean;
   amountEdited?: boolean;
+  electronicEdited?: true;
   date: string;
   merchant: string;
   merchantNo?: string;

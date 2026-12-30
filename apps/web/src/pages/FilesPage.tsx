@@ -1,20 +1,22 @@
 import { type FormEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, CircleAlert, Plus, Search, Trash2 } from "lucide-react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import clsx from "clsx";
 import { toast } from "sonner";
 import {
   type DeductCategory, type DeductItem, type Doc, type Entry, type Pay,
-  ACCOUNTS, DEDUCT_CATEGORIES, DEDUCT_LABEL, DOC_LABEL, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, itemLabel, itemStatus, vatStatus,
+  ACCOUNTS, DEDUCT_CATEGORIES, DEDUCT_LABEL, DOC_LABEL, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, itemLabel, itemStatus, unconfirmedCulture, vatStatus,
   giftDecision, GIFT_SOURCE, RENTAL_CASE,
-  isSaleOverlap, needsCheck, SALES_INCLUDED,
+  isSaleOverlap, needsCheck, REFUND_CHECK, SALES_INCLUDED,
 } from "@taxflow/tax-core";
+import { useUpload } from "../lib/upload";
 import { useBox, useUndo } from "../lib/box";
 import { comma, day, monthOf, toNumber, won } from "../lib/format";
 import { homeCashMonths, inHomeCash } from "../lib/sales";
 import { Field, MoneyForm, Segmented, Sheet, WonInput } from "../ui/base";
 import { HometaxButton, HometaxPanel } from "../ui/hometax";
 import { ACCOUNT_LOOK, deductLook, fileLook, PAY_LOOK, PERSONAL_USE, Tile } from "../ui/tile";
+import { FileCorrection } from "../ui/review";
 import { UploadButton, UploadReportCard } from "../ui/upload";
 
 const PREVIEW = new Set(["jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "pdf"]);
@@ -113,6 +115,7 @@ function ReviewSheet({ row, docs, onClose, remaining }: { row: ReviewRow; docs: 
   const remove = useDelete(onClose);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const { pick, busy: uploading } = useUpload();
   const [supply, setSupply] = useState("supply" in row ? row.supply : 0);
   const [vat, setVat] = useState("vat" in row ? row.vat : 0);
   const name = "merchant" in row ? row.merchant : "payer" in row ? row.payer : row.name;
@@ -123,6 +126,8 @@ function ReviewSheet({ row, docs, onClose, remaining }: { row: ReviewRow; docs: 
     event.preventDefault();
     if (busy) return;
     const form = new FormData(event.currentTarget);
+    // 서로 다른 결정세액을 읽은 경우 빈칸과 실제 0원을 구분한다.
+    if (form.get("settledTax") === "") form.delete("settledTax");
     const body = Object.fromEntries(form.entries());
     const values = Object.fromEntries(Object.entries(body).map(([key, value]) =>
       [key, ["date", "direction", "merchant"].includes(key) ? value : Number(String(value).replaceAll(",", ""))]));
@@ -151,7 +156,11 @@ function ReviewSheet({ row, docs, onClose, remaining }: { row: ReviewRow; docs: 
         ? `판매대행 ${won(row.total)}은 앱 매출과 겹칠 수 있어요. 같은 매출이면 앱 내역만 남기세요.` : row.check}</p>
       <div className="review-pair">
       <aside><Original docs={docs.filter((doc) => row.docIds.includes(doc.id))} /></aside>
-      <form onSubmit={save} className="review-form" onKeyDown={e => {
+      {"amount" in row && row.check === REFUND_CHECK ? <div className="review-form">
+        <p>{row.date} · {won(row.amount)}</p>
+        <button type="button" className="button" disabled={!!uploading} onClick={() => { onClose(); pick(); }}>원승인 내역 올리기</button>
+        <button type="button" className="button danger" onClick={() => void remove(url, "이 내역을")}>이 내역 지우기</button>
+      </div> : <form onSubmit={save} className="review-form" onKeyDown={e => {
         if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !busy) { e.preventDefault(); e.currentTarget.requestSubmit(); }
       }}>
         {"merchant" in row ? <div className="review-fields">
@@ -170,7 +179,12 @@ function ReviewSheet({ row, docs, onClose, remaining }: { row: ReviewRow; docs: 
         </> : "gross" in row ? <>
           {number("gross", "세전 금액", row.gross)}
           {number("tax", "이미 낸 소득세 · 지방소득세 제외", row.tax, undefined, "기납부 소득세")}
-          {row.settledTax !== undefined && number("settledTax", "연말정산 결정세액 · 소득세", row.settledTax)}
+          {row.settledTax !== undefined ? number("settledTax", "연말정산 결정세액 · 소득세", row.settledTax)
+            : row.details?.some(d => d.settledTax !== undefined) && <label className="field">
+              <span>연말정산 결정세액 · 소득세 (원)</span>
+              <input name="settledTax" inputMode="numeric" pattern="[0-9]+" placeholder="원본에서 확인" />
+              <small>비우면 합산 신고 때 원천징수액으로 추정해요.</small>
+            </label>}
           {number("pension", "국민연금", row.pension)}
           {number("health", "건강보험", row.health)}
           {number("employment", "고용보험", row.employment)}
@@ -179,7 +193,7 @@ function ReviewSheet({ row, docs, onClose, remaining }: { row: ReviewRow; docs: 
         {error && <p role="alert" className="alert">{error}</p>}
         <button type="submit" className="button" disabled={busy} aria-keyshortcuts="Control+Enter Meta+Enter">{overlap ? "따로 판 돈이에요 · 계산에 넣기" : agency ? "대행 합계로 계산하기" : "원본과 대조했어요"}</button>
         <button type="button" className="button danger" disabled={busy} onClick={() => void remove(url, "이 내역을")}>{overlap || agency ? "같은 거래예요 · 이 줄 지우기" : "이 내역 지우기"}</button>
-      </form>
+      </form>}
       </div>
     </Sheet>
   );
@@ -228,6 +242,8 @@ function EntrySheet({ entry, onClose, remaining }: { entry: Entry; onClose: () =
   const otherYear = !entry.date.startsWith(`${book.period.year}-`);
   const patch = (body: object) => act("PATCH", `/api/entries/${entry.id}`, body);
   const sale = entry.direction === "sale";
+  const invoice = entry.evidence === "invoice" || entry.evidence === "tax_invoice";
+  const medium = invoice && entry.electronic !== undefined ? entry.electronic ? ":electronic" : ":paper" : "";
   return (
     <Sheet title={entry.merchant} onClose={onClose} remaining={remaining} focus={remaining ? ".segmented button" : undefined}>
       <div className="review-pair">
@@ -246,7 +262,8 @@ function EntrySheet({ entry, onClose, remaining }: { entry: Entry; onClose: () =
             </select>
           </label>
           {status && <p className={clsx("vat-line", status.ok && "ok")}>
-            {otherYear ? "다른 연도 자료예요. 해당 연도로 바꿔 공제 여부를 확인하세요." : status.ok ? `매입세액 ${won(entry.vat)} 공제 추정` : status.why}
+            {otherYear ? <Link className="text-link" to="/settings#period">다른 연도예요. 신고 연도 변경</Link> : status.ok ? `매입세액 ${won(entry.vat)} 공제 추정` : status.why}
+            {!otherYear && status.why.startsWith("차 종류") && <Link className="text-link" to="/settings#vehicle"> 차 종류 고르기</Link>}
           </p>}
         </>
       )}
@@ -259,8 +276,17 @@ function EntrySheet({ entry, onClose, remaining }: { entry: Entry; onClose: () =
         <Field label="부가세" money value={comma(entry.vat)} onSave={(value) => patch({ vat: toNumber(value) })} />
         <label className="field">
           <span>증빙</span>
-          <select value={entry.evidence} onChange={(event) => void patch({ evidence: event.target.value })}>
-            {Object.entries(EVIDENCE_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          <select value={entry.evidence + medium} onChange={(event) => {
+            const [evidence, kind] = event.target.value.split(":");
+            void patch({ ...(entry.evidence !== evidence && { evidence }), electronic: kind ? kind === "electronic" : null });
+          }}>
+            {Object.entries(EVIDENCE_LABEL).flatMap(([value, label]) => [
+              <option key={value} value={value}>{label}</option>,
+              ...(value.endsWith("invoice") ? [
+                <option key={value+":electronic"} value={value+":electronic"}>{label} · 전자</option>,
+                <option key={value+":paper"} value={value+":paper"}>{label} · 종이</option>,
+              ] : []),
+            ])}
           </select>
         </label>
         <Segmented label="판 돈인가요, 쓴 돈인가요" value={entry.direction} onChange={(direction) => void patch({ direction })} options={[{ value: "purchase", label: "쓴 돈" }, { value: "sale", label: "판 돈" }]} />
@@ -344,7 +370,7 @@ export function CashEntry({ onClose }: { onClose: () => void }) {
       <label className="field"><span>거래처 (선택)</span><input name="merchant" maxLength={120} autoComplete="off" /></label>
       <button type="submit" className="button big" disabled={busy}>저장</button>
       {saved.count > 0 && <p role="status" className="vat-line ok">{won(saved.total)} 저장했어요 · 총 {saved.count}건</p>}
-      {saved.count > 0 && overlaps > 0 && <p role="status" className="alert">올린 매출과 겹칠 수 있는 {overlaps}건은 계산에서 뺐어요. ‘확인할 것’에서 확인해 주세요.</p>}
+      {saved.count > 0 && overlaps > 0 && <p role="status" className="alert">올린 매출과 겹칠 수 있는 {overlaps}건은 계산에서 뺐어요. <Link className="text-link" to="/files?show=review" onClick={onClose}>확인할 거래 보기</Link></p>}
     </fieldset></form>
   </Sheet>;
 }
@@ -363,12 +389,14 @@ function Entries() {
   const [openId, setOpenId] = useState<string | null>(null);
   const general = book.profile.taxpayer === "general";
   const filters = SHOWS.filter(item => general ? item.value !== "purchase" : !vatFilter(item.value));
+  const source = params.get("doc");
   const requested = (params.get("show") ?? "all") as Show;
   // 이전 유형에서 열어 둔 링크로 돌아와도 숨긴 필터를 적용하지 않는다.
   const show = filters.some(item => item.value === requested) || requested === "simple_receipt" || requested === "asset" ? requested : "all";
   const ordered = useMemo(() => {
     return book.entries
       .filter((entry) => {
+        if (source) return entry.docIds.includes(source);
         if (show === "review") return needsReview(entry);
         if (show !== "all" && !entry.date.startsWith(`${book.period.year}-`)) return false;
         if (show === "sale" || show === "purchase") return entry.direction === show;
@@ -379,7 +407,7 @@ function Entries() {
         return true;
       })
       .sort((a, b) => b.date.localeCompare(a.date));
-  }, [book, show]);
+  }, [book, show, source]);
   const word = query.trim().toLowerCase().replaceAll(",", "");
   const list = useMemo(() => !word ? ordered : ordered.filter(entry =>
     `${entry.merchant} ${ACCOUNTS[entry.account].label} ${entry.total}`.toLowerCase().includes(word)), [ordered, word]);
@@ -417,7 +445,7 @@ function Entries() {
     </section>);
   }, [book, general, list, limit, choose]);
   const reviews = useMemo(() => book.entries.filter(needsReview).length, [book]);
-  const extra = show === "simple_receipt" ? "간이영수증" : show === "asset" ? "장비·비품" : null;
+  const extra = source ? "선택한 파일" : show === "simple_receipt" ? "간이영수증" : show === "asset" ? "장비·비품" : null;
   return (
     <>
       <div className="filters">
@@ -425,7 +453,7 @@ function Entries() {
         <div className="chips wrap" role="group" aria-label="골라 보기">
           {extra && <button type="button" className="chip" aria-pressed>{extra}</button>}
           {filters.map((item) => (
-            <button key={item.value} type="button" className="chip" aria-pressed={show === item.value} onClick={() => { setLimit(STEP); setParams(item.value === "all" ? {} : { show: item.value }, { replace: true }); }}>{item.label}{item.value === "review" && reviews > 0 && <b className="count">{reviews}</b>}</button>
+            <button key={item.value} type="button" className="chip" aria-pressed={!source && show === item.value} onClick={() => { setLimit(STEP); setParams(item.value === "all" ? {} : { show: item.value }, { replace: true }); }}>{item.label}{item.value === "review" && reviews > 0 && <b className="count">{reviews}</b>}</button>
           ))}
         </div>
       </div>
@@ -470,7 +498,7 @@ function ItemSheet({ item, onClose }: { item: DeductItem; onClose: () => void })
     <Sheet title={item.name || itemLabel(item)} onClose={onClose}>
       <p className="sheet-amount">{won(item.amount)}</p>
       <p className={clsx("vat-line", status.ok && "ok")}>{status.why}</p>
-      {!status.ok && item.category !== "none" && item.date.startsWith(String(book.year)) && (
+      {!status.ok && itemStatus({ ...item, keep: true }, book).ok && (
         <button type="button" className="button" onClick={() => void patch({ keep: true })}>간소화 자료에 없어요. 넣어 주세요</button>
       )}
       <label className="field">
@@ -479,7 +507,7 @@ function ItemSheet({ item, onClose }: { item: DeductItem; onClose: () => void })
           {DEDUCT_CATEGORIES.map((category) => <option key={category} value={category}>{DEDUCT_LABEL[category]}</option>)}
         </select>
       </label>
-      <Segmented label="무엇으로 냈나요" value={item.pay} onChange={(pay) => void patch({ pay })} options={[{ value: "card", label: "신용카드" }, { value: "debit", label: "체크카드" }, { value: "cash", label: "현금영수증" }]} />
+      <Segmented label="무엇으로 냈나요" value={unconfirmedCulture(item) ? null : item.pay} onChange={(pay) => void patch({ pay })} options={[{ value: "card", label: "신용카드" }, { value: "debit", label: "체크카드" }, { value: "cash", label: "현금영수증" }]} />
       <Field label="금액" money value={comma(item.amount)} onSave={(value) => patch({ amount: toNumber(value) })} />
       <Field label="날짜" type="date" value={item.date} onSave={(date) => patch({ date })} />
       <Original docs={book.docs.filter((doc) => item.docIds.includes(doc.id))} />
@@ -596,7 +624,7 @@ function DocSheet({ doc, onClose }: { doc: Doc; onClose: () => void }) {
   return (
     <Sheet title={doc.name} onClose={onClose}>
       <p className="note">처음 읽은 값이에요. 수정한 값은 정리된 내역에서 확인하세요.</p>
-      <p className={clsx("vat-line", doc.status === "done" && "ok")}>{doc.message}</p>
+      <p className={clsx("vat-line", doc.status === "done" && "ok")}>{doc.message} <FileCorrection doc={doc} /></p>
       {doc.fields.length > 0 && <dl className="read">{doc.fields.map((field) => <div key={field.label}><dt>{field.label}</dt><dd>{field.value}</dd></div>)}</dl>}
       <Original docs={[doc]} />
       <button type="button" className="button danger" onClick={() => void remove(`/api/documents/${doc.id}`, "파일과 읽은 내용을")}><Trash2 size={18} aria-hidden /> 파일과 읽은 내용 지우기</button>
@@ -605,7 +633,14 @@ function DocSheet({ doc, onClose }: { doc: Doc; onClose: () => void }) {
 }
 
 function Docs({ docs }: { docs: Doc[] }) {
-  const { act } = useBox();
+  const { act, box } = useBox();
+  const linked = new Set<string>(), flippable = new Set<string>();
+  if (box.mode === "business" && docs.some(d => d.unsure)) {
+    for (const row of box.business.entries) for (const id of row.docIds) {
+      linked.add(id);
+      if (!row.edited && row.docIds.length === 1) flippable.add(id);
+    }
+  }
   const [openId, setOpenId] = useState<string | null>(null);
   const open = docs.find((doc) => doc.id === openId);
   if (docs.length === 0) return <p className="nothing">아직 올린 파일이 없어요.</p>;
@@ -622,9 +657,10 @@ function Docs({ docs }: { docs: Doc[] }) {
               </button>
               {doc.unsure && (
                 <div className="unsure">
-                  <span>이 목록은 쓴 돈인가요, 판 돈인가요?</span>
-                  <button type="button" className="button choice" onClick={() => void act("POST", `/api/documents/${doc.id}/sure`)}>쓴 돈</button>
-                  <button type="button" className="button choice" onClick={() => void act("POST", `/api/documents/${doc.id}/flip`, undefined, "판 돈으로 바꿨어요")}>판 돈</button>
+                  <span>{flippable.has(doc.id) ? "이 목록은 쓴 돈인가요, 판 돈인가요?" : "고치거나 합친 거래는 하나씩 확인해 주세요."}</span>
+                  <button type="button" className="button choice" onClick={() => void act("POST", `/api/documents/${doc.id}/sure`)}>{flippable.has(doc.id) ? "쓴 돈" : "확인했어요"}</button>
+                  {flippable.has(doc.id) ? <button type="button" className="button choice" onClick={() => void act("POST", `/api/documents/${doc.id}/flip`, undefined, "판 돈으로 바꿨어요")}>판 돈</button>
+                    : linked.has(doc.id) && <Link className="text-link" to={"/files?doc="+encodeURIComponent(doc.id)}>이 파일의 거래 확인</Link>}
                 </div>
               )}
             </li>

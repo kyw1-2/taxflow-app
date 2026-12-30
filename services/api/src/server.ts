@@ -79,7 +79,7 @@ const entrySchema = z.object({
     date, kind: z.enum(["private", "customer", "rental", "unknown"]), market: money, incomeValue: money,
     basis: text, deducted: z.boolean(), ordinary: z.boolean(), ownRisk: z.boolean(),
   }).nullable(),
-  confirm: z.boolean(), date, merchant: text.min(1), supply: signed, vat: signed, evidence,
+  confirm: z.boolean(), date, merchant: text.min(1), supply: signed, vat: signed, evidence, electronic: z.boolean().nullable(),
   account: z.enum(["sales", ...EXPENSE_ACCOUNTS]),
   use: z.enum(["business", "personal"]), direction: z.enum(["sale", "purchase"]),
 }).partial();
@@ -429,6 +429,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       const { confirm, ...values } = parse(itemSchema, request.body);
       if (confirm && item.check && (!values.date || !values.amount)) throw new UserError("거래일과 금액을 원본과 대조해 주세요.");
       Object.assign(item, clean(values));
+      if (values.pay !== undefined) item.payConfirmed = !!values.pay;
       if (item.source === "hometax" && values.amount !== undefined) item.amountEdited = true;
       if (confirm) {
         delete item.check;

@@ -7,6 +7,7 @@ import { type Box, useBox } from "../lib/box";
 import { comma, won } from "../lib/format";
 import { Deadline } from "../ui/deadline";
 import { materialTitle } from "../ui/materials";
+import { IncomeCorrection, ReviewLinks } from "../ui/review";
 import { UploadReportCard } from "../ui/upload";
 import { useUpload } from "../lib/upload";
 import { copiedCells, saveCells } from "../lib/copyProgress";
@@ -51,7 +52,7 @@ function MissingItem({ item }: { item: Missing }) {
   if (item.kind === "answer") {
     const save = (value: number) => act("PATCH", "/api/answers", { [item.key]: value });
     return (
-      <li className={item.optional ? "optional" : undefined}>
+      <li id={item.key} className={item.optional ? "optional" : undefined}>
         <span>{item.label}</span>
         {item.key === "children" || item.key === "dependents"
           ? <CountButtons label={item.label} onPick={(value) => void save(value)} />
@@ -72,7 +73,8 @@ function showUpload(box: Box, item: Missing) {
       !book.pays.some(p => p.check && (p.dateMissing || p.date.startsWith(`${book.year}-`))));
   }
   const book = box.business;
-  const { start, end } = periodRange(book.period);
+  const { start, end } = book.profile.taxpayer === "general" ? periodRange(book.period)
+    : { start: `${book.period.year}-01-01`, end: `${book.period.year}-12-31` };
   return item.key !== "sales" || (!book.materialSkips?.[materialPeriod(book)]?.includes("sales") &&
     !book.entries.some(e => e.direction === "sale" && needsCheck(e) && (e.dateMissing || (e.date >= start && e.date <= end))));
 }
@@ -91,7 +93,7 @@ function Remaining({ form, fields, hasReport }: { form: FormView; fields: Missin
     .filter(m => m.state !== "done" && !(m.id === "registration" && fields.some(f => f.kind === "profile")));
   const [first] = materials;
   const upload = form.missing.find(item => showUpload(box, item));
-  const notes = form.notes.some(note => note.startsWith("검토 필요:"));
+  const notes = form.estimateOnly || form.notes.some(note => note.startsWith("검토 필요:"));
   const jump = (selector: string) => {
     const target = document.querySelector<HTMLElement>(selector);
     target?.focus({ preventScroll: true });
@@ -236,6 +238,7 @@ function Detail({ forms, form, stamp, missing, hasReport }: { forms: FormView[];
       <div className="form-side">
         <header className="card">
           <h1>{form.title}</h1>
+          {!form.result && (form.id === "income-simple" || form.id === "deduction") && <IncomeCorrection />}
           {form.result && <p className="form-result">{pending ? "확인 전 자료 제외 · 예상 " : form.estimateOnly ? "예상 " : ""}{form.result.label} <b>{won(form.result.amount)}</b></p>}
           {kind === "exempt-status" && <p>부가세는 없고 종합소득세는 따로 신고해요.</p>}
           <p className="note"><Deadline date={form.due} kind={kind} /></p>
@@ -258,7 +261,7 @@ function Detail({ forms, form, stamp, missing, hasReport }: { forms: FormView[];
         </div>}
         <Downloads forms={forms} />
         {form.lines.length > 0 && <Lines key={stamp} form={form} />}
-        {form.notes.length > 0 && <ul className="card notes" tabIndex={-1}>{form.notes.map((note) => <li key={note}>{note}</li>)}</ul>}
+        {form.notes.length > 0 && <ul className="card notes" tabIndex={-1}>{form.notes.map((note) => <li key={note}>{note} <ReviewLinks reasons={[note]} /></li>)}</ul>}
       </div>
       {!form.estimateOnly && <figure className="card form-paper">
         <iframe ref={frame} key={stamp} src={`${url}?v=${stamp}#toolbar=0&navpanes=0&view=FitH`} title={`${form.title} 공식 서식`} />
