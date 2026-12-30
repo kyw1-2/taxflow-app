@@ -294,3 +294,13 @@ it("제19호 결제수단과 제29호 매출·매입 갑을 연속번호 및 합
     expect(pages[2]!.at(sale ? 352 : 397, 110, 172)).toBe("19");
   }
 });
+
+it("내려받는 신고서 이름은 연간·반기를 구분한다", async () => {
+  const state = fresh();
+  const show = async (id: FormId) => (await renderForm(id, state)).name;
+  expect(await show("vat")).toMatch(/^2026년 2기 /);
+  Object.assign(state.business.profile, { taxpayer:"simplified", bizType:"소매업", openDate:"2025-01-01" });
+  expect.soft(await show("vat-simple")).toMatch(/^2026년 간이/);
+  state.business.profile.taxpayer = "exempt";
+  expect(await show("exempt-status")).toMatch(/^2026년 사업장/);
+});
