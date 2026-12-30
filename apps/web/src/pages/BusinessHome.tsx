@@ -12,6 +12,7 @@ import { Deadline, Left } from "../ui/deadline";
 import { type Ask, Questions } from "../ui/questions";
 import { savingHint } from "../ui/savings";
 import { savingLook, Tile } from "../ui/tile";
+import { ReviewLinks } from "../ui/review";
 import { ReviewNotice, UploadHero, UploadReportCard } from "../ui/upload";
 import { CashButton, CashEntry } from "./FilesPage";
 
@@ -82,12 +83,13 @@ function Home({ onWrite }: { onWrite: () => void }) {
             {first.id === "income" ? about(Math.abs(amount)) : <><b><Rolling value={Math.abs(amount)} /></b>원</>}
           </h1>}
         {first.note && first.id !== "exempt-status" && <p>{first.note}</p>}
+        {amount === null && <ReviewLinks reasons={first.review} />}
         <ReviewNotice />
         <p className="hero-due"><Left date={due} today={today} /><Deadline date={due} kind={first.id} /></p>
         {!vat && rest.length > 0 && <dl className="facts">{deadlines}</dl>}
         <Link to={!vat && first.form ? `/forms/${first.form}` : "/forms"} className="button big weak wide">신고서 보기</Link>
       </section>
-      <Questions asks={asks} title="남은 질문" />
+      <Questions key={book.period.year} asks={asks} title="남은 질문" />
       <HomeUploads><CashButton onClick={onWrite} /></HomeUploads>
       </div>
       <div className="col">
@@ -124,7 +126,7 @@ function Home({ onWrite }: { onWrite: () => void }) {
           </ul>
         </section>
       )}
-      <Backing reasons={checks}><Link className="text-link" to="/files">거래·증빙 확인</Link></Backing>
+      <Backing reasons={checks}><ReviewLinks reasons={checks} /></Backing>
       </div>
     </div>
   );

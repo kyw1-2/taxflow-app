@@ -7,6 +7,7 @@ import { type Box, useBox } from "../lib/box";
 import { comma, won } from "../lib/format";
 import { Deadline } from "../ui/deadline";
 import { materialTitle } from "../ui/materials";
+import { ReviewLinks } from "../ui/review";
 import { UploadReportCard } from "../ui/upload";
 import { useUpload } from "../lib/upload";
 import { copiedCells, saveCells } from "../lib/copyProgress";
@@ -51,7 +52,7 @@ function MissingItem({ item }: { item: Missing }) {
   if (item.kind === "answer") {
     const save = (value: number) => act("PATCH", "/api/answers", { [item.key]: value });
     return (
-      <li className={item.optional ? "optional" : undefined}>
+      <li id={item.key} className={item.optional ? "optional" : undefined}>
         <span>{item.label}</span>
         {item.key === "children" || item.key === "dependents"
           ? <CountButtons label={item.label} onPick={(value) => void save(value)} />
@@ -92,7 +93,7 @@ function Remaining({ form, fields, hasReport }: { form: FormView; fields: Missin
     .filter(m => m.state !== "done" && !(m.id === "registration" && fields.some(f => f.kind === "profile")));
   const [first] = materials;
   const upload = form.missing.find(item => showUpload(box, item));
-  const notes = form.notes.some(note => note.startsWith("검토 필요:"));
+  const notes = form.estimateOnly || form.notes.some(note => note.startsWith("검토 필요:"));
   const jump = (selector: string) => {
     const target = document.querySelector<HTMLElement>(selector);
     target?.focus({ preventScroll: true });
@@ -259,7 +260,7 @@ function Detail({ forms, form, stamp, missing, hasReport }: { forms: FormView[];
         </div>}
         <Downloads forms={forms} />
         {form.lines.length > 0 && <Lines key={stamp} form={form} />}
-        {form.notes.length > 0 && <ul className="card notes" tabIndex={-1}>{form.notes.map((note) => <li key={note}>{note}</li>)}</ul>}
+        {form.notes.length > 0 && <ul className="card notes" tabIndex={-1}>{form.notes.map((note) => <li key={note}>{note} <ReviewLinks reasons={[note]} /></li>)}</ul>}
       </div>
       {!form.estimateOnly && <figure className="card form-paper">
         <iframe ref={frame} key={stamp} src={`${url}?v=${stamp}#toolbar=0&navpanes=0&view=FitH`} title={`${form.title} 공식 서식`} />

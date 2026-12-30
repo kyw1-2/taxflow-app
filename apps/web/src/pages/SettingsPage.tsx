@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { ChevronRight, Download, Upload } from "lucide-react";
 import { Link } from "react-router-dom";
-import { type Answers, type PersonalAnswers, type Profile, childCutoff, FREELANCE_CODES, periodLabel, yearPays } from "@taxflow/tax-core";
+import { type Answers, type PersonalAnswers, type Profile, childCutoff, FREELANCE_CODES, industries, sector, vatKey, periodLabel, yearPays } from "@taxflow/tax-core";
 import { useBox, useUndo } from "../lib/box";
 import { useUpload } from "../lib/upload";
 import { comma, personalYears, toNumber } from "../lib/format";
@@ -26,10 +26,10 @@ const COUNT: [string, string][] = Array.from({ length: 21 }, (_, n) => [String(n
 function Count({ label, value, onChange }: { label: string; value: number | null; onChange: (value: number) => void }) {
   return <Choice label={label} value={value === null ? null : String(value)} options={COUNT} onChange={v => onChange(Number(v))} />;
 }
-function Choice({ label, value, options, onChange, wide }: { wide?: boolean; label: string; value: string | null; options: [string, string][]; onChange: (value: string) => void }) {
+function Choice({ id, label, value, options, onChange, wide }: { id?: string; wide?: boolean; label: string; value: string | null; options: [string, string][]; onChange: (value: string) => void }) {
   const selected = options.find(([key]) => key === value)?.[1];
   return (
-    <label className={wide ? "field long" : "field"}>
+    <label id={id} className={wide ? "field long" : "field"}>
       <span>{label}</span>
       <select value={value ?? ""} onChange={(event) => onChange(event.target.value)}>
         {value === null && <option value="" disabled>고르세요</option>}
@@ -51,7 +51,9 @@ function BusinessSettings() {
   const { busy, pick, progress } = useUpload();
   const { profile, answers, period } = box.business;
   const general = profile.taxpayer === "general";
-  const filingDate = box.business.vatFilingDates?.[`${period.year}-${period.half}`];
+  const simple = profile.taxpayer === "simplified";
+  const filingDate = box.business.vatFilingDates?.[vatKey(profile.taxpayer, period)];
+  const industry = sector({ ...box.business, answers: { ...answers, simpleIndustry: undefined } });
   const years = [0, 1, 2, 3].map((back) => Number(box.today.slice(0, 4)) - back);
   const answer = (patch: Partial<Answers>) => void act("PATCH", "/api/answers", patch);
   return (
@@ -61,7 +63,7 @@ function BusinessSettings() {
         <div className="grid tight">
           <Choice label="연도" value={String(period.year)} options={years.map((year) => [String(year), `${year}년`])} onChange={(year) => void act("PATCH", "/api/period", { year: Number(year) })} />
           {general && <Choice label="부가세 기간" value={String(period.half)} options={[["1", "상반기 (1~6월)"], ["2", "하반기 (7~12월)"]]} onChange={(half) => void act("PATCH", "/api/period", { half: Number(half) })} />}
-          <Choice label="과세유형" value={profile.taxpayer} options={[["general", "일반과세자"], ["simplified", "간이과세자"], ["exempt", "면세사업자"]]} onChange={(taxpayer) => void act("PATCH", "/api/profile", { taxpayer })} />
+          <Choice id="taxpayer" label="과세유형" value={profile.taxpayer} options={[["general", "일반과세자"], ["simplified", "간이과세자"], ["exempt", "면세사업자"]]} onChange={(taxpayer) => void act("PATCH", "/api/profile", { taxpayer })} />
         </div>
         <p role="status">{FILING_GUIDE[profile.taxpayer]}</p>
         <p className="note">과세유형은 사업자등록증 제목 바로 아래 괄호 안에 있어요. 등록증을 올리면 사업자 정보도 함께 채워요.</p>
@@ -71,7 +73,7 @@ function BusinessSettings() {
       <section className="card">
         <h2>사업자 정보</h2>
         <div className="grid tight pair">
-          {PROFILE.map(({ key, label, type, hint, wide }) => <Field key={key} placeholder={PLACEHOLDER[key]} label={label} type={type} hint={hint} wide={wide} value={profile[key]} onSave={(value) => act("PATCH", "/api/profile", { [key]: value })} />)}
+          {PROFILE.map(({ key, label, type, hint, wide }) => <Field id={key} key={key} placeholder={PLACEHOLDER[key]} label={label} type={type} hint={hint} wide={wide} value={profile[key]} onSave={(value) => act("PATCH", "/api/profile", { [key]: value })} />)}
         </div>
       </section>
       <section className="card">
@@ -82,13 +84,21 @@ function BusinessSettings() {
           <Count label={`${childCutoff(period.year)}년까지 태어난 기본공제 대상 자녀`} value={answers.children} onChange={(children) => answer({ children })} />
           {MONEY.filter(({ key }) => general || key !== "vatPrepaid").map(({ key, label }) => <Field key={key} label={label} money value={answers[key] === null ? "" : comma(answers[key] as number)} onSave={(value) => act("PATCH", "/api/answers", { [key]: toNumber(value) })} />)}
           <Choice label="직접 전자신고 예정" value={String(answers.selfFiling !== false)} options={YES} onChange={(value) => answer({ selfFiling: value === "true" })} />
-          {profile.taxpayer !== "exempt" && <Choice label="카드 공제 대상 업종·직전 연도 공급가액 10억원 이하" value={answers.consumerFacing === null ? null : String(answers.consumerFacing)} options={YES} onChange={(value) => answer({ consumerFacing: value === "true" })} />}
-          {profile.taxpayer !== "exempt" && <Choice wide label="업무에 쓰는 차" value={answers.vehicle} options={[["passenger", "일반 승용차"], ["deductible", "경차·화물차·9인승 이상"]]} onChange={(vehicle) => answer({ vehicle: vehicle as Answers["vehicle"] })} />}
-          {general && <Field label="부가세 확정 전자신고일" type="date" value={filingDate ?? ""}
-            hint="비우면 정기 신고 기한을 써요. 기한이 지났다면 연장 승인을 받은 경우만 적으세요. 기한후·수정신고는 제외해요."
+          {profile.taxpayer !== "exempt" && <Choice id="consumerFacing" label="카드 공제 대상 업종·직전 연도 공급가액 10억원 이하" value={answers.consumerFacing === null ? null : String(answers.consumerFacing)} options={YES} onChange={(value) => answer({ consumerFacing: value === "true" })} />}
+          {profile.taxpayer !== "exempt" && <Choice id="vehicle" wide label="업무에 쓰는 차" value={answers.vehicle} options={[["passenger", "일반 승용차"], ["deductible", "경차·화물차·9인승 이상"]]} onChange={(vehicle) => answer({ vehicle: vehicle as Answers["vehicle"] })} />}
+          {simple && answers.simpleIndustry && !industry.rate && !industry.mixed &&
+            <Choice wide label="직접 고른 업종" value={answers.simpleIndustry} options={Object.entries(industries)}
+              onChange={value => answer({ simpleIndustry: value as Answers["simpleIndustry"] })} />}
+          {!general && answers.taxpayerChanged && <Choice id="taxpayerChanged" label={`${period.year}년 중 과세유형 변경`} value="true" options={YES} onChange={value => answer({ taxpayerChanged: value === "true" })} />}
+          {simple && answers.vatPrepaid != null && <Field label="7월 예정부과 또는 예정신고 세액" money value={comma(answers.vatPrepaid)}
+            onSave={value => act("PATCH", "/api/answers", { vatPrepaid: toNumber(value) })} />}
+          {simple && answers.simpleVatPaid != null && <Field label="실제 낸 부가세 중 장부에 없는 금액" money value={comma(answers.simpleVatPaid)}
+            onSave={value => act("PATCH", "/api/answers", { simpleVatPaid: toNumber(value) })} />}
+          {(general || (simple && filingDate)) && <Field id="filingDate" label="부가세 확정 전자신고일" type="date" value={filingDate ?? ""}
+            hint={simple ? "정기 신고 기간 안의 날짜를 적어 주세요." : "기한이 지났다면 연장 승인을 받은 경우만 적으세요. 기한후·수정신고는 제외해요."}
             onSave={(date) => act("PATCH", "/api/vat-filing-date", { ...period, date })} />}
         </div>
-        {general && filingDate && <button type="button" className="text-link" onClick={() => void act("PATCH", "/api/vat-filing-date", { ...period, date: null })}>정기 기한 기준으로 되돌리기</button>}
+        {(general || simple) && filingDate && <button type="button" className="text-link" onClick={() => void act("PATCH", "/api/vat-filing-date", { ...period, date: null })}>정기 기한 기준으로 되돌리기</button>}
       </section>
     </>
   );

@@ -126,7 +126,7 @@ export function CountButtons({ label, value, onPick }: { label: string; value?: 
 }
 
 /** 바깥을 누르거나 다른 칸으로 옮기면 저장되는 입력 칸 */
-export function Field({ label, value, onSave, type = "text", hint, money, wide, placeholder }: {
+export function Field({ id, label, value, onSave, type = "text", hint, money, wide, placeholder }: {
   label: string;
   value: string;
   onSave: (value: string) => unknown;
@@ -135,6 +135,7 @@ export function Field({ label, value, onSave, type = "text", hint, money, wide, 
   money?: boolean;
   wide?: boolean;
   placeholder?: string;
+  id?: string;
 }) {
   const [text, setText] = useState(value);
   const [error, setError] = useState("");
@@ -143,7 +144,7 @@ export function Field({ label, value, onSave, type = "text", hint, money, wide, 
   const dirty = useRef(false);
   useEffect(() => { if (!dirty.current) { setText(value); setError(""); } }, [value]);
   return (
-    <label className={wide ? "field wide" : "field"}>
+    <label id={id} className={wide ? "field wide" : "field"}>
       <span>{label}</span>
       <input
         type={type} value={text} inputMode={money ? "numeric" : undefined} placeholder={placeholder ?? (money ? "0" : undefined)}

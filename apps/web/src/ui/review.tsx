@@ -1,0 +1,29 @@
+import { Link } from "react-router-dom";
+import { useBox } from "../lib/box";
+
+type Target = [string, string];
+function businessTarget(note: string, changed: boolean): Target | undefined {
+  if (/^등록증의 업종/.test(note)) return ["/#questions", "업종 고르기"];
+  if (/^업종마다/.test(note)) return ["/settings#bizType", "업태·종목 확인"];
+  if (/^개업일|^납부 면제.*개업일/.test(note)) return ["/settings#openDate", "개업일 확인"];
+  if (/^상반기 세금계산서가|^납부 면제예요/.test(note)) return ["/forms/vat-simple#vatPrepaid", "7월 세액 확인"];
+  if (/^정기 확정신고|^전자신고 공제/.test(note)) return ["/settings#filingDate", "신고일 확인"];
+  if (/^카드·현금영수증 발행|^발행공제 보류: 부가가치세법/.test(note)) return ["/settings#consumerFacing", "카드 공제 대상 확인"];
+  if (/^과세 유형이/.test(note)) return changed ? ["/settings#taxpayerChanged", "전환 여부 확인"] : ["/files?show=docs", "등록증 확인"];
+  if (/^해당 연도의 간이과세/.test(note)) return ["/settings#taxpayer", "과세 유형 확인"];
+  if (/^확인 중인 거래/.test(note)) return ["/files?show=review", "확인할 거래 보기"];
+  if (/^세금계산서 매출|^면세·영세율|^세액이 0원|^발행공제 보류: 카드/.test(note)) return ["/files?show=sale", "매출 확인"];
+  if (/^취소 내역|^계산서의 전자|^발행공제|^재고 사용| · /.test(note)) return ["/files", "거래·증빙 확인"];
+}
+
+/** 홈과 신고서에서 같은 보류 사유는 같은 입력칸으로 보낸다. */
+export function ReviewLinks({ reasons }: { reasons: string[] }) {
+  const { box } = useBox();
+  const links = new Map<string, string>();
+  for (const reason of reasons) {
+    const note = reason.replace(/^검토 필요: /, "");
+    const target = box.mode === "business" && businessTarget(note, !!box.business.answers.taxpayerChanged);
+    if (target) links.set(...target);
+  }
+  return <>{Array.from(links, ([to, label]) => <Link key={to} className="button quiet" to={to}>{label}</Link>)}</>;
+}
