@@ -177,8 +177,12 @@ export function efileInput(book: Book, settings: Settings, today: string) {
   const sales = rows.filter(entry => entry.direction === "sale"), buys = rows.filter(entry => entry.direction === "purchase");
   const gross = (evidence: Entry["evidence"][]) => sales.filter(entry => evidence.includes(entry.evidence) && entry.vat !== 0).reduce((n, entry) => n + entry.total, 0);
   const slips = { card: gross(["card"]), cash_receipt: gross(["cash_receipt", "cash_receipt_personal"]) };
-  const saleInvoices = taxInvoices(groupInvoices(book, "sale", "tax_invoice")), buyInvoices = taxInvoices(groupInvoices(book, "purchase", "tax_invoice"));
-  const cards = cardPurchases(book);
+  // 합계표는 인쇄할 때와 같은 번호로 먼저 묶어야 거래처 수와 명세 건수가 일치한다.
+  const grouped = { ...book, entries: rows.map(row => ({ ...row,
+    merchantNo: row.merchantNo?.replace(/[\s-]/g, ""), cardNo: row.cardNo?.replace(/[\s-]/g, ""),
+  })) };
+  const saleInvoices = taxInvoices(groupInvoices(grouped, "sale")), buyInvoices = taxInvoices(groupInvoices(grouped, "purchase"));
+  const cards = cardPurchases(grouped);
   // 부가가치세법 제5조②. 간이의 annualRange는 이미 개업일부터 시작한다.
   const opened = profile.openDate >= start && profile.openDate <= end ? { start: profile.openDate } : {};
   const base = { taxpayer, written_on: today, ...(needsPremises(code) && settings.premises && hasSales(book) ? { premises: settings.premises } : {}) };
@@ -221,7 +225,7 @@ export function efileInput(book: Book, settings: Settings, today: string) {
     const reason = reasonOf(entry, book.answers.vehicle)!;
     refused.set(reason, [...refused.get(reason) ?? [], entry]);
   }
-  const exempt = groupInvoices(book, "purchase", "invoice");
+  const exempt = groupInvoices(grouped, "purchase", "invoice");
   const exemptSum = (parties: InvoiceParty[]) => ({ partners: parties.length, count: total(parties).count, amount: total(parties).supply });
   const guessed = rows.filter(entry => (entry.evidence === "tax_invoice" || entry.evidence === "invoice") && entry.electronic === undefined).length;
   return {

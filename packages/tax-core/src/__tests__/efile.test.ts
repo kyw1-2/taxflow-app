@@ -151,6 +151,29 @@ it("간이 음식점 납부면제 · 재고납부세액이 없으면 310 공제�
   expect(rows.some(r => r.record === "I104400.14")).toBe(true);
 });
 
+it("번호 띄어쓰기·하이픈이 달라도 같은 거래처와 카드별 한 줄로 합친다", async () => {
+  const book = demo();
+  book.entries = book.entries.filter(e => e.direction === "purchase" && e.use === "business").slice(0, 1);
+  for (const [merchantNo, cardNo] of [["1208147521", "0000000000000000"], ["120-81-47521", "0000 0000 0000 0000"]]) {
+    buy(book, { merchantNo, electronic: false });
+    buy(book, { merchantNo, electronic: true });
+    buy(book, { merchantNo, evidence: "card", cardNo });
+  }
+  book.entries.shift();
+  const rows = read((await build(book)).path);
+  const fields = (id: string) => rows.filter(r => r.record === id).map(r => r.fields);
+  for (const id of ["TI.4", "TI.6"]) {
+    const [sum] = fields(id);
+    expect(Number(sum!["합계분_거래처수"])).toBe(1);
+    expect(Number(sum!["합계분_세금계산서매수"])).toBe(2);
+    expect(Number(sum!["합계분_공급가액"])).toBe(200_000);
+  }
+  expect(fields("TI.2")).toHaveLength(1);
+  expect(fields("CARD.DL")).toHaveLength(1);
+  expect(Number(fields("CARD.TL")[0]!["총거래건수"])).toBe(2);
+  expect(Number(fields("CARD.DL")[0]!["세액"])).toBe(20_000);
+});
+
 it("긴 이름은 글자를 깨지 않고 칸 크기에 맞춘다", () => {
   expect(efile.fit("가나다라마바사 아자", 15)).toBe("가나다라마바사");
   expect(efile.fit("  A 가 나 ", 6)).toBe("A 가");
