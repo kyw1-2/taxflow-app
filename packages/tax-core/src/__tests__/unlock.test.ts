@@ -1,5 +1,6 @@
 import { createCipheriv, createHash, createHmac, randomBytes } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { afterAll, expect, it, vi } from "vitest";
 import * as XLSX from "xlsx";
 
@@ -42,9 +43,15 @@ function lock(data: Buffer, password: string) {
 it("암호를 건 xlsx는 맞는 암호로만 열고, 처음 내용과 한 바이트도 다르지 않다", async () => {
   const source = plain();
   const locked = lock(source, "900131");
-  if (process.env.KEEP_LOCKED) { mkdirSync(process.env.KEEP_LOCKED, { recursive: true }); writeFileSync(`${process.env.KEEP_LOCKED}/agile.xlsx`, locked); }
   expect(unlockWorkbook(locked, ["19900131"])).toBeNull();
   expect(unlockWorkbook(locked, ["19900131", "900131"])!.equals(source)).toBe(true);
   await expect(readDocument(locked, "급여.xlsx", { passwords: ["1"] })).rejects.toBeInstanceOf(PasswordError);
   expect(await readDocument(locked, "급여.xlsx", { passwords: ["900131"] })).toMatchObject({ kind: "table", sheets: [rows.map(row => [...row, "", ""].slice(0, 3))] });
+});
+
+it("LibreOffice가 엑셀 2007 방식으로 잠근 파일도 연다", async () => {
+  const locked = readFileSync(path.join(import.meta.dirname, "fixtures/locked-900131.xlsx"));
+  await expect(readDocument(locked, "카드.xlsx", {})).rejects.toBeInstanceOf(PasswordError);
+  const read = await readDocument(locked, "카드.xlsx", { passwords: ["900131"] });
+  expect(JSON.stringify(read)).toContain("한빛문구");
 });

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 
 export async function transfer({ page, base, state, look }) {
   const original = state.business.profile.name;
@@ -487,4 +488,83 @@ export async function uploads({ page, base }) {
     await page.getByRole("link", { name: "자료", exact: true }).click();
     assert.equal(await page.locator(".report").count(), 0);
   } finally { finish.resolve(); }
+}
+
+/** 가짜 응답 없이 화면과 서버를 이어 확인한다. */
+export async function connected({ page, base, api, post, upload, locked, look }) {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await post("/api/clear", { mode: "business" });
+  await post("/api/mode", { mode: "business" });
+  await page.goto(`${base}/files`);
+  await page.getByText("거래 직접 적기").click();
+  const amount = page.locator("[name=total]:focus");
+  for (const [n, value] of ["110000", "55000"].entries()) {
+    await amount.fill(value);
+    await amount.press("Enter");
+    await page.getByText(`총 ${n + 1}건`).waitFor();
+  }
+  await page.keyboard.press("Escape");
+  let { business } = await api("/api/state");
+  assert.deepEqual(business.entries.map(e => [e.merchant, e.supply, e.vat]), [["현금 매출", 100_000, 10_000], ["현금 매출", 50_000, 5_000]]);
+  await look("real-entries");
+
+  await upload(["카드 이용내역.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", locked]);
+  await page.getByLabel("파일 암호").fill("111111");
+  await page.getByRole("button", { name: "모두 다시 읽기" }).click();
+  await page.getByText("암호가 맞지 않아요").waitFor();
+  await look("real-locked");
+  await page.getByLabel("파일 암호").fill("900131");
+  await page.getByRole("button", { name: "모두 다시 읽기" }).click();
+  await page.getByLabel("파일 암호").waitFor({ state: "hidden" });
+  await page.locator(".report").waitFor();
+  ({ business } = await api("/api/state"));
+  assert.ok(business.entries.some(e => e.merchant === "한빛문구" && e.total === 33_000));
+  assert.ok(!JSON.stringify(business).includes("900131"), "암호를 남기지 않는다");
+
+  await page.goto(base);
+  const materials = page.getByRole("region", { name: "신고 자료" });
+  await materials.getByText("사업자등록증").click();
+  await look("real-home");
+  await materials.getByRole("button", { name: "해당 없음" }).first().click();
+  await page.getByText("항목을 뺐어요").waitFor();
+  assert.equal(await materials.getByText("사업자등록증").count(), 0);
+  await page.getByRole("button", { name: "되돌리기", exact: true }).click();
+  await materials.getByText("사업자등록증").waitFor();
+
+  await page.goto(`${base}/forms`);
+  const [forms] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "모두 받기" }).click()]);
+  assert.match(forms.suggestedFilename(), /신고서 모두\.pdf$/);
+
+  await page.goto(`${base}/settings`);
+  const [saved] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "백업 받기" }).click()]);
+  assert.match(saved.suggestedFilename(), /사업자 장부.*\.zip$/);
+  const file = await saved.path();
+  await post("/api/clear", { mode: "business" });
+  await page.reload();
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "백업 넣기" }).click()]);
+  await chooser.setFiles({ name: "backup.zip", mimeType: "application/zip", buffer: await readFile(file) });
+  await page.getByText("백업한 장부를 넣었어요").waitFor();
+  const { business: back } = await api("/api/state");
+  assert.deepEqual(back.entries.map(e => [e.id, e.total]), business.entries.map(e => [e.id, e.total]));
+  assert.equal(back.docs.length, business.docs.length);
+
+  await post("/api/clear", { mode: "personal" });
+  await post("/api/mode", { mode: "personal" });
+  await page.goto(base);
+  await page.getByRole("button", { name: "회사에 다녀요" }).click();
+  await page.getByRole("heading", { name: /총급여|연봉/ }).waitFor();
+  await page.locator(".question input").fill("40000000");
+  await page.locator(".question input").press("Enter");
+  await page.getByRole("heading", { name: /월급에서 뗀 소득세/ }).waitFor();
+  await page.locator(".question input").fill("1500000");
+  await page.locator(".question input").press("Enter");
+  await page.getByRole("heading", { name: "가족 공제" }).waitFor();
+  await look("real-family");
+  await page.getByRole("button", { name: "해당 없음", exact: true }).first().click();
+  await page.getByRole("button", { name: /가족 공제 · 해당 없음/ }).waitFor();
+  const { personal } = await api("/api/state");
+  assert.deepEqual([personal.answers.spouse, personal.answers.olderChildren, personal.answers.youngerChildren, personal.answers.parents, personal.answers.married], [false, 0, 0, 0, false]);
+  await post("/api/clear", { mode: "business" });
+  await post("/api/demo", { mode: "business" });
+  await page.setViewportSize({ width: 1280, height: 860 });
 }

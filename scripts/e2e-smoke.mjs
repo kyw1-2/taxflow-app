@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright-core";
 import ExcelJS from "exceljs";
-import { access, changes, keyboard, undo, uploads } from "../apps/web/test/flows.mjs";
+import { access, changes, connected, keyboard, undo, uploads } from "../apps/web/test/flows.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const SHOTS = path.join(ROOT, "docs", "screenshots");
@@ -293,6 +293,10 @@ ${year} 07 20,000,000 3 600,000 60,000 660,000`));
     }
   }
   step("휴대폰 폭에서 넘치는 화면이 없다");
+  await connected({ page, base, api, post, upload, locked: readFileSync(path.join(ROOT, "packages/tax-core/src/__tests__/fixtures/locked-900131.xlsx")), look: async name => {
+    if (process.env.LOOK) await page.screenshot({ path: path.join(process.env.LOOK, `${name}.png`), fullPage: true });
+  } });
+  step("현금 매출, 잠긴 엑셀, 빠진 자료, 신고서 모두 받기, 장부 옮기기, 가족 질문을 실제 서버로 확인한다");
   if (server) {
     await keyboard({ page, base });
     await undo({ page, base });

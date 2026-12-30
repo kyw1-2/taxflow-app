@@ -61,7 +61,7 @@ export function UploadReportCard() {
           <input type="password" aria-label="파일 암호" placeholder="파일 암호" autoComplete="off" required />
           <button className="button" type="submit">모두 다시 읽기</button>
         </form>
-        <p className="note">파일을 받은 곳의 암호 안내를 확인하세요.</p>
+        <p className="note">보통 생년월일 6자리예요. 사업자 자료는 사업자번호 10자리인 곳도 있어요.</p>
       </div>}
       {good.length > 0 && (
         <p className="report-line good">

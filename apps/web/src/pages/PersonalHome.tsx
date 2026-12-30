@@ -32,7 +32,7 @@ export function PersonalHome() {
           ? "3.3% 소득은 사업소득 원천징수영수증을 올려 주세요."
           : "급여명세서, 원천징수영수증, 간소화 PDF, 병원·안경 영수증"} />
         <Materials />
-        <Questions key={book.year} asks={questions.filter((item) => item.key === "job" || item.key === "gross").map((item) => toAsk(item))} title="직접 입력" />
+        <Questions key={book.year} asks={questions.filter((item) => item.key === "job" || item.key === "gross").map((item) => toAsk(item))} title="질문" />
         <p className="empty-help">
           {book.answers.job !== "freelancer" && "간소화 PDF: 홈택스 → 편리한 연말정산 → 간소화 자료 "}
           <button type="button" className="text-link" onClick={() => void act("POST", "/api/demo", { mode: "personal" })}>예시 먼저 보기</button>
