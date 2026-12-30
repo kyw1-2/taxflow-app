@@ -125,6 +125,36 @@ export async function deductions({ page, base, state, seed, look }) {
   }
 }
 
+export async function remaining({ page, base, state, seed }) {
+  const { createPersonalBook, createDemoBook } = await import("@taxflow/tax-core");
+  state.mode = "personal";
+  state.personal = createPersonalBook("2026-02-01");
+  state.personal.answers.job = "freelancer";
+  await seed();
+  await page.goto(`${base}/forms`);
+  await page.getByRole("link", { name: "남은 질문에 답하기" }).click();
+  await page.locator("#questions").waitFor();
+  state.mode = "business";
+  const book = state.business = createDemoBook("2025-12-31");
+  book.entries = book.entries.filter(row => row.use !== "ask");
+  book.answers.vatPrepaid = 0;
+  book.docs[0].status = "failed";
+  await seed();
+  await page.goto(`${base}/forms/vat`);
+  await page.getByRole("link", { name: "파일 확인 1개" }).click();
+  await page.locator(".docs").waitFor();
+  book.docs[0].status = "done";
+  await seed();
+  await page.goto(`${base}/forms/vat`);
+  await page.getByRole("button", { name: "계산 근거 확인" }).click();
+  await page.locator(".form-side .notes:focus").waitFor();
+  book.answers.consumerFacing = false;
+  await seed();
+  await page.reload();
+  await page.getByText(/홈택스 금액을 대조/).waitFor();
+  assert.equal(await page.locator(".remaining").count(), 0);
+}
+
 export async function profile({ page, base, state, seed, look }) {
   Object.assign(state.business.profile, { name: "", owner: "", address: "", bizNo: "" });
   await seed();

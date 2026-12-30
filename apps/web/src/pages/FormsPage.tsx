@@ -76,10 +76,11 @@ function showUpload(box: Box, item: Missing) {
     !book.entries.some(e => e.direction === "sale" && e.check && (e.dateMissing || (e.date >= start && e.date <= end))));
 }
 
-function Remaining({ form, fields }: { form: FormView; fields: Missing[] }) {
+function Remaining({ form, fields, hasReport }: { form: FormView; fields: Missing[]; hasReport: boolean }) {
   const { box } = useBox();
   const { pick, busy } = useUpload();
   const personal = box.mode === "personal";
+  const docs = (personal ? box.personal : box.business).docs.filter(doc => doc.unsure || doc.status === "failed");
   const reviews = form.missing.filter(item => item.kind === "review");
   const checks = reviews.filter(item => !personal || item.key === "ocr");
   const questions = personal && reviews.some(item => item.key === "review");
@@ -95,11 +96,13 @@ function Remaining({ form, fields }: { form: FormView; fields: Missing[] }) {
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: "center" });
   };
-  if (!reviews.length && !fields.length && !first && !upload && !notes) {
+  if (!reviews.length && !fields.length && !first && !upload && !notes && !docs.length && !hasReport) {
     return <p>{form.estimateOnly ? "아래 예상 계산을 세무사와 확인하세요." : form.id === "deduction" ? "공제신고서를 확인하고 회사에 내세요." : "아래 표와 홈택스 금액을 대조한 뒤 신고하세요."}</p>;
   }
   return <section className="remaining" aria-label="신고 전에 남은 일">
     <h2>신고 전에 남은 일</h2>
+    {hasReport ? <button type="button" className="text-link" onClick={() => jump(".report input, .report:not(:has(input)) button")}>올린 결과 확인</button>
+      : docs.length > 0 && <Link className="text-link" to="/files?show=docs">파일 확인 {docs.length}개</Link>}
     {checks.length > 0 && <Link className="text-link" to="/files?show=review">{checks.map(item => item.label.replace(/^원본 확인 전 /, "확인 전 ")).join(" · ")}</Link>}
     {required.length > 0 && <button type="button" className="text-link" onClick={() => jump(".missing li:not(.optional) input, .missing li:not(.optional):not(:has(input)) button")}>필수 빈칸 {required.length}개</button>}
     {optional > 0 && <button type="button" className="text-link" onClick={() => jump(".missing .optional input, .missing .optional button")}>선택 항목 {optional}개</button>}
@@ -295,10 +298,11 @@ export function FormsPage() {
   }, [box]);
   if (!form) return <div className="page"><p className="nothing">이 기간에 해당하는 신고서가 없어요. <Link className="text-link" to="/settings">신고 기간 확인</Link></p><Downloads forms={forms} /></div>;
   const fields = form.missing.filter(item => item.kind !== "review" && item.kind !== "upload");
+  const hasReport = !!report?.results.some(item => item.status === "failed" || item.reason === "password");
   return (
     <div className="page wide filing-page">
-      <Remaining form={form} fields={fields} />
-      {report?.results.some(item => item.status === "failed" || item.reason === "password") && <UploadReportCard />}
+      <Remaining form={form} fields={fields} hasReport={hasReport} />
+      {hasReport && <UploadReportCard />}
       <Downloads forms={forms} />
       {forms.length > 1 && <nav className="chips form-tabs" aria-label="신고서 고르기">
         {forms.map((item) => <Link key={item.id} to={`/forms/${item.id}`} replace className="chip" aria-current={item.id === form.id ? "page" : undefined}>{item.title}</Link>)}
