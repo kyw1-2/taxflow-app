@@ -175,6 +175,36 @@ function deadlineKind(id: string) {
   return ["income", "income-simple", "ledger"].includes(id) ? "income" : "vat";
 }
 
+// 국세청 개인신고안내와 홈택스 전자신고 동영상 대본. 금액 버튼 등 화면별 조작은 생략한다.
+const nts = "https://www.nts.go.kr/nts/";
+const video = `${nts}na/ntt/selectNttList.do?mi=`;
+const guide = `${nts}cm/cntnts/cntntsView.do?mi=`;
+const vatGuide = `${video}40323&bbsId=131039&nttSn=1339227`;
+const vatPath = "세금신고 → 부가가치세 → 정기신고";
+const incomePath = "세금신고 → 종합소득세";
+const routes: Record<string, [string, string]> = {
+  vat: [`${vatPath} → 매출·매입 확인 → 제출`, vatGuide],
+  "vat-simple": [`${vatPath} → 매출·공제 확인 → 제출`, `${video}40324&bbsId=50701&nttSn=1339239`],
+  "sales-invoices": ["부가가치세 신고 → 매출세액 → 매출처별 세금계산서 합계표", vatGuide],
+  "purchase-invoices": ["부가가치세 신고 → 매입세액 → 매입처별 세금계산서 합계표", vatGuide],
+  "card-slips": ["부가가치세 신고 → 매입세액 → 신용카드 매출전표 등 수령명세서", vatGuide],
+  "exempt-status": ["증명·등록·신청 → 소득·법인세 관련 신청·신고 → 사업장현황 신고", `${video}2286&bbsId=131040&nttSn=1347996`],
+  income: [`${incomePath} → 정기신고 작성·제출 → 지방소득세 신고`, `${guide}40296&cntntsId=238910`],
+  ledger: ["종합소득세 신고 → 간편장부 수입·경비 명세 → 소득금액계산서", `${guide}2231&cntntsId=7670`],
+  "income-simple": [`${incomePath} → 모두채움·단순경비율 → 정기신고`, `${video}40324&bbsId=50701&nttSn=1329340`],
+  deduction: ["편리한 연말정산 → 공제신고서 작성 → 회사에 제출", `${guide}2305&cntntsId=7706`],
+};
+
+function FilingPath({ form }: { form: FormView }) {
+  if (form.estimateOnly) return null;
+  const route = routes[form.id];
+  if (!route) return <p className="note">{form.where}</p>;
+  return <p className="filing-path">
+    <b>홈택스</b> → {route[0]}{form.id === "deduction" && " (회사에서 간편제출을 쓰는 경우)"}{" "}
+    <a className="text-link" href={route[1]} target="_blank" rel="noreferrer">국세청 안내</a>
+  </p>;
+}
+
 function Detail({ form, stamp, missing }: { form: FormView; stamp: string; missing: Missing[] }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const url = `/api/forms/${form.id}.pdf`;
@@ -195,7 +225,8 @@ function Detail({ form, stamp, missing }: { form: FormView; stamp: string; missi
           <h1>{form.title}</h1>
           {form.result && <p className="form-result">{pending ? "확인 전 자료 제외 · 예상 " : form.estimateOnly ? "예상 " : ""}{form.result.label} <b>{won(form.result.amount)}</b></p>}
           {kind === "exempt-status" && <p>낼 세금 없이 사업장 현황만 신고해요.</p>}
-          <p className="note"><Deadline date={form.due} kind={kind} />{!form.estimateOnly && ` · ${form.where}`}</p>
+          <p className="note"><Deadline date={form.due} kind={kind} /></p>
+          <FilingPath form={form} />
         </header>
         {form.estimateOnly && <p className="alert">단순경비율을 쓸 수 없어 예상 금액만 보여 드려요. {form.where}</p>}
         {!form.estimateOnly && <div className="form-actions">
