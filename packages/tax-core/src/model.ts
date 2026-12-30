@@ -77,6 +77,8 @@ export interface Entry {
   electronic?: boolean;
   /** 홈택스에 등록한 사업용카드로 쓴 거래. 수령명세서에 합계만 적으면 된다. */
   registered?: boolean;
+  /** 공급가액으로 역산하지 않고 원본에서 확인한 결제 총액 */
+  grossConfirmed?: boolean;
   /** 부가세가 원본에 적혀 있지 않아 0으로 둔 경우 */
   vatMissing?: boolean;
   /** 홈택스에서 받은 자료가 이미 공제 불가로 표시한 경우 */
@@ -159,6 +161,10 @@ export interface Profile {
 
 /** 영수증만으로는 알 수 없어서 한 번만 물어보는 것들. null = 아직 안 물어봄 */
 export interface Answers {
+  simpleIndustry?: "15" | "20" | "25" | "30" | "40";
+  taxpayerChanged?: boolean;
+  /** 해당 연도에 실제 낸 부가세 중 지출 장부에 아직 없는 금액 */
+  simpleVatPaid?: number | null;
   selfFiling?: boolean;
   children: number | null;
   dependents: number | null;
@@ -283,18 +289,33 @@ export function filingDay(date: string): string {
   return d.toISOString().slice(0, 10);
 }
 
+export function vatKey(type: Profile["taxpayer"], { year, half }: Period) {
+  return year + "-" + (type === "general" ? half : type);
+}
+
+export function updateProfile(book: Book, patch: Partial<Profile>) {
+  const previous = book.profile.taxpayer;
+  if (patch.taxpayer && previous !== patch.taxpayer) {
+    book.pastVat ??= {};
+    book.pastVat[vatKey(previous, book.period)] = book.answers.vatPrepaid;
+    book.answers.vatPrepaid = book.pastVat[vatKey(patch.taxpayer, book.period)] ?? null;
+  }
+  Object.assign(book.profile, patch);
+}
+
 export function selectPeriod(book: Book, next: Period, automatic = false) {
   book.autoPeriod = automatic;
   const { year, half } = book.period;
   if (year === next.year && half === next.half) return;
   book.pastVat ??= {};
-  book.pastVat[`${year}-${half}`] = book.answers.vatPrepaid;
+  const type = book.profile.taxpayer;
+  book.pastVat[vatKey(type, book.period)] = book.answers.vatPrepaid;
   if (year !== next.year) {
     book.pastAnswers ??= {};
     book.pastAnswers[year] = book.answers;
     book.answers = { ...EMPTY_ANSWERS, ...book.pastAnswers[next.year] };
   }
-  book.answers.vatPrepaid = book.pastVat[`${next.year}-${next.half}`] ?? null;
+  book.answers.vatPrepaid = book.pastVat[vatKey(type, next)] ?? null;
   book.period = next;
 }
 

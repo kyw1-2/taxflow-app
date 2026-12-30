@@ -1,7 +1,7 @@
 import { ACCOUNTS, classify, isVatExcludedMerchant } from "./accounts";
 import type { Extraction } from "./extract";
 import type { AccountCode, Book, Doc, DocField, Entry, Evidence, Period, Profile, Use } from "./model";
-import { DOC_LABEL, defaultPeriod, periodOf, periodRange, selectPeriod } from "./model";
+import { filingDay, DOC_LABEL, updateProfile, vatKey, defaultPeriod, periodOf, periodRange, selectPeriod } from "./model";
 import { merchantKey, won } from "./parse";
 import { approvalKey, reconcileCards, REFUND_CHECK, sameCard, type TableRow } from "./table";
 
@@ -31,16 +31,36 @@ interface Draft {
   hint: string;
   electronic?: boolean;
   registered?: boolean;
+  grossConfirmed?: boolean;
   vatMissing?: boolean;
   vatBlocked?: string;
   check?: string;
+}
+
+const missingSaleVat = "매출 세액이 비어 있어요. 과세 여부와 부가세를 확인해 주세요.";
+
+function grossSale(book: Book, e: Entry) {
+  if (e.direction !== "sale" || !e.grossConfirmed || !e.vatMissing || e.evidence === "tax_invoice" || e.edited) return;
+  if (book.profile.taxpayer === "general") e.check ??= missingSaleVat;
+  else if (e.check === missingSaleVat) delete e.check;
+}
+
+export function changeProfile(book: Book, patch: Partial<Profile>) {
+  const type = book.profile.taxpayer;
+  updateProfile(book, patch);
+  if (type === book.profile.taxpayer) return;
+  for (const e of book.entries) grossSale(book, e);
+  settleManual(book);
+  reconcileLedger(book);
 }
 
 function toEntry(book: Book, draft: Draft, docId: string): Entry {
   const { hint, ...rest } = draft;
   const base = { id: nextId("e"), docIds: [docId], ...rest };
   if (draft.direction === "sale") {
-    return { ...base, account: "sales", use: "business", reason: "번 돈" };
+    const sale: Entry = { ...base, account: "sales", use: "business", reason: "번 돈" };
+    grossSale(book, sale);
+    return sale;
   }
   const rule = !draft.check && book.learned[learnedKey(base)];
   const blocked = draft.vatBlocked ?? (draft.evidence !== "tax_invoice" && isVatExcludedMerchant(draft.merchant)
@@ -164,7 +184,9 @@ export function addEntries(book: Book, entries: Entry[]): AddResult {
       matched.add(twin.id);
       rowIds.push(twin.id);
       duplicates += 1;
-      twin.sources = [...sourcesOf(twin), ...sourcesOf(entry).map(s => twin.manual ? { ...s, evidence: entry.evidence } : s)];
+      const preserve = book.profile.taxpayer === "exempt";
+      const originals = (row: Entry) => sourcesOf(row).map(s => preserve || twin.manual ? { evidence: row.evidence, ...s } : s);
+      twin.sources = [...originals(twin), ...originals(entry)];
       twin.docIds = [...new Set([...twin.docIds, ...entry.docIds])];
       rebuild(twin);
       continue;
@@ -251,7 +273,7 @@ export function ingestExtraction(book: Book, found: Extraction, docId: string, t
 
   if (found.registration) {
     const got = found.registration;
-    book.profile = { ...book.profile, ...got };
+    changeProfile(book, got);
     const taxpayer = { general: "일반과세자", simplified: "간이과세자", exempt: "면세사업자" }[book.profile.taxpayer];
     return done(`${got.name ?? "사업자"} 정보를 채웠어요.`, [
       ...field("상호", got.name),
@@ -268,7 +290,7 @@ export function ingestExtraction(book: Book, found: Extraction, docId: string, t
   }
   const answer = (key: keyof Book["answers"], text: string): Ingested => {
     if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 1e12 || found.check) return failed(found, found.check ?? `${label}의 금액을 확인할 수 없어요. 설정에 직접 적어 주세요.`);
-    if (!found.taxYear || (key === "vatPrepaid" && found.taxHalf !== book.period.half)) {
+    if (!found.taxYear || (key === "vatPrepaid" && (book.profile.taxpayer === "simplified" ? !!found.taxHalf : found.taxHalf !== book.period.half))) {
       return failed(found, "귀속연도나 과세기간을 대조하지 못했어요. 원본 확인 후 해당 기간 설정에 직접 적어 주세요.");
     }
     if (book.answers[key] != null) return failed(found, `${text}이 이미 있어 덮어쓰지 않았어요. 원본과 합계를 확인해 주세요.`);
@@ -354,8 +376,9 @@ export function ingestExtraction(book: Book, found: Extraction, docId: string, t
     direction,
     date: found.date ?? today,
     electronic: invoice?.electronic,
+    grossConfirmed: !invoice && found.vatMissing && !check ? true : undefined,
     check: check ?? (found.date ? undefined : "거래일을 읽지 못했어요. 원본에서 확인해 주세요.") ??
-      (direction === "sale" && found.vatMissing ? "매출 부가세가 보이지 않아요. 과세 여부와 세액을 확인해 주세요." : undefined),
+      (direction === "sale" && found.vatMissing ? missingSaleVat : undefined),
   };
   return finish(book, found, toEntry(book, draft, docId), today);
 }
@@ -470,7 +493,11 @@ export function settlePeriod(book: Book, today?: string): boolean {
   // 기존 장부에서 직접 선택 여부를 알 수 없으면 표시 중인 거래를 우선한다.
   if (book.autoPeriod === undefined && ready.some(entry => inPeriod(entry, book.period))) return false;
   const due = today ? defaultPeriod(today) : null;
-  const current = due ? ready.filter((entry) => inPeriod(entry, due)) : [];
+  const year = Number(today?.slice(0, 4));
+  const deadline = book.profile.taxpayer === "exempt" ? "-02-10" : "-01-25";
+  const current = today && book.profile.taxpayer !== "general"
+    ? ready.filter(e => inYear(e, today <= filingDay(year + deadline) ? year - 1 : year))
+    : due ? ready.filter((entry) => inPeriod(entry, due)) : [];
   const latest = (current.length ? current : ready).reduce((a, b) => (a.date > b.date ? a : b));
   if (inPeriod(latest, book.period)) return false;
   selectPeriod(book, periodOf(latest.date), true);
@@ -480,7 +507,8 @@ export function settlePeriod(book: Book, today?: string): boolean {
 export function changeAnswers(book: Book, patch: Partial<Book["answers"]>) {
   for (const doc of book.docs) {
     const a = doc.applied;
-    if (a && a.year === book.period.year && (!a.half || a.half === book.period.half) && Object.hasOwn(patch, a.key)) delete doc.applied;
+    if (!a || a.year !== book.period.year || !Object.hasOwn(patch, a.key)) continue;
+    if (a.key !== "vatPrepaid" || vatKey(book.profile.taxpayer, book.period) === a.year + "-" + (a.half ?? "simplified")) delete doc.applied;
   }
   Object.assign(book.answers, patch);
 }
@@ -490,8 +518,9 @@ export function removeDoc(book: Book, docId: string): void {
   if (source) {
     const { key, year, half, amount } = source;
     const answers = year === book.period.year ? book.answers : book.pastAnswers?.[year];
-    if (half && (year !== book.period.year || half !== book.period.half)) {
-      if (book.pastVat?.[`${year}-${half}`] === amount) book.pastVat[`${year}-${half}`] = null;
+    const period = year + "-" + (half ?? "simplified");
+    if (key === "vatPrepaid" && period !== vatKey(book.profile.taxpayer, book.period)) {
+      if (book.pastVat?.[period] === amount) book.pastVat[period] = null;
     } else if (answers?.[key] === amount) Object.assign(answers, { [key]: null });
   }
   book.docs = book.docs.filter((doc) => doc.id !== docId);
@@ -521,7 +550,8 @@ export function flipDoc(book: Book, docId: string): number {
     const next = toEntry(book, { ...rest, direction, hint: "" }, docId);
     Object.assign(entry, next, { id, docIds });
     const missing = "매출 부가세를 확인해 주세요.";
-    if (direction === "sale" && entry.vatMissing) entry.check ??= missing;
+    if (direction === "sale" && entry.vatMissing && !entry.grossConfirmed) entry.check ??= missing;
+    if (direction === "purchase" && entry.check === missingSaleVat) delete entry.check;
     if (direction === "purchase" && entry.check === missing) delete entry.check;
     count += 1;
   }

@@ -305,7 +305,7 @@ export function detectType(text: string): DocType {
   if (/노란우산|소기업소상공인공제/.test(t)) return "yellow_umbrella";
   if (/기부금영수증/.test(t)) return "donation_receipt";
   if (/(연금저축|퇴직연금|개인형IRP|연금납입).*(확인|증명|내역)|연금납입확인/.test(t)) return "pension_savings";
-  if (/예정고지/.test(t) && /부가가치세/.test(t)) return "vat_notice";
+  if (/예정고지|예정부과/.test(t) && /부가가치세/.test(t)) return "vat_notice";
   if (/중간예납/.test(t)) return "income_notice";
   if (/(국민연금|연금보험료).*(납부|확인|증명)/.test(t) && !/건강보험료/.test(t)) return "pension_statement";
   if (/(건강보험|장기요양).*(납부|확인|증명)/.test(t)) return "health_statement";
@@ -405,6 +405,7 @@ function extractRegistration(lines: string[]): Partial<Profile> {
       address: afterLabel(lines, /사업장소재지|사업장주소|소재지/),
       bizType: type,
       bizItem: item,
+      industryCode: packed.match(/업종코드[:：]?(\d{6})(?!\d)/)?.[1],
       taxOffice: office ?? "",
       taxpayer: /간이과세자/.test(packed)
         ? "simplified"
@@ -684,9 +685,9 @@ export function extractDocument(pages: string[][]): Extraction {
       }
     case "vat_notice":
     case "income_notice": {
-      const label = /납부할세액|예정고지세액|중간예납세액|고지세액|고지금액|납부금액/;
+      const label = /납부할세액|예정부과세액|예정고지세액|중간예납세액|고지세액|고지금액|납부금액/;
       const amount = labelled(lines, label);
-      const period = type === "vat_notice" ? noticePeriod(packed, years) : { taxYear };
+      const period = type === "vat_notice" && !/예정부과/.test(packed) ? noticePeriod(packed, years) : { taxYear };
       const check = amount === null || suspectField(lines, label) ? "고지세액을 원본과 대조해 주세요."
         : !period.taxYear ? "고지서의 과세기간을 원본과 대조해 주세요." : undefined;
       return { ...base, taxYear: undefined, ...period, amount: amount ?? 0, check };

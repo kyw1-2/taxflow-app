@@ -4,7 +4,7 @@ import fontkit from "@pdf-lib/fontkit";
 import { type PDFFont, type PDFPage, PDFDocument, rgb, scale, pushGraphicsState, popGraphicsState } from "pdf-lib";
 import {
   type Book,
-  type FormId,
+  type FormId, type FormLine, annualRange, exemptStatus,
   type InvoiceParty,
   type PersonalBook, type Pay, simpleExpense,
   type SlipSum,
@@ -30,6 +30,10 @@ export type { FormId };
 
 /** 국가법령정보센터에서 받은 별지 서식 원본. 필요한 쪽만 남겼다. */
 export const FORM_FILES: Record<FormId, { file: string; name: string }> = {
+  "vat-simple": { file: "vat-44.pdf", name: "간이과세자 부가가치세 신고서" },
+  "exempt-status": { file: "income-19.pdf", name: "사업장현황신고서" },
+  "exempt-sales": { file: "income-29.pdf", name: "매출처별 계산서합계표" },
+  "exempt-purchases": { file: "income-29.pdf", name: "매입처별 계산서합계표" },
   vat: { file: "vat-21.pdf", name: "부가가치세 신고서" },
   "card-slips": { file: "vat-16.pdf", name: "신용카드매출전표등 수령명세서" },
   "sales-invoices": { file: "vat-38.pdf", name: "매출처별 세금계산서합계표" },
@@ -164,6 +168,7 @@ interface Draft {
 const split = (date: string) => date.split("-").map((part) => String(Number(part))) as [string, string, string];
 
 function filingRange(book: Book) {
+  if (book.profile.taxpayer !== "general") return annualRange(book);
   const { start, end } = periodRange(book.period);
   const opened = book.profile.openDate;
   return { start: opened > start && opened <= end ? opened : start, end };
@@ -173,11 +178,127 @@ function filingRange(book: Book) {
 function periodHeader(sheet: Sheet, book: Book, y: number, xs: number[], size = 9): void {
   const { start, end } = filingRange(book);
   const [a, b] = [split(start), split(end)];
-  const values = [String(book.period.year), String(book.period.half), a[1], a[2], b[1], b[2]];
+  const values = [String(book.period.year), book.profile.taxpayer === "general" ? String(book.period.half) : "", a[1], a[2], b[1], b[2]];
   values.forEach((value, index) => sheet.text(xs[index]!, y, value, { align: index === 1 ? "center" : "right", size }));
 }
 const dates = (sheet: Sheet, y: number, xs: number[], date: string, yearSize = 8) =>
   split(date).forEach((value, index) => sheet.text(xs[index]!, y, value, { align: "right", size: index === 0 ? yearSize : 8 }));
+
+async function simplified(book: Book, { add }: Draft, lines: FormLine[], today: string) {
+  const p = book.profile, { start, end } = annualRange(book);
+  const sheet = await add(0);
+  sheet.tick(539, 133);
+  dates(sheet, 196, [173, 212, 236], start, 7);
+  split(end).slice(1).forEach((v, i) => sheet.text(i ? 295 : 271, 196, v, { align: "right", size: 7 }));
+  sheet.text(246, 213, p.name, { width: 94 });
+  sheet.text(461, 213, p.owner, { width: 90 });
+  sheet.digits([688, 707, 727, 766, 785, 825, 844, 863, 883, 902], 213, p.bizNo);
+  sheet.text(247, 237, p.birth);
+  sheet.text(558, 246, p.phone, { width: 117 });
+  sheet.text(825, 246, p.mobile, { width: 84 });
+  sheet.text(246, 262, p.address, { width: 305 });
+  sheet.text(682, 262, p.email, { width: 225 });
+  const rows: Record<string, number> = { 5: 379, 6: 396, 7: 413, 8: 436, 9: 481, 13: 569, 15: 603, 19: 669, 22: 719, 24: 752, 26: 786, 29: 836 };
+  const detail = await add(2);
+  detail.digits([235, 258, 278, 314, 334, 370, 390, 410, 430, 450], 171, p.bizNo);
+  for (const line of lines) {
+    const y = rows[line.no];
+    if (y) {
+      sheet.money(612, y, line.amount, { width: 122 });
+      sheet.money(908, y, line.tax, { width: 103, zero: line.no === "29" });
+    } else if (Number(line.no) >= 38) {
+      detail.money(909, 244 + (Number(line.no) - 38) * 26.45, line.amount, { width: 147 });
+    }
+    if (line.no === "13") for (const pos of [903, 953]) sheet.money(908, pos, line.amount, { width: 140 });
+  }
+  sheet.text(138, 903, p.bizType, { width: 170 });
+  sheet.text(316, 903, p.bizItem, { width: 225 });
+  sheet.digits([555, 580, 613, 649, 689, 738], 903, p.industryCode);
+  dates(sheet, 1242, [780, 830, 880], today);
+  sheet.text(660, 1260, p.owner, { width: 144 });
+  sheet.text(137, 1321, p.taxOffice, { align: "right", width: 66 });
+}
+
+async function statusReport(book: Book, { add }: Draft, today: string) {
+  const s = exemptStatus(book), p = book.profile;
+  const sheet = await add(0);
+  const { start, end } = annualRange(book);
+  dates(sheet, 233, [264, 306, 365], start);
+  dates(sheet, 233, [467, 518, 570], end);
+  sheet.text(201, 257, p.name, { width: 257 });
+  sheet.text(575, 257, p.bizNo, { width: 170 });
+  sheet.text(202, 280, p.owner, { width: 255 });
+  sheet.text(269, 302, p.address, { width: 371 });
+  sheet.text(714, 302, p.phone, { width: 197 });
+  sheet.text(532, 324, p.mobile, { width: 109 });
+  sheet.text(742, 324, p.email, { width: 168 });
+  sheet.text(138, 409, p.bizType, { width: 153 });
+  sheet.text(299, 409, p.bizItem, { width: 165 });
+  for (const y of [409, 518]) {
+    sheet.money(684, y, s.total, { width: 99, zero: true });
+    sheet.money(797, y, s.total, { width: 105, zero: true });
+  }
+  for (const [x, value, width] of [[297, s.total, 195], [377, s.invoice, 72], [600, s.card, 134], [746, s.cash, 138], [912, s.other, 157]] as const)
+    sheet.money(x, 650, value, { width, zero: x === 297 });
+  for (const [x, value, width] of [[256, s.proof, 154], [339, s.electronic, 75], [419, s.paper, 72], [577, s.taxElectronic, 70], [669, s.taxPaper, 84], [912, s.slips, 157]] as const)
+    sheet.money(x, 799, value, { width });
+  dates(sheet, 1008, [790, 838, 885], today);
+  sheet.text(612, 1042, p.owner, { width: 192 });
+  sheet.text(387, 1227, p.taxOffice, { align: "right", width: 84 });
+}
+
+/** 제29호(1)·(2). 갑은 5곳, 을은 한 쪽에 13곳씩이다. */
+async function statements(book: Book, sale: boolean, { add }: Draft, today: string) {
+  const p = book.profile, { start, end } = annualRange(book);
+  const { electronic, paper, unknown = [] } = groupInvoices(book, sale ? "sale" : "purchase", "invoice");
+  const sheet = await add(sale ? 0 : 3);
+  const year = String(book.period.year);
+  const registration = (page: Sheet, y: number, xs: number[]) => {
+    const id = p.bizNo.replace(/\D/g, "");
+    [id.slice(0, 3), id.slice(3, 5), id.slice(5)].forEach((part, i) => page.text(xs[i]!, y, part, { align: "center" }));
+  };
+  sheet.text(486, sale ? 174 : 215, year, { align: "right", size: 10 });
+  registration(sheet, sale ? 289 : 345, sale ? [350, 430, 510] : [340, 412, 491]);
+  sheet.text(sale ? 758 : 727, sale ? 289 : 345, p.name, { width: sale ? 150 : 181, wrap: true });
+  sheet.text(284, sale ? 337 : 398, p.owner, { width: 260 });
+  sheet.text(sale ? 758 : 727, sale ? 337 : 398, p.address, { width: sale ? 150 : 181, wrap: true });
+  dates(sheet, sale ? 384 : 449, sale ? [334, 370, 404] : [322, 356, 391], start);
+  dates(sheet, sale ? 384 : 449, sale ? [470, 506, 540] : [449, 483, 518], end);
+  if (sale) sheet.text(760, 384, today);
+  else dates(sheet, 449, [770, 820, 864], today);
+  const fill = (y: number, parties: InvoiceParty[]) => {
+    if (!parties.length) return;
+    const sum = sumParties(parties);
+    sheet.text(sale ? 352 : 347, y, sum.places, { align: "center" });
+    sheet.text(sale ? 431 : 417, y, sum.count, { align: "center" });
+    sheet.groups(sale ? [466, 550, 638, 729, 820, 913] : [447, 540, 633, 726, 819, 913], y, sum.supply);
+  };
+  fill(sale ? 555 : 637, [...electronic, ...paper, ...unknown]);
+  fill(sale ? 714 : 701, electronic);
+  fill(sale ? 861 : 768, paper);
+  if (sale) {
+    fill(606, electronic.filter(party => party.no.replace(/\D/g, "").length === 10));
+    fill(763, paper.filter(party => party.no.replace(/\D/g, "").length === 10));
+  }
+  sheet.text(848, sale ? 1254 : 1228, "1");
+  let page = sheet;
+  for (const [i, party] of paper.entries()) {
+    const back = i >= 5;
+    const offset = (i - 5) % 13;
+    if (back && !offset) {
+      page = await add(sale ? 2 : 5);
+      page.text(482, sale ? 177 : 199, year, { align: "right", size: 10 });
+      registration(page, sale ? 224 : 248, sale ? [683, 762, 847] : [680, 752, 844]);
+      page.text(846, sale ? 1213 : 1238, 2 + (i - 5) / 13);
+    }
+    const y = back ? (sale ? 352 + offset * 61.72 : 397 + offset * 60) : (sale ? 1060 + i * 38.8 : 976 + i * 51.2);
+    if (back) page.text(142, y, i + 1, { align: "center" });
+    page.text(back ? 246 : sale ? 210 : 202, y, party.no, { align: "center", width: 100 });
+    page.text(back ? 369 : sale ? 332 : 309, y, party.name, { align: "center", width: back ? 83 : 100, wrap: true });
+    page.text(back ? 442 : sale ? 431 : 390, y, party.count, { align: "center" });
+    page.groups(back ? [471, 540, 607, 679, 755, 826] : sale ? [466, 536, 606, 676, 747, 820] : [418, 501, 582, 663, 745, 826], y, party.supply);
+  }
+}
 
 async function vat(book: Book, { add }: Draft): Promise<void> {
   const { profile } = book;
@@ -287,7 +408,7 @@ const INVOICE_LAYOUT = {
 async function invoices(book: Book, direction: "sale" | "purchase", { add }: Draft, today: string): Promise<void> {
   const { profile } = book;
   const layout = INVOICE_LAYOUT[direction];
-  const { electronic, paper } = groupInvoices(book, direction);
+  const { electronic, paper, unknown = [] } = groupInvoices(book, direction);
   const sheet = await add(0);
   const { start, end } = filingRange(book);
   periodHeader(sheet, book, 195, [...layout.header], 10);
@@ -307,7 +428,7 @@ async function invoices(book: Book, direction: "sale" | "purchase", { add }: Dra
     sheet.groups([...layout.vat], y, total.vat);
   };
   const { rows, details } = layout;
-  fill(rows.total, [...electronic, ...paper]);
+  fill(rows.total, [...electronic, ...paper, ...unknown]);
   fill(rows.eBiz, electronic);
   fill(rows.eSum, electronic);
   fill(rows.pBiz, paper);
@@ -775,7 +896,9 @@ async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
   three.text(722, 1062, person.name, { size: 9, width: 85, wrap: true });
 }
 
-const ZOOM: Record<FormId, number> = { vat: 1.7, "card-slips": 1.7, "sales-invoices": 1.7, "purchase-invoices": 1.7, ledger: 1.5, income: 1.5, deduction: 1.7, "income-simple": 1.7 };
+const ZOOM: Record<FormId, number> = {
+  "vat-simple": 1.7, "exempt-status": 1.7, "exempt-sales": 1.7, "exempt-purchases": 1.7,
+  vat: 1.7, "card-slips": 1.7, "sales-invoices": 1.7, "purchase-invoices": 1.7, ledger: 1.5, income: 1.5, deduction: 1.7, "income-simple": 1.7 };
 
 /** 지금 장부로 낼 수 있는 서식을 순서대로 이은 파일 하나 */
 export async function renderAllForms(workspace: Workspace): Promise<{ name: string; bytes: Uint8Array } | null> {
@@ -789,7 +912,7 @@ export async function renderAllForms(workspace: Workspace): Promise<{ name: stri
     for (const page of await output.copyPages(source, source.getPageIndices())) output.addPage(page);
   }
   const { year, half } = workspace.business.period;
-  const name = `${personal ? `${workspace.personal.year}년` : `${year}년 ${half}기`} 신고서 모두`;
+  const name = `${personal ? `${workspace.personal.year}년` : workspace.business.profile.taxpayer === "general" ? `${year}년 ${half}기` : `${year}년`} 신고서 모두`;
   output.setTitle(name);
   output.setCreator("TaxFlow");
   return { name: `${name}.pdf`, bytes: await output.save() };
@@ -822,6 +945,9 @@ export async function renderForm(id: FormId, workspace: Workspace, today = new D
   const { business, personal } = workspace;
   const draft: Draft = { add };
   switch (id) {
+    case "vat-simple": await simplified(business, draft, forms.find(f => f.id === id)!.lines, today); break;
+    case "exempt-status": await statusReport(business, draft, today); break;
+    case "exempt-sales": case "exempt-purchases": await statements(business, id === "exempt-sales", draft, today); break;
     case "vat": await vat(business, draft); break;
     case "card-slips": await slips(business, draft); break;
     case "sales-invoices": await invoices(business, "sale", draft, today); break;
