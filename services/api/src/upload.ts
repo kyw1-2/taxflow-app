@@ -179,27 +179,25 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
 export async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode, action: UndoAction): Promise<UploadResult> {
   const name = file.name.normalize("NFC").replace(/[\\/\u0000-\u001f]/g, " ").slice(0, 160) || "이름 없는 파일";
   const sha256 = createHash("sha256").update(file.buffer).digest("hex");
-  const bookOf = (workspace: Workspace) => (mode === "personal" ? workspace.personal : workspace.business);
-  const passwords = new Set<string>();
   const current = await loadWorkspace(visitor);
   const changed = {docId:null,name,status:"failed" as const,message:"장부가 바뀌어 저장하지 않았어요. 원래 장부에 다시 올려 주세요."};
   if (current.mode !== mode) return changed;
-  const demo = current[mode].demo;
-  const known = ((workspace: Workspace) => {
-    if (demo) return null;
-    const { docs } = bookOf(workspace);
-    const birth = (mode === "business" ? workspace.business.profile.birth : workspace.personal.person.birth)?.replace(/\D/g,"");
-    if (birth?.length === 8) passwords.add(birth.slice(2)).add(birth);
-    if (birth?.length === 6) passwords.add(birth);
-    const bizNo = mode === "business" ? workspace.business.profile.bizNo.replace(/\D/g,"") : "";
-    if (bizNo.length === 10) passwords.add(bizNo);
-    if (file.password) passwords.add(file.password);
-    const prior: IndexedDoc | undefined = docs.find(doc => doc.sha256 === sha256 && doc.status !== "failed");
-    if (prior) return prior;
-    return docs.length >= (visitor ? MAX_SHARED_DOCS : MAX_DOCS) ? "full" as const : null;
-  })(current);
-  if (known === "full") return { docId: null, name, status: "failed", message: "올릴 수 있는 파일 수를 넘었어요." };
-  if (known && !known.removed?.length) return { docId: known.id, name, status: "same", message: "이미 올린 파일이에요." };
+  const { demo, docs } = current[mode];
+  const findPrior = (rows: IndexedDoc[]) => rows.find(doc=>doc.sha256===sha256 && doc.status!=="failed");
+  const full = {docId:null,name,status:"failed" as const,message:"올릴 수 있는 파일 수를 넘었어요."};
+  const limit = visitor ? MAX_SHARED_DOCS : MAX_DOCS;
+  const passwords = new Set<string>();
+  if (!demo) {
+    const known = findPrior(docs);
+    if (known && !known.removed?.length) return {docId:known.id,name,status:"same",message:"이미 올린 파일이에요."};
+    if (!known && docs.length>=limit) return full;
+    const birth = (mode==="business" ? current.business.profile.birth : current.personal.person.birth)?.replace(/\D/g,"");
+    if (birth?.length===8) passwords.add(birth.slice(2)).add(birth);
+    if (birth?.length===6) passwords.add(birth);
+    const bizNo = mode==="business" ? current.business.profile.bizNo.replace(/\D/g,"") : "";
+    if (bizNo.length===10) passwords.add(bizNo);
+  }
+  if (file.password) passwords.add(file.password);
 
   const docId = randomUUID();
   let read: ReadResult | null = null;
@@ -220,8 +218,8 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
       if (mode === "business") workspace.business = createBook(todayKst());
       else workspace.personal = createPersonalBook(todayKst());
     }
-    const book = bookOf(workspace);
-    const prior: IndexedDoc | undefined = book.docs.find(doc => doc.sha256 === sha256 && doc.status !== "failed");
+    const book = workspace[mode];
+    const prior = findPrior(book.docs);
     if (prior) {
       if (!prior.removed?.length || !prior.rowIds) return null;
       if (!read) return { id: prior.id, ...failure(problem) };
@@ -253,6 +251,7 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
       return { ...prior, message: `삭제한 ${removed.size}건을 다시 넣었어요.` };
     }
     book.docs = book.docs.filter((doc) => doc.sha256 !== sha256);
+    if (book.docs.length >= limit) return "full" as const;
     const outcome = read ? apply(workspace, read, name, docId) : failure(problem);
     const doc: Doc = {
       id: docId, name, ext: sniff(file.buffer, name), size: file.buffer.length, sha256, uploadedAt: new Date().toISOString(), ...outcome,
@@ -271,5 +270,6 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
   }, action);
   if (saved === null) return { docId: null, name, status: "same", message: "이미 올린 파일이에요." };
   if (saved === "changed") return changed;
+  if (saved === "full") return full;
   return { docId: saved.id, name, status: saved.status, message: saved.message };
 }

@@ -131,3 +131,14 @@ it("HTTP 업로드와 복원을 전송 도중 끊어도 장부·되돌리기·�
   expect((await call("restore",form("backup.zip",zip))).status).toBe(200);
   expect(await json("state")).toEqual(before);
 },10000);
+
+it("HTTP 예시에서 암호를 다시 보내면 같은 엑셀을 연다",async()=>{
+  const demo=await json("demo",{mode:"personal"});
+  const file=await locked();
+  const send=pw=>json("documents",form("sample.xlsx",file,pw));
+  expect((await send("bad")).results[0].reason).toBe("password");
+  const ok=await send("900131");
+  expect(ok.results[0].docId).toBeTruthy();
+  expect(ok.state.personal.demo).toBe(false);
+  expect(await undo()).toEqual(demo);
+},10000);
