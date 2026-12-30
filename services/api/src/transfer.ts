@@ -75,8 +75,19 @@ export function backup(visitor: string | null, workspace: Workspace, mode: Mode)
 const key = z.string().regex(/^[\w-]{1,80}$/);
 const amount = z.number().refine(Number.isSafeInteger);
 const materialSkips = z.record(z.string(),z.array(key)).optional();
-const answer = z.union([amount,z.boolean(),z.string(),z.null()]);
-const answers = z.record(z.string(),answer);
+const value = z.number().int().nonnegative().nullable();
+const yes = z.boolean().nullable();
+const businessAnswers = z.looseObject({
+  selfFiling:yes,children:value,dependents:value,pensionSavings:value,retirementPension:value,
+  yellowUmbrella:value,nationalPension:value,healthInsurance:value,incomePrepaid:value,vatPrepaid:value,
+  consumerFacing:yes,vehicle:z.enum(["passenger","deductible"]).nullable(),
+}).partial();
+const personalAnswers = z.looseObject({
+  selfFiling:yes,job:z.enum(["employee","freelancer","both"]).nullable(),gross:value,withheld:value,
+  spouse:yes,olderChildren:value,youngerChildren:value,newborn:value,parents:value,seniors:value,
+  disabled:value,married:yes,noHouse:yes,smallCompany:z.enum(["youth","other","no"]).nullable(),
+  freelanceCode:z.string().nullable(),bigFreelance:yes,
+}).partial();
 const line = { id: key, docIds: z.array(key).max(200), date: z.string().max(10), reason: z.string().optional(), check: z.string().optional() };
 const docs = z.array(z.looseObject({
   id: key, previewId: key.optional(), name: z.string().max(400).regex(/^[^\\/\x00-\x1f]+$/), ext: z.string().max(20), size: z.number().int().nonnegative(), sha256: z.string(), type: z.string(),
@@ -87,7 +98,10 @@ const year = z.number().int().min(2000).max(2100);
 const businessSchema = z.looseObject({
   period: z.object({ year, half: z.union([z.literal(1), z.literal(2)]) }), docs,
   version:z.literal(2).optional(), demo:z.boolean().optional(), materialSkips,
-  profile: z.record(z.string(),z.string()), answers, learned: z.record(z.string(), z.looseObject({})),
+  profile: z.object({taxpayer:z.enum(["general","exempt","simplified"]).optional()}).catchall(z.string()),
+  answers:businessAnswers, pastAnswers:z.record(z.string(),businessAnswers).optional(),
+  pastVat:z.record(z.string(),value).optional(), vatFilingDates:z.record(z.string(),z.iso.date()).optional(),
+  learned: z.record(z.string(), z.looseObject({})),
   entries: z.array(z.looseObject({
     ...line, merchant: z.string(), direction: z.enum(["sale", "purchase"]), evidence: z.enum(Object.keys(EVIDENCE_LABEL)),
     supply: amount, vat: amount, total: amount, account: z.enum(["sales", ...EXPENSE_ACCOUNTS]), use: z.enum(["business", "personal", "ask"]),
@@ -95,7 +109,8 @@ const businessSchema = z.looseObject({
 });
 const personalSchema = z.looseObject({
   version:z.literal(2).optional(), demo:z.boolean().optional(), materialSkips,
-  year, docs, person: z.record(z.string(),z.string()), answers,
+  year, docs, person: z.record(z.string(),z.string()), answers:personalAnswers,
+  pastAnswers:z.record(z.string(),personalAnswers).optional(),
   pays: z.array(z.looseObject({ ...line, kind:z.enum(["yearly","freelance","payslip"]), payer:z.string(), payerNo:z.string().optional(), gross: amount, tax: amount, settledTax:amount.optional(), pension:amount, health:amount, employment:amount })).max(20_000),
   items: z.array(z.looseObject({ ...line, name: z.string(), category: z.enum(DEDUCT_CATEGORIES), amount })).max(200_000),
 });
@@ -158,11 +173,19 @@ export async function readBackup(data: Buffer, limit: number) {
   const today = todayKst();
   const next: Partial<Pick<Workspace, "business" | "personal">> = {};
   // 예전 폴더에는 두 장부가 같이 있다. 쓰지 않은 빈 쪽은 지금 장부를 지우지 않게 뺀다.
-  if (renamed.business && (parsed.mode === "business" || renamed.business.docs.length || renamed.business.entries.length)) {
+  const used = (book: Book | PersonalBook) =>
+    book.docs.length || Object.values(book.answers).some(v=>v!=null) ||
+    Object.values(book.pastAnswers ?? {}).some(a=>Object.values(a).some(v=>v!=null)) ||
+    Object.keys(book.materialSkips ?? {}).length ||
+    ("entries" in book ? book.entries.length || Object.entries(book.profile).some(([k,v])=>k==="taxpayer" ? v!=="general" : !!v) ||
+      Object.keys(book.vatFilingDates ?? {}).length || Object.values(book.pastVat ?? {}).some(v=>v!=null) || Object.keys(book.learned).length :
+      book.items.length || book.pays.length || Object.values(book.person).some(Boolean) ||
+      Object.values(book.pastEmployers ?? {}).some(p=>p.company || p.companyNo));
+  if (renamed.business && (parsed.mode === "business" || used(renamed.business))) {
     const empty = createBook(today);
     next.business = { ...empty, ...renamed.business, profile: { ...empty.profile, ...renamed.business.profile }, answers: { ...empty.answers, ...renamed.business.answers } };
   }
-  if (renamed.personal && (parsed.mode === "personal" || renamed.personal.docs.length || renamed.personal.items.length || renamed.personal.pays.length)) {
+  if (renamed.personal && (parsed.mode === "personal" || used(renamed.personal))) {
     const empty = createPersonalBook(today);
     next.personal = { ...empty, ...renamed.personal, person: { ...empty.person, ...renamed.personal.person }, answers: { ...empty.answers, ...renamed.personal.answers } };
   }

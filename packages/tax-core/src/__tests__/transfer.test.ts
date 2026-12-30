@@ -258,3 +258,28 @@ it("이어받을 원본이 빠졌거나 링크이면 새 장부를 만들지 않
   expect(await readFile(path.join(data,"originals",path.basename(file)),"utf8")).toBe(raw);
   expect(await readFile(file,"utf8")).toBe(raw);
 });
+
+it.each(["2.0","2.1","2.2","2.3"])("%s 폴더 백업에서 다른 장부의 직접 입력한 답도 복원", async version => {
+  await send("POST","/api/clear",{mode:"personal"});
+  const b = createBook("2025-11-01");
+  const p = createPersonalBook("2025-11-01");
+  p.answers.gross = 42000000;
+  p.answers.spouse = false;
+  if (version !== "2.0") b.answers.selfFiling = true;
+  if (version >= "2.2") p.pastAnswers = {2024:{...p.answers,gross:20000000}};
+  if (version === "2.3") b.vatFilingDates = {"2025-1":"2025-07-22"};
+  const zip = new JSZip();
+  zip.file("old/workspace.json",JSON.stringify({version:2,mode:"business",personal:p,business:b}));
+  const reply = await sendFile("/api/restore","old.zip",await zip.generateAsync({type:"nodebuffer"}));
+  expect(reply.json()).toMatchObject({mode:"business",business:b,personal:p});
+});
+
+it("문자 금액이나 범위 밖 과세 유형을 복원하지 않는다", async () => {
+  const before = await business();
+  for (const b of [{...before,profile:{...before.profile,taxpayer:"other"}},{...before,answers:{...before.answers,vatPrepaid:"123원"}}]) {
+    const zip = new JSZip();
+    zip.file("workspace.json",JSON.stringify({version:2,mode:"business",business:b}));
+    expect((await sendFile("/api/restore","test.zip",await zip.generateAsync({type:"nodebuffer"}))).statusCode).toBe(400);
+  }
+  expect(await business()).toEqual(before);
+});
