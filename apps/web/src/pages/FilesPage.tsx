@@ -283,6 +283,11 @@ function CashEntry({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState({ count: 0, total: 0 });
   const overlaps = box.business.entries.filter(saleOverlap).length;
+  const entry = useRef<HTMLFormElement>(null);
+  // 저장하는 동안 잠근 칸이 다시 열린 뒤에 초점을 옮긴다.
+  useEffect(() => {
+    if (saved.count && !busy) entry.current?.querySelector<HTMLInputElement>("[name=total]")?.focus();
+  }, [saved.count, busy]);
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy) return;
@@ -300,11 +305,10 @@ function CashEntry({ onClose }: { onClose: () => void }) {
       setSaved({ count: saved.count + 1, total });
       amount.value = "";
       form.querySelector<HTMLInputElement>("[name=merchant]")!.value = "";
-      requestAnimationFrame(() => amount.focus());
     }
   };
   return <Sheet title="거래 직접 적기" onClose={onClose} focus="[name=total]">
-    <form onSubmit={save}><fieldset className="review-form" disabled={busy}>
+    <form ref={entry} onSubmit={save}><fieldset className="review-form" disabled={busy}>
       <label className="field"><span>금액 (원)</span><WonInput name="total" /></label>
       <div className="entry-kind">
         <label className="field"><span>구분</span><select name="direction" defaultValue="sale">

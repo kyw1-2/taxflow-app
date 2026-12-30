@@ -34,9 +34,9 @@ export function PersonalHome() {
         <UploadHero title="소득·공제 자료 올리기" hint={book.answers.job === "freelancer"
           ? "3.3% 소득은 사업소득 원천징수영수증을 올려 주세요."
           : "급여명세서, 원천징수영수증, 간소화 PDF, 병원·안경 영수증"} />
+        <Questions key={book.year} asks={questions.filter((item) => item.key === "job" || item.key === "gross").map((item) => toAsk(item))} title="질문" />
         <div className="block"><HometaxButton /><HometaxPanel list /></div>
         <Materials />
-        <Questions key={book.year} asks={questions.filter((item) => item.key === "job" || item.key === "gross").map((item) => toAsk(item))} title="질문" />
         <p className="empty-help">
           {book.answers.job !== "freelancer" && "간소화 PDF는 홈택스에서 받을 수 있어요. "}
           <button type="button" className="text-link" onClick={() => void act("POST", "/api/demo", { mode: "personal" })}>예시 먼저 보기</button>
