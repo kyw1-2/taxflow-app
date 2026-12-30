@@ -29,14 +29,15 @@ function home(taxpayer: typeof business.profile.taxpayer, ...list: Filing[]) {
 
 it("일반과세자 홈은 반기 내역과 두 신고일을 유지한다", () => {
   const html = home("general");
-  expect(html).toContain("반기 부가세");
+  expect(html).toContain('selected="">2025년 하반기</option>');
   expect(html).toContain("쓴 돈에서 공제되는 부가세");
   expect(html.match(/\.ics"/g)).toHaveLength(2);
 });
 
 it("간이과세자 홈은 첫 신고의 기간·금액·안내와 다음 신고를 순서대로 보여 준다", () => {
   const html = home("simplified", simple, income);
-  expect(html).toContain("2025년 간이과세자 부가세");
+  expect(html).toContain('selected="">2025년</option>');
+  expect(html).toContain("간이과세자 부가세");
   expect(html).toContain("1월 1일~12월 31일");
   expect(html).toContain("123,456");
   expect(html).toContain("합성 안내");
@@ -45,6 +46,16 @@ it("간이과세자 홈은 첫 신고의 기간·금액·안내와 다음 신고
   expect(html).toContain("환급 8,000원");
   expect(html).not.toContain("쓴 돈에서 공제되는 부가세");
   expect(html).toMatch(/1월 26일까지.*종합소득세.*6월 1일까지/);
+});
+
+it("간이과세자에게도 계산을 막는 카드 매출 질문을 홈에서 묻는다", () => {
+  const { answers, entries, profile } = structuredClone(business);
+  business.answers.consumerFacing = null;
+  Object.assign(business.profile, { bizType: "정보통신업", bizItem: "소프트웨어 개발", industryCode: "", openDate: "2020-01-01" });
+  business.entries.push({ ...business.entries.find(e => e.direction === "sale")!, id: "simple-card", date: "2025-03-02", evidence: "card", check: undefined });
+  expect(home("simplified")).toContain("카드 매출 공제 대상인가요?");
+  expect(home("exempt")).not.toContain("카드 매출 공제 대상인가요?");
+  Object.assign(business, { answers, entries, profile });
 });
 
 it("신고만 하는 경우와 0원, 소득세 자료가 없는 경우를 구별한다", () => {

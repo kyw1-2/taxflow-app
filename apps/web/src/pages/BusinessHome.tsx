@@ -36,8 +36,7 @@ function Home({ onWrite }: { onWrite: () => void }) {
   const { business: book, today } = box;
   const view = useMemo(() => ({
     filings: businessFilings(book), vat: book.profile.taxpayer === "general" ? calculateVat(book) : null,
-    income: calculateIncome(book), questions: buildQuestions(book).filter(q => book.profile.taxpayer === "general"
-      || (q.answerKey !== "vehicle" && q.answerKey !== "consumerFacing")),
+    income: calculateIncome(book), questions: buildQuestions(book),
     savings: buildSavings(book, today).filter((saving) => saving.state !== "done" && saving.id !== "review").slice(0, 3),
   }), [book, today]);
 
