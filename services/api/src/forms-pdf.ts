@@ -779,6 +779,7 @@ const ZOOM: Record<FormId, number> = { vat: 1.7, "card-slips": 1.7, "sales-invoi
 
 /** 지금 장부로 낼 수 있는 서식을 순서대로 이은 파일 하나 */
 export async function renderAllForms(workspace: Workspace): Promise<{ name: string; bytes: Uint8Array } | null> {
+  if (!workspace.mode) return null;
   const personal = workspace.mode === "personal";
   const forms = (personal ? personalForms(workspace.personal) : businessForms(workspace.business)).filter(form => !form.estimateOnly);
   if (!forms.length) return null;
