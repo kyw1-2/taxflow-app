@@ -20,6 +20,7 @@ export interface TableRow {
   electronic?: boolean;
   registered?: boolean;
   check?: string;
+  grossConfirmed?: boolean;
   vatMissing?: boolean;
   vatBlocked?: string;
   debit?: boolean;
@@ -183,6 +184,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
     let supply = parseWon(at(row, "supply"));
     let vat = parseWon(at(row, "vat"));
     let total = parseWon(at(row, amount));
+    const grossConfirmed = total !== null;
     const malformed = (supply === null && !!key(at(row, "supply"))) ||
       (vat === null && !!key(at(row, "vat"))) || (total === null && !!key(at(row, amount)));
     const mixedConflict = useWon && !foreign && (columns.get("total") ?? []).some(i => {
@@ -258,6 +260,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
         ? "공급가액·부가세와 합계를 원본에서 확인해 주세요."
         : isInvoice && !isFreeInvoice && vatMissing ? "세금계산서의 세액이 비어 있어요. 원본에서 확인해 주세요."
         : resolved === "sale" && vatMissing && !isFreeInvoice ? "매출 세액이 비어 있어요. 과세 여부와 부가세를 확인해 주세요." : undefined,
+      grossConfirmed: vatMissing && grossConfirmed && !isInvoice ? true : undefined,
       vatMissing: vatMissing && !isFreeInvoice ? true : undefined,
       vatBlocked: /불공제|선택불가|공제불가/.test(deduct) ? "홈택스에서 공제 대상이 아니라고 표시된 거래예요." : undefined,
       debit: isDebit || undefined,

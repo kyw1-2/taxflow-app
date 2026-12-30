@@ -250,7 +250,7 @@ async function statusReport(book: Book, { add }: Draft, today: string) {
 /** 제29호(1)·(2). 갑은 5곳, 을은 한 쪽에 13곳씩이다. */
 async function statements(book: Book, sale: boolean, { add }: Draft, today: string) {
   const p = book.profile, {start,end} = annualRange(book);
-  const {electronic,paper} = groupInvoices(book,sale?"sale":"purchase","invoice");
+  const {electronic,paper,unknown=[]} = groupInvoices(book,sale?"sale":"purchase","invoice");
   const sheet = await add(sale?0:3);
   const year = String(book.period.year);
   const registration = (page:Sheet,y:number,xs:number[]) => {
@@ -273,7 +273,7 @@ async function statements(book: Book, sale: boolean, { add }: Draft, today: stri
     sheet.text(sale?431:417,y,sum.count,{align:"center"});
     sheet.groups(sale?[466,550,638,729,820,913]:[447,540,633,726,819,913],y,sum.supply);
   };
-  fill(sale?555:637,[...electronic,...paper]);
+  fill(sale?555:637,[...electronic,...paper,...unknown]);
   fill(sale?714:701,electronic);
   fill(sale?861:768,paper);
   if (sale) {
@@ -408,7 +408,7 @@ const INVOICE_LAYOUT = {
 async function invoices(book: Book, direction: "sale" | "purchase", { add }: Draft, today: string): Promise<void> {
   const { profile } = book;
   const layout = INVOICE_LAYOUT[direction];
-  const { electronic, paper } = groupInvoices(book, direction);
+  const { electronic, paper, unknown=[] } = groupInvoices(book, direction);
   const sheet = await add(0);
   const { start, end } = filingRange(book);
   periodHeader(sheet, book, 195, [...layout.header], 10);
@@ -428,7 +428,7 @@ async function invoices(book: Book, direction: "sale" | "purchase", { add }: Dra
     sheet.groups([...layout.vat], y, total.vat);
   };
   const { rows, details } = layout;
-  fill(rows.total, [...electronic, ...paper]);
+  fill(rows.total, [...electronic, ...paper,...unknown]);
   fill(rows.eBiz, electronic);
   fill(rows.eSum, electronic);
   fill(rows.pBiz, paper);

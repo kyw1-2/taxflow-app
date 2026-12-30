@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { addEntries, businessForms, exemptStatus, changeProfile, ledgerLines, buildQuestions, businessFilings, businessMaterials, calculateIncome, createBook, extractDocument,
+import { entriesFromTable, parseTable, addEntries, businessForms, exemptStatus, changeProfile, ledgerLines, buildQuestions, businessFilings, businessMaterials, calculateIncome, createBook, extractDocument,
   ingestExtraction, removeDoc, selectPeriod, simpleVat, type Book, type Entry } from "../index";
 
 function store(taxpayer: Book["profile"]["taxpayer"] = "simplified", year = 2026) {
@@ -178,4 +178,35 @@ it("간이 실제 납부분만 제세공과금에 반영하고 고지액은 경�
   expect(ledgerLines(b).rows.find(r=>r.label==="제세공과금")?.amount).toBe(210_000);
   b.profile.taxpayer="general";
   expect(calculateIncome(b).expenseTotal).toBe(0);
+});
+
+
+it("총액만 있는 카드매출은 등록증 업로드 순서와 관계없이 연간 신고에 반영",()=>{
+  for (const type of ["simplified","exempt"] as const) for (const first of [true,false]) {
+    const b=store(first?type:"general");
+    const table=parseTable([["승인일","가맹점","합계"],["2026-02-13","합성",55_000_000]],"카드매출.csv")!;
+    addEntries(b,entriesFromTable(b,table.rows,"d"));
+    if (!first) changeProfile(b,{taxpayer:type});
+    expect(calculateIncome(b).revenue).toBe(55_000_000);
+    expect(type==="exempt"?exemptStatus(b).card:simpleVat(b).slips).toBe(55_000_000);
+    changeProfile(b,{taxpayer:"general"});
+    expect(calculateIncome(b).revenue).toBe(0);
+    expect(b.entries[0]?.check).toBeTruthy();
+  }
+});
+
+it("전자 여부가 빠져도 계산서 총합은 같고 전자·종이 구분은 보류",()=>{
+  const b=store("exempt");
+  b.entries=[row(80_000,{evidence:"invoice"})];
+  const f=businessForms(b).find(f=>f.id==="exempt-sales");
+  expect(f?.result?.amount).toBe(80_000);
+  expect(f?.lines[0]?.no).toBe("미확인");
+  expect(f?.notes.join(" ")).toContain("전자");
+});
+
+it("면세사업장의 세금계산서 매출은 기타 매출로 채우지 않는다",()=>{
+  const b=store("exempt");
+  b.entries=[row(110_000,{evidence:"tax_invoice",supply:100_000,vat:10_000})];
+  expect(businessForms(b)[0]).toMatchObject({estimateOnly:true,result:null});
+  expect(businessFilings(b)[0]?.review.join(" ")).toContain("세금계산서");
 });

@@ -1,7 +1,7 @@
 import { ACCOUNTS, classify, isVatExcludedMerchant } from "./accounts";
 import type { Extraction } from "./extract";
 import type { AccountCode, Book, Doc, DocField, Entry, Evidence, Period, Profile, Use } from "./model";
-import { DOC_LABEL, changeProfile, vatKey, defaultPeriod, periodOf, periodRange, selectPeriod } from "./model";
+import { DOC_LABEL, updateProfile, vatKey, defaultPeriod, periodOf, periodRange, selectPeriod } from "./model";
 import { merchantKey, won } from "./parse";
 import { approvalKey, reconcileCards, REFUND_CHECK, sameCard, type TableRow } from "./table";
 
@@ -31,16 +31,36 @@ interface Draft {
   hint: string;
   electronic?: boolean;
   registered?: boolean;
+  grossConfirmed?: boolean;
   vatMissing?: boolean;
   vatBlocked?: string;
   check?: string;
+}
+
+const missingSaleVat = "매출 세액이 비어 있어요. 과세 여부와 부가세를 확인해 주세요.";
+
+function grossSale(book: Book, e: Entry) {
+  if (e.direction!=="sale" || !e.grossConfirmed || !e.vatMissing || e.evidence==="tax_invoice" || e.edited) return;
+  if (book.profile.taxpayer==="general") e.check ??= missingSaleVat;
+  else if (e.check===missingSaleVat) delete e.check;
+}
+
+export function changeProfile(book: Book, patch: Partial<Profile>) {
+  const type = book.profile.taxpayer;
+  updateProfile(book,patch);
+  if (type===book.profile.taxpayer) return;
+  for (const e of book.entries) grossSale(book,e);
+  settleManual(book);
+  reconcileLedger(book);
 }
 
 function toEntry(book: Book, draft: Draft, docId: string): Entry {
   const { hint, ...rest } = draft;
   const base = { id: nextId("e"), docIds: [docId], ...rest };
   if (draft.direction === "sale") {
-    return { ...base, account: "sales", use: "business", reason: "번 돈" };
+    const sale: Entry = { ...base, account:"sales", use:"business", reason:"번 돈" };
+    grossSale(book,sale);
+    return sale;
   }
   const rule = !draft.check && book.learned[learnedKey(base)];
   const blocked = draft.vatBlocked ?? (draft.evidence !== "tax_invoice" && isVatExcludedMerchant(draft.merchant)
@@ -356,8 +376,9 @@ export function ingestExtraction(book: Book, found: Extraction, docId: string, t
     direction,
     date: found.date ?? today,
     electronic: invoice?.electronic,
+    grossConfirmed: !invoice && found.vatMissing && !check ? true : undefined,
     check: check ?? (found.date ? undefined : "거래일을 읽지 못했어요. 원본에서 확인해 주세요.") ??
-      (direction === "sale" && found.vatMissing ? "매출 부가세가 보이지 않아요. 과세 여부와 세액을 확인해 주세요." : undefined),
+      (direction === "sale" && found.vatMissing ? missingSaleVat : undefined),
   };
   return finish(book, found, toEntry(book, draft, docId), today);
 }
@@ -525,7 +546,8 @@ export function flipDoc(book: Book, docId: string): number {
     const next = toEntry(book, { ...rest, direction, hint: "" }, docId);
     Object.assign(entry, next, { id, docIds });
     const missing = "매출 부가세를 확인해 주세요.";
-    if (direction === "sale" && entry.vatMissing) entry.check ??= missing;
+    if (direction === "sale" && entry.vatMissing && !entry.grossConfirmed) entry.check ??= missing;
+    if (direction === "purchase" && entry.check === missingSaleVat) delete entry.check;
     if (direction === "purchase" && entry.check === missing) delete entry.check;
     count += 1;
   }

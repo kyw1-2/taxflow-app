@@ -1,6 +1,6 @@
 import { childCutoff } from "./rates";
 import { ACCOUNTS } from "./accounts";
-import { annualEvidence, annualRange, annualReview, exemptStatus, simpleVat } from "./annual";
+import { annualEvidence, annualRange, exemptStatus, simpleVat } from "./annual";
 import { inPeriod, inYear } from "./ledger";
 import type { Book, Entry } from "./model";
 import { periodLabel, periodRange } from "./model";
@@ -67,6 +67,7 @@ export interface InvoiceParty {
 export interface InvoiceSummary {
   electronic: InvoiceParty[];
   paper: InvoiceParty[];
+  unknown?: InvoiceParty[];
 }
 
 /** 면세 계산서는 세금계산서합계표가 아니라 제21호서식 (89)·(90)에 적는다. */
@@ -83,13 +84,14 @@ const inScope = (e: Entry, b: Book) => b.profile.taxpayer === "general" ? inPeri
 
 /** 거래처별 세금계산서 합계 (별지 제38·39호) */
 export function groupInvoices(book: Book, direction: Entry["direction"], kind: "invoice" | "tax_invoice" = "tax_invoice"): InvoiceSummary {
-  const collect = (electronic: boolean): InvoiceParty[] => {
+  const collect = (electronic: boolean | undefined): InvoiceParty[] => {
     const map = new Map<string, InvoiceParty>();
     for (const entry of book.entries) {
       if (entry.direction !== direction || annualEvidence(entry,book) !== kind || !inScope(entry,book)) continue;
       if (entry.use === "personal") continue;
-      if (book.profile.taxpayer !== "general" && (entry.use === "ask" || entry.electronic === undefined)) continue;
-      if ((entry.electronic !== false) !== electronic) continue;
+      const general = book.profile.taxpayer==="general";
+      if (!general && entry.use==="ask") continue;
+      if ((general ? entry.electronic !== false : entry.electronic) !== electronic) continue;
       const key = entry.merchantNo || entry.merchant;
       const party = map.get(key) ?? { no: entry.merchantNo ?? "", name: entry.merchant, count: 0, supply: 0, vat: 0 };
       party.count += 1;
@@ -99,7 +101,7 @@ export function groupInvoices(book: Book, direction: Entry["direction"], kind: "
     }
     return [...map.values()].sort((a, b) => b.supply - a.supply);
   };
-  return { electronic: collect(true), paper: collect(false) };
+  return { electronic: collect(true), paper: collect(false), ...(book.profile.taxpayer==="general" ? {} : {unknown:collect(undefined)}) };
 }
 
 export interface SlipSum {
@@ -174,7 +176,7 @@ function annualForm(book: Book, missing: Missing[]): FormView {
   const year = book.period.year;
   if (book.profile.taxpayer === "exempt") {
     const s = exemptStatus(book);
-    const hold = annualReview(book).length > 0;
+    const hold = s.hold;
     return {
       id: "exempt-status", title: "사업장현황신고서", official: "소득세법 시행규칙 별지 제19호서식",
       where: "홈택스 사업장현황신고", due, missing, estimateOnly: hold,
@@ -315,21 +317,22 @@ export function businessForms(book: Book): FormView[] {
     ] as const) {
       const plain = id==="exempt-sales" || id==="exempt-purchases";
       if (plain && profile.taxpayer!=="exempt" || id==="sales-invoices" && profile.taxpayer==="exempt") continue;
-      const { electronic, paper } = groupInvoices(book, direction, plain?"invoice":"tax_invoice");
-      if (electronic.length + paper.length === 0) continue;
-      const total = [...electronic, ...paper];
+      const { electronic, paper, unknown=[] } = groupInvoices(book, direction, plain?"invoice":"tax_invoice");
+      const total = [...electronic, ...paper,...unknown];
+      if (!total.length) continue;
       forms.push({
         id, title, official,
         where: profile.taxpayer==="exempt"?"사업장현황신고서와 함께 제출":"부가가치세 신고서와 함께 제출",
         due: range.due,
         result: { label: "공급가액 합계", amount: total.reduce((acc, party) => acc + party.supply, 0) },
         lines: [
+          ...unknown.map(party=>({no:"미확인",label:party.name+" "+party.count+"장",amount:party.supply,tax:party.vat})),
           ...electronic.map(party => ({ no: "전자", label: `${party.name} ${party.count}장`, amount: party.supply, tax: party.vat })),
           ...paper.map((party, index) => ({ no: String(index + 1), label: `${party.name} ${party.count}장`, amount: party.supply, tax: party.vat })),
           { no: "계", label: `거래처 ${total.length}곳`, amount: total.reduce((acc, party) => acc + party.supply, 0), tax: total.reduce((acc, party) => acc + party.vat, 0), strong: true },
         ],
         missing: identity,
-        notes: electronic.length ? [annual?"전자분은 다음 해 1월 11일까지 국세청에 전송됐는지 확인하세요.":"전자세금계산서는 합계만 적으면 돼요."] : [],
+        notes: unknown.length ? ["전자·종이 구분을 확인해 주세요. 미확인분은 합계에만 넣었어요."] : electronic.length ? [annual?"전자분은 다음 해 1월 11일까지 국세청에 전송됐는지 확인하세요.":"전자세금계산서는 합계만 적으면 돼요."] : [],
       });
     }
   }

@@ -77,6 +77,8 @@ export interface Entry {
   electronic?: boolean;
   /** 홈택스에 등록한 사업용카드로 쓴 거래. 수령명세서에 합계만 적으면 된다. */
   registered?: boolean;
+  /** 공급가액으로 역산하지 않고 원본에서 확인한 결제 총액 */
+  grossConfirmed?: boolean;
   /** 부가세가 원본에 적혀 있지 않아 0으로 둔 경우 */
   vatMissing?: boolean;
   /** 홈택스에서 받은 자료가 이미 공제 불가로 표시한 경우 */
@@ -291,7 +293,7 @@ export function vatKey(type: Profile["taxpayer"], {year,half}: Period) {
   return year+"-"+(type==="general" ? half : type);
 }
 
-export function changeProfile(book: Book, patch: Partial<Profile>) {
+export function updateProfile(book: Book, patch: Partial<Profile>) {
   const previous = book.profile.taxpayer;
   if (patch.taxpayer && previous !== patch.taxpayer) {
     book.pastVat ??= {};
