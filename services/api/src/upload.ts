@@ -106,7 +106,11 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
       ? ingestPersonal(personal, found, docId, today).doc
       : ingestExtraction(business, found, docId, today).doc;
   }
-  const tables = read.sheets.flatMap((sheet) => parseTable(sheet, name, workspace.mode === "personal" ? "" : business.profile.bizNo) ?? []);
+  const tables = read.sheets.flatMap((sheet,i) => {
+    const title = name+" "+read.names[i];
+    const table = parseTable(sheet,title,workspace.mode==="personal" ? "" : business.profile.bizNo);
+    return table ? [table] : [];
+  });
   if (tables.length === 0) {
     return failure("거래일과 금액이 있는 카드 이용내역이나 결제수단별 부가세 신고 자료를 엑셀로 받아 올려 주세요.");
   }
@@ -280,7 +284,7 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
 export async function looksLikeTable({ name, buffer }: UploadFile): Promise<boolean> {
   try {
     const read = await readDocument(buffer, name, {});
-    return read.kind === "table" && read.sheets.some(sheet => parseTable(sheet, name)?.rows.length);
+    return read.kind === "table" && read.sheets.some((sheet,i) => parseTable(sheet,name+" "+read.names[i])?.rows.length);
   } catch (error) { return error instanceof PasswordError; }
 }
 

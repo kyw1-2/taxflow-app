@@ -16,7 +16,7 @@ export class ReadError extends Error {}
 export class PasswordError extends ReadError {}
 export class BusyError extends ReadError {}
 
-export type ReadResult = { kind: "pages"; pages: string[][]; preview?: Buffer } | { kind: "table"; sheets: Cell[][][] };
+export type ReadResult = { kind: "pages"; pages: string[][]; preview?: Buffer } | { kind: "table"; sheets: Cell[][][]; names: string[] };
 
 export const IMAGE_EXT = ["jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "bmp", "tif", "tiff"];
 const TABLE_EXT = ["xls", "xlsx", "xlsm", "csv", "tsv", "txt"];
@@ -418,7 +418,7 @@ function checkImage(b: Buffer, ext: string) {
   }
 }
 
-function readTable(buffer: Buffer, ext: string, passwords: string[]): Cell[][][] {
+function readTable(buffer: Buffer, ext: string, passwords: string[]): Extract<ReadResult,{kind:"table"}> {
   try {
     if (buffer.length >= 4) checkArchive(buffer);
     let book: XLSX.WorkBook;
@@ -467,7 +467,7 @@ function readTable(buffer: Buffer, ext: string, passwords: string[]): Cell[][][]
       }
     }
     const offset = book.Workbook?.WBProps?.date1904 ? 1462 : 0;
-    return book.SheetNames.map((name) => {
+    const sheets = book.SheetNames.map((name) => {
       const sheet = book.Sheets[name]!;
       // 날짜만 표준 일련번호로 바꾼다. 승인번호 등의 앞자리 0은 표시 형식을 유지한다.
       const data = sheet["!data"] as XLSX.CellObject[][] | undefined;
@@ -478,6 +478,7 @@ function readTable(buffer: Buffer, ext: string, passwords: string[]): Cell[][][]
       }));
       return XLSX.utils.sheet_to_json<Cell[]>(sheet, { header: 1, raw: false, defval: "" });
     });
+    return {kind:"table", sheets, names:book.SheetNames};
   } catch (error) {
     if (error instanceof ReadError) throw error;
     throw new ReadError(
@@ -513,7 +514,7 @@ async function decode(buffer: Buffer, name: string, passwords: string[]): Promis
     if (ext === "heic" || ext === "heif") throw new ReadError("아이폰 HEIC 사진은 이 서버에서 못 읽어요. JPG로 바꿔 올려 주세요.");
     return { kind: "pages", pages: await readWithTesseract(buffer) };
   }
-  if (TABLE_EXT.includes(ext)) return { kind: "table", sheets: readTable(buffer, ext, passwords) };
+  if (TABLE_EXT.includes(ext)) return readTable(buffer, ext, passwords);
   if (ext === "hwp" || ext === "hwpx") throw new ReadError("한글 파일은 PDF로 저장해서 올려 주세요.");
   throw new ReadError("사진, PDF, 엑셀, CSV만 읽을 수 있어요.");
 }
