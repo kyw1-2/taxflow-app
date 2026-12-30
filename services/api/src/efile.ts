@@ -203,6 +203,12 @@ export function buildKrvatInput(book: Book, settings: EfileSettings, today: stri
   if (tax === "general") {
     const vat = calculateVat(book);
     const { lines } = vat;
+    if (vat.review.some((reason) => reason.includes("보류:"))) {
+      throw new EfileError("검토가 보류된 계산이 있어 전자신고 파일을 만들지 않았어요. 신고서의 검토 항목을 먼저 풀어 주세요.", "review");
+    }
+    if (vat.review.some((reason) => reason.includes("세액이 0원인 카드"))) {
+      throw new EfileError("세액이 0원인 카드·현금영수증 매출은 면세·영세율 확인이 필요해 전자신고 파일을 만들 수 없어요.", "zero_vat");
+    }
     const { start, end } = periodRange(book.period);
     const inPeriod = (entry: Book["entries"][number]) => entry.date >= start && entry.date <= end;
     const purchases = book.entries.filter((e) => inPeriod(e) && e.direction === "purchase" && e.use !== "personal");
