@@ -1,4 +1,5 @@
 import { parseDate, parseWon } from "./parse";
+import type { Entry } from "./model";
 import type { Cell, TableResult, TableRow } from "./table";
 
 export interface SalesInfo {
@@ -198,4 +199,60 @@ export function salesTable(rows:Cell[][],fileName:string): TableResult | null {
   if ((settlement || /정산|배달의민족|배민|쿠팡|요기요|스마트스토어|11번가|이니시스|토스페이먼츠/.test(clean(fileName))) &&
       !/세금계산서|카드이용내역|사업용신용카드/.test(clean(fileName))) return result("정산",[],guide);
   return null;
+}
+
+export const SALES_OVERLAP = "같은 달의 다른 매출 자료에 들어 있을 수 있어요. 따로 판 돈이면 확인해 주세요.";
+
+const priority:Record<SalesInfo["source"],number> = {
+  "홈택스":0, "여신금융협회":1, "매출표":2, "포스":3, "토스페이먼츠":4, "쿠팡이츠":5, "스마트스토어":5,
+};
+
+/** 월별 자료와 상세 파일의 포함 관계만 판단한다. 같은 일을 여러 번 주문한 것은 합치지 않는다. */
+export function reconcileSales(entries:Entry[]) {
+  const byMonth=new Map<string,Entry[]>();
+  for (const e of entries) {
+    if (!e.sales || e.direction!=="sale" || e.check || e.separateSale) continue;
+    const kind=e.evidence.startsWith("cash_receipt") ? "cash" : e.evidence;
+    if (!["cash","card","etc"].includes(kind)) continue;
+    const key=e.date.slice(0,7)+kind;
+    if (!byMonth.has(key)) byMonth.set(key,[]);
+    byMonth.get(key)!.push(e);
+  }
+  for (const group of byMonth.values()) {
+    if (group.length<2) continue;
+    const rank=(e:Entry)=>priority[e.sales!.source];
+    const first=group.reduce((n,e)=>Math.min(n,rank(e)),Infinity);
+    const months=new Map<string,Entry[]>();
+    const periods=new Map<string,Map<string,Entry[]>>();
+    for (const e of group) {
+      const {source,month,sheet}=e.sales!;
+      if (rank(e)>first) {
+        e.check=SALES_OVERLAP;
+        continue;
+      }
+      if (month) {
+        if (!months.has(source)) months.set(source,[]);
+        months.get(source)!.push(e);
+      }
+      // 서로 다른 일별 장표의 같은 날짜만 대조한다. 건별 주문은 승인번호 등으로 대조한다.
+      if (!month && !["스마트스토어","포스","토스페이먼츠"].includes(source)) continue;
+      const key=source+(month?"":e.date);
+      if (!periods.has(key)) periods.set(key,new Map());
+      const docs=periods.get(key)!;
+      const file=e.docIds[0]+"/"+(sheet??0);
+      if (!docs.has(file)) docs.set(file,[]);
+      docs.get(file)!.push(e);
+    }
+    for (const e of group) {
+      if (!e.sales!.month && months.has(e.sales!.source)) e.check=SALES_OVERLAP;
+    }
+    for (const docs of periods.values()) {
+      if (docs.size<2) continue;
+      const copies=[...docs.values()];
+      const amounts=new Set(copies.map(rows=>rows.reduce((sum,row)=>sum+row.total,0)));
+      // 같은 원본의 복사본은 첫 묶음만 유지한다. 같은 기간에 합계가 다르면 임의로 고르지 않는다.
+      for (const rows of amounts.size===1?copies.slice(1):copies)
+        for (const e of rows) e.check=SALES_OVERLAP;
+    }
+  }
 }

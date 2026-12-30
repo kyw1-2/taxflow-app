@@ -345,6 +345,7 @@ export function reconcileCards(rows: CardRecord[]) {
       for (const key of keys) {
         for (const a of approvals.get(key) ?? []) {
           if (a === found || a.date > r.date || a.direction !== r.direction || remaining.get(a)! < amount) continue;
+          if (a.sales && r.sales && a.sales.source!==r.sales.source) continue;
           if (!sameCard(a.cardNo, r.cardNo)) continue;
           if (a.merchantNo && r.merchantNo ? a.merchantNo !== r.merchantNo : name(a) !== name(r)) continue;
           if (found) return null; // 후보가 두 개면 더 찾지 않고 보류한다.

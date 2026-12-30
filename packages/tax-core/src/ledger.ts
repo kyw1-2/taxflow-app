@@ -1,3 +1,4 @@
+import { reconcileSales, SALES_OVERLAP } from "./sales";
 import { ACCOUNTS, classify, isVatExcludedMerchant } from "./accounts";
 import type { Extraction } from "./extract";
 import type { AccountCode, Book, Doc, DocField, Entry, Evidence, Period, Profile, Use } from "./model";
@@ -89,6 +90,11 @@ export function isSame(a: Entry, b: Entry): boolean {
   if ([a,b].some(row => row.check && row.check !== REFUND_CHECK && row.check !== CONFLICT)) return false;
   // 수기 매출은 월 합계일 수 있어 원본에 합치지 않고 별도로 대조한다.
   if (a.direction === "sale" && (a.manual || b.manual)) return false;
+  if (a.direction==="sale" && a.sales && b.sales) {
+    if (a.evidence!==b.evidence || a.sales.source!==b.sales.source || a.sales.month || b.sales.month) return false;
+    if (a.sales.order || b.sales.order) return a.sales.order===b.sales.order;
+    if (["스마트스토어","쿠팡이츠","토스페이먼츠","포스"].includes(a.sales.source)) return false;
+  }
   if (!sameCard(a.cardNo, b.cardNo)) return false;
   if (a.approvalNo && b.approvalNo) {
     if (approvalKey(a.approvalNo) !== approvalKey(b.approvalNo)) return false;
@@ -145,8 +151,9 @@ function rebuild(entry: Entry) {
 const overflow = "거래 합계가 정확히 계산할 수 있는 범위를 넘었어요. 금액과 단위를 확인해 주세요.";
 
 export function reconcileLedger(book: Book) {
-  for (const row of book.entries) if (row.check === overflow) delete row.check;
+  for (const row of book.entries) if (row.check === overflow || row.check === SALES_OVERLAP) delete row.check;
   reconcileCards(book.entries);
+  reconcileSales(book.entries);
   // 입력 순서에 따라 마지막 한 줄만 빠지지 않도록 같은 해·방향·부호의 거래를 함께 대조한다.
   const sums = new Map<string, number>();
   const group = (row: Entry) => row.date.slice(0,4) + row.direction + Math.sign(row.total);
@@ -442,8 +449,8 @@ export function patchEntry(book: Book, id: string, patch: EntryPatch): { entry: 
   if (!entry) return null;
   const { confirm, ...fields } = patch;
   if (entry.gift && patch.gift === undefined && Object.keys(fields).length) entry.gift.deducted = false;
-  if (entry.manual) {
-    if (confirm && entry.check === OVERLAP) entry.separateSale = true;
+  if (entry.manual || entry.sales) {
+    if (confirm && (entry.check === OVERLAP || entry.check === SALES_OVERLAP)) entry.separateSale = true;
     else if (["date","direction","evidence","supply","vat"].some(key => key in fields &&
       fields[key as keyof typeof fields] !== entry[key as keyof Entry])) delete entry.separateSale;
   }

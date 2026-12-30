@@ -94,3 +94,36 @@ it("여신금융협회 가맹점 승인내역은 매입으로 뒤집히지 않�
   expect(t?.unsure).toBe(false);
   expect(t?.rows[0]).toMatchObject({direction:"sale",total:33000,evidence:"card"});
 });
+
+it.each([true,false])("홈택스·배달앱 중복은 같은 달과 수단만 보류하고 삭제하면 복원 (카드 먼저 %s)",first=>{
+  const b=store();
+  const card=()=>put(b,[cardHead,cardRow("2026-09",110000)],"홈택스 카드.xlsx");
+  const delivery=()=>put(b,[eats,["가","A","2026-09-08",33000,11000,4400,2000,0,0,0,0,0,0],
+    ["나","A","2026-08-20",5500,0,0,0,0,0,0,0,0,0]],"쿠팡이츠.xlsx");
+  for(const f of first?[card,delivery]:[delivery,card]) f();
+  expect(calculateIncome(b).revenue).toBe(130900);
+  expect(b.entries.filter(e=>e.check).map(e=>e.total)).toEqual([33000]);
+  put(b,[cashHead,["2026-09",7,22000,20000,2000,0]],"현금영수증 매출내역.xlsx");
+  expect(calculateIncome(b).revenue).toBe(141900);
+  removeDoc(b,"홈택스 카드.xlsx");
+  expect(calculateIncome(b).revenue).toBe(64900);
+  const cash=b.entries.find(e=>e.check)!;
+  patchEntry(b,cash.id,{confirm:true});
+  expect(calculateIncome(b).revenue).toBe(75900);
+});
+it("월 합계와 일별 매출은 한 번, 다른 플랫폼과 다른 수단의 같은 금액은 각각",()=>{
+  const b=store();
+  put(b,[smart,["2026-09-08",22000,0,11000,0,11000]],"일별.xlsx");
+  put(b,[smart,["2026-09",22000,0,11000,0,11000]],"월별.xlsx");
+  expect(calculateIncome(b).revenue).toBe(22000);
+  put(b,[eats,["가","A","2026-09-08",11000,0,0,0,0,0,0,0,0,0]],"쿠팡이츠.xlsx");
+  expect(calculateIncome(b).revenue).toBe(33000);
+  removeDoc(b,"월별.xlsx");
+  expect(calculateIncome(b).revenue).toBe(33000);
+});
+it("업체가 다른 승인과 취소는 짝이 되지 않는다",()=>{
+  const b=store();
+  put(b,[["거래일자","매출금액","거래구분","승인번호"],["2026-09-01",11000,"승인","123456"]],"홈택스 매출내역.csv");
+  put(b,[["거래일자","매출금액","거래구분","승인번호"],["2026-09-02",11000,"취소","123456"]],"다른 가맹점 매출내역.csv");
+  expect(b.entries[1]?.check).toBeTruthy();
+});
