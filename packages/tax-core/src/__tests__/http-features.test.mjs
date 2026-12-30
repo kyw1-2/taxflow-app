@@ -193,3 +193,16 @@ it("다른 탭에서 장부 전환 뒤 뒤늦게 온 자료와 답변은 새 장
   }
   expect(await json("state")).toEqual(before);
 });
+
+it("한 장부를 연 다른 탭의 마지막 변경은 이전 탭의 되돌리기로 취소되지 않는다", async () => {
+  await mode("business");
+  const first=await call("entries",entry);
+  const marker=first.headers.get("X-TaxFlow-Undo");
+  expect.soft(marker).toBeTruthy();
+  await first.json();
+  const last=await json("entries",{...entry,total:22000});
+  const wrong=await fetch(server.url+"/api/undo",{method:"POST",headers:{"X-TaxFlow-Undo":marker ?? "gone"}});
+  expect.soft(wrong.status).toBe(409);
+  expect((await json("state")).business.entries).toEqual(last.business.entries);
+  expect((await undo()).business.entries.map(e=>e.total)).toEqual([11000]);
+});

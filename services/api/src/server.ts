@@ -194,12 +194,14 @@ export async function buildServer(): Promise<FastifyInstance> {
   type Work = (workspace: Workspace, before: Workspace["before"]) => Promise<void> | void;
   const change = (request: FastifyRequest, reply: FastifyReply, work: Work, remember = false) => {
     const visitor = visitorOf(request, reply);
+    const action = remember ? actionFor(visitor) : undefined;
+    if (action) reply.header("X-TaxFlow-Undo", action.id);
     const save = () => withWorkspace(visitor, async (workspace, before) => {
       checkMode(request, workspace);
       await work(workspace, before);
       refreshTables(workspace);
       return view(workspace);
-    }, remember ? actionFor(visitor) : undefined);
+    }, action);
     const replace = ["/api/mode", "/api/clear", "/api/demo", "/api/restore", "/api/undo"].includes(request.routeOptions.url ?? "");
     return !SHARED && replace ? downloadTask(save) : save();
   };
@@ -276,6 +278,7 @@ export async function buildServer(): Promise<FastifyInstance> {
         keepLocked(file, mode, rows);
         results.push(...rows);
       }
+      if (results.length) reply.header("X-TaxFlow-Undo", action.id);
       return { results, state: results.length ? view(await loadWorkspace(visitor)) : null };
     });
   });
@@ -445,7 +448,8 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   app.post("/api/undo", (request, reply) =>
     change(request, reply, (workspace, before) => {
-      if (!before) throw new UserError("그 뒤에 바뀐 내용이 있어 되돌리지 못했어요.", 409);
+      const expected = request.headers["x-taxflow-undo"];
+      if (!before || (expected && before.actionId !== expected)) throw new UserError("그 뒤에 바뀐 내용이 있어 되돌리지 못했어요.", 409);
       const {actionId: _actionId,...previous} = before;
       Object.assign(workspace, previous);
     }));

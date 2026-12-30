@@ -20,10 +20,14 @@ export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }
 
-export async function call<T>(method: string, url: string, body?: unknown, mode?: Mode | null): Promise<T> {
+// 변경 번호는 해당 응답을 보여 주는 동안에만 사용한다. 다른 탭의 직전 작업은 취소하지 않는다.
+const undoOf = new WeakMap<object, string>();
+
+export async function call<T>(method: string, url: string, body?: unknown, mode?: Mode | null, undo?: string): Promise<T> {
   let response: Response;
   try {
     const headers = new Headers();
+    if (undo) headers.set("X-TaxFlow-Undo", undo);
     if (mode) headers.set("X-TaxFlow-Mode", mode);
     const json = body !== undefined && !(body instanceof FormData);
     if (json) headers.set("Content-Type", "application/json");
@@ -34,6 +38,11 @@ export async function call<T>(method: string, url: string, body?: unknown, mode?
   const data = (await response.json().catch(() => null)) as (T & { message?: string }) | null;
   if (!data) throw new ConnectionError("저장 결과를 받지 못했어요. 연결 상태를 확인해 주세요.");
   if (!response.ok) throw new ApiError(data.message ?? "처리하지 못했어요. 잠시 뒤 다시 해 주세요.", response.status);
+  const action = response.headers.get("X-TaxFlow-Undo");
+  if (action && typeof data === "object") {
+    const state = "state" in data ? data.state : data;
+    if (state && typeof state === "object") undoOf.set(state, action);
+  }
   return data;
 }
 
@@ -61,6 +70,10 @@ export function BoxProvider({ children }: { children: ReactNode }) {
       if (undoToast.current !== null) toast.dismiss(undoToast.current);
       undoToast.current = null;
       if (latest.current) clearCells();
+    }
+    if (keepUndo && latest.current) {
+      const previous = undoOf.get(latest.current);
+      if (previous) undoOf.set(next, previous);
     }
     latest.current = next;
     setBox(next);
@@ -97,7 +110,8 @@ export function BoxProvider({ children }: { children: ReactNode }) {
           throw new Error("예시 대신 올린 자료가 있어 지우지 않았어요.");
         }
         const payload = url === "/api/period" ? { ...period, ...body as Partial<typeof period> } : body;
-        update(await call<Box>(method, url, payload, url === "/api/mode" ? null : current.mode));
+        const undo = url === "/api/undo" ? undoOf.get(shown) : undefined;
+        update(await call<Box>(method, url, payload, url === "/api/mode" ? null : current.mode, undo));
       });
       if (done) toast.success(done);
       return true;
