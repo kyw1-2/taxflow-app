@@ -1,5 +1,45 @@
 import assert from "node:assert/strict";
 
+export async function materials({ page, base, state, look }) {
+  // 공통 틀은 빈 배열을 준다. 브라우저에서만 합성 목록으로 바꾼다.
+  await page.route(/\/tax-core\/src\/materials\.ts(\?.*)?$/, r => r.fulfill({ contentType: "text/javascript", body: `
+    export const businessMaterials = book => book.fixture ?? [];
+    export const personalMaterials = book => book.fixture ?? [];
+  ` }));
+  await page.goto(base);
+  await page.locator(".hero").waitFor();
+  assert.equal(await page.locator(".materials").count(), 0);
+  const rows = ["done", "maybe", "missing"].map((status, i) => ({ id: status, state: status, title: ["등록증", "임대차 계약서", "9월 카드 이용내역"][i],
+    skippable: i === 2, why: "9월 내역이 없어요.", how: "카드사 앱 → 이용내역 → 엑셀 받기" }));
+  state.business.fixture = rows;
+  await page.route("**/api/materials/missing/skip", route => {
+    assert.equal(route.request().method(), "POST");
+    state.business.fixture = rows.slice(0, 2);
+    return route.fulfill({ json: state });
+  });
+  await page.route("**/api/undo", route => { state.business.fixture = rows; return route.fulfill({ json: state }); });
+  await page.reload();
+  const first = page.locator(".materials summary").first();
+  assert.equal(await first.textContent(), rows[2].title);
+  assert.equal(await page.locator(".materials li").isVisible(), false);
+  await first.click();
+  await page.locator(".materials details[open]").getByText(rows[2].how).waitFor();
+  await look("materials", first);
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "자료 올리기", exact: true }).click();
+  assert.ok((await chooser).isMultiple());
+  await page.getByRole("button", { name: "해당 없음", exact: true }).click();
+  await page.getByText(rows[2].title, { exact: true }).waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "되돌리기" }).click();
+  await page.getByText(rows[2].title, { exact: true }).waitFor();
+  state.mode = "personal";
+  state.personal.fixture = [rows[0]];
+  await page.reload();
+  await page.getByText("준비한 자료 1개").click();
+  assert.equal(await page.locator(".materials summary").count(), 1);
+  assert.ok(await page.locator(".materials li").isVisible());
+}
+
 export async function lockedFiles({ page, base, state, look }) {
   const sent = [];
   await page.route("**/api/documents", route => {

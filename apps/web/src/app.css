@@ -254,6 +254,12 @@ svg { flex: none; }
 .more summary::after { content: ""; margin-left: auto; width: 9px; height: 9px; border: solid var(--sub); border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-3px, -3px); }
 .more[open] summary::after { transform: rotate(225deg); }
 .more[open] { padding-bottom: 18px; }
+.materials h2 { margin-bottom: 12px; }
+.materials .more + .more { border-top: 0; }
+.materials summary { gap: 12px; }
+.materials .tag { flex: none; }
+.materials .more summary::after { flex: none; margin-right: 6px; }
+.materials .form-actions .button { flex-basis: 120px; }
 .more .field, .more .segmented { margin-top: 12px; }
 .original { border-radius: var(--r-m); overflow: hidden; background: var(--wash); }
 .original img { display: block; width: 100%; max-height: 60vh; object-fit: contain; }

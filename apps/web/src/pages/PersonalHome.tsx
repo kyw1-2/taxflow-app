@@ -5,6 +5,7 @@ import { calculatePersonal, daysUntil, incomeDue, personalQuestions, personalSav
 import { useBox } from "../lib/box";
 import { day, dday, won } from "../lib/format";
 import { Rolling } from "../ui/base";
+import { Materials } from "../ui/materials";
 import { type Ask, Questions } from "../ui/questions";
 import { SavingList } from "../ui/savings";
 import { FamilyAnswers, FamilyCard } from "../ui/family";
@@ -22,6 +23,7 @@ export function PersonalHome() {
       <div className="page empty">
         <UploadReportCard />
         <UploadHero title="자료를 올려 예상 세금을 확인하세요" hint="홈택스 간소화 PDF, 급여명세서, 원천징수영수증, 병원·안경 영수증" />
+        <Materials />
         <Questions asks={questions.filter((item) => item.key === "job" || item.key === "gross").map((item) => toAsk(item))} title="자료가 없어도 돼요" />
         <p className="empty-help">
           홈택스 → 편리한 연말정산 → 간소화 자료에서 PDF로 내려받을 수 있어요.{" "}
@@ -92,8 +94,9 @@ export function PersonalHome() {
           <><h1 className="hero-wait">소득 자료가 있어야<br />세금을 예상할 수 있어요</h1><ReviewNotice /></>
         )}
       </section>
+      <Materials key={book.year} />
       <UploadButton />
-      <Questions key={book.year} asks={asks} title="답할 것" />
+      <Questions key={`questions-${book.year}`} asks={asks} title="답할 것" />
       {!family && <FamilyAnswers key={`family-${book.year}`} />}
       {open.length > 0 && result.ready && (
         <section className="block">

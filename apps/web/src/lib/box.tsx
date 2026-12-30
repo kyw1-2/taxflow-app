@@ -47,7 +47,11 @@ export function BoxProvider({ children }: { children: ReactNode }) {
   const latest = useRef<Box | null>(null);
   const queue = useRef(Promise.resolve());
   const reading = useRef(Promise.resolve());
-  const publish = useCallback((next: Box) => { latest.current = next; setBox(next); }, []);
+  const publish = useCallback((next: Box) => {
+    toast.dismiss("undo");
+    latest.current = next;
+    setBox(next);
+  }, []);
   // 응답은 변경분이 아니라 장부 전체다. 업로드까지 요청 순서대로 보내야 서버와 화면이 일치한다.
   const enqueue = useCallback<BoxContext["enqueue"]>(work => {
     const run = queue.current.then(() => work(latest.current!, publish));
@@ -69,6 +73,7 @@ export function BoxProvider({ children }: { children: ReactNode }) {
       if (["/api/mode", "/api/clear", "/api/demo"].includes(url)) await reading.current;
       await enqueue(async (current, update) => {
         const period = current.business.period;
+        if (current.mode !== shown.mode && url !== "/api/mode") throw new Error("장부가 바뀌어 저장하지 않았어요.");
         const changed = period.year !== shown.business.period.year || period.half !== shown.business.period.half;
         if ((url === "/api/answers" && changed) || (["/api/personal", "/api/items"].includes(url) && current.personal.year !== shown.personal.year && !(body && typeof body === "object" && "year" in body))) {
           throw new Error("신고 기간이 바뀌어 저장하지 않았어요. 연도와 금액을 확인해 주세요.");
@@ -102,4 +107,12 @@ export function useBox(): BoxContext {
   const value = useContext(Context);
   if (!value) throw new Error("BoxProvider가 필요해요.");
   return value;
+}
+
+export function useUndo() {
+  const { act } = useBox();
+  return (message: string) => toast.success(message, {
+    id: "undo", duration: 20_000,
+    action: { label: "되돌리기", onClick: () => void act("POST", "/api/undo", undefined, "되돌렸어요") },
+  });
 }

@@ -5,6 +5,7 @@ import { buildQuestions, buildSavings, calculateIncome, calculateVat, daysUntil,
 import { useBox } from "../lib/box";
 import { about, comma, day, dday, halfLabel } from "../lib/format";
 import { Rolling } from "../ui/base";
+import { Materials } from "../ui/materials";
 import { type Ask, Questions } from "../ui/questions";
 import { ReviewNotice, UploadButton, UploadHero, UploadReportCard } from "../ui/upload";
 
@@ -28,6 +29,7 @@ export function BusinessHome() {
       <div className="page empty">
         <UploadReportCard />
         <UploadHero title="영수증을 찍거나 고르세요" hint="비용 영수증, 카드 내역, 세금계산서, 사업자등록증까지 한꺼번에 올려도 돼요" />
+        <Materials />
         <p className="empty-help">
           사진·PDF·엑셀을 읽어서 분류하고, 세금을 계산하고, 국세청 신고서 양식을 채워요.{" "}
           <button type="button" className="text-link" onClick={() => void act("POST", "/api/demo", { mode: "business" })}>예시 먼저 보기</button>
@@ -67,6 +69,7 @@ export function BusinessHome() {
           {vat.lines["9"]!.count === 0 && <p className="hero-note">아직 판 돈 자료가 없어요. 카드 매출이나 세금계산서를 올리면 낼 세금이 정확해져요.</p>}
         </section>
       )}
+      <Materials />
       <UploadButton />
       <Questions asks={asks} title="확인할 것" />
 

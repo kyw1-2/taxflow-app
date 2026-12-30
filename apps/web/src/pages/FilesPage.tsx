@@ -8,7 +8,7 @@ import {
   ACCOUNTS, DEDUCT_CATEGORIES, DEDUCT_LABEL, DOC_LABEL, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, itemLabel, itemStatus, vatStatus,
   giftDecision, GIFT_SOURCE, RENTAL_CASE,
 } from "@taxflow/tax-core";
-import { useBox } from "../lib/box";
+import { useBox, useUndo } from "../lib/box";
 import { comma, day, monthOf, toNumber, won } from "../lib/format";
 import { Field, MoneyForm, Segmented, Sheet, WonInput } from "../ui/base";
 import { UploadButton, UploadReportCard } from "../ui/upload";
@@ -18,13 +18,11 @@ const PREVIEW = new Set(["jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "pd
 /** 묻지 않고 바로 지우고, 잘못 눌렀으면 되돌린다. */
 function useDelete(onClose: () => void) {
   const { act } = useBox();
+  const undo = useUndo();
   return async (url: string, label: string) => {
     onClose();
     if (!await act("DELETE", url)) return;
-    toast.success(`${label} 지웠어요`, {
-      id: "deleted", duration: 10_000,
-      action: { label: "되돌리기", onClick: () => void act("POST", "/api/undo", undefined, "되돌렸어요") },
-    });
+    undo(`${label} 지웠어요`);
   };
 }
 
