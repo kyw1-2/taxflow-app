@@ -68,7 +68,8 @@ export function UploadReportCard() {
           <CheckCircle2 size={22} aria-hidden />
           <span>
             <strong>{good.length === 1 ? good[0]!.message || "읽었어요" : `${good.length}개를 읽어서 넣었어요`}</strong>
-            {gain >= 1 && <em>예상 {box.mode === "personal" ? "소득세" : "부가세"} 부담이 {won(gain)} 줄었어요</em>}
+            {gain >= 1 && (box.mode === "personal" || box.business.profile.taxpayer === "general") &&
+              <em>예상 {box.mode === "personal" ? "소득세" : "부가세"} 부담이 {won(gain)} 줄었어요</em>}
           </span>
         </p>
       )}

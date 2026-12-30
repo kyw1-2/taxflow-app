@@ -6,6 +6,7 @@ import { useBox, useUndo } from "../lib/box";
 import { useUpload } from "../lib/upload";
 import { comma, personalYears, toNumber } from "../lib/format";
 import { Field } from "../ui/base";
+import { UploadReportCard } from "../ui/upload";
 
 const PROFILE: { key: keyof Profile; label: string; type?: "date" | "email" | "tel"; hint?: string }[] = [
   { key: "name", label: "상호" }, { key: "owner", label: "대표자 이름" }, { key: "bizNo", label: "사업자등록번호" }, { key: "birth", label: "생년월일", type: "date" },
@@ -41,10 +42,17 @@ function Choice({ label, value, options, onChange }: { label: string; value: str
   );
 }
 const YES: [string, string][] = [["true", "네"], ["false", "아니요"]];
+const FILING_GUIDE = {
+  general: "부가세는 반기별로, 종합소득세는 한 해씩 신고해요.",
+  simplified: "한 해 매출로 간이과세자 부가세 신고서를 채워요. 종합소득세도 따로 신고해요.",
+  exempt: "부가세 대신 사업장현황신고서에 한 해 수입을 적어요. 종합소득세도 따로 신고해요.",
+};
 
 function BusinessSettings() {
   const { box, act } = useBox();
+  const { busy, pick, progress } = useUpload();
   const { profile, answers, period } = box.business;
+  const general = profile.taxpayer === "general";
   const filingDate = box.business.vatFilingDates?.[`${period.year}-${period.half}`];
   const years = [0, 1, 2, 3].map((back) => Number(box.today.slice(0, 4)) - back);
   const answer = (patch: Partial<Answers>) => void act("PATCH", "/api/answers", patch);
@@ -54,32 +62,34 @@ function BusinessSettings() {
         <h2>신고할 기간</h2>
         <div className="grid">
           <Choice label="연도" value={String(period.year)} options={years.map((year) => [String(year), `${year}년`])} onChange={(year) => void act("PATCH", "/api/period", { year: Number(year) })} />
-          <Choice label="부가세 기간" value={String(period.half)} options={[["1", "상반기 (1~6월)"], ["2", "하반기 (7~12월)"]]} onChange={(half) => void act("PATCH", "/api/period", { half: Number(half) })} />
+          {general && <Choice label="부가세 기간" value={String(period.half)} options={[["1", "상반기 (1~6월)"], ["2", "하반기 (7~12월)"]]} onChange={(half) => void act("PATCH", "/api/period", { half: Number(half) })} />}
           <Choice label="과세유형" value={profile.taxpayer} options={[["general", "일반과세자"], ["simplified", "간이과세자"], ["exempt", "면세사업자"]]} onChange={(taxpayer) => void act("PATCH", "/api/profile", { taxpayer })} />
-          {profile.taxpayer === "general" && <Field key={periodLabel(period)} label="부가세 확정 전자신고일" type="date" value={filingDate ?? ""}
+          {general && <Field key={periodLabel(period)} label="부가세 확정 전자신고일" type="date" value={filingDate ?? ""}
             hint="비우면 정기 기한으로 계산해요. 기한 뒤 날짜는 연장 승인을 받은 경우만 적으세요. 기한후·수정신고는 제외해요."
             onSave={(date) => act("PATCH", "/api/vat-filing-date", { ...period, date })} />}
         </div>
-        {filingDate && <button type="button" className="text-link" onClick={() => void act("PATCH", "/api/vat-filing-date", { ...period, date: null })}>정기 기한 기준으로 되돌리기</button>}
-        {profile.taxpayer !== "general" && <p className="note">간이과세자·면세사업자의 부가세 서식은 아직 없어요. 종합소득세 서식은 똑같이 채워 드려요.</p>}
+        {general && filingDate && <button type="button" className="text-link" onClick={() => void act("PATCH", "/api/vat-filing-date", { ...period, date: null })}>정기 기한 기준으로 되돌리기</button>}
+        <p role="status">{FILING_GUIDE[profile.taxpayer]}</p>
+        <p className="note">과세유형은 ‘사업자등록증’ 제목 바로 아래 괄호 안에 있어요. 등록증을 올리면 과세유형과 사업자 정보가 자동으로 채워져요.</p>
+        <button type="button" className="button quiet" disabled={!!busy} onClick={pick}>{progress || "사업자등록증 올리기"}</button>
+        <UploadReportCard />
       </section>
       <section className="block">
         <h2>사업자 정보</h2>
-        <p className="note">사업자등록증을 올리면 {periodLabel(period)} 신고서에 쓸 정보를 채워요.</p>
         <div className="grid">
           {PROFILE.map(({ key, label, type, hint }) => <Field key={key} label={label} type={type} hint={hint} value={profile[key]} onSave={(value) => act("PATCH", "/api/profile", { [key]: value })} />)}
         </div>
       </section>
       <section className="block">
         <h2>세금 계산에 쓰는 값</h2>
-        <p className="note">예정고지 부가세는 선택한 반기, 나머지는 연도별로 저장해요. 전자신고 공제는 직접 신고할 때만 적용하세요.</p>
+        <p className="note">{general && "예정고지 부가세는 선택한 반기, 나머지는 연도별로 저장해요. "}전자신고 공제는 직접 신고할 때만 적용하세요.</p>
         <div className="grid" key={periodLabel(period)}>
           <Count label="부양가족 수(나 빼고)" value={answers.dependents} onChange={(dependents) => answer({ dependents })} />
           <Count label={`${childCutoff(period.year)}년까지 태어난 기본공제 대상 자녀`} value={answers.children} onChange={(children) => answer({ children })} />
-          {MONEY.map(({ key, label }) => <Field key={key} label={label} money value={answers[key] === null ? "" : comma(answers[key] as number)} onSave={(value) => act("PATCH", "/api/answers", { [key]: toNumber(value) })} />)}
+          {MONEY.filter(({ key }) => general || key !== "vatPrepaid").map(({ key, label }) => <Field key={key} label={label} money value={answers[key] === null ? "" : comma(answers[key] as number)} onSave={(value) => act("PATCH", "/api/answers", { [key]: toNumber(value) })} />)}
           <Choice label="직접 전자신고 예정" value={String(answers.selfFiling !== false)} options={YES} onChange={(value) => answer({ selfFiling: value === "true" })} />
-          <Choice label="카드 공제 대상 업종·직전 연도 공급가액 10억원 이하" value={answers.consumerFacing === null ? null : String(answers.consumerFacing)} options={YES} onChange={(value) => answer({ consumerFacing: value === "true" })} />
-          <Choice label="업무에 쓰는 차" value={answers.vehicle} options={[["passenger", "일반 승용차"], ["deductible", "경차·화물차·9인승 이상"]]} onChange={(vehicle) => answer({ vehicle: vehicle as Answers["vehicle"] })} />
+          {general && <Choice label="카드 공제 대상 업종·직전 연도 공급가액 10억원 이하" value={answers.consumerFacing === null ? null : String(answers.consumerFacing)} options={YES} onChange={(value) => answer({ consumerFacing: value === "true" })} />}
+          {general && <Choice label="업무에 쓰는 차" value={answers.vehicle} options={[["passenger", "일반 승용차"], ["deductible", "경차·화물차·9인승 이상"]]} onChange={(vehicle) => answer({ vehicle: vehicle as Answers["vehicle"] })} />}
         </div>
       </section>
     </>

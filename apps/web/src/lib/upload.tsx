@@ -63,6 +63,7 @@ function gainOf(before: Box, after: Box): number {
   if (after.mode === "personal") {
     return before.personal.demo || before.personal.year !== after.personal.year ? 0 : calculatePersonal(after.personal).refund - calculatePersonal(before.personal).refund;
   }
+  if (before.business.profile.taxpayer !== "general" || after.business.profile.taxpayer !== "general") return 0;
   const { period } = after.business;
   return before.business.demo ? 0 : calculateVat(before.business, period).payable - calculateVat(after.business, period).payable;
 }

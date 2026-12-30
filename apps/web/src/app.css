@@ -310,6 +310,7 @@ svg { flex: none; }
 .forms-nav > a { flex: none; margin-left: auto; padding-inline: 12px; }
 .forms-nav nav { min-width: 0; }
 .form-tabs { margin: 0; padding: 2px 0; }
+.form-tabs .chip { max-width: 100%; padding-block: 6px; }
 .form-detail { display: grid; grid-template-columns: minmax(0, 520px) minmax(0, 1fr); gap: 32px; align-items: start; }
 .form-side { display: grid; gap: 24px; grid-template-columns: minmax(0, 1fr); }
 .form-side header { display: grid; gap: 4px; }
