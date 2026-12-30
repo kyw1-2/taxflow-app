@@ -13,6 +13,7 @@ import { unlockWorkbook } from "./unlock";
 /** 화면에 그대로 보여줄 수 있는 실패 이유 */
 export class ReadError extends Error {}
 export class PasswordError extends ReadError {}
+export class BusyError extends ReadError {}
 
 export type ReadResult = { kind: "pages"; pages: string[][]; preview?: Buffer } | { kind: "table"; sheets: Cell[][][] };
 
@@ -541,6 +542,8 @@ if (process.env.TAXFLOW_READER === "1" && process.send) {
 interface ReaderOptions { passwords?: string[]; timeoutMs?: number; owner?: string | null }
 const active = new Set<string>();
 const waiting: { owner: string; run: () => void }[] = [];
+let queuedBytes = 0;
+const busy = () => new BusyError("먼저 올린 파일을 읽고 있어요. 잠시 뒤 다시 올려 주세요.");
 function schedule() {
   while (active.size < 2) {
     const index = waiting.findIndex(job => !active.has(job.owner));
@@ -554,11 +557,23 @@ function schedule() {
 export async function readDocument(buffer: Buffer, name: string, options: ReaderOptions = {}): Promise<ReadResult> {
   if (buffer.length > 25 * 1024 * 1024) throw new ReadError(tooLarge);
   const owner = options.owner ?? "local";
-  if (waiting.length >= 6 || waiting.filter(job => job.owner === owner).length >= 2) {
-    throw new ReadError("먼저 올린 파일을 읽고 있어요. 잠시 뒤 다시 올려 주세요.");
-  }
-  await new Promise<void>(run => {
-    waiting.push({ owner, run });
+  // 사진 여러 장이 작은 표의 자리를 모두 차지하지 않도록 건수와 대기 메모리를 따로 제한한다.
+  const bytes = buffer.buffer.byteLength;
+  if (waiting.length >= 64 || queuedBytes + bytes > 128*1024*1024 ||
+      waiting.filter(job => job.owner === owner).length >= 2) throw busy();
+  await new Promise<void>((resolve,reject) => {
+    queuedBytes += bytes;
+    const job = { owner, run() {
+      clearTimeout(timer);
+      queuedBytes -= bytes;
+      resolve();
+    }};
+    const timer = setTimeout(() => {
+      waiting.splice(waiting.indexOf(job),1);
+      queuedBytes -= bytes;
+      reject(busy());
+    }, 50_000);
+    waiting.push(job);
     schedule();
   });
   try {

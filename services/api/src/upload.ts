@@ -18,7 +18,7 @@ import {
   settleManual,
   settlePeriod,
 } from "@taxflow/tax-core";
-import { type ReadResult, ReadError, PasswordError, readDocument, sniff } from "./read";
+import { type ReadResult, ReadError, BusyError, PasswordError, readDocument, sniff } from "./read";
 import { type Mode, type Workspace, saveOriginal, todayKst, withWorkspace } from "./store";
 
 export interface UploadFile {
@@ -201,6 +201,7 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
   try {
     read = await readDocument(file.buffer, name, { owner: (visitor ?? "local") + "/" + mode, passwords: [...passwords] });
   } catch (error) {
+    if (error instanceof BusyError) return { docId:null,name,status:"failed",message:error.message };
     if (error instanceof PasswordError) return { docId: null, name, status: "failed", reason:"password",
       message: file.password ? "암호가 맞지 않아요" : "파일 암호를 입력해 주세요." };
     problem = error instanceof ReadError ? error.message : "파일을 읽는 중에 문제가 생겼어요. 다시 올려 주세요.";
