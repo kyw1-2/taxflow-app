@@ -228,7 +228,7 @@ function EntrySheet({ entry, onClose, remaining }: { entry: Entry; onClose: () =
       )}
       {(entry.gift || (!sale && entry.account === "goods")) && <InventoryForm entry={entry} />}
       <details className="more">
-        <summary>읽은 값 고치기</summary>
+        <summary>{entry.manual && !entry.docIds.length ? "직접 적은 값 고치기" : "읽은 값 고치기"}</summary>
         <Field label="거래처" value={entry.merchant} onSave={(merchant) => patch({ merchant })} />
         <Field label="날짜" type="date" value={entry.date} onSave={(date) => patch({ date })} />
         <Field label="부가세 뺀 금액" hint="공급가액" money value={comma(entry.supply)} onSave={(value) => patch({ supply: toNumber(value) })} />
