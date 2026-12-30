@@ -466,10 +466,18 @@ export async function buildServer(): Promise<FastifyInstance> {
     restoring = true;
     try {
       const limit = backupLimit(visitor);
-      const file = await request.file({ limits: { fileSize: limit, files: 1 } });
-      if (!file) throw new UserError("백업 파일을 골라 주세요.");
-      const data = await file.toBuffer();
-      if (file.file.truncated) throw new UserError(`백업 파일은 ${limit / 1024 / 1024}MB까지 넣을 수 있어요.`, 413);
+      let data: Buffer | undefined;
+      // 첫 파일의 끝과 요청의 끝은 다르다. 뒤의 파일이나 전송 중단까지 확인한 후 복원한다.
+      for await (const part of request.parts({limits:{fileSize:limit+1,files:2,fields:4,fieldSize:1024}})) {
+        if (part.type === "field") continue;
+        if (part.fieldname !== "file" || data) {
+          part.file.resume();
+          throw new UserError("백업 파일을 하나만 골라 주세요.");
+        }
+        data = await part.toBuffer();
+        if (part.file.truncated || data.length > limit) throw new UserError(`백업 파일은 ${limit / 1024 / 1024}MB까지 넣을 수 있어요.`,413);
+      }
+      if (!data || request.raw.complete === false || request.raw.aborted) throw new UserError("백업 파일을 끝까지 받지 못했어요.");
       const found = await readBackup(data, limit);
       return await undoable(request, reply, async (workspace) => {
         await found.save(visitor);

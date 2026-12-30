@@ -142,3 +142,27 @@ it("HTTP 예시에서 암호를 다시 보내면 같은 엑셀을 연다",async(
   expect(ok.state.personal.demo).toBe(false);
   expect(await undo()).toEqual(demo);
 },10000);
+
+it("HTTP 복원은 파일 하나의 전송이 모두 끝난 뒤에만 적용",async()=>{
+  await mode("business");
+  await json("clear",{mode:"business"});
+  const data=await (await call("backup.zip")).arrayBuffer();
+  const before=await json("entries",entry);
+  const double=form("backup.zip",data);
+  double.append("file",new Blob([data]),"another.zip");
+  expect.soft((await call("restore",double)).status).toBeGreaterThanOrEqual(400);
+  expect(await json("state")).toEqual(before);
+  const req=request(server.url+"/api/restore",{method:"POST",headers:{
+    "content-type":"multipart/form-data; boundary=part","content-length":data.byteLength+2000
+  }});
+  req.on("error",()=>{});
+  req.write('--part\r\nContent-Disposition: form-data; name="file"; filename="old.zip"\r\n\r\n');
+  req.write(Buffer.from(data));
+  req.write('\r\n--part\r\nContent-Disposition: form-data; name="tail"\r\n\r\nincomplete');
+  await delay(120);
+  req.destroy();
+  await delay(120);
+  expect(await json("state")).toEqual(before);
+  expect((await call("restore",form("backup.zip",data))).status).toBe(200);
+  expect(await undo()).toEqual(before);
+},10000);
