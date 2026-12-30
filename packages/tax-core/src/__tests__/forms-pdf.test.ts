@@ -173,3 +173,46 @@ it("면세 계산서 발급·수취액은 부가세 89·90번에만 넣고 보�
     expect.soft(two!.at(y, 756)).toBe(String(entry(i).supply));
   }
 });
+
+it("제40호(4) 지급처별 급여·결정세액과 4천만원 초과율을 일반율 칸과 별지에서 대조", async () => {
+  const state = fresh();
+  state.mode = "personal";
+  const b = state.personal;
+  b.answers.freelanceCode = "940909";
+  const pay = { docIds: [], date, pension: 0, health: 0, employment: 0, tax: 100 };
+  for (let i=1; i<=7; i++) {
+    b.pays.push({ ...pay, id: "w"+i, payer: "회사"+i, kind: "yearly", gross: i*1_000_000, settledTax: i*10 });
+    b.pays.push({ ...pay, id: "f"+i, payer: "외주"+i, kind: "freelance", gross: 7_000_000 });
+  }
+  b.pays.push({ ...pay, id:"m", payer:"월급", kind:"payslip", gross:1_000_000 });
+  const pages = await read("income-simple",state);
+  expect(pages).toHaveLength(5);
+  let wage = 0, cost = 0, freeTax = 0;
+  for (let i=0; i<7; i++) {
+    const y = 193 + 20*(i%6);
+    const at = pages[2 + Math.floor(i/6)]!.at;
+    expect(at(y,204,286)).toBe("회사"+(i+1));
+    expect(+at(y,406,532)).toBe((i+1)*1_000_000);
+    expect(+at(y,740,828)).toBe((i+1)*10);
+    wage += +at(y,661,740);
+  }
+  for (let i=0; i<8; i++) {
+    const y = 1156 + 20*(i%6);
+    const at = pages[i<6 ? 1 : 4]!.at;
+    expect(at(y,507,551)).toBe(i<6 ? "64.1" : "49.7");
+    expect(at(y,552,595)).toBe("");
+    cost += +at(y,596,665);
+    freeTax += +at(y,760,828);
+  }
+  expect([cost,freeTax,wage]).toEqual([30_113_000,700,18_550_000]);
+});
+
+it("같은 지급처 합산과 정확히 4천만원인 경우 초과 행 없음", async () => {
+  const state = fresh();
+  state.mode = "personal";
+  for (const id of ["a","b"]) state.personal.pays.push({id, docIds:[], date, kind:"freelance", payer:"한곳",
+    gross:20_000_000, tax:600_000, pension:0,health:0,employment:0});
+  const [,page] = await read("income-simple",state);
+  expect(page!.at(1156,437,506)).toBe("40000000");
+  expect(page!.at(1176)).toBe("");
+});
