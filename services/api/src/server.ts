@@ -36,7 +36,7 @@ import {
 import { version } from "../package.json";
 import { renderExcel } from "./excel";
 import { type FormId, FORM_FILES, renderAllForms, renderForm } from "./forms-pdf";
-import { HometaxError, hometaxView, keepLocked, loadHometax, receive, setHometax } from "./hometax";
+import { downloadTask, HometaxError, hometaxView, keepLocked, loadHometax, receive, setHometax } from "./hometax";
 import { getArticle, getCorpusMetadata, searchLawCorpus } from "./law-corpus";
 import { getNtsQaMetadata, searchNtsQa } from "./nts-qa";
 import { closeOcr, ocrName } from "./read";
@@ -249,7 +249,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   const ownComputer = () => { if (SHARED) throw new UserError("내 컴퓨터에 설치한 TaxFlow에서만 쓸 수 있어요.", 404); };
   app.put("/api/hometax", async (request, reply) => {
     ownComputer();
-    await setHometax(parse(z.object({ on: z.boolean(), folder: z.string().trim().min(1).max(1000).optional() }), request.body));
+    await downloadTask(() => setHometax(parse(z.object({ on: z.boolean(), folder: z.string().trim().min(1).max(1000).optional() }), request.body)));
     return view(await loadWorkspace(visitorOf(request, reply)));
   });
   // 화면이 켜져 있는 동안 몇 초마다 부른다. 새 파일이 없으면 장부를 보내지 않는다.
@@ -258,17 +258,18 @@ export async function buildServer(): Promise<FastifyInstance> {
     const visitor = visitorOf(request, reply);
     const { password } = parse(z.object({ password: z.string().max(100).optional() }), request.body ?? {});
     const { mode } = await loadWorkspace(visitor);
-    const files = mode ? await receive(mode, password !== undefined) : [];
-    if (!mode || !files.length) return { results: [], state: null };
-    const action = actionFor(visitor);
-    const results: UploadResult[] = [];
-    for (const file of files) {
-      if (file.source !== "hometax" && !await looksLikeTable(file)) continue;
-      const rows = await ingestUpload(visitor, { name: file.name, buffer: file.buffer, password }, mode, action);
-      if (rows.some(row => row.reason === "password")) keepLocked(file, mode);
-      results.push(...rows);
-    }
-    return { results, state: results.length ? view(await loadWorkspace(visitor)) : null };
+    if (!mode) return { results: [], state: null };
+    return downloadTask(async () => {
+      const action = actionFor(visitor);
+      const results: UploadResult[] = [];
+      for await (const file of receive(mode, password !== undefined)) {
+        if (file.source !== "hometax" && !await looksLikeTable(file)) continue;
+        const rows = await ingestUpload(visitor, { name: file.name, buffer: file.buffer, password }, mode, action);
+        if (rows.some(row => row.reason === "password")) keepLocked(file, mode);
+        results.push(...rows);
+      }
+      return { results, state: results.length ? view(await loadWorkspace(visitor)) : null };
+    });
   });
 
   app.get("/api/documents/:id/file", async (request, reply) => {

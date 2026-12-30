@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { lstat, mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
+import { constants, type Stats } from "node:fs";
+import { lstat, mkdir, open, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -17,12 +18,18 @@ const KINDS = /\.(xlsx?|csv|pdf|zip)$/i;
 /** 버튼을 누르기 직전에 받아 둔 파일도 함께 넣는다. */
 const LOOKBACK_MS = 10 * 60_000;
 /** 브라우저는 파일을 다 받은 뒤에 출처를 적는다. 출처가 없다고 보기 전에 잠깐 기다린다. */
-const SETTLE_MS = 3_000;
+const SETTLE_MS = 1_200;
 
 let folder = process.env.TAXFLOW_DOWNLOADS ?? path.join(homedir(), "Downloads");
 let on = false;
 let since = 0;
-let busy = false;
+// 폴더 교체와 암호 재시도도 한 줄로 세운다. 장부 저장 대기열과 독립적이다.
+let tail = Promise.resolve();
+export function downloadTask<T>(task: () => Promise<T>) {
+  const result = tail.then(task);
+  tail = result.then(() => undefined, () => undefined);
+  return result;
+}
 const handled = new Set<string>();
 /** 암호를 물어보는 중인 파일과, 그 파일을 넣을 장부 */
 const locked = new Map<string, Mode>();
@@ -35,6 +42,8 @@ export async function loadHometax() {
   if (typeof saved?.folder === "string") folder = saved.folder;
   on = saved?.on === true;
   since = Date.now();
+  handled.clear();
+  locked.clear();
 }
 
 async function list(dir: string) {
@@ -55,13 +64,13 @@ export async function setHometax(next: { on: boolean; folder?: string }) {
   const dir = next.folder ? path.resolve(next.folder.replace(/^~(?=[/\\]|$)/, homedir())) : folder;
   if (next.on) await list(dir);
   await mkdir(DATA_DIR, { recursive: true, mode: 0o700 });
-  await writeFile(`${SETTING}.tmp`, JSON.stringify({ on: next.on, folder: dir }), { mode: 0o600 });
+  await writeFile(`${SETTING}.tmp`, JSON.stringify({ on: next.on, folder: dir }), { mode: 0o600, flush: true });
   await rename(`${SETTING}.tmp`, SETTING);
   const start = Date.now() - LOOKBACK_MS;
   since = on && dir === folder ? Math.min(since, start) : start;
   // 화면을 새로 열었을 수 있으니 켤 때마다 암호를 다시 묻는다.
   if (next.on) for (const id of locked.keys()) handled.delete(id);
-  locked.clear();
+  // 다른 장부의 대기 파일은 원래 장부에서만 다시 묻는다.
   ({ on } = next);
   folder = dir;
 }
@@ -127,39 +136,70 @@ export function sourceOf([url, ref]: string[], file: string): Source | null {
   return null;
 }
 
-export interface Received { id: string; name: string; buffer: Buffer; at: number; source: Source }
-/** 새로 내려받은 파일을 한 번씩만 돌려준다. */
-export async function receive(mode: Mode, retryLocked: boolean): Promise<Received[]> {
-  if (!on || busy) return [];
-  busy = true;
-  try {
-    const names = (await list(folder)).filter(name => KINDS.test(name) && !name.startsWith("."));
-    const found: Received[] = [];
-    for (const name of names) {
-      const file = path.join(folder, name);
-      const info = await lstat(file).catch(() => null);
-      if (!info?.isFile() || !info.size || info.size > FILE_BYTES) continue;
-      const at = info.birthtimeMs || info.ctimeMs;
-      const id = `${name}/${at}/${info.size}`;
-      const again = retryLocked && locked.get(id) === mode;
-      if (!again && (at < since || handled.has(id))) continue;
-      let source: Source | null = again ? "hometax" : null; // 암호를 물은 파일은 이미 고른 것이다.
-      if (!again) {
-        // 주소가 아닌 표식(about:internet, data:)은 출처를 모르는 것과 같다.
-        const origin = await originOf(file);
-        if (!origin.length && Date.now() - info.ctimeMs < SETTLE_MS) continue;
-        source = sourceOf(origin, name);
-      }
-      if (!source) { handled.add(id); continue; }
-      const buffer = await readFile(file).catch(() => null);
-      if (!buffer || buffer.length !== info.size) continue; // 아직 쓰는 중이다.
-      handled.add(id);
-      locked.delete(id);
-      found.push({ id, name, buffer, at, source });
-    }
-    return found.sort((a, b) => a.at - b.at);
-  } finally { busy = false; }
+export interface Received { id: string; name: string; buffer: Buffer; source: Source }
+
+function version(file: string, info: Stats) {
+  return JSON.stringify([file, info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs, info.birthtimeMs]);
 }
 
-/** 암호가 필요한 파일은 암호를 받아 다시 읽는다. */
+// 파일 이름이 그대로여도 다운로드 도중 교체되거나 길이가 달라지면 다음에 다시 본다.
+async function readStable(file: string, id: string, size: number) {
+  const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    if (version(file, await handle.stat()) !== id) return;
+    const buffer = Buffer.allocUnsafe(size);
+    let offset = 0;
+    while (offset < size) {
+      const { bytesRead } = await handle.read(buffer, offset, size - offset, offset);
+      if (!bytesRead) return;
+      offset += bytesRead;
+    }
+    if (version(file, await handle.stat()) === id && version(file, await lstat(file)) === id) return buffer;
+  } finally { await handle.close(); }
+}
+
+/** 한 번에 한 파일만 메모리에 둔다. 두 탭의 확인과 설정 변경은 downloadTask로 직렬화한다. */
+export async function* receive(mode: Mode, retryLocked: boolean): AsyncGenerator<Received> {
+  if (!on || (retryLocked && !locked.size)) return;
+  const all = new Set(await list(folder));
+  const names = [...all].filter(name => KINDS.test(name) && !name.startsWith(".") && !name.startsWith("~$") &&
+    ![".part", ".download", ".crdownload"].some(ext => all.has(name + ext)));
+  const candidates: { file: string; name: string; id: string; size: number; at: number }[] = [];
+  const active = new Set<string>();
+  for (let i = 0; i < names.length; i += 32) {
+    await Promise.all(names.slice(i, i + 32).map(async name => {
+      const file = path.join(folder, name);
+      const info = await lstat(file).catch(() => null);
+      if (!info?.isFile() || !info.size || info.size > FILE_BYTES) return;
+      const id = version(file, info);
+      active.add(id);
+      const waiting = locked.get(id);
+      if (waiting && waiting !== mode) return;
+      const at = Math.max(info.birthtimeMs, info.mtimeMs);
+      if (retryLocked ? !waiting : handled.has(id) || (!waiting && at < since)) return;
+      if (Date.now() - info.mtimeMs < SETTLE_MS) return;
+      candidates.push({ file, name, id, size: info.size, at });
+    }));
+  }
+  for (const key of handled) if (!active.has(key)) handled.delete(key);
+  for (const key of locked.keys()) if (!active.has(key)) locked.delete(key);
+  let processed = 0;
+  for (const { file, name, id, size } of candidates.sort((a,b) => a.at - b.at || a.name.localeCompare(b.name)).slice(0, 64)) {
+    const source = sourceOf(await originOf(file), name);
+    if (!source) {
+      // 출처가 늦게 기록되면 ctime이 바뀌어 다음 확인 대상이 된다.
+      handled.add(id);
+      continue;
+    }
+    if (source === "seller" && mode !== "business") continue;
+    const buffer = await readStable(file, id, size).catch(() => undefined);
+    if (!buffer) continue;
+    locked.delete(id);
+    yield { id, name, buffer, source };
+    handled.add(id);
+    if (++processed >= 10) break;
+  }
+}
+
+/** 암호 문자열이나 파일 내용은 저장하지 않는다. */
 export const keepLocked = ({ id }: Received, mode: Mode) => { locked.set(id, mode); };

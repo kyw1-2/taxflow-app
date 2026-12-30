@@ -69,6 +69,7 @@ it.runIf(supported)("켜기 전에는 폴더를 보지 않고, 켜면 홈택스�
 }, 30000);
 
 it.runIf(supported)("카드사에서 받은 이용내역도 넣고, 홈택스와 겹친 거래는 한 번만 센다", async () => {
+  await json("hometax", { on: true, folder }, "PUT");
   const count = async () => (await json("state")).business.entries.length;
   const before = await count();
   await download("사용내역조회.csv", "사업용 신용카드 사용내역\n승인일자,카드사,카드번호,가맹점명,공급가액,세액,합계,공제여부결정\n2026-08-11,합성카드,9410-1234-5678-1234,합성문구,10000,1000,11000,공제\n", HOME);
@@ -89,7 +90,8 @@ it.runIf(supported)("카드사에서 받은 이용내역도 넣고, 홈택스와
 }, 20000);
 
 it.runIf(supported)("암호가 걸린 파일은 맞는 암호를 받을 때까지 기억했다가 한 번만 넣는다", async () => {
-  await download("홈택스 카드.xlsx", await readFile(path.join(import.meta.dirname, "fixtures/locked-900131.xlsx")), HOME);
+  const drop = await startFolder("잠긴장부");
+  await drop("홈택스 카드.xlsx", await readFile(path.join(import.meta.dirname, "fixtures/locked-900131.xlsx")), HOME);
   expect((await until(got => got.results.length)).results).toMatchObject([{ status: "failed", reason: "password" }]);
   expect(await take()).toMatchObject({ results: [] });
   // 다른 장부에서 보낸 암호로는 열지 않는다. 화면을 새로 열어 다시 켜면 암호를 다시 묻는다.
@@ -131,10 +133,53 @@ it("여러 사람이 쓰는 서버에서는 열지 않는다", async () => {
 }, 15000);
 
 it.runIf(supported)("다른 사이트 주소의 본문은 출처가 아니다", async () => {
-  await json("mode", { mode: "business" });
-  await json("hometax", { on: true, folder }, "PUT");
-  await download("홈택스 주소확인.csv", cash("199888221","19"), "https://example.org/?next=https://hometax.go.kr/");
-  await download("출처확인.csv", cash("199888222","20"), HOME);
+  const drop = await startFolder("주소");
+  await drop("홈택스 주소확인.csv", cash("199888221","19"), "https://example.org/?next=https://hometax.go.kr/");
+  await drop("출처확인.csv", cash("199888222","20"), HOME);
   const result = await until(got => got.results.some(r => r.name === "출처확인.csv"));
   expect(result.results.map(r => r.name)).toEqual(["출처확인.csv"]);
+});
+
+async function startFolder(name) {
+  const dir = path.join(folder, name);
+  await mkdir(dir);
+  await json("mode", { mode: "business" });
+  await json("clear", { mode: "business" });
+  await json("hometax", { on: true, folder: dir }, "PUT");
+  return (file, ...args) => downloadFixture(path.join(dir, file), ...args);
+}
+
+it.runIf(supported)("쓰기 중과 part 파일은 기다리고 동일 이름·크기 재저장도 한 번씩 받는다", async () => {
+  const drop = await startFolder("재저장");
+  await drop("한글.csv", cash("111000111","11"), "https://hometax.go.kr/다운로드", true);
+  await drop("대기.csv", cash("111000112","12"), HOME);
+  await drop("대기.csv.part", "미완성");
+  expect.soft((await take()).results).toEqual([]);
+  await drop("한글.csv", cash("111000113","13"), "https://hometax.go.kr/다운로드");
+  const both = await Promise.all([take(),take()]);
+  expect.soft(both.flatMap(r => r.results.map(v=>v.name))).toEqual(["한글.csv"]);
+  await drop("한글.csv", cash("111000114","14"), HOME);
+  expect.soft((await take()).results.map(r=>r.name)).toEqual(["한글.csv"]);
+  expect((await json("state")).business.entries.map(e=>e.date)).toEqual(["2026-08-13","2026-08-14"]);
+});
+
+it.runIf(supported)("암호 재시도는 같은 장부의 잠금만 읽고 새 파일은 다음 확인에서 받는다", async () => {
+  const drop = await startFolder("암호대기");
+  await drop("잠금.xlsx", await readFile(path.join(import.meta.dirname,"fixtures/locked-900131.xlsx")), HOME);
+  expect((await take()).results[0]?.reason).toBe("password");
+  await drop("새 파일.csv", cash("222000111","15"), HOME);
+  const opened = await take({ password: "900131" });
+  expect.soft(opened.results.map(r=>r.name)).toEqual(["잠금.xlsx"]);
+  expect((await take()).results.map(r=>r.name)).toEqual(["새 파일.csv"]);
+},10000);
+
+it.runIf(supported)("개인에서 받기를 다시 켜도 사업자 암호 대기 파일을 가져가지 않는다",async()=>{
+  const drop = await startFolder("장부변경");
+  await drop("잠금.xlsx",await readFile(path.join(import.meta.dirname,"fixtures/locked-900131.xlsx")),HOME);
+  expect((await take()).results[0]?.reason).toBe("password");
+  await json("mode",{mode:"personal"});
+  await json("hometax",{on:true},"PUT");
+  expect.soft((await take()).results).toEqual([]);
+  await json("mode",{mode:"business"});
+  expect((await take()).results[0]?.reason).toBe("password");
 });
