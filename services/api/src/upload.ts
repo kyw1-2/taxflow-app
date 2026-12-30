@@ -59,7 +59,7 @@ type Outcome = Pick<Doc, "type" | "status" | "message" | "fields" | "entryCount"
 const failure = (message: string): Outcome => ({ type: "unknown", status: "failed", message, fields: [], entryCount: 0, duplicateCount: 0 });
 
 // 개인은 양수 지출을 기존처럼 합산하되 취소의 근거가 되는 거래를 묶음 안에 보존한다.
-type CardItem = DeductItem & { purchases?: CardRecord[] };
+export type CardItem = DeductItem & { purchases?: CardRecord[] };
 function reconcilePersonal(personal: Workspace["personal"]) {
   const items: CardItem[] = personal.items;
   reconcileCards(items.flatMap(item => item.purchases ?? []));
@@ -106,9 +106,13 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
       ? ingestPersonal(personal, found, docId, today).doc
       : ingestExtraction(business, found, docId, today).doc;
   }
-  const tables = read.sheets.flatMap((sheet) => parseTable(sheet, name, workspace.mode === "personal" ? "" : business.profile.bizNo) ?? []);
+  const tables = read.sheets.flatMap((sheet, i) => {
+    const title = name + " " + read.names[i];
+    const table = parseTable(sheet, title, workspace.mode === "personal" ? "" : business.profile.bizNo);
+    return table ? [table] : [];
+  });
   if (tables.length === 0) {
-    return failure("날짜와 금액이 있는 표를 찾지 못했어요. 홈택스나 카드사에서 받은 파일 그대로 올려 주세요.");
+    return failure("거래일과 금액이 있는 카드 이용내역이나 결제수단별 부가세 신고 자료를 엑셀로 받아 올려 주세요.");
   }
   const issue = [...new Set(tables.flatMap(t => t.issue ? [t.issue] : []))].join(" ");
   if (issue && !tables.some(t => t.rows.length)) return failure(issue);
@@ -154,7 +158,8 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
       entryCount: parts.reduce((n, part) => n + part.entryCount, 0),
     };
   }
-  const entries: Entry[] = tables.flatMap((table) => entriesFromTable(business, table.rows, docId).map(entry => {
+  const entries: Entry[] = tables.flatMap((table, sheet) => entriesFromTable(business, table.rows, docId).map(entry => {
+    if (entry.sales) entry.sales.sheet = sheet;
     if (entry.check === REFUND_CHECK) delete entry.check;
     if (table.unsure) entry.check ??= "매출·매입 방향이 불분명해요. 원본의 거래처와 거래 구분을 확인해 주세요.";
     if (entry.date > today) entry.check ??= "앞날의 날짜로 읽혔어요. 원본의 거래일을 확인해 주세요.";
@@ -279,7 +284,7 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
 export async function looksLikeTable({ name, buffer }: UploadFile): Promise<boolean> {
   try {
     const read = await readDocument(buffer, name, {});
-    return read.kind === "table" && read.sheets.some(sheet => parseTable(sheet, name)?.rows.length);
+    return read.kind === "table" && read.sheets.some((sheet, i) => parseTable(sheet, name + " " + read.names[i])?.rows.length);
   } catch (error) { return error instanceof PasswordError; }
 }
 

@@ -176,3 +176,36 @@ it("가족 답변 일괄 저장과 연도별 자료 건너뛰기·되돌리기",
   await set(2024);
   expect((await skip()).json().personal.materialSkips).toEqual({"2025":["freelance"],"2024":["freelance"]});
 });
+
+it("여러 시트의 월 합계와 일별 상세를 올려도 한 번만 계산하고 다른 시트의 현금영수증도 반영", async () => {
+  const XLSX = await import("xlsx");
+  await mode("business");
+  await app.inject({ method: "POST", url: "/api/clear", payload: { mode: "business" } });
+  await app.inject({ method: "PATCH", url: "/api/period", payload: { year: 2026, half: 2 } });
+  const book = XLSX.utils.book_new();
+  const sheet = (title: string, rows: unknown[][]) => XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), title);
+  sheet("안내", [["※ 매출 자료를 확인하세요."]]);
+  sheet("현금영수증 매출내역누계", [["거래년월", "거래건수", "총금액", "공급가액", "세액", "봉사료"], ["2026-09", 1, 11000, 10000, 1000, 0]]);
+  const header = ["세금신고일", "과세매출금액", "면세매출금액", "신용카드 매출전표", "현금영수증", "기타"];
+  sheet("월별", [header, ["2026-09", 33000, 0, 33000, 0, 0], ["합계", 33000, 0, 33000, 0, 0]]);
+  sheet("일별", [header, ["2026-09-02", 33000, 0, 33000, 0, 0]]);
+  const data = XLSX.write(book, { type: "buffer" });
+  const reply = (await formFile("통합자료.xlsx", data)).json();
+  expect(reply.results[0].status).toBe("check");
+  expect(reply.state.business.entries).toHaveLength(3);
+  const { calculateIncome } = await import("../index");
+  expect(calculateIncome(reply.state.business).revenue).toBe(40000);
+  expect((await formFile("통합자료.xlsx", data)).json().results[0].status).toBe("same");
+});
+
+it("정산표가 있는 시트는 제외하고 같은 파일의 정상 매출만 반영", async () => {
+  const XLSX = await import("xlsx");
+  await mode("business");
+  await app.inject({ method: "POST", url: "/api/clear", payload: { mode: "business" } });
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([["거래일자", "상호", "금액"], ["2026-09-02", "합성", 9900]]), "정산");
+  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([["세금신고일", "과세매출금액", "면세매출금액", "신용카드 매출전표", "현금영수증", "기타"], ["2026-09-02", 11000, 0, 11000, 0, 0]]), "매출");
+  const reply = (await formFile("통합.xlsx", XLSX.write(book, { type: "buffer" }))).json();
+  expect(reply.state.business.entries).toHaveLength(1);
+  expect(reply.results[0].message).toContain("부가세");
+});

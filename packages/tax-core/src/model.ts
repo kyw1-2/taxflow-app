@@ -48,6 +48,7 @@ export interface InventoryUse {
 }
 
 export interface Entry {
+  sales?: import("./sales").SalesInfo;
   id: string;
   docIds: string[];
   /** 둘 이상의 자료가 합쳐질 때만, 삭제 시 복구할 원본별 값을 보관한다. */

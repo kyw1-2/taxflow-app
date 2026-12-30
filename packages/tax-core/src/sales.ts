@@ -1,0 +1,330 @@
+import { parseDate, parseWon } from "./parse";
+import type { Entry } from "./model";
+import type { Cell, TableResult, TableRow } from "./table";
+
+export interface SalesInfo {
+  source: "배달의민족" | "쿠팡이츠" | "스마트스토어" | "토스페이먼츠" | "포스" | "홈택스" | "여신금융협회" | "매출표";
+  month?: boolean;
+  sheet?: number;
+  order?: string;
+  store?: string;
+  tax?: "taxable" | "exempt";
+}
+const clean = (x: Cell) => String(x ?? "").normalize("NFC").replace(/\s+/g, "");
+const guide = "정산액 대신 매출 날짜와 결제수단별 금액이 있는 부가세 신고 자료를 올려 주세요.";
+function result(source: string, rows: TableRow[], issue?: string): TableResult {
+  return { title: source + " 매출 " + rows.length + "건", rows, issue, skipped: 0, unsure: false };
+}
+
+// 월의 마지막 날은 정렬·신고기간을 위한 값이다. 거래일로 표시하지 않도록 월 합계 표시도 저장한다.
+export function salesDate(cell: Cell) {
+  const s = clean(cell);
+  const m = s.match(/^(20\d\d)(?:년|[./-])?(0?[1-9]|1[012])월?$/);
+  if (m) return { date: new Date(Date.UTC(+m[1]!, +m[2]!, 0)).toISOString().slice(0, 10), month: true };
+  const date = parseDate(cell);
+  return date ? { date, month: false } : null;
+}
+type Period = NonNullable<ReturnType<typeof salesDate>>;
+const methods = ["card", "cash_receipt", "etc"] as const;
+
+function split(rows: TableRow[], period: Period, sales: SalesInfo, amounts: number[], check?: string) {
+  for (const [i, total] of amounts.entries()) {
+    if (!total) continue;
+    const known = sales.tax === "taxable";
+    // 부가가치세법 제29조⑦. 과세라고 명시된 공급대가만 기존 직접 입력과 같은 방식으로 나눈다.
+    const vat = known ? Math.round(total / 11) : 0;
+    rows.push({date: period.date, merchant: sales.source, direction: "sale", evidence: methods[i]!, supply: total - vat, vat, total,
+      grossConfirmed: true, vatMissing: !sales.tax || undefined, check, hint: "", sales: { ...sales, month: period.month }});
+  }
+}
+
+function periodOfReport(rows: Cell[][], index: number, name: string) {
+  const before = rows.slice(0, index).map(r => r.map(clean).join(" ")).filter(s => s.includes("조회기간"));
+  const periodText = (before.length ? before.join(" ") : name).normalize("NFC");
+  const range = periodText.match(/^조회기간\s*:?\s*(20\d\d[./-]\d{1,2}[./-]\d{1,2})\s*[~〜]\s*(20\d\d[./-]\d{1,2}[./-]\d{1,2})$/);
+  if (range) {
+    const from = parseDate(range[1]), to = parseDate(range[2]);
+    return from && to && from <= to && from.slice(0, 7) === to.slice(0, 7) ? salesDate(from.slice(0, 7)) : null;
+  }
+  const months = new Set(Array.from(periodText.matchAll(/(?<!\d)(20\d\d)\s*(?:년|[./-])?\s*(0?[1-9]|1[012])월?(?!\d)/g),
+    m => m[1] + "-" + m[2]!.padStart(2, "0")));
+  return months.size === 1 && !/반기|분기|[~〜]|20\d{6}|20\d\d[./-]\d{1,2}[./-]\d/.test(periodText) ? salesDate([...months][0]) : null;
+}
+
+// 배민 셀프서비스의 결제수단별 매출 합계는 사장님 부담 할인이 이미 빠진 금액이다.
+function repeated(header: string[], fields: string[]) {
+  return fields.some(key => header.indexOf(key) !== header.lastIndexOf(key));
+}
+function baemin(rows: Cell[][], index: number, h: string[], name: string) {
+  const source = "배달의민족";
+  if (repeated(h, baeminFields) || h.filter(c => dates.test(c)).length > 1) return result(source, [], guide);
+  const month = periodOfReport(rows, index, name);
+  const day = h.findIndex(c => dates.test(c));
+  const data: TableRow[] = [];
+  const types = ["기타매출", "카드매출", "현금매출", "배민만나서결제카드", "배민만나서결제현금"];
+  let issue: string | undefined;
+  for (const r of rows.slice(index + 1)) {
+    const type = clean(r[h.indexOf("매출구분")]);
+    if (!type || /계$/.test(type)) continue;
+    const value = (title: string) => parseWon(r[h.indexOf(title)]);
+    const supply = value("공급가액"), vat = value("부가세"), total = value("합계");
+    const p = day < 0 ? month : salesDate(r[day]);
+    if (!p || !types.includes(type) || supply === null || vat === null || total === null) {
+      if (total !== null || types.includes(type)) issue = "배민 부가세 신고내역을 한 달씩 받아 연도와 월이 보이게 올려 주세요.";
+      continue;
+    }
+    if (!total && !supply && !vat) continue;
+    const check = supply + vat !== total ? "공급가액·부가세와 합계를 확인해 주세요." :
+      type === "배민만나서결제현금" ? "만나서 결제한 현금의 현금영수증 발행 여부를 확인해 주세요." : undefined;
+    data.push({date: p.date, merchant: source, direction: "sale", hint: "", check, supply, vat, total,
+      evidence: type.endsWith("카드") || type === "카드매출" ? "card" : type === "현금매출" ? "cash_receipt" : "etc",
+      sales: { source, month: p.month }});
+  }
+  return result(source, data, issue ?? (data.length ? undefined : guide));
+}
+
+function toss(rows: Cell[][], index: number, h: string[], name: string) {
+  const source = "토스페이먼츠";
+  if (repeated(h, ["구분", "결제수단", "합계"])) return result(source, [], guide);
+  const period = periodOfReport(rows, index, name);
+  const cols = h.flatMap((s, i) => {
+    const p = salesDate(s);
+    return p?.month ? [{ i, p }] : [];
+  });
+  if (new Set(cols.map(c => c.p.date)).size !== cols.length) return result(source, [], guide);
+  if (!cols.length && period) cols.push({ i: h.indexOf("합계"), p: period });
+  if (!cols.length) return result(source, [], "토스페이먼츠 부가세 신고 자료를 한 달씩 조회해 연도와 월이 보이게 올려 주세요.");
+  const data: TableRow[] = [];
+  const kind = h.indexOf("구분"), method = h.indexOf("결제수단");
+  for (const { i, p } of cols) {
+    let group = -1;
+    const sums = [0, 0, 0], subtotals: (number | undefined)[] = [], seen = new Set<number>();
+    for (let j = index + 1; j < rows.length; j++) {
+      const r = rows[j]!, title = clean(r[kind]), sub = clean(r[method]);
+      if (title) group = ["신용·체크카드", "현금영수증발행분", "기타(정규영수증외매출분)"].indexOf(title);
+      if (!sub || group < 0 || !clean(r[i])) continue;
+      const value = parseWon(r[i]);
+      if (value === null) return result(source, [], guide);
+      if (sub.endsWith("합계")) {
+        if (subtotals[group] !== undefined) return result(source, [], guide);
+        subtotals[group] = value;
+      } else {
+        seen.add(group);
+        sums[group] = sums[group]! + value;
+      }
+    }
+    const mismatch = subtotals.some((v, k) => seen.has(k) && v !== sums[k]);
+    split(data, p, { source }, sums.map((v, k) => subtotals[k] ?? v), mismatch ? "결제수단별 합계가 상세내역과 달라요." : undefined);
+  }
+  return result(source, data, data.length ? undefined : guide);
+}
+
+const baeminFields = ["매출구분", "공급가액", "부가세", "합계"];
+const eats = ["신용카드(판매)", "현금(판매)", "기타(판매)", "신용카드(환불)", "현금(환불)", "기타(환불)"];
+const smart = ["과세매출금액", "면세매출금액", "신용카드매출전표", "현금영수증", "기타"];
+const pos = ["실매출", "카드", "현금", "간편결제"];
+const normalizeCard = (s: string) => s.replace(/^카드\((판매|환불)\)$/, "신용카드($1)");
+const dates = /^(매출인식시점|세금신고기준일|세금신고일|일자|날짜|거래일자|매출일자)$/;
+function shape(h: string[]) {
+  return [eats, smart, pos].find(names => names.every(s => h.includes(s)));
+}
+function stacked(upper: string[], lower: string[]) {
+  let group = "";
+  return upper.map((s, i) => {
+    if (s) group = s;
+    const t = lower[i] ?? "";
+    if (!t) return s;
+    for (const key of [s + t, t + "(" + group + ")", group + "(" + t + ")", t, s]) {
+      const label = normalizeCard(key);
+      if (dates.test(label) || eats.includes(label) || smart.includes(label) || pos.includes(label)) return label;
+    }
+    return s;
+  });
+}
+
+// 홈택스 화면 예시와 열 이름은 data/forms/SALES.md에 정리한다.
+// 분기 표지 대신 결제수단을 대조할 수 있는 월별 표를 읽는다.
+const cardFields = ["승인년월", "자료구분", "매출액계", "신용카드결제", "구매전용카드결제", "비과세금액"];
+const cashFields = ["거래년월", "거래건수", "총금액", "공급가액", "세액", "봉사료"];
+function homeSales(rows: Cell[][], start: number, h: string[], card: boolean) {
+  const fields = card ? cardFields : cashFields;
+  if (repeated(h, fields)) return result("홈택스", [], guide);
+  const indexes = fields.map(s => h.indexOf(s));
+  const data: TableRow[] = [];
+  let issue: string | undefined;
+  const source = "홈택스";
+  for (let j = start + 1; j < rows.length; j++) {
+    const r = rows[j]!;
+    if (!r || r.some(c => /합계|소계|총계/.test(clean(c)))) continue;
+    const date = salesDate(r[indexes[0]!]);
+    const period = date && salesDate(date.date.slice(0, 7));
+    if (!period) {
+      if (parseWon(r[indexes[2]!]) !== null) issue = "연도와 월을 확인할 수 있는 홈택스 월별 매출자료를 올려 주세요.";
+      continue;
+    }
+    const [total, one, two, extra] = indexes.slice(2).map(k => parseWon(r[k]));
+    if (total == null || one == null || two == null || extra == null) {
+      issue = "금액이 비어 있거나 읽히지 않아요. 홈택스 월별 매출자료를 다시 받아 주세요.";
+      continue;
+    }
+    if (!total && !one && !two && !extra) continue;
+    if (card) {
+      const type = clean(r[indexes[1]!]);
+      const check = type !== "신용카드자료" || two || extra || total !== one
+        ? "구매전용카드·비과세·판매대행 금액이 섞였는지 확인해 주세요." : undefined;
+      split(data, period, { source, tax: check ? undefined : "taxable" }, [total], check);
+    } else {
+      const check = extra || one + two !== total || (two !== 0 && Math.sign(two) !== Math.sign(total))
+        ? "봉사료와 현금영수증 총금액을 확인해 주세요." : undefined;
+      data.push({date: period.date, direction: "sale", merchant: "홈택스 현금영수증", hint: "", evidence: "cash_receipt",
+        supply: one, vat: two, total, check, sales: { source, month: true }});
+    }
+  }
+  return result(source, data, issue ?? (data.length ? undefined : guide));
+}
+
+/** 수수료를 뺀 정산표는 날짜와 금액이 있어도 매출로 읽지 않는다. */
+export function salesTable(rows: Cell[][], fileName: string): TableResult | null {
+  let cashSales = /현금영수증.*매출|매출.*현금영수증/.test(clean(fileName));
+  for (let i = 0; i < rows.length; i++) {
+    const raw = rows[i]!.map(clean);
+    if (!cashSales && raw.some(c => c.includes("현금영수증"))) cashSales = raw.some(c => c.includes("매출"));
+    if (baeminFields.every(s => raw.includes(s)) &&
+        (/배민|배달의민족/.test(clean(fileName)) || rows.slice(i + 1, i + 12).some(r => r.some(x => clean(x).startsWith("배민만나서결제")))))
+      return baemin(rows, i, raw, fileName);
+    if (cardFields.every(s => raw.includes(s))) return homeSales(rows, i, raw, true);
+    if (cashSales && cashFields.every(s => raw.includes(s))) return homeSales(rows, i, raw, false);
+    if (raw.includes("승인년월") && raw.includes("매출액계") && rows[i + 1]) {
+      const both = raw.map((s, k) => s + clean(rows[i + 1]![k]));
+      if (cardFields.every(s => both.includes(s))) return homeSales(rows, i + 1, both, true);
+    }
+    if (raw.includes("구분") && raw.includes("결제수단") && raw.includes("합계") &&
+        rows.slice(i + 1, i + 12).some(r => r.some(c => /신용·체크카드|현금영수증발행분|정규영수증외매출분/.test(clean(c))))) {
+      return toss(rows, i, raw, fileName);
+    }
+    if (!raw.some(x => /판매|환불|매출|현금영수증|신용카드|실매출|과세|면세/.test(x))) continue;
+    let h = raw.map(normalizeCard);
+    let layout = shape(h);
+    if (!layout && rows[i + 1]) {
+      h = stacked(raw, rows[i + 1]!.map(clean));
+      layout = shape(h);
+      if (layout) i++;
+    }
+    if (!layout) continue;
+    const source = layout === eats ? "쿠팡이츠" : layout === smart ? "스마트스토어" : "포스";
+    const dateFields = h.filter(s => dates.test(s));
+    if (repeated(h, [...layout, "주문번호", "StoreID", ...dateFields])) return result(source, [], guide);
+    const columns = layout.map(s => h.indexOf(s));
+    const preferred = layout === eats ? "매출인식시점" : layout === smart ? "세금신고기준일" : undefined;
+    const day = preferred && h.includes(preferred) ? h.indexOf(preferred) : dateFields.length === 1 ? h.indexOf(dateFields[0]!) : -1;
+    if (day < 0 && (dateFields.length || columns.includes(0) || ["주문번호", "StoreID"].includes(h[0]!))) return result(source, [], guide);
+    const order = h.indexOf("주문번호");
+    const store = h.indexOf("StoreID");
+    const data: TableRow[] = [];
+    let invalid = false;
+    for (let j = i + 1; j < rows.length; j++) {
+      const r = rows[j]!;
+      if (!r || r.every(c => !clean(c)) || r.some(c => /^(총계|소계|합계|총합계)$/.test(clean(c)))) continue;
+      // 월별 표의 기간 값은 연도와 월이 명시된 경우만 사용한다.
+      const period = salesDate(r[day < 0 ? 0 : day]);
+      if (!period || (day < 0 && (!period.month || /^\d+$/.test(clean(r[0]))))) {
+        if (columns.some(k => parseWon(r[k]) !== null)) invalid = true;
+        continue;
+      }
+      const values = columns.map(k => clean(r[k]) ? parseWon(r[k]) : 0);
+      if (values.includes(null)) { invalid = true; continue; }
+      const [a, b, c, d, e, f] = values as [number, number, number, number, number, number];
+      if (layout === eats) {
+        const amounts = [a - Math.abs(d), b - Math.abs(e), c - Math.abs(f)];
+        split(data, period, { source, order: clean(r[order]) || undefined, store: clean(r[store]) || undefined }, amounts,
+          a < 0 || b < 0 || c < 0 ? "판매와 환불의 부호를 확인해 주세요." : undefined);
+      } else if (layout === smart) {
+        const check = a + b !== c + d + e ? "과세·면세 합계와 결제수단 합계가 달라요." : a && b ? "과세와 면세를 결제수단별로 나눠 확인해 주세요." : undefined;
+        if (check && !c && !d && !e) invalid = true;
+        split(data, period, { source, tax: b ? "exempt" : "taxable" }, [c, d, e], check);
+      } else {
+        if (a !== b + c + d) { invalid = true; continue; }
+        split(data, period, { source }, [b, 0, 0]);
+        if (c || d) split(data, period, { source }, [0, 0, c + d], "현금영수증 발행 여부와 간편결제 수단을 확인해 주세요.");
+      }
+    }
+    return result(source, data, invalid || !data.length ? source + "에서 매출 날짜와 결제수단별 금액이 보이는 내역을 다시 받아 주세요." : undefined);
+  }
+  return null;
+}
+
+// 안내 시트와 본문의 가맹점 이름은 정산표 판단에 쓰지 않는다.
+export function settlementWarning(label: string, header: string): TableResult | null {
+  if (/세금계산서|계산서목록/.test(label)) return null;
+  const name = clean(label);
+  const net = /정산금액|정산액|정산예정|입금예정/.test(header) || /정산|입금예정/.test(name);
+  const vendor = /배달의민족|배민|쿠팡|요기요|스마트스토어|11번가|이니시스|토스페이먼츠/.test(name);
+  const purchase = /사용내역|이용내역|사업용신용카드|매입내역|카드청구명세서/.test(name);
+  return net || (vendor && !purchase) ? result("정산", [], guide) : null;
+}
+
+export const SALES_OVERLAP = "같은 달의 다른 매출 자료에 들어 있을 수 있어요. 따로 판 돈이면 확인해 주세요.";
+
+const priority: Record<SalesInfo["source"], number> = {
+  "홈택스": 0, "여신금융협회": 1, "매출표": 2, "포스": 3, "토스페이먼츠": 4, "배달의민족": 5, "쿠팡이츠": 5, "스마트스토어": 5,
+};
+
+export function isSalesReport(sales: SalesInfo) {
+  return sales.month || ["배달의민족", "스마트스토어", "쿠팡이츠", "토스페이먼츠", "포스"].includes(sales.source);
+}
+
+/** 월 합계는 같은 달 전체와 대조하고, 건별 자료끼리는 날짜가 같은 경우만 대조한다. */
+export function reconcileSales(entries: Entry[]) {
+  const byMonth = new Map<string, Entry[]>();
+  for (const e of entries) {
+    if (e.direction !== "sale" || e.check || e.separateSale || e.manual || e.use === "personal") continue;
+    // 2.0~2.3의 건별 카드·현금영수증은 출처 정보가 없어도 새 합계표와 대조한다.
+    if (!e.sales && (!e.docIds.length || e.evidence === "etc")) continue;
+    const kind = e.evidence.startsWith("cash_receipt") ? "cash" : e.evidence;
+    if (!["cash", "card", "etc"].includes(kind)) continue;
+    const key = e.date.slice(0, 7) + kind;
+    if (!byMonth.has(key)) byMonth.set(key, []);
+    byMonth.get(key)!.push(e);
+  }
+  for (const group of byMonth.values()) {
+    if (group.length < 2) continue;
+    const rank = (e: Entry) => priority[e.sales?.source ?? "매출표"];
+    let first = Infinity, monthly = Infinity;
+    const daily = new Map<string, number>();
+    for (const e of group) {
+      first = Math.min(first, rank(e));
+      if (e.sales?.month) monthly = Math.min(monthly, rank(e));
+      else daily.set(e.date, Math.min(daily.get(e.date) ?? Infinity, rank(e)));
+    }
+    const months = new Set<string>();
+    const periods = new Map<string, Map<string, Entry[]>>();
+    for (const e of group) {
+      const { source, month, sheet, store, order } = e.sales ?? { source: "매출표" };
+      const best = month ? first : Math.min(monthly, daily.get(e.date)!);
+      if (rank(e) > best) {
+        e.check = SALES_OVERLAP;
+        continue;
+      }
+      if (month) months.add(source);
+      // 한 주문의 판매와 환불을 따로 적은 줄은 서로의 복사본이 아니다.
+      if (!e.sales || !isSalesReport(e.sales)) continue;
+      const key = JSON.stringify([source, month ? "" : e.date, store, order, order && Math.sign(e.total)]);
+      if (!periods.has(key)) periods.set(key, new Map());
+      const docs = periods.get(key)!;
+      const file = e.docIds[0] + "/" + (sheet ?? 0);
+      if (!docs.has(file)) docs.set(file, []);
+      docs.get(file)!.push(e);
+    }
+    for (const e of group) {
+      if (e.sales && !e.sales.month && months.has(e.sales.source)) e.check = SALES_OVERLAP;
+    }
+    for (const docs of periods.values()) {
+      if (docs.size < 2) continue;
+      const copies = [...docs.values()];
+      const amounts = new Set(copies.map(rows => rows.reduce((sum, row) => sum + row.total, 0)));
+      // 같은 원본의 복사본은 첫 묶음만 유지한다. 같은 기간에 합계가 다르면 임의로 고르지 않는다.
+      for (const rows of amounts.size === 1 ? copies.slice(1) : copies)
+        for (const e of rows) e.check = SALES_OVERLAP;
+    }
+  }
+}
