@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { buildQuestions, businessFilings, businessMaterials, calculateIncome, createBook, extractDocument,
+import { addEntries, businessForms, exemptStatus, changeProfile, ledgerLines, buildQuestions, businessFilings, businessMaterials, calculateIncome, createBook, extractDocument,
   ingestExtraction, removeDoc, selectPeriod, simpleVat, type Book, type Entry } from "../index";
 
 function store(taxpayer: Book["profile"]["taxpayer"] = "simplified", year = 2026) {
@@ -101,7 +101,6 @@ it("간이·면세 자료는 연간, 일반은 반기",()=>{
   }
 });
 
-import { addEntries, businessForms, exemptStatus } from "../index";
 
 it("국세청 학원 작성 예시 2021년 수입 4,130만원·적격증명 320만원",()=>{
   const b=store("exempt",2021);
@@ -141,4 +140,42 @@ it.each(["general","simplified","exempt"] as const)("신고 목록·신고서·�
   expect(forms[0]?.result?.amount).toBe(type==="exempt"?66_000_000:first!.amount);
   expect(income?.amount).toBe(calculateIncome(b).payable);
   expect(calculateIncome(b).revenue).toBe(type==="general"?60_000_000:66_000_000);
+});
+
+it("2027년 발행공제 연장과 법정 한도, 2028년 기본율",()=>{
+  for (const year of [2026,2027,2028]) {
+    const b=store("simplified",year);
+    b.entries=[row(800_000_000,{evidence:"cash_receipt",date:year+"-05-01"})];
+    expect(simpleVat(b).issueCredit).toBe(year<2028?10_000_000:5_000_000);
+  }
+});
+it.each([["552101",15],["222102",20],["551007",25],["452106",30],["701201",40]] as const)("국세청 업종코드 %s", (code,rate)=>{
+  const b=store();
+  Object.assign(b.profile,{industryCode:code,bizType:""});
+  b.entries=[row(50_000_000)];
+  expect(simpleVat(b).output).toBe(rate*50_000);
+});
+it("일반과 간이 사이에 예정액을 옮기지 않는다",()=>{
+  const b=store("general");
+  b.answers.vatPrepaid=330_000;
+  changeProfile(b,{taxpayer:"simplified"});
+  expect(b.answers.vatPrepaid).toBeNull();
+  b.answers.vatPrepaid=100_000;
+  selectPeriod(b,{year:2026,half:1});
+  changeProfile(b,{taxpayer:"general"});
+  expect(b.answers.vatPrepaid).toBeNull();
+  selectPeriod(b,{year:2026,half:2});
+  expect(b.answers.vatPrepaid).toBe(330_000);
+  changeProfile(b,{taxpayer:"simplified"});
+  expect(b.answers.vatPrepaid).toBe(100_000);
+});
+
+it("간이 실제 납부분만 제세공과금에 반영하고 고지액은 경비에서 제외",()=>{
+  const b=store();
+  b.answers.vatPrepaid=510_000;
+  b.answers.simpleVatPaid=210_000;
+  expect(calculateIncome(b).expenses.tax).toBe(210_000);
+  expect(ledgerLines(b).rows.find(r=>r.label==="제세공과금")?.amount).toBe(210_000);
+  b.profile.taxpayer="general";
+  expect(calculateIncome(b).expenseTotal).toBe(0);
 });

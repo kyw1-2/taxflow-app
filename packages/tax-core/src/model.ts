@@ -161,6 +161,8 @@ export interface Profile {
 export interface Answers {
   simpleIndustry?: "15" | "20" | "25" | "30" | "40";
   taxpayerChanged?: boolean;
+  /** 해당 연도에 실제 낸 부가세 중 지출 장부에 아직 없는 금액 */
+  simpleVatPaid?: number | null;
   selfFiling?: boolean;
   children: number | null;
   dependents: number | null;
@@ -285,19 +287,33 @@ export function filingDay(date: string): string {
   return d.toISOString().slice(0, 10);
 }
 
+export function vatKey(type: Profile["taxpayer"], {year,half}: Period) {
+  return year+"-"+(type==="general" ? half : type);
+}
+
+export function changeProfile(book: Book, patch: Partial<Profile>) {
+  const previous = book.profile.taxpayer;
+  if (patch.taxpayer && previous !== patch.taxpayer) {
+    book.pastVat ??= {};
+    book.pastVat[vatKey(previous,book.period)] = book.answers.vatPrepaid;
+    book.answers.vatPrepaid = book.pastVat[vatKey(patch.taxpayer,book.period)] ?? null;
+  }
+  Object.assign(book.profile,patch);
+}
+
 export function selectPeriod(book: Book, next: Period, automatic = false) {
   book.autoPeriod = automatic;
   const { year, half } = book.period;
   if (year === next.year && half === next.half) return;
   book.pastVat ??= {};
-  const annual = book.profile.taxpayer === "simplified";
-  if (!annual) book.pastVat[`${year}-${half}`] = book.answers.vatPrepaid;
+  const type = book.profile.taxpayer;
+  book.pastVat[vatKey(type,book.period)] = book.answers.vatPrepaid;
   if (year !== next.year) {
     book.pastAnswers ??= {};
     book.pastAnswers[year] = book.answers;
     book.answers = { ...EMPTY_ANSWERS, ...book.pastAnswers[next.year] };
   }
-  if (!annual) book.answers.vatPrepaid = book.pastVat[`${next.year}-${next.half}`] ?? null;
+  book.answers.vatPrepaid = book.pastVat[vatKey(type,next)] ?? null;
   book.period = next;
 }
 

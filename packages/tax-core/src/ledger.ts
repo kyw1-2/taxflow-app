@@ -1,7 +1,7 @@
 import { ACCOUNTS, classify, isVatExcludedMerchant } from "./accounts";
 import type { Extraction } from "./extract";
 import type { AccountCode, Book, Doc, DocField, Entry, Evidence, Period, Profile, Use } from "./model";
-import { DOC_LABEL, defaultPeriod, periodOf, periodRange, selectPeriod } from "./model";
+import { DOC_LABEL, changeProfile, vatKey, defaultPeriod, periodOf, periodRange, selectPeriod } from "./model";
 import { merchantKey, won } from "./parse";
 import { approvalKey, reconcileCards, REFUND_CHECK, sameCard, type TableRow } from "./table";
 
@@ -253,7 +253,7 @@ export function ingestExtraction(book: Book, found: Extraction, docId: string, t
 
   if (found.registration) {
     const got = found.registration;
-    book.profile = { ...book.profile, ...got };
+    changeProfile(book,got);
     const taxpayer = { general: "일반과세자", simplified: "간이과세자", exempt: "면세사업자" }[book.profile.taxpayer];
     return done(`${got.name ?? "사업자"} 정보를 채웠어요.`, [
       ...field("상호", got.name),
@@ -482,7 +482,8 @@ export function settlePeriod(book: Book, today?: string): boolean {
 export function changeAnswers(book: Book, patch: Partial<Book["answers"]>) {
   for (const doc of book.docs) {
     const a = doc.applied;
-    if (a && a.year === book.period.year && (!a.half || a.half === book.period.half) && Object.hasOwn(patch, a.key)) delete doc.applied;
+    if (!a || a.year !== book.period.year || !Object.hasOwn(patch,a.key)) continue;
+    if (a.key !== "vatPrepaid" || vatKey(book.profile.taxpayer,book.period)===a.year+"-"+(a.half??"simplified")) delete doc.applied;
   }
   Object.assign(book.answers, patch);
 }
@@ -492,8 +493,9 @@ export function removeDoc(book: Book, docId: string): void {
   if (source) {
     const { key, year, half, amount } = source;
     const answers = year === book.period.year ? book.answers : book.pastAnswers?.[year];
-    if (half && (year !== book.period.year || half !== book.period.half)) {
-      if (book.pastVat?.[`${year}-${half}`] === amount) book.pastVat[`${year}-${half}`] = null;
+    const period = year+"-"+(half??"simplified");
+    if (key==="vatPrepaid" && period !== vatKey(book.profile.taxpayer,book.period)) {
+      if (book.pastVat?.[period] === amount) book.pastVat[period] = null;
     } else if (answers?.[key] === amount) Object.assign(answers, { [key]: null });
   }
   book.docs = book.docs.filter((doc) => doc.id !== docId);

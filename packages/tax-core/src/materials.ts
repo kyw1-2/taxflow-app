@@ -15,12 +15,12 @@ export interface Material {
   skippable: boolean;
 }
 
-import { periodRange } from "./model";
+import { periodRange, vatKey } from "./model";
 import { yearPays } from "./personal";
 import { profileReady } from "./ledger";
 
 export const materialPeriod = (b: Book | PersonalBook) =>
-  "period" in b ? b.period.year + "-" + (b.profile.taxpayer==="general" ? b.period.half : b.profile.taxpayer) : String(b.year);
+  "period" in b ? vatKey(b.profile.taxpayer,b.period) : String(b.year);
 
 function visible(book: Book | PersonalBook, list: Material[]) {
   const skipped = book.materialSkips?.[materialPeriod(book)] ?? [];

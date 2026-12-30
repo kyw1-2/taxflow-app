@@ -14,7 +14,7 @@ import {
   type DeductCategory,
   type Evidence,
   addManual, businessMaterials, personalMaterials, materialPeriod,
-  changeAnswers,
+  changeAnswers, changeProfile,
   periodRange,
   createBook,
   selectPersonalYear,
@@ -83,7 +83,7 @@ const entrySchema = z.object({
   use: z.enum(["business", "personal"]), direction: z.enum(["sale", "purchase"]),
 }).partial();
 const answersSchema = z.object({
-  simpleIndustry:z.enum(["15","20","25","30","40"]), taxpayerChanged:z.boolean(),
+  simpleVatPaid:money.nullable(), simpleIndustry:z.enum(["15","20","25","30","40"]), taxpayerChanged:z.boolean(),
   selfFiling: z.boolean(), children: count.nullable(), dependents: count.nullable(), pensionSavings: money.nullable(), retirementPension: money.nullable(),
   yellowUmbrella: money.nullable(), nationalPension: money.nullable(), healthInsurance: money.nullable(), incomePrepaid: money.nullable(),
   vatPrepaid: money.nullable(), consumerFacing: z.boolean().nullable(), vehicle: z.enum(["passenger", "deductible"]).nullable(),
@@ -349,7 +349,7 @@ export async function buildServer(): Promise<FastifyInstance> {
         if (!isBizNo(patch.bizNo)) throw new UserError("사업자등록번호가 맞지 않아요. 숫자 10자리를 확인해 주세요.");
         patch.bizNo = formatBizNo(patch.bizNo);
       }
-      Object.assign(business.profile, patch);
+      changeProfile(business,patch);
     }));
   app.patch("/api/period", (request, reply) =>
     change(request, reply, ({ business }) => { selectPeriod(business, parse(periodSchema, request.body)); }));

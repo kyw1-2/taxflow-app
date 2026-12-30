@@ -354,7 +354,8 @@ export function businessForms(book: Book): FormView[] {
       { no: "18", label: "인정된 비용", amount: income.expenseTotal },
       { no: "22", label: "남은 돈(소득금액)", amount: balance, strong: true },
     ]),
-    missing: [...identity, ...yearReview],
+    missing: [...identity, ...yearReview, ...(profile.taxpayer==="simplified" && book.answers.simpleVatPaid==null
+      ? [{kind:"answer" as const,key:"simpleVatPaid",label:year+"년에 실제 낸 부가세 중 장부에 없는 금액",optional:true}] : [])],
     notes: income.assets ? [`장비 ${won(income.assets)}은 감가상각비를 직접 계산해 넣어야 해요.`] : [],
   });
 

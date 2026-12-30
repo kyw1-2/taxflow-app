@@ -1,6 +1,6 @@
 import { inYear } from "./ledger";
 import { filingDay, type Book, type Entry } from "./model";
-import { vatFilingCredit } from "./rates";
+import { cardIssueRule, vatFilingCredit } from "./rates";
 import { eligiblePurchase } from "./tax";
 
 export const industries = {
@@ -12,6 +12,12 @@ export const industries = {
 };
 type Rate = keyof typeof industries;
 
+// 국세청 업종별 간편장부 작성 사례와 통신판매·공유숙박 안내에 명시된 코드만 사용한다.
+const industryCodes: Record<string,Rate> = {
+  "525101":"15","525102":"15","552101":"15","522071":"15","222102":"20",
+  "551002":"25","551007":"25","452106":"30","453000":"30","602310":"30",
+  "922202":"30","924903":"30","701201":"40",
+};
 function activity(b: Book) {
   return [b.profile.bizType,b.profile.bizItem].join("/").replace(/[\sㆍ·,]/g,"");
 }
@@ -20,7 +26,9 @@ function activity(b: Book) {
 export function sector(b: Book) {
   const text = activity(b);
   const rates = new Set<Rate>();
-  if (b.profile.industryCode === "525101" || /소매|도소매|재생용?재료수집|음식점|한식점|커피전문점|카페|제과점|음식업/.test(text)) rates.add("15");
+  const code = industryCodes[b.profile.industryCode];
+  if (code) rates.add(code);
+  if (/소매(?!중개)|재생용?재료수집|음식점|한식점|커피전문점|카페|제과점|음식업/.test(text)) rates.add("15");
   const parcel = /소화물전문운송/;
   const photo = /인물사진|행사용?영상촬영/;
   if (/제조|농업|임업|어업|농림어업/.test(text) || parcel.test(text)) rates.add("20");
@@ -52,14 +60,14 @@ function reference(b: Book, year: number) {
   const rows=b.entries.filter(e=>e.direction==="sale" && e.date.startsWith(year+"-"));
   if (!rows.length || rows.some(e=>e.check)) return "기준 자료 없음";
   const sales=gross(rows);
-  const limit=/부동산임대|과세유흥/.test(activity(b)) ? 48_000_000 : year < 2023 ? 80_000_000 : 104_000_000;
+  const limit=b.profile.industryCode==="701201" || /부동산임대|과세유흥/.test(activity(b)) ? 48_000_000 : year < 2023 ? 80_000_000 : 104_000_000;
   if (sales >= limit * months(b,year)/12) return "과세유형 전환 확인";
   return sales >= 4_000_000*months(b,year) ? "세금계산서 원칙" : "영수증";
 }
 
 function issueRules(book: Book) {
   const year=book.period.year;
-  const retail=book.profile.industryCode==="525101" || /소매|음식|한식점|카페|커피전문점|숙박|미용업|세탁업/.test(activity(book));
+  const retail=["525101","525102","552101","522071","551002","551007"].includes(book.profile.industryCode) || /소매(?!중개)|음식|한식점|카페|커피전문점|숙박|미용업|세탁업/.test(activity(book));
   const consumer=book.answers.consumerFacing ?? (retail ? true : null);
   return { consumer, halves: [reference(book,year-2), reference(book,year-1)] };
 }
@@ -123,8 +131,9 @@ export function simpleVat(book: Book) {
   const output=blocked.length ? 0 : perThousand(total,Number(rate));
   const purchaseCredit=blocked.length ? 0 : perThousand(purchases,5);
   const filingCredit=book.answers.selfFiling===false ? 0 : Math.min(vatFilingCredit(year,filingDate), Math.max(0,output-purchaseCredit));
-  const issueCredit=Math.min(Math.max(0,output-purchaseCredit-filingCredit), year<=2026?10_000_000:5_000_000,
-    perThousand(Math.max(0,issued),year<=2026?13:10));
+  const rule = cardIssueRule(year);
+  const issueCredit=Math.min(Math.max(0,output-purchaseCredit-filingCredit),rule.cap,
+    perThousand(Math.max(0,issued),Math.round(rule.rate*1000)));
   const credits=Math.min(output,purchaseCredit+filingCredit+issueCredit);
   const payable=blocked.length ? null : (exempt ? 0 : output-credits)-prepaid;
   if (payable!==null && exempt) notes.push("납부의무가 면제돼도 신고해야 해요. 이미 낸 세금은 실제 납부액을 확인하세요.");

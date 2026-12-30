@@ -268,6 +268,10 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
     if (entry.account === "asset") assets += cost;
     else expenses[entry.account] = (expenses[entry.account] ?? 0) + cost;
   }
+  // 소득세법 제33조①9. 예정부과액·계산상 납부액을 실제 납부로 간주하지 않는다.
+  if (book.profile.taxpayer === "simplified" && book.answers.simpleVatPaid) {
+    expenses.tax = (expenses.tax ?? 0) + book.answers.simpleVatPaid;
+  }
   // 지역가입자 건강보험료도 사업자 본인의 필요경비다 (소득세법 시행령 제55조 제1항 제11호의3)
   if (book.answers.healthInsurance) {
     expenses.insurance = (expenses.insurance ?? 0) + book.answers.healthInsurance;
