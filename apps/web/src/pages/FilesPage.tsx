@@ -101,19 +101,19 @@ function ReviewSheet({ row, docs, onClose, remaining }: { row: ReviewRow; docs: 
     const values = Object.fromEntries(Object.entries(body).map(([key, value]) =>
       [key, ["date", "direction", "merchant"].includes(key) ? value : Number(String(value).replaceAll(",", ""))]));
     if ("supply" in row && (!supply || (vat && (Math.sign(supply) !== Math.sign(vat) || Math.abs(vat) > Math.abs(supply) / 10 + 1)))) {
-      setError("공급가액과 부가세의 부호, 금액을 확인해 주세요.");
+      setError("부가세를 뺀 금액과 부가세의 부호, 금액을 확인해 주세요.");
       return;
     }
     if ("gross" in row && Number(values.tax) > Number(values.gross)) {
-      setError("기납부 소득세가 급여보다 커요.");
+      setError("이미 낸 소득세가 급여보다 커요.");
       return;
     }
     setBusy(true);
     if (!await act("PATCH", url, { ...values, confirm: true })) setError("저장하지 못했어요. 값을 확인한 뒤 다시 시도해 주세요.");
     setBusy(false);
   };
-  const number = (key: string, label: string, value: number, change?: (next: number) => void) =>
-    <label className="field"><span>{label} (원)</span>
+  const number = (key: string, label: string, value: number, change?: (next: number) => void, term?: string) =>
+    <label className="field"><span>{label} (원){term && <small> {term}</small>}</span>
       <WonInput name={key} value={value} signed={!!change} zero={!["gross", "amount", "supply"].includes(key)} onValue={change} />
     </label>;
   return (
@@ -131,13 +131,13 @@ function ReviewSheet({ row, docs, onClose, remaining }: { row: ReviewRow; docs: 
             <select name="direction" defaultValue={row.direction}><option value="purchase">매입 · 쓴 돈</option><option value="sale">매출 · 판 돈</option></select>
           </label>
           <div className="amounts">
-            {number("supply", "공급가액 등", row.supply, setSupply)}
+            {number("supply", "부가세 뺀 금액", row.supply, setSupply, "공급가액 등")}
             {number("vat", "부가세", row.vat, setVat)}
           </div>
           <p className="review-total">합계 <strong>{won(supply + vat)}</strong></p>
         </> : "gross" in row ? <>
           {number("gross", "세전 금액", row.gross)}
-          {number("tax", "기납부 소득세 · 지방세 제외", row.tax)}
+          {number("tax", "이미 낸 소득세 · 지방세 제외", row.tax, undefined, "기납부 소득세")}
           {row.settledTax !== undefined && number("settledTax", "결정 소득세", row.settledTax)}
           {number("pension", "국민연금", row.pension)}
           {number("health", "건강보험", row.health)}
@@ -220,7 +220,7 @@ function EntrySheet({ entry, onClose, remaining }: { entry: Entry; onClose: () =
         <summary>읽은 값 고치기</summary>
         <Field label="거래처" value={entry.merchant} onSave={(merchant) => patch({ merchant })} />
         <Field label="날짜" type="date" value={entry.date} onSave={(date) => patch({ date })} />
-        <Field label="공급가액" money value={comma(entry.supply)} onSave={(value) => patch({ supply: toNumber(value) })} />
+        <Field label="부가세 뺀 금액" hint="공급가액" money value={comma(entry.supply)} onSave={(value) => patch({ supply: toNumber(value) })} />
         <Field label="부가세" money value={comma(entry.vat)} onSave={(value) => patch({ vat: toNumber(value) })} />
         <label className="field">
           <span>증빙</span>

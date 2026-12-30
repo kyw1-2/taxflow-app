@@ -4,7 +4,8 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { type FormView, type Missing, businessForms, personalForms } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
-import { comma, day, won } from "../lib/format";
+import { comma, won } from "../lib/format";
+import { Deadline } from "../ui/deadline";
 import { useUpload } from "../lib/upload";
 import { copiedCells, saveCells } from "../lib/copyProgress";
 import { CountButtons, MoneyForm, TextForm } from "../ui/base";
@@ -115,7 +116,7 @@ function Detail({ form, stamp }: { form: FormView; stamp: string }) {
         <header>
           <h1>{form.title}</h1>
           {form.result && <p className="form-result">{pending ? "확인 전 자료 제외 · 예상 " : form.estimateOnly ? "예상 " : ""}{form.result.label} <b>{won(form.result.amount)}</b></p>}
-          <p className="note">{form.due.slice(0, 4)}년 {day(form.due)}까지 · {form.where}</p>
+          <p className="note"><Deadline date={form.due} kind={form.id === "deduction" ? "deduction" : ["income", "income-simple", "ledger"].includes(form.id) ? "income" : "vat"} /> · {form.where}</p>
         </header>
         {form.estimateOnly && <p className="alert">단순경비율을 쓸 수 없어 예상 금액만 보여 드려요.</p>}
         {pending && <Link className="review-link" to="/files?show=review">빠진 자료가 있어요. 신고 전에 원본을 확인하세요.<b>원본 확인</b></Link>}

@@ -127,7 +127,7 @@ ${year} 07 20,000,000 3 600,000 60,000 660,000`));
   const pending = (await api("/api/state")).business.entries.find((e) => e.check && e.total === 15000);
   assert.equal(pending?.total, 15000);
   await page.locator(".rows button").filter({ hasText: "15,000" }).first().click();
-  await page.getByLabel("공급가액 등 (원)").fill("14000");
+  await page.getByLabel("부가세 뺀 금액").fill("14000");
   await page.getByLabel("부가세 (원)").fill("1000");
   await page.getByRole("button", { name: "원본과 대조했어요" }).click();
   await page.getByText("2건 남음", { exact: true }).waitFor();

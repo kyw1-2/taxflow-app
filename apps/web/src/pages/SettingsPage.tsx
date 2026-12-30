@@ -3,7 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import { type Answers, type PersonalAnswers, type Profile, childCutoff, FREELANCE_CODES, periodLabel, yearPays } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
-import { comma, toNumber } from "../lib/format";
+import { comma, personalYears, toNumber } from "../lib/format";
 import { Field } from "../ui/base";
 
 const PROFILE: { key: keyof Profile; label: string; type?: "date" | "email" | "tel"; hint?: string }[] = [
@@ -12,10 +12,10 @@ const PROFILE: { key: keyof Profile; label: string; type?: "date" | "email" | "t
   { key: "industryCode", label: "업종코드", hint: "홈택스에서 '기준·단순경비율' 검색으로 찾을 수 있어요." }, { key: "phone", label: "사업장 전화", type: "tel" }, { key: "mobile", label: "휴대전화", type: "tel" }, { key: "email", label: "이메일", type: "email" },
 ];
 const MONEY: { key: keyof Answers; label: string }[] = [
-  { key: "vatPrepaid", label: "예정고지로 낸 부가세" }, { key: "incomePrepaid", label: "중간예납으로 낸 소득세" }, { key: "nationalPension", label: "국민연금" }, { key: "healthInsurance", label: "건강보험료" },
+  { key: "vatPrepaid", label: "미리 낸 부가세 (예정고지)" }, { key: "incomePrepaid", label: "미리 낸 소득세 (중간예납)" }, { key: "nationalPension", label: "국민연금" }, { key: "healthInsurance", label: "건강보험료" },
   { key: "yellowUmbrella", label: "노란우산" }, { key: "pensionSavings", label: "연금저축" }, { key: "retirementPension", label: "IRP" },
 ];
-const COUNT = [0, 1, 2, 3, 4, 5, 6];
+const COUNT = Array.from({ length: 21 }, (_, n) => n);
 
 function Count({ label, value, onChange }: { label: string; value: number | null; onChange: (value: number) => void }) {
   return (
@@ -89,7 +89,7 @@ function PersonalSettings() {
   const { box, act } = useBox();
   const { person, answers, year } = box.personal;
   const pays = yearPays(box.personal);
-  const years = [0, 1, 2, 3].map((back) => Number(box.today.slice(0, 4)) - back);
+  const years = personalYears(box.today, year);
   const answer = (patch: Partial<PersonalAnswers>) => void act("PATCH", "/api/personal", { answers: patch });
   const text = (key: keyof typeof person, label: string) => <Field label={label} value={person[key]} onSave={(value) => act("PATCH", "/api/personal", { person: { [key]: value } })} />;
   const flag = (key: "spouse" | "married" | "noHouse" | "bigFreelance", label: string) =>
@@ -105,7 +105,7 @@ function PersonalSettings() {
           <Choice label="어느 해 소득인가요" value={String(year)} options={years.map((item) => [String(item), `${item}년`])} onChange={(value) => void act("PATCH", "/api/personal", { year: Number(value) })} />
           {!pays.some((pay) => pay.kind === "yearly") && <>
             <Field label="연간 총급여 직접 입력" hint="비우면 급여명세서로 추정해요." money value={answers.gross === null ? "" : comma(answers.gross)} onSave={(value) => act("PATCH", "/api/personal", { answers: { gross: value ? toNumber(value) : null } })} />
-            <Field label="연간 기납부 소득세" hint="지방소득세는 빼고 적어 주세요." money value={answers.withheld === null ? "" : comma(answers.withheld)} onSave={(value) => act("PATCH", "/api/personal", { answers: { withheld: value ? toNumber(value) : null } })} />
+            <Field label="한 해 동안 이미 낸 소득세" hint="기납부 소득세 · 지방소득세는 빼고 적어 주세요." money value={answers.withheld === null ? "" : comma(answers.withheld)} onSave={(value) => act("PATCH", "/api/personal", { answers: { withheld: value ? toNumber(value) : null } })} />
           </>}
           {freelance && <Choice label="직접 전자신고 예정" value={String(answers.selfFiling !== false)} options={YES} onChange={(value) => answer({ selfFiling: value === "true" })} />}
           {text("name", "이름")}{text("company", "회사 이름")}{text("companyNo", "회사 사업자등록번호")}

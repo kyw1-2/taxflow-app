@@ -3,9 +3,10 @@ import { ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import { calculatePersonal, daysUntil, incomeDue, personalQuestions, personalSavings } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
-import { day, dday, won } from "../lib/format";
+import { dday, personalYears, won } from "../lib/format";
 import { Rolling } from "../ui/base";
 import { Materials } from "../ui/materials";
+import { Deadline } from "../ui/deadline";
 import { type Ask, Questions } from "../ui/questions";
 import { SavingList } from "../ui/savings";
 import { FamilyAnswers, FamilyCard } from "../ui/family";
@@ -17,14 +18,19 @@ export function PersonalHome() {
   const { result, questions, savings } = useMemo(() => ({
     result: calculatePersonal(book), questions: personalQuestions(book), savings: personalSavings(book, today),
   }), [book, today]);
+  const yearPicker = <select className="year" aria-label="소득 연도" value={book.year}
+    onChange={e => void act("PATCH", "/api/personal", { year: Number(e.target.value) })}>
+    {personalYears(today, book.year).map(year => <option key={year} value={year}>{year}년</option>)}
+  </select>;
 
   if (book.docs.length === 0 && !book.items.length && !result.ready) {
     return (
       <div className="page empty">
         <UploadReportCard />
+        <p>{yearPicker} 소득 자료</p>
         <UploadHero title="자료를 올려 예상 세금을 확인하세요" hint="홈택스 간소화 PDF, 급여명세서, 원천징수영수증, 병원·안경 영수증" />
         <Materials />
-        <Questions asks={questions.filter((item) => item.key === "job" || item.key === "gross").map((item) => toAsk(item))} title="자료가 없어도 돼요" />
+        <Questions key={book.year} asks={questions.filter((item) => item.key === "job" || item.key === "gross").map((item) => toAsk(item))} title="자료가 없어도 돼요" />
         <p className="empty-help">
           홈택스 → 편리한 연말정산 → 간소화 자료에서 PDF로 내려받을 수 있어요.{" "}
           <button type="button" className="text-link" onClick={() => void act("POST", "/api/demo", { mode: "personal" })}>예시 먼저 보기</button>
@@ -55,16 +61,14 @@ export function PersonalHome() {
   return (
     <div className="page">
       <UploadReportCard />
-      {result.reviewReasons.length > 0 && <details className="more"><summary>검토 필요 · 추정 근거 {result.reviewReasons.length}건</summary>
-        <ul className="notes">{result.reviewReasons.map(reason => <li key={reason}>{reason}</li>)}</ul></details>}
       <section className="hero">
-        <p>{result.year}년 {may ? "종합소득세" : "연말정산"}</p>
+        <p>{yearPicker} {may ? "종합소득세" : "연말정산"}</p>
         {result.ready ? (
           <>
             <h1><small>{pending && "확인 전 자료 제외 · "}{back ? "예상 환급액" : "예상 추가 납부액"}</small><b><Rolling value={Math.abs(result.refund)} /></b>원</h1>
             <ReviewNotice />
             <p className="hero-due">
-              {may ? <>{day(incomeDue(result.year))}까지 신고 · <strong>{dday(daysUntil(incomeDue(result.year), today))}</strong></> : `${result.year + 1}년 1~2월 회사 연말정산 기준`}
+              {may ? <><Deadline date={incomeDue(result.year)} kind="income" /> 신고 · <strong>{dday(daysUntil(incomeDue(result.year), today))}</strong></> : `${result.year + 1}년 1~2월 회사 연말정산 기준`}
               {" · "}지방소득세 별도
             </p>
             {result.payMonths < 12 && <p className="hero-note">급여 {result.payMonths}개월치를 1년으로 환산했어요. <Link className="text-link" to="/settings">실제 연봉 입력</Link></p>}
@@ -78,13 +82,13 @@ export function PersonalHome() {
                 {result.freelance > 0 && <div><dt>3.3% 수입</dt><dd>{won(result.freelance)}</dd></div>}
                 <div><dt>근로소득공제·경비 차감 후 소득</dt><dd>{won(result.income)}</dd></div>
                 <div><dt>소득공제</dt><dd>{won(result.deductions.total)}</dd></div>
-                <div><dt>과세표준</dt><dd>{won(result.base)}</dd></div>
-                <div><dt>산출세액</dt><dd>{won(result.tax)}</dd></div>
+                <div><dt>세율을 적용할 소득 <small>과세표준</small></dt><dd>{won(result.base)}</dd></div>
+                <div><dt>세율로 계산한 세금 <small>산출세액</small></dt><dd>{won(result.tax)}</dd></div>
                 {result.gross > 0 && <div><dt>그중 근로소득분 (소득세법 §61)</dt><dd>{won(result.wageTax)}</dd></div>}
                 <div><dt>세액감면</dt><dd>{won(result.reduction)}</dd></div>
                 <div><dt>세액공제</dt><dd>{won(result.credits.total)}</dd></div>
-                <div><dt>결정세액</dt><dd>{won(result.finalTax)}</dd></div>
-                <div><dt>이미 낸 소득세</dt><dd>{won(result.withheld)}</dd></div>
+                <div><dt>최종 소득세 <small>결정세액</small></dt><dd>{won(result.finalTax)}</dd></div>
+                <div><dt>이미 낸 소득세 <small>기납부 세액</small></dt><dd>{won(result.withheld)}</dd></div>
               </dl>
               <p className="note">이미 낸 소득세에서 결정세액을 빼면 환급액이에요. 음수면 그만큼 더 내요.</p>
               {result.credits.efile > 0 && <Link className="text-link" to="/settings">직접 전자신고 공제 {won(result.credits.efile)} 적용 중 · 변경</Link>}
@@ -95,6 +99,8 @@ export function PersonalHome() {
         )}
       </section>
       <Materials key={book.year} />
+      {result.reviewReasons.length > 0 && <details className="more"><summary>검토 필요 · 추정 근거 {result.reviewReasons.length}건</summary>
+        <ul className="notes">{result.reviewReasons.map(reason => <li key={reason}>{reason}</li>)}</ul></details>}
       <UploadButton />
       <Questions key={`questions-${book.year}`} asks={asks} title="답할 것" />
       {!family && <FamilyAnswers key={`family-${book.year}`} />}

@@ -15,6 +15,11 @@ export function day(date: string): string {
 export const monthOf = (date: string) => `${date.slice(0, 4)}년 ${Number(date.slice(5, 7))}월`;
 export const halfLabel = (half: 1 | 2) => (half === 1 ? "상반기" : "하반기");
 
+export function personalYears(today: string, year: number) {
+  const current = Math.min(2035, Number(today.slice(0, 4)));
+  return [...new Set([year, ...Array.from({ length: current - 2019 }, (_, i) => current - i)])].sort((a, b) => b - a);
+}
+
 export function dday(days: number): string {
   if (days === 0) return "오늘까지";
   return days > 0 ? `${days}일 남음` : `${-days}일 지남`;

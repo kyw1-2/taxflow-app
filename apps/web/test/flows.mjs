@@ -1,5 +1,35 @@
 import assert from "node:assert/strict";
 
+export async function home({ page, base, state, look }) {
+  await page.goto(base);
+  await page.locator(".hero ~ details.more").waitFor();
+  await look("business-home");
+  const due = page.getByRole("link", { name: /부가세 신고 마감/ });
+  const download = page.waitForEvent("download");
+  await due.click();
+  const file = await download;
+  assert.match(file.suggestedFilename(), /\.ics$/);
+  const data = await Array.fromAsync(await file.createReadStream());
+  const calendar = Buffer.concat(data).toString();
+  assert.match(calendar, /BEGIN:VCALENDAR\r\n/);
+  assert.ok(calendar.includes(`DTSTART;VALUE=DATE:${file.suggestedFilename().slice(0, 10).replaceAll("-", "")}`));
+  assert.match(calendar, /SUMMARY:부가세 신고 마감\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n$/);
+  state.mode = "personal";
+  await page.route("**/api/personal", r => {
+    assert.equal(r.request().method(), "PATCH");
+    assert.deepEqual(r.request().postDataJSON(), { year: 2025 });
+    state.personal.year = 2025;
+    return r.fulfill({ json: state });
+  });
+  await page.reload();
+  await page.getByText("소득세 계산 내역").click();
+  await page.getByText("결정세액", { exact: true }).waitFor();
+  await look("personal-home");
+  await page.getByLabel("소득 연도").selectOption("2025");
+  await page.locator(".hero-wait").waitFor();
+  assert.equal(await page.getByLabel("소득 연도").inputValue(), "2025");
+}
+
 export async function copyForms({ page, base, look }) {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText: async text => { window.copied = text; } } });
