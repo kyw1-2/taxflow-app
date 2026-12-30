@@ -47,7 +47,7 @@
 | Menu Bar 부분 스캔인데 "Every shown icon can be seen" | 미확인 앱이 있으면 "Some icons weren't checked" | `MenuBarPositionReviewTests` |
 | Live Desk 키 안내 "move it to a side"가 실제 ↑↓←→ 동작과 불일치 | "Arrow keys place it…" | `AOM952ScreensTests` |
 
-검증: `scripts/ci-static-checks.sh` 통과, 변경 Swift 33개 `swiftc -parse` 통과, 독립 Swift 하네스에서 wing 84/132·400pt·글자 109.31pt/가용 116pt, `plutil -lint`, `git diff --check`. 저장소 규칙상 로컬 full build/test는 금지되어 GitHub Actions `tests.yml`에서 검증한다(실행 `52756086778`).
+검증: `scripts/ci-static-checks.sh` 통과, 변경 Swift 33개 `swiftc -parse` 통과, 독립 Swift 하네스에서 wing 84/132·400pt·글자 109.31pt/가용 116pt, `plutil -lint`, `git diff --check`. 저장소 규칙상 로컬 full build/test는 금지되어 GitHub Actions `tests.yml` 실행 `52756086778`에서 `test-and-package`·`release-compile` 모두 성공했다. 수정은 [PR #17](https://github.com/kyw1-2/All-of-MacOS/pull/17)로 올렸다.
 
 ### 다른 활성 작업 트리(읽기 전용 점검)
 
