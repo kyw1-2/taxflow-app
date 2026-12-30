@@ -151,6 +151,55 @@ export async function profile({ page, base, state, seed, look }) {
   assert.equal(await page.locator(".profile-fields input").count(), 2);
 }
 
+export async function excel({ page, base, state, seed }) {
+  const { default: ExcelJS } = await import("exceljs");
+  const { business, personal } = state;
+  const date = `${business.period.year}-01-03`;
+  const entry = { ...business.entries[0], date, docIds: [], manual: true, merchant: "직접 적은 합성 거래" };
+  business.entries = [entry, { ...entry, id: "file", manual: undefined, docIds: [business.docs[0].id] },
+    { ...entry, id: "pending", check: "날짜 확인", dateMissing: true }];
+  business.docs[0].name = "=합성자료.csv";
+  personal.items.push({ id: "manual", date: `${personal.year}-12-31`, docIds: [], source: "manual", name: "합성 공제",
+    category: "glasses", amount: 10000, pay: null, reason: "" });
+  for (const mode of ["business", "personal"]) {
+    state.mode = mode;
+    await seed();
+    const file = await page.request.get(`${base}/api/export.xlsx`);
+    assert.ok(file.ok());
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await file.body());
+    const summary = wb.worksheets[0];
+    assert.equal(summary.name, "요약");
+    assert.equal(summary.getCell("A2").text, mode === "business" ? "사업자" : "개인");
+    assert.ok(summary.getCell("F3").value instanceof Date);
+    for (const sheet of wb.worksheets) {
+      assert.equal(sheet.views[0].state, "frozen");
+      assert.equal(sheet.views[0].ySplit, 1);
+      assert.equal(sheet.autoFilter, `A1:${sheet.getCell(sheet.rowCount, sheet.columnCount).address}`);
+      assert.equal(sheet.pageSetup.fitToPage, true);
+      assert.equal(sheet.pageSetup.fitToWidth, 1);
+      assert.equal(sheet.pageSetup.fitToHeight, 0);
+      assert.equal(sheet.pageSetup.printTitlesRow, "1:1");
+    }
+    if (mode === "business") {
+      const ledger = wb.getWorksheet("장부");
+      assert.equal(ledger.getCell("A2").value.toISOString().slice(0, 10), date);
+      assert.equal(ledger.getCell("I2").value, entry.total);
+      assert.match(ledger.getCell("L2").text, /직접 입력.*원본 없음/);
+      assert.equal(ledger.getCell("L3").value, "=합성자료.csv");
+      assert.match(JSON.stringify(summary.getSheetValues()), /원본 확인 전 제외/);
+      assert.equal(wb.getWorksheet("원본 확인 전 제외").getCell("A2").text, "날짜 미상");
+      assert.equal(wb.getWorksheet("공제 자료"), undefined);
+    } else {
+      assert.equal(wb.getWorksheet("장부"), undefined);
+      assert.ok(wb.getWorksheet("받은 돈").getCell("A2").value instanceof Date);
+      const items = wb.getWorksheet("공제 자료");
+      assert.match(items.lastRow.getCell(7).text, /직접 입력.*원본 없음/);
+      assert.equal(items.lastRow.getCell(4).value, 10000);
+    }
+  }
+}
+
 export async function copyForms({ page, base, seed, look }) {
   await seed();
   // 컴퓨터의 클립보드는 읽거나 덮어쓰지 않는다.
