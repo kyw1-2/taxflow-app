@@ -76,25 +76,51 @@ export function backup(visitor: string | null, workspace: Workspace, mode: Mode)
 
 /** 원본을 분할하지 않는다. 여러 달에 걸친 명세서와 날짜를 알 수 없는 문서는 따로 둔다. */
 export function bundle(visitor: string | null, book: Book | PersonalBook, reports: { name: string; data: Buffer }[]) {
-  const months = new Map<string, Set<string>>();
+  const links = new Map<string, { folders: Set<string>; count: number; title?: string }>();
   for (const row of "entries" in book ? book.entries : [...book.items, ...book.pays]) {
-    if (row.dateMissing || !/^20\d\d-\d\d-\d\d$/.test(row.date)) continue;
-    const month = "source" in row && row.source === "hometax" ? row.date.slice(0, 4) + "년 연간" : row.date.slice(0, 7);
+    const annual = ("source" in row && row.source === "hometax") || ("kind" in row && row.kind === "yearly");
+    const dated = !row.dateMissing && /^20\d\d-\d\d-\d\d$/.test(row.date);
+    const who = "merchant" in row ? row.merchant : "payer" in row ? row.payer : row.name;
+    const amount = "total" in row ? row.total : "gross" in row ? row.gross : row.amount;
     for (const id of row.docIds) {
-      if (!months.has(id)) months.set(id, new Set());
-      months.get(id)!.add(month);
+      const link = links.get(id) ?? { folders: new Set<string>(), count: 0, title: undefined };
+      link.count++;
+      if (dated) link.folders.add(annual ? row.date.slice(0,4)+"년 연간" : row.date.slice(0,7));
+      if (dated && !annual && !row.check && who && Number.isSafeInteger(amount)) {
+        link.title = [row.date, who, amount.toLocaleString("ko-KR")+"원"].join(" ");
+      }
+      links.set(id,link);
+    }
+  }
+  const used = new Set<string>();
+  const clean = (s: string) => s.normalize("NFC").replace(/[\\/:*?"<>|\x00-\x1f\u202a-\u202e\u2066-\u2069]/g," ")
+    .replace(/\s+/g," ").replace(/^[. ]+|[. ]+$/g,"");
+  function unique(folder: string, title: string, ext: string) {
+    let stem = clean(title) || "자료";
+    if (/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(stem)) stem = "_" + stem;
+    if (Buffer.byteLength(stem)>210) stem = [...stem].slice(0,32).join("")+"…"+[...stem].slice(-18).join("");
+    for (let i=1;;i++) {
+      const name = folder+"/"+stem+(i===1?"":" ("+i+")")+ext;
+      const key = name.normalize("NFC").toLowerCase();
+      if (used.has(key)) continue;
+      used.add(key);
+      return name;
     }
   }
   async function* files() {
     yield* reports;
-    for (const [index, doc] of book.docs.entries()) {
+    for (const doc of book.docs) {
       if (book.demo && !doc.size) continue;
-      const dates = months.get(doc.id);
-      const folder = dates ? dates.size === 1 ? [...dates][0] : "여러 달" : doc.applied ? doc.applied.year + "년 연간" : "기타";
-      const clean = doc.name.normalize("NFC").replace(/[\\/:*?"<>|\x00-\x1f\u202a-\u202e]/g, " ").replace(/[. ]+$/, "");
-      const name = Buffer.byteLength(clean) <= 220 ? clean : [...clean].slice(-50).join("");
-      const data = await readOriginal(visitor, doc.id);
-      yield { name: "원본/" + folder + "/" + String(index + 1).padStart(3, "0") + " " + (name || "자료"), data };
+      const link = links.get(doc.id);
+      const folders = [...(link?.folders ?? [])];
+      const folder = folders.length>1 ? "여러 달" : folders[0] ??
+        (Number.isInteger(doc.applied?.year) ? doc.applied!.year+"년 연간" : "기타");
+      const original = clean(doc.name);
+      const ext = original.match(/\.[a-z0-9]{1,10}$/i)?.[0] ?? "";
+      const title = link?.count===1 && doc.entryCount<=1 && !doc.duplicateCount && doc.status==="done" && doc.type!=="table"
+        ? link.title : undefined;
+      const name = unique(folder,title || original.slice(0,original.length-ext.length),ext);
+      yield { name,data:await readOriginal(visitor,doc.id) };
     }
   }
   return pack(files());
