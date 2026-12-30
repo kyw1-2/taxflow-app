@@ -3,26 +3,37 @@ import { readFile } from "node:fs/promises";
 import JSZip from "jszip";
 
 export async function transfer({ page, base, state, seed, api, look }) {
+  state.personal.person.name = "합성인";
   await seed();
   await page.goto(`${base}/settings`);
-  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "백업 받기" }).click()]);
-  assert.match(download.suggestedFilename(), /사업자 장부.*\.zip$/);
-  await look("transfer");
-  await api("/api/clear", { mode: "business" });
-  await page.getByRole("group", { name: "누구의 세금인가요" }).getByRole("button", { name: "개인" }).click();
-  const personal = page.getByRole("heading", { name: "개인 설정" });
-  await personal.waitFor();
-  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "백업 넣기" }).click()]);
-  await chooser.setFiles({ name: "backup.zip", mimeType: "application/zip", buffer: await readFile(await download.path()) });
+  const switcher = page.getByRole("group", { name: "누구의 세금인가요" });
   const back = page.getByRole("button", { name: "되돌리기", exact: true });
-  await back.waitFor();
-  await page.getByRole("heading", { name: "사업자 설정" }).waitFor();
-  assert.equal(await page.getByLabel("상호", { exact: true }).inputValue(), state.business.profile.name);
-  assert.deepEqual((await api("/api/state")).personal, state.personal);
-  await back.click();
-  await page.getByText("되돌렸어요").waitFor();
-  await personal.waitFor();
-  assert.equal((await api("/api/state")).business.entries.length, 0);
+  const settings = async name => {
+    await page.getByRole("heading", { name: `${name} 설정` }).waitFor();
+    assert.equal(await switcher.getByRole("button", { pressed: true }).textContent(), name);
+    assert.equal(await page.getByRole("link", { name: "절세", exact: true }).isVisible(), name === "사업자");
+  };
+  await look("transfer");
+  for (const [mode, name, other, otherName, label, value] of [
+    ["business", "사업자", "personal", "개인", "상호", state.business.profile.name],
+    ["personal", "개인", "business", "사업자", "이름", state.personal.person.name],
+  ]) {
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "백업 받기" }).click()]);
+    assert.match(download.suggestedFilename(), new RegExp(`${name} 장부.*\\.zip$`));
+    const buffer = await readFile(await download.path());
+    await api("/api/clear", { mode });
+    await switcher.getByRole("button", { name: otherName }).click();
+    await settings(otherName);
+    const before = await api("/api/state");
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "백업 넣기" }).click()]);
+    await chooser.setFiles({ name: "backup.zip", mimeType: "application/zip", buffer });
+    await settings(name);
+    assert.equal(await page.getByLabel(label, { exact: true }).inputValue(), value);
+    assert.deepEqual((await api("/api/state"))[other], before[other]);
+    await back.click();
+    await settings(otherName);
+    assert.deepEqual(await api("/api/state"), before);
+  }
 }
 
 export async function home({ page, base, state, seed, api, look }) {
