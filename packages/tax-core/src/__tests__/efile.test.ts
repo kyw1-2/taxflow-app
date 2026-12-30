@@ -174,6 +174,19 @@ it("번호 띄어쓰기·하이픈이 달라도 같은 거래처와 카드별 �
   expect(Number(fields("CARD.DL")[0]!["세액"])).toBe(20_000);
 });
 
+it("머리와 업종 명세는 짧은 부속 서식 때문에 잘리지 않는다", async () => {
+  const book = demo();
+  const name = "가나다라마바사아자차카타파하가";
+  Object.assign(book.profile, { name: name + "초과", owner: "가나다라마바사아", bizType: "가".repeat(15), bizItem: "나".repeat(25) });
+  buy(book, {});
+  const rows = read((await build(book)).path);
+  expect(rows[0]!.fields).toMatchObject({ "상호(법인명)": name, "성명(대표자명)": book.profile.owner, 업태명: book.profile.bizType, 종목명: book.profile.bizItem });
+  expect(rows.find(r => r.record === "VAT.15")!.fields).toMatchObject({ 업태명: book.profile.bizType, 종목명: book.profile.bizItem });
+  expect(rows.find(r => r.record === "TI.7")!.fields["보고자성명"]).toBe("가나다라마바사");
+  book.profile.name = "합성🌱";
+  await expect(build(book)).rejects.toThrow(/KSC-5601/);
+});
+
 it("긴 이름은 글자를 깨지 않고 칸 크기에 맞춘다", () => {
   expect(efile.fit("가나다라마바사 아자", 15)).toBe("가나다라마바사");
   expect(efile.fit("  A 가 나 ", 6)).toBe("A 가");

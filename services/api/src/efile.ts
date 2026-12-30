@@ -167,8 +167,8 @@ export function efileInput(book: Book, settings: Settings, today: string) {
   const code = digits(profile.industryCode);
   const taxpayer = {
     business_no: digits(profile.bizNo), owner_id_no: digits(settings.ownerIdNo), entity: "individual",
-    trade_name: fit(profile.name, 30), owner_name: fit(profile.owner, 15), business_address: fit(profile.address, 70),
-    business_phone: digits(profile.phone) || digits(profile.mobile), business_type: fit(profile.bizType, 20), business_item: fit(profile.bizItem, 30),
+    trade_name: fit(profile.name, 30), owner_name: fit(profile.owner, 30), business_address: fit(profile.address, 70),
+    business_phone: digits(profile.phone) || digits(profile.mobile), business_type: fit(profile.bizType, 30), business_item: fit(profile.bizItem, 50),
     industry_code: code, hometax_id: settings.hometaxId ?? "",
     ...(/^\d{9,14}$/.test(digits(profile.mobile)) ? { mobile: digits(profile.mobile) } : {}),
     ...(profile.email ? { email: profile.email } : {}),

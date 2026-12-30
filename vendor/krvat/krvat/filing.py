@@ -44,7 +44,7 @@ def deemed_rates(code, corporation):
 
 
 def head_of(text, size):
-    """같은 주소를 더 좁은 칸에 옮길 때만 쓴다. 온전한 주소는 신고서 머리에 있다."""
+    """같은 내용을 더 좁은 칸에 옮길 때만 쓴다. 온전한 값은 신고서 머리에 있다."""
     return text.encode("euc-kr", "ignore")[:size].decode("euc-kr", "ignore").rstrip()
 
 
@@ -584,7 +584,7 @@ class Filing:
         if not (s_inv["any"] or b_inv["any"]):
             return
         t = self.t
-        self.add("TI.7", 자료구분="7", 보고자등록번호=self.brn, 보고자상호=t["trade_name"], 보고자성명=t["owner_name"], 보고자사업장소재지=head_of(t["business_address"], 45),
+        self.add("TI.7", 자료구분="7", 보고자등록번호=self.brn, 보고자상호=t["trade_name"], 보고자성명=head_of(t["owner_name"], 15), 보고자사업장소재지=head_of(t["business_address"], 45),
                  거래기간=self.start[2:] + self.end[2:], 작성일자=self.end[2:])
         for inv, data, paper, elec in ((s_inv, "1", "3", "5"), (b_inv, "2", "4", "6")):
             if not inv["any"]:
@@ -671,7 +671,7 @@ class Filing:
                      fix="수출 금액은 sales.zero_rated.other.supply 안에 들어 있어야 합니다.")
         months = int(self.end[4:6]) - int(self.start[4:6]) + 1
         who = {"수출신고년월(귀속년월)": self.end[:6], "신고구분": str(min(months, 4)), "사업자등록번호": self.brn}
-        self.add("EXP.A", 자료구분_표지="A", **who, **{"법인명(상호)": t["trade_name"], "성명(대표자명)_수출": t["owner_name"]},
+        self.add("EXP.A", 자료구분_표지="A", **who, **{"법인명(상호)": t["trade_name"], "성명(대표자명)_수출": head_of(t["owner_name"], 15)},
                  사업장소재지_수출=head_of(t["business_address"], 45), 업태명_수출=head_of(t["business_type"], 17), 종목명_수출=head_of(t["business_item"], 25),
                  거래기간=self.start + self.end, 작성일자=self.written)
         f = {"건수합계_수출": whole[0], "외화금액_합계": str(whole[1]), "원화금액_합계": whole[2]}
