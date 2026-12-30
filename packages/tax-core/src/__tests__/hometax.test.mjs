@@ -239,3 +239,31 @@ it.runIf(supported)("ZIP 암호 재시도 시 이미 되돌린 일반 항목은 
   const next=await take({password:"900131"});
   expect(next.state.business.docs.map(d=>d.name)).toEqual(["잠금.xlsx"]);
 },10000);
+
+it.runIf(supported)("파일 2천 개가 있어도 새 다운로드가 첫 확인에서 들어온다",async()=>{
+  const drop=await startFolder("많은파일");
+  const dir=path.join(folder,"많은파일");
+  for(let n=0;n<2000;n+=20) await Promise.all(Array.from({length:20},(_,i)=>downloadFixture(path.join(dir,(n+i)+".csv"),"안내",null)));
+  await drop("최신.csv",cash("211000333","19"),HOME);
+  const now=performance.now();
+  const first=await take();
+  console.info("2001 files, first poll ms",Math.round(performance.now()-now));
+  expect(first.results.map(v=>v.name)).toEqual(["최신.csv"]);
+},15000);
+
+it.runIf(supported)("재시작하고 다시 켜도 방금 되돌린 원본은 되살리지 않는다",async()=>{
+  const drop=await startFolder("재실행");
+  const dir=path.join(folder,"재실행");
+  await drop("취소.csv",cash("133000134","19"),HOME);
+  expect((await take()).results).toHaveLength(1);
+  await json("undo",undefined,"POST");
+  const setting=await readFile(path.join(server.dir,"hometax.json"));
+  const restarted=await localApi({hometax:setting,env:{TAXFLOW_DOWNLOADS:dir}});
+  try {
+    // 켜기 전부터 파일이 있던 상태를 재현한다.
+    const client=restarted.client();
+    await client("mode",{mode:"business"});
+    await client("hometax",{on:true,folder:dir},"PUT");
+    expect((await (await client("hometax/receive",undefined,"POST")).json()).results).toEqual([]);
+  } finally {await restarted.stop();}
+},10000);

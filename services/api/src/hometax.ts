@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { constants, type Stats } from "node:fs";
 import { lstat, mkdir, open, readFile, readdir, rename, writeFile } from "node:fs/promises";
@@ -31,6 +32,16 @@ export function downloadTask<T>(task: () => Promise<T>) {
   return result;
 }
 const handled = new Set<string>();
+// 최근 처리한 버전만 기억한다. 설정에는 다운로드 이름·주소·장부 내용·암호를 쓰지 않는다.
+const recent = new Map<string, number>();
+const fingerprint = (id: string) => createHash("sha256").update(id).digest("hex");
+async function saveSetting(enabled: boolean, dir: string) {
+  const now = Date.now();
+  for (const [key, until] of recent) if (until <= now) recent.delete(key);
+  const content = JSON.stringify({ on: enabled, folder: dir, recent: Object.fromEntries(recent) });
+  await writeFile(SETTING + ".tmp", content, { mode: 0o600, flush: true });
+  await rename(SETTING + ".tmp", SETTING);
+}
 /** 암호를 물어보는 중인 파일과, 그 파일을 넣을 장부 */
 const locked = new Map<string, { mode: Mode; members: number[] }>();
 
@@ -38,12 +49,16 @@ export const hometaxView = () => ({ on, folder });
 
 /** 앱을 다시 켜도 이어 받는다. 꺼져 있던 동안의 파일은 짐작해서 넣지 않는다. */
 export async function loadHometax() {
-  const saved = await readFile(SETTING, "utf8").then(raw => JSON.parse(raw) as { on?: unknown; folder?: unknown }).catch(() => null);
+  const saved = await readFile(SETTING, "utf8").then(raw => JSON.parse(raw) as { on?: unknown; folder?: unknown; recent?: Record<string, unknown> }).catch(() => null);
   if (typeof saved?.folder === "string") folder = saved.folder;
   on = saved?.on === true;
   since = Date.now();
   handled.clear();
   locked.clear();
+  recent.clear();
+  for (const [key, until] of Object.entries(saved?.recent ?? {})) {
+    if (/^[a-f0-9]{64}$/.test(key) && typeof until === "number" && until > since) recent.set(key, until);
+  }
 }
 
 async function list(dir: string) {
@@ -64,8 +79,7 @@ export async function setHometax(next: { on: boolean; folder?: string }) {
   const dir = next.folder ? path.resolve(next.folder.replace(/^~(?=[/\\]|$)/, homedir())) : folder;
   if (next.on) await list(dir);
   await mkdir(DATA_DIR, { recursive: true, mode: 0o700 });
-  await writeFile(`${SETTING}.tmp`, JSON.stringify({ on: next.on, folder: dir }), { mode: 0o600, flush: true });
-  await rename(`${SETTING}.tmp`, SETTING);
+  await saveSetting(next.on, dir);
   const start = Date.now() - LOOKBACK_MS;
   since = on && dir === folder ? Math.min(since, start) : start;
   // 화면을 새로 열었을 수 있으니 켤 때마다 암호를 다시 묻는다.
@@ -166,24 +180,27 @@ export async function* receive(mode: Mode, retryLocked: boolean): AsyncGenerator
     ![".part", ".download", ".crdownload"].some(ext => all.has(name + ext)));
   const candidates: { file: string; name: string; id: string; size: number; at: number }[] = [];
 
+  const active = new Set<string>();
   for (let i = 0; i < names.length; i += 32) {
     await Promise.all(names.slice(i, i + 32).map(async name => {
       const file = path.join(folder, name);
       const info = await lstat(file).catch(() => null);
       if (!info?.isFile() || !info.size || info.size > FILE_BYTES) return;
       const id = version(file, info);
-
+      active.add(id);
       const waiting = locked.get(id);
       if (waiting && waiting.mode !== mode) return;
       const at = Math.max(info.birthtimeMs, info.mtimeMs);
       if (retryLocked ? !waiting : handled.has(id) || (!waiting && at < since)) return;
-      if (Date.now() - info.mtimeMs < SETTLE_MS) return;
+      if (Date.now() - info.mtimeMs < SETTLE_MS || (!waiting && recent.size && recent.has(fingerprint(id)))) return;
       candidates.push({ file, name, id, size: info.size, at });
     }));
   }
-  // 다른 폴더로 잠깐 바꿨다고 되돌린 파일이나 암호 대기의 소속을 잊지 않는다.
+  for (const id of handled) if (!active.has(id)) handled.delete(id);
+  // 전부의 출처를 읽느라 방금 내려받은 파일을 놓치지 않는다. 선택한 묶음은 시간 순으로 넣는다.
+  const batch = candidates.sort((a,b) => a.at - b.at || a.name.localeCompare(b.name)).slice(-64);
   let processed = 0;
-  for (const { file, name, id, size } of candidates.sort((a,b) => a.at - b.at || a.name.localeCompare(b.name)).slice(0, 64)) {
+  for (const { file, name, id, size } of batch) {
     const source = sourceOf(await originOf(file), name);
     if (!source) {
       // 출처가 늦게 기록되면 ctime이 바뀌어 다음 확인 대상이 된다.
@@ -197,8 +214,10 @@ export async function* receive(mode: Mode, retryLocked: boolean): AsyncGenerator
     locked.delete(id);
     yield { id, name, buffer, source, retryMembers };
     handled.add(id);
+    if (!locked.has(id)) recent.set(fingerprint(id), Date.now() + LOOKBACK_MS);
     if (++processed >= 10) break;
   }
+  if (processed) await saveSetting(on, folder);
 }
 
 /** 암호 문자열이나 파일 내용은 저장하지 않는다. */
