@@ -1,0 +1,68 @@
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { createServer } from "node:http";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+
+const executable = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/usr/bin/google-chrome", "/usr/bin/chromium"].find(file => file && existsSync(file));
+const dir = mkdtempSync(join(tmpdir(), "efile-screen-"));
+const file = join(dir, "test.101");
+const events: string[] = [];
+const input = (id: string) => `<input type=file hidden onchange="fetch('/event/${id}')">`;
+const verify = '<button onclick="fetch(\'/event/verify\')">형식검증하기</button>';
+const form = (id: string) => `<h1>부가가치세 파일변환신고</h1>${input(id)}${verify}<button onclick="fetch('/event/submit')">제출</button>`;
+let popup = false;
+const server = createServer((req, res) => {
+  const path = req.url!;
+  if (path.startsWith("/event/")) events.push(path.slice(7));
+  const pages: Record<string, string> = {
+    "/": `로그인 형식검증 안내 ${input("help")}<script>setTimeout(()=>location.replace("/signed"),350)</script>`,
+    "/signed": `로그아웃<script>window.open("/tab")</script>`,
+    "/tab": `로그아웃 ${form("tab")}`,
+    "/vat": `로그아웃 ${input("outside")}<a href="/slow" target="${popup ? "_blank" : "box"}"
+      onclick="fetch('/event/menu')">파일 변환신고(회계프로그램)</a><iframe name="box"></iframe>`,
+    "/slow": `<h1>종합소득세 파일변환신고</h1>${input("other")}${verify}
+       <script>setTimeout(()=>location.replace("/expired"),300)</script>`,
+    "/expired": `로그인이 만료되었습니다. ${form("expired")}<script>setTimeout(()=>location.replace("/many"),300)</script>`,
+    "/many": `${input("otherFile")}${form("ambiguous")}<script>setTimeout(()=>location.replace("/ready"),300)</script>`,
+    "/ready": form("vat"),
+  };
+  res.setHeader("content-type", "text/html;charset=utf-8");
+  res.end("<!doctype html><body>" + (pages[path] ?? ""));
+});
+let bridge: typeof import("../../../../services/api/src/hometax-bridge");
+let site: import("../../../../services/api/src/hometax-bridge").Site;
+beforeAll(async () => {
+  vi.stubEnv("TAXFLOW_DATA_DIR", dir);
+  vi.stubEnv("TAXFLOW_CHROME_HEADLESS", "1");
+  vi.stubEnv("TAXFLOW_CHROME_PATH", executable);
+  writeFileSync(file, "synthetic");
+  bridge = await import("../../../../services/api/src/hometax-bridge");
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw Error();
+  const home = "http://127.0.0.1:" + address.port;
+  site = { home, filing: home + "/vat", host: "127.0.0.1" };
+});
+afterAll(async () => {
+  await bridge?.closeHometax();
+  server.close();
+  vi.unstubAllEnvs();
+  rmSync(dir, { recursive: true, force: true });
+});
+it.skipIf(!executable).each(["iframe", "popup"])("홈택스 %s · 로그인과 전환을 기다리고 부가세 파일만 한 번 선택한다", async kind => {
+  popup = kind === "popup";
+  events.length = 0;
+  await bridge.uploadToHometax(file, site, 75);
+  for (let i = 0; i < 100 && bridge.uploadStep() !== "attached"; i++) await sleep(80);
+  await sleep(120);
+  expect(events).toEqual(["menu", "vat"]);
+  expect(bridge.uploadStep()).toBe("attached");
+  await expect(bridge.uploadToHometax(file, site, 75)).rejects.toThrow("앞서 연 신고 창");
+  await sleep(400);
+  expect(events).toEqual(["menu", "vat"]);
+  await bridge.closeHometax();
+  expect(bridge.uploadStep()).toBe("idle");
+}, 18_000);

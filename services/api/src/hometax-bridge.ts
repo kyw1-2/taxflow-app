@@ -23,8 +23,6 @@ const HOMETAX: Site = {
 };
 const PROFILE = path.join(DATA_DIR, "hometax-browser");
 const WAIT_MS = 15 * 60_000;
-const LABELS = ["파일변환신고(회계프로그램)", "파일변환신고", "파일 변환신고(회계프로그램)", "파일 변환신고"];
-
 export type UploadStep = "idle" | "login" | "menu" | "attached" | "closed" | "late";
 
 function chromePath(): string | null {
@@ -96,11 +94,12 @@ class Chrome {
 let chrome: Chrome | null = null;
 let run = 0;
 let step: UploadStep = "idle";
-export const uploadStep = () => step;
+export const uploadStep = () => chrome?.closed && step !== "idle" ? "closed" : step;
 
 const onSite = (url: string, site: Site) => {
   if (!URL.canParse(url)) return false;
-  const { hostname, origin } = new URL(url);
+  const { hostname, origin, protocol, username, password, port } = new URL(url);
+  if (username || password || protocol !== new URL(site.home).protocol || port !== new URL(site.home).port) return false;
   return origin === new URL(site.home).origin || (new URL(site.home).protocol === "https:" && url.startsWith("https:") && hostname.endsWith(`.${site.host}`));
 };
 
@@ -119,84 +118,105 @@ async function open(site: Site) {
 }
 
 interface Frame { session: string; context: number }
+interface Flow { root: string; moved: boolean; beforeClick?: Set<string>; mine: number }
+interface Look { signedIn: boolean; expired: boolean; menu: boolean; candidate: boolean; occupied: boolean }
 
-/** 열린 홈택스 탭과 그 안의 화면들. 다른 주소의 화면은 건드리지 않는다. */
-async function pages(browser: Chrome, site: Site) {
-  const { targetInfos } = await browser.send("Target.getTargets");
-  const found: { session: string; frames: Frame[] }[] = [];
-  for (const target of targetInfos as Json[]) {
-    if (target.type !== "page" || !onSite(target.url, site)) continue;
-    const { sessionId } = await browser.send("Target.attachToTarget", { targetId: target.targetId, flatten: true });
-    const { frameTree } = await browser.send("Page.getFrameTree", {}, sessionId);
-    const frames: Frame[] = [];
-    // 주소가 없는 안쪽 화면은 감싸는 화면의 것이다.
-    const walk = async (node: Json, inside: boolean): Promise<void> => {
-      const own = onSite(node.frame.url, site) || (inside && node.frame.url === "about:blank");
-      if (own) {
-        const world = await browser.send("Page.createIsolatedWorld", { frameId: node.frame.id, worldName: "taxflow" }, sessionId).catch(() => null);
-        if (world) frames.push({ session: sessionId, context: world.executionContextId });
-      }
-      for (const child of node.childFrames ?? []) await walk(child, own);
-    };
-    await walk(frameTree, false);
-    found.push({ session: sessionId, frames });
+// 한 번에 한 화면 안에서만 찾는다. 다른 프레임의 안내문과 첨부 칸을 짝짓지 않는다.
+// 파일 칸은 숨겨져 있을 수 있다. 검증 단추는 보여야 하며 파일 선택 전 비활성일 수 있다.
+const inspect = (action: "look" | "menu" | "file") => `(() => {
+  const visible = e => e.getClientRects().length && getComputedStyle(e).visibility === "visible";
+  for (let w = window; w !== w.top && w.frameElement; w = w.parent) if (!visible(w.frameElement)) return null;
+  const compact = s => s.replace(/\\s+/g, "");
+  const text = compact(document.body?.innerText ?? "");
+  const expired = /로그인(이|시간이|시간|세션이)?(만료|필요)|세션(이)?만료|다시로그인|로그아웃되었/.test(text);
+  const controls = [...document.querySelectorAll("a,button,input[type=button],[role=button],[role=tab]")].filter(visible);
+  const label = e => compact(e.value || e.innerText || "");
+  const menus = controls.filter(e => /^파일변환신고(\\(회계프로그램\\))?$/.test(label(e)) && !e.matches(":disabled"));
+  const buttons = controls.filter(e => /^형식검증(하기)?$/.test(label(e)));
+  const files = [...document.querySelectorAll("input[type=file]:not(:disabled)")];
+  const input = files[0];
+  const vat = /부가가치세(과세)?(전자)?(파일)?변환신고/.test(text) &&
+    !/(종합소득세|법인세|원천세)(전자)?(파일)?변환신고/.test(text);
+  const candidate = !expired && vat && buttons.length === 1 && files.length === 1 &&
+    !input.multiple && (input.form ?? null) === (buttons[0].closest("form") ?? null);
+  if ("${action}" === "file") return candidate && !input.files.length ? input : null;
+  if ("${action}" === "menu") {
+    if (expired || menus.length !== 1) return false;
+    menus[0].click(); return true;
   }
-  return found;
-}
+  return { signedIn: text.includes("로그아웃"), expired, menu: menus.length === 1,
+    candidate, occupied: candidate && !!input.files.length };
+})()`;
 
-const evaluate = async (browser: Chrome, frame: Frame, expression: string, returnByValue = true) =>
-  (await browser.send("Runtime.evaluate", { contextId: frame.context, expression, returnByValue, userGesture: true }, frame.session)).result as Json;
+const evaluate = async (browser: Chrome, frame: Frame, action: "look" | "menu" | "file") =>
+  (await browser.send("Runtime.evaluate", { contextId: frame.context, expression: inspect(action),
+    returnByValue: action !== "file", userGesture: action === "menu" }, frame.session)).result as Json;
 
-const LOOK = `(() => { const text = document.body?.innerText ?? ""; return { signedIn: text.includes("로그아웃"), filing: /형식\\s*검증/.test(text) }; })()`;
-const CLICK = `(() => { const labels = ${JSON.stringify(LABELS)};
-  for (const element of document.querySelectorAll("a, button, input[type=button], [role=button], [role=tab]")) {
-    const text = (element.value || element.innerText || "").replace(/\\s+/g, " ").trim(), box = element.getBoundingClientRect();
-    if (labels.includes(text) && box.width && box.height) { element.click(); return true; }
-  }
-  return false; })()`;
-
-/** 한 번 살펴보고, 할 수 있는 다음 일을 하나 한다. */
-async function advance(browser: Chrome, site: Site, file: string, memory: { moved: boolean; clicks: number }): Promise<UploadStep> {
-  const open = await pages(browser, site);
+async function advance(browser: Chrome, site: Site, file: string, flow: Flow): Promise<UploadStep> {
+  const targets: Json[] = (await browser.send("Target.getTargets")).targetInfos;
+  const root = targets.find(t => t.targetId === flow.root);
+  if (!root) return "closed";
+  if (!onSite(root.url, site)) return "login";
+  // 기존 탭은 사용자가 열어 둔 다른 신고일 수 있다. 메뉴를 누른 뒤 생긴 직계 팝업만 허용한다.
+  const popups = targets.filter(t => t.type === "page" && t.openerId === flow.root &&
+    flow.beforeClick && !flow.beforeClick.has(t.targetId) && onSite(t.url, site));
+  const sessions: string[] = [];
+  const seen: { frame: Frame; look: Look; root: boolean }[] = [];
   try {
-    let signedIn = false;
-    for (const page of open) {
-      const looks = await Promise.all(page.frames.map(async frame => (await evaluate(browser, frame, LOOK)).value as { signedIn: boolean; filing: boolean } | undefined));
-      signedIn ||= looks.some(look => look?.signedIn);
-      // 다른 첨부 칸에 넣지 않도록 형식검증 단추가 있는 화면에서만 고른다.
-      if (!looks.some(look => look?.filing)) continue;
-      for (const frame of page.frames) {
-        const { objectId } = await evaluate(browser, frame, `document.querySelector("input[type=file]:not(:disabled)")`, false);
-        if (!objectId) continue;
-        await browser.send("DOM.setFileInputFiles", { objectId, files: [file] }, page.session);
-        await browser.send("Page.bringToFront", {}, page.session);
+    for (const target of [root, ...popups]) {
+      const { sessionId: session } = await browser.send("Target.attachToTarget", { targetId: target.targetId, flatten: true });
+      sessions.push(session);
+      const { frameTree } = await browser.send("Page.getFrameTree", {}, session);
+      const walk = async (node: Json): Promise<void> => {
+        if (!onSite(node.frame.url, site)) return;
+        const world = await browser.send("Page.createIsolatedWorld", { frameId: node.frame.id, worldName: "taxflow" }, session);
+        const frame = { session, context: world.executionContextId };
+        const look: Look | null = (await evaluate(browser, frame, "look")).value;
+        if (!look) return;
+        seen.push({ frame, look, root: target === root });
+        for (const child of node.childFrames ?? []) await walk(child);
+      };
+      await walk(frameTree);
+    }
+    if (flow.mine !== run) return "idle";
+    if (!seen.some(s => s.root && s.look.signedIn) || seen.some(s => s.look.expired)) return "login";
+    if (!flow.moved) {
+      await browser.send("Page.navigate", { url: site.filing }, sessions[0]);
+      flow.moved = true;
+    } else if (!flow.beforeClick) {
+      const menus = seen.filter(s => s.root && s.look.menu);
+      if (root.url.split("#")[0] === site.filing && menus.length === 1 && (await evaluate(browser, menus[0]!.frame, "menu")).value)
+        flow.beforeClick = new Set(targets.map(t => t.targetId));
+    } else {
+      const options = seen.filter(s => s.look.candidate);
+      if (options.length !== 1 || options[0]!.look.occupied) return "menu";
+      const { frame } = options[0]!;
+      const { objectId } = await evaluate(browser, frame, "file");
+      if (objectId && flow.mine === run) {
+        await browser.send("DOM.setFileInputFiles", { objectId, files: [file] }, frame.session);
+        await browser.send("Page.bringToFront", {}, frame.session).catch(() => undefined);
         return "attached";
       }
     }
-    if (!signedIn) return "login";
-    const [page] = open;
-    if (!memory.moved) {
-      memory.moved = true;
-      await browser.send("Page.navigate", { url: site.filing }, page!.session);
-    } else if (memory.clicks < 3) {
-      for (const { frames } of open) for (const frame of frames) if ((await evaluate(browser, frame, CLICK)).value) { memory.clicks += 1; return "menu"; }
-    }
     return "menu";
   } finally {
-    for (const page of open) await browser.send("Target.detachFromTarget", { sessionId: page.session }).catch(() => undefined);
+    for (const sessionId of sessions) await browser.send("Target.detachFromTarget", { sessionId }).catch(() => undefined);
   }
 }
 
 /** 창을 열고 바로 돌아온다. 로그인을 기다렸다가 파일을 넣는 일은 뒤에서 이어진다. */
 export async function uploadToHometax(file: string, site: Site = HOMETAX, every = 1500) {
+  if (chrome && !chrome.closed && (step === "login" || step === "menu" || step === "attached"))
+    throw new BridgeError("앞서 연 신고 창이 있어요. 새로 올리려면 그 창을 닫고 다시 눌러 주세요.");
   const mine = ++run;
   step = "login";
   let browser: Chrome;
   try { browser = await open(site); } catch (error) { step = "idle"; throw error; }
   const { targetInfos } = await browser.send("Target.getTargets");
-  if (!(targetInfos as Json[]).some(target => target.type === "page" && onSite(target.url, site))) await browser.send("Target.createTarget", { url: site.home });
+  const pages = (targetInfos as Json[]).filter(t => t.type === "page" && !t.openerId && onSite(t.url, site));
+  const { targetId: root } = pages.length === 1 ? pages[0]! : await browser.send("Target.createTarget", { url: site.home });
   void (async () => {
-    const until = Date.now() + WAIT_MS, memory = { moved: false, clicks: 0 };
+    const until = Date.now() + WAIT_MS, memory: Flow = { root, moved: false, mine };
     while (mine === run) {
       // 화면이 바뀌는 순간에는 읽지 못할 수 있다. 다음 차례에 다시 본다.
       const next = await advance(browser, site, file, memory).catch(() => step);

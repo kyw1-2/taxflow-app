@@ -1326,7 +1326,7 @@ export async function efile({ page, base, state, seed, look }) {
       if (url.pathname === "/decoy") seen.decoy = true;
       if (url.pathname === "/submit") seen.submitted = true;
       response.setHeader("Content-Type", "text/html; charset=utf-8");
-      response.end(html(url.pathname === "/frame" ? `<input type="file" hidden onchange="fetch('/got?name=' + this.files[0].name)"><button>형식검증하기</button><button onclick="fetch('/submit')">신고서 제출</button>`
+      response.end(html(url.pathname === "/frame" ? `<h1>부가가치세 파일변환신고</h1><input type="file" hidden onchange="fetch('/got?name=' + this.files[0].name)"><button>형식검증하기</button><button onclick="fetch('/submit')">신고서 제출</button>`
         : url.pathname === "/vat" ? `로그아웃 <a href="#" onclick="document.getElementById('box').innerHTML='<iframe src=/frame></iframe>'">파일 변환신고(회계프로그램)</a><div id="box"></div>`
         : `${seen.signedIn ? "로그아웃" : "로그인"}<input type="file" onchange="fetch('/decoy')"><button onclick="fetch('/submit')">제출</button><script>setTimeout(() => location.reload(), 400)</script>`));
     });
