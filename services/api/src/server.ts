@@ -38,7 +38,7 @@ import { renderExcel } from "./excel";
 import { EfileError, buildEfile, efileView, forgetEfile, readEfile, saveEfileSettings } from "./efile";
 import { type FormId, FORM_FILES, renderAllForms, renderForm } from "./forms-pdf";
 import { downloadTask, HometaxError, hometaxView, keepLocked, loadHometax, receive, setHometax } from "./hometax";
-import { BridgeError, closeHometax, forgetHometaxWindow, uploadStep, uploadToHometax } from "./hometax-bridge";
+import { BridgeError, cancelPendingEfile, closeHometax, forgetHometaxWindow, uploadStep, uploadToHometax } from "./hometax-bridge";
 import { getArticle, getCorpusMetadata, legalWords, searchLawCorpus } from "./law-corpus";
 import { getNtsQaMetadata, searchNtsQa } from "./nts-qa";
 import { closeOcr, ocrName } from "./read";
@@ -201,7 +201,9 @@ export async function buildServer(): Promise<FastifyInstance> {
     if (action) reply.header("X-TaxFlow-Undo", action.id);
     const save = () => withWorkspace(visitor, async (workspace, before) => {
       checkMode(request, workspace);
+      const mode = workspace.mode, business = workspace.business;
       await work(workspace, before);
+      if (!SHARED && (mode !== workspace.mode || business !== workspace.business)) cancelPendingEfile();
       refreshTables(workspace);
       return view(workspace);
     }, action);

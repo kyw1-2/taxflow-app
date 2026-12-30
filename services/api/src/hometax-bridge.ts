@@ -248,6 +248,13 @@ export async function uploadToHometax(file: string, site: Site = HOMETAX, every 
   })();
 }
 
+/** 다른 장부로 넘어가면 기다리던 선택만 취소한다. 이미 사용자가 확인 중인 창은 건드리지 않는다. */
+export function cancelPendingEfile() {
+  if (step !== "login" && step !== "menu") return;
+  run++;
+  step = "idle";
+}
+
 /** 기다리던 일을 멈추고 창을 닫는다. */
 export async function closeHometax() {
   run += 1;

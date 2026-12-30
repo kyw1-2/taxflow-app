@@ -1352,6 +1352,15 @@ export async function efile({ page, base, state, seed, look }) {
     await closeHometax();
     assert.equal(uploadStep(), "idle");
 
+    // 기다리는 중 다른 탭에서 개인으로 바꾸면 그 뒤 로그인해도 이전 파일을 선택하지 않는다.
+    seen.signedIn = false;
+    seen.name = "";
+    await uploadToHometax(file, { home, filing: `${home}/vat`, host: "127.0.0.1" }, 100);
+    const changeMode = mode => page.request.post(`${base}/api/mode`, { data: { mode } });
+    assert.ok((await changeMode("personal")).ok());
+    assert.equal(uploadStep(), "idle");
+    assert.ok((await changeMode("business")).ok());
+
     await card.getByRole("button", { name: "저장한 주민등록번호와 파일 지우기" }).click();
     await card.getByLabel("대표자 주민등록번호").waitFor();
     Date.now = now;
