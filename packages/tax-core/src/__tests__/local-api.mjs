@@ -14,8 +14,9 @@ if (process.env.TAXFLOW_LOCAL_FIXTURE === "1" && process.send) {
   process.send({url});
 }
 
-export async function localApi({shared=false, initial, env={}}={}) {
+export async function localApi({shared=false, initial, hometax, env={}}={}) {
   const dir = await mkdtemp(path.join(process.cwd(),".http-test-"));
+  if (hometax) await writeFile(path.join(dir,"hometax.json"),hometax);
   if (initial) await writeFile(path.join(dir,"workspace.json"),JSON.stringify(initial));
   const child = fork(fileURLToPath(import.meta.url),[],{
     execArgv:["--import","tsx"], stdio:["ignore","ignore","inherit","ipc"],

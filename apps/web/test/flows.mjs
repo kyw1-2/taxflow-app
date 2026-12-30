@@ -452,7 +452,9 @@ export async function hometax({ page, base, state, today, seed, api, look, downl
   const receive = `${base}/api/hometax/receive`;
   const put = `${base}/api/hometax`;
   const cash = day => `현금영수증 매입내역\n매입일시,가맹점명,공급가액,부가세,매입금액,승인번호\n${year}-08-${day} 10:00:00,합성마트,20000,2000,22000,1002003${day}\n`;
-  const drop = (name, data) => writeFile(path.join(downloads, name), data);
+  const { downloadFixture } = await import("../../../packages/tax-core/src/__tests__/download-fixture.mjs");
+  const drop = (name, data) => downloadFixture(path.join(downloads, name), data,
+    name.startsWith("합성카드") ? "https://www.shinhancard.com/report" : "https://hometax.go.kr/excel");
   const visit = hidden => page.evaluate(hidden => {
     Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
     document.dispatchEvent(new Event("visibilitychange"));
@@ -1032,4 +1034,99 @@ export async function connected({ page, base, api, post, upload, locked, look })
   await post("/api/clear", { mode: "business" });
   await post("/api/demo", { mode: "business" });
   await page.setViewportSize({ width: 1280, height: 860 });
+}
+
+export async function queue({page, base, seed, api}) {
+  await seed();
+  await api("/api/clear", {mode:"business"});
+  const backup = await (await page.request.get(base+"/api/backup.zip")).body();
+  const input = page.getByTestId("file-input");
+  const button = name => page.getByRole("button", { name, exact:true });
+  const pw = page.getByLabel("파일 암호");
+  const locked = { name:"잠금.xlsx", mimeType:"application/octet-stream", buffer:await lockedSheet() };
+  const csv = { name:"이용내역.csv", mimeType:"text/csv", buffer:Buffer.from("카드이용내역\n이용일,가맹점,이용금액\n2025-09-07,합성문구,11000") };
+  await page.goto(base+"/files");
+  await input.setInputFiles(locked);
+  await pw.waitFor();
+  await button("개인").click();
+  await page.getByText("금액 직접 적기").waitFor();
+  assert.equal(await pw.count(),0);
+  await button("사업자").click();
+  await button("거래 직접 적기").waitFor();
+  assert.equal(await pw.count(),1,"장부를 오가도 원래 장부의 잠금 파일을 유지");
+  await input.setInputFiles(csv);
+  await page.locator(".report .good").waitFor();
+  assert.equal(await pw.count(),1,"다음 파일을 올려도 암호 대기를 유지");
+  const held = Promise.withResolvers(), release = Promise.withResolvers();
+  await page.route("**/api/documents",async route => {
+    held.resolve();
+    await release.promise;
+    await route.continue();
+  },{times:1});
+  await pw.fill("900131");
+  await pw.press("Enter");
+  await held.promise;
+  await page.getByRole("link",{name:"설정",exact:true}).click();
+  await button("개인").click();
+  release.resolve();
+  await page.getByRole("heading",{name:"개인 설정"}).waitFor();
+  const before = await api("/api/state");
+  assert.equal(before.business.docs.length,2);
+  await page.getByLabel("장부 백업 파일").setInputFiles({name:"backup.zip",mimeType:"application/zip",buffer:backup});
+  await button("되돌리기").click();
+  await page.getByRole("heading",{name:"개인 설정"}).waitFor();
+  assert.deepEqual(await api("/api/state"),before);
+}
+
+export async function queueUndo({page, base, seed, api}) {
+  await seed();
+  await api("/api/clear",{mode:"business"});
+  await page.goto(base+"/settings");
+  const backup = await (await page.request.get(base+"/api/backup.zip")).body();
+  await api("/api/entries",{direction:"sale",date:"2025-01-01",total:11000,evidence:"etc"});
+  await page.getByLabel("장부 백업 파일").setInputFiles({name:"backup.zip",mimeType:"application/zip",buffer:backup});
+  const undo = page.getByRole("button",{name:"되돌리기",exact:true});
+  await undo.waitFor();
+  const held = Promise.withResolvers(), release = Promise.withResolvers();
+  let wrong=0;
+  page.on("request",r=>{ if(r.url().endsWith("/api/undo"))wrong++; });
+  await page.route("**/api/documents",async route=>{
+    const response=await route.fetch();
+    held.resolve();
+    await release.promise;
+    await route.fulfill({response});
+  },{times:1});
+  await page.getByTestId("file-input").setInputFiles({name:"카드.csv",mimeType:"text/csv",
+    buffer:Buffer.from("카드이용내역\n이용일,가맹점,이용금액\n2025-09-07,합성문구,11000")});
+  await held.promise;
+  await undo.click();
+  release.resolve();
+  await page.getByText(/되돌렸어요|그 뒤에 바뀐 내용/).first().waitFor();
+  assert.equal(wrong,0,"이전 되돌리기가 새 업로드를 취소하면 안 된다");
+  assert.equal((await api("/api/state")).business.docs.length,1);
+}
+
+export async function receiveUndo({page, base, seed, api, downloads}) {
+  const { downloadFixture } = await import("../../../packages/tax-core/src/__tests__/download-fixture.mjs");
+  const dir = downloads + "-retry";
+  await mkdir(dir);
+  await seed();
+  await api("/api/clear",{mode:"business"});
+  const zip = new JSZip().file("먼저.csv","카드이용내역\n이용일,가맹점,이용금액\n2025-09-07,합성문구,11000")
+    .file("잠금.xlsx",await lockedSheet());
+  await downloadFixture(path.join(dir,"자동.zip"), await zip.generateAsync({type:"nodebuffer"}), "https://hometax.go.kr/");
+  const configure = data=>page.request.put(base+"/api/hometax",{data});
+  await configure({on:true,folder:dir});
+  try {
+    await page.goto(base+"/files");
+    const field=page.getByLabel("파일 암호");
+    await field.waitFor();
+    await page.getByRole("button",{name:"되돌리기",exact:true}).click();
+    await page.getByText("되돌렸어요").waitFor();
+    assert.equal(await field.count(),1,"먼저 저장한 항목만 되돌리고 남은 암호 대기는 유지");
+    await field.fill("900131");
+    await field.press("Enter");
+    await field.waitFor({state:"hidden"});
+    assert.deepEqual((await api("/api/state")).business.docs.map(d=>d.name),["잠금.xlsx"]);
+  } finally {await configure({on:false,folder:downloads});}
 }

@@ -36,7 +36,7 @@ import {
 import { version } from "../package.json";
 import { renderExcel } from "./excel";
 import { type FormId, FORM_FILES, renderAllForms, renderForm } from "./forms-pdf";
-import { HometaxError, hometaxView, keepLocked, loadHometax, receive, setHometax } from "./hometax";
+import { downloadTask, HometaxError, hometaxView, keepLocked, loadHometax, receive, setHometax } from "./hometax";
 import { getArticle, getCorpusMetadata, searchLawCorpus } from "./law-corpus";
 import { getNtsQaMetadata, searchNtsQa } from "./nts-qa";
 import { closeOcr, ocrName } from "./read";
@@ -56,7 +56,7 @@ import {
 } from "./store";
 import { ArchiveError, FILE_BYTES } from "./archive";
 import { backup, backupLimit, bundle, inheritLedger, readBackup } from "./transfer";
-import { type UploadResult, ingestUpload, looksLikeTable, markRemoved, refreshTables } from "./upload";
+import { type UploadResult, ingestUpload, markRemoved, refreshTables } from "./upload";
 
 const WEB_DIST = process.env.TAXFLOW_WEB_DIST
   ? path.resolve(process.env.TAXFLOW_WEB_DIST)
@@ -185,14 +185,23 @@ export async function buildServer(): Promise<FastifyInstance> {
       },UNDO_MS).unref());
     }};
   };
+  // 탭마다 보던 장부가 다를 수 있다. 이전 클라이언트는 기존 요청 모양도 그대로 허용한다.
+  const checkMode = (request: FastifyRequest, workspace: Workspace) => {
+    const shown = request.headers["x-taxflow-mode"];
+    if (shown && shown !== workspace.mode) throw new UserError("다른 탭에서 장부가 바뀌었어요. 새로고침해 주세요.", 409);
+    return workspace;
+  };
   type Work = (workspace: Workspace, before: Workspace["before"]) => Promise<void> | void;
   const change = (request: FastifyRequest, reply: FastifyReply, work: Work, remember = false) => {
     const visitor = visitorOf(request, reply);
-    return withWorkspace(visitor, async (workspace, before) => {
+    const save = () => withWorkspace(visitor, async (workspace, before) => {
+      checkMode(request, workspace);
       await work(workspace, before);
       refreshTables(workspace);
       return view(workspace);
     }, remember ? actionFor(visitor) : undefined);
+    const replace = ["/api/mode", "/api/clear", "/api/demo", "/api/restore", "/api/undo"].includes(request.routeOptions.url ?? "");
+    return !SHARED && replace ? downloadTask(save) : save();
   };
   const undoable = (request: FastifyRequest, reply: FastifyReply, work: Work) => change(request,reply,work,true);
   const idOf = (request: FastifyRequest) => (request.params as { id: string }).id;
@@ -210,7 +219,7 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   app.post("/api/documents", async (request, reply) => {
     const visitor = visitorOf(request, reply);
-    const mode = selectedMode(await loadWorkspace(visitor));
+    const mode = selectedMode(checkMode(request, await loadWorkspace(visitor)));
     const action = actionFor(visitor);
     const results: UploadResult[] = [];
     // 한 요청은 한 번에 한 파일만 읽어 다른 방문자의 처리 공간을 남긴다.
@@ -249,7 +258,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   const ownComputer = () => { if (SHARED) throw new UserError("내 컴퓨터에 설치한 TaxFlow에서만 쓸 수 있어요.", 404); };
   app.put("/api/hometax", async (request, reply) => {
     ownComputer();
-    await setHometax(parse(z.object({ on: z.boolean(), folder: z.string().trim().min(1).max(1000).optional() }), request.body));
+    await downloadTask(() => setHometax(parse(z.object({ on: z.boolean(), folder: z.string().trim().min(1).max(1000).optional() }), request.body)));
     return view(await loadWorkspace(visitorOf(request, reply)));
   });
   // 화면이 켜져 있는 동안 몇 초마다 부른다. 새 파일이 없으면 장부를 보내지 않는다.
@@ -257,18 +266,18 @@ export async function buildServer(): Promise<FastifyInstance> {
     ownComputer();
     const visitor = visitorOf(request, reply);
     const { password } = parse(z.object({ password: z.string().max(100).optional() }), request.body ?? {});
-    const { mode } = await loadWorkspace(visitor);
-    const files = mode ? await receive(mode, password !== undefined) : [];
-    if (!mode || !files.length) return { results: [], state: null };
-    const action = actionFor(visitor);
-    const results: UploadResult[] = [];
-    for (const file of files) {
-      if (file.source === "card" && !await looksLikeTable(file)) continue;
-      const rows = await ingestUpload(visitor, { name: file.name, buffer: file.buffer, password }, mode, action);
-      if (rows.some(row => row.reason === "password")) keepLocked(file, mode);
-      results.push(...rows);
-    }
-    return { results, state: results.length ? view(await loadWorkspace(visitor)) : null };
+    return downloadTask(async () => {
+      const { mode } = checkMode(request, await loadWorkspace(visitor));
+      if (!mode) return { results: [], state: null };
+      const action = actionFor(visitor);
+      const results: UploadResult[] = [];
+      for await (const file of receive(mode, password !== undefined)) {
+        const rows = await ingestUpload(visitor, { ...file, password }, mode, action);
+        keepLocked(file, mode, rows);
+        results.push(...rows);
+      }
+      return { results, state: results.length ? view(await loadWorkspace(visitor)) : null };
+    });
   });
 
   app.get("/api/documents/:id/file", async (request, reply) => {

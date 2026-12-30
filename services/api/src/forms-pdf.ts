@@ -4,7 +4,7 @@ import fontkit from "@pdf-lib/fontkit";
 import { type PDFFont, type PDFPage, PDFDocument, rgb, scale, pushGraphicsState, popGraphicsState } from "pdf-lib";
 import {
   type Book,
-  type FormId, type FormLine, annualRange, exemptStatus,
+  type FormId, type FormLine, type FormView, annualRange, exemptStatus,
   type InvoiceParty,
   type PersonalBook, type Pay, simpleExpense,
   type SlipSum,
@@ -24,7 +24,7 @@ import {
   periodRange,
   wageDeduction,
 } from "@taxflow/tax-core";
-import { REPO_ROOT, type Workspace } from "./store";
+import { REPO_ROOT, type Workspace, todayKst } from "./store";
 
 export type { FormId };
 
@@ -906,35 +906,38 @@ export async function renderAllForms(workspace: Workspace): Promise<{ name: stri
   const personal = workspace.mode === "personal";
   const forms = (personal ? personalForms(workspace.personal) : businessForms(workspace.business)).filter(form => !form.estimateOnly);
   if (!forms.length) return null;
-  const output = await PDFDocument.create();
-  for (const form of forms) {
-    const source = await PDFDocument.load((await renderForm(form.id, workspace)).bytes);
-    for (const page of await output.copyPages(source, source.getPageIndices())) output.addPage(page);
-  }
   const { year, half } = workspace.business.period;
   const name = `${personal ? `${workspace.personal.year}년` : workspace.business.profile.taxpayer === "general" ? `${year}년 ${half}기` : `${year}년`} 신고서 모두`;
-  output.setTitle(name);
-  output.setCreator("TaxFlow");
-  return { name: `${name}.pdf`, bytes: await output.save() };
+  return renderPages(workspace, forms, name, todayKst());
 }
 
-export async function renderForm(id: FormId, workspace: Workspace, today = new Date(Date.now() + 32_400_000).toISOString().slice(0, 10)): Promise<{ name: string; bytes: Uint8Array }> {
+export async function renderForm(id: FormId, workspace: Workspace, today = todayKst()): Promise<{ name: string; bytes: Uint8Array }> {
   const forms = workspace.mode === "personal" ? personalForms(workspace.personal) : workspace.mode === "business" ? businessForms(workspace.business) : [];
-  if (!forms.some(form => form.id === id && !form.estimateOnly)) {
+  const form = forms.find(item => item.id === id && !item.estimateOnly);
+  if (!form) {
     throw Object.assign(new Error("현재 장부에 맞는 신고서가 아니에요."), { statusCode: 400 });
   }
-  const { file, name } = FORM_FILES[id];
-  const [template, fontBytes] = await Promise.all([
-    readFile(path.join(REPO_ROOT, "data/forms", file)),
-    readFile(path.join(REPO_ROOT, "data/fonts/Pretendard-Regular.ttf")),
-  ]);
-  const source = await PDFDocument.load(template);
+  const { year, half } = workspace.business.period;
+  const annual = workspace.business.profile.taxpayer !== "general" || id === "ledger" || id === "income";
+  const label = workspace.mode === "personal" ? `${workspace.personal.year}년` : annual ? `${year}년` : `${year}년 ${half}기`;
+  return renderPages(workspace, [form], FORM_FILES[id].name, today, label + " ");
+}
+
+// 묶음 안에서는 글꼴과 계산 결과를 공유한다. 완성한 PDF를 다시 열어 복사하지 않는다.
+async function renderPages(workspace: Workspace, forms: FormView[], name: string, today: string, prefix = "") {
+  const fontBytes = await readFile(path.join(REPO_ROOT, "data/fonts/Pretendard-Regular.ttf"));
   const output = await PDFDocument.create();
   output.registerFontkit(safeFontkit);
   const font = await output.embedFont(fontBytes, { subset: true, features: { calt: false, kern: false, liga: false } });
   output.setTitle(name);
   output.setCreator("TaxFlow");
   const known = new Set(font.getCharacterSet());
+  for (const form of forms) await appendForm(workspace, form, today, output, font, known);
+  return { name: prefix + name + ".pdf", bytes: await output.save() };
+}
+
+async function appendForm(workspace: Workspace, { id, lines }: FormView, today: string, output: PDFDocument, font: PDFFont, known: Set<number>) {
+  const source = await PDFDocument.load(await readFile(path.join(REPO_ROOT, "data/forms", FORM_FILES[id].file)));
   const overflow: string[] = [];
   const add = async (index: number): Promise<Sheet> => {
     const [page] = await output.copyPages(source, [index]);
@@ -945,7 +948,7 @@ export async function renderForm(id: FormId, workspace: Workspace, today = new D
   const { business, personal } = workspace;
   const draft: Draft = { add };
   switch (id) {
-    case "vat-simple": await simplified(business, draft, forms.find(f => f.id === id)!.lines, today); break;
+    case "vat-simple": await simplified(business, draft, lines, today); break;
     case "exempt-status": await statusReport(business, draft, today); break;
     case "exempt-sales": case "exempt-purchases": await statements(business, id === "exempt-sales", draft, today); break;
     case "vat": await vat(business, draft); break;
@@ -970,7 +973,4 @@ export async function renderForm(id: FormId, workspace: Workspace, today = new D
       }
     }
   }
-  const { year, half } = business.period;
-  const label = id === "deduction" || id === "income-simple" ? `${personal.year}년` : id === "ledger" || id === "income" ? `${year}년` : `${year}년 ${half}기`;
-  return { name: `${label} ${name}.pdf`, bytes: await output.save() };
 }

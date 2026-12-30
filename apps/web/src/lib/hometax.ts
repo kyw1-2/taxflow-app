@@ -42,7 +42,7 @@ export function useHometax(gainOf: (before: Box, after: Box) => number) {
 
   const receive = useCallback(async (before: Box, password?: string) => {
     const book = before.mode!;
-    const { results, state } = await call<Delivery>("POST", "/api/hometax/receive", password ? { password } : undefined);
+    const { results, state } = await call<Delivery>("POST", "/api/hometax/receive", password ? { password } : undefined, book);
     if (!state || !results.length) return;
     await enqueue(async (current, publish) => {
       // 폴더를 보는 사이 저장했다면 늦게 온 장부로 덮지 않는다.
@@ -67,7 +67,11 @@ export function useHometax(gainOf: (before: Box, after: Box) => number) {
       });
       if (saved.length && !changed) {
         undo(`내려받은 파일 ${saved.length}개를 넣었어요`, () => setBatches(all => ({ ...all,
-          [book]: all[book].filter(b => !b.results.includes(saved[0]!)),
+          [book]: all[book].flatMap(b => {
+            if (!b.results.includes(saved[0]!)) return [b];
+            const remaining = b.results.filter(r => !saved.includes(r));
+            return remaining.length ? [{ gain: 0, results: remaining }] : [];
+          }),
         })));
       }
       if (!password && current.hometax?.on && document.hidden) {

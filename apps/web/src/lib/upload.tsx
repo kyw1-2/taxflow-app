@@ -110,10 +110,11 @@ export function UploadProvider({ children }: { children: ReactNode }) {
     setReports(previous => ({ ...previous, [mode]: undefined }));
     let finish = () => {};
     reading.current = new Promise((resolve) => { finish = resolve; });
-    const failures = new Map(retrying ? report.failures : []);
+    // 새로 올리거나 장부를 오갈 때도 아직 해결하지 않은 파일은 원래 장부에 남긴다.
+    const failures = new Map(report?.failures ?? []);
     const replaced = new Set(files.flatMap(file => failures.get(file) ?? []));
     for (const file of files) failures.delete(file);
-    const results = retrying ? report.results.filter(r => !replaced.has(r)) : [];
+    const results = retrying ? report.results.filter(r => !replaced.has(r)) : [...failures.values()].flat();
     let gain = retrying ? report.gain : 0;
     const record = (file: File, incoming: UploadResult[]) => {
       // 같은 ZIP을 다시 보내면 먼저 읽은 파일도 same으로 온다. 그 파일의 확인 안내와 성공 건수를 유지한다.
@@ -137,7 +138,7 @@ export function UploadProvider({ children }: { children: ReactNode }) {
           if (password && index < files.length) form.append("password", password);
           form.append("files", file, file.name);
           try {
-            const { results: rows, state } = await call<{ results: UploadResult[]; state: Box }>("POST", "/api/documents", form);
+            const { results: rows, state } = await call<{ results: UploadResult[]; state: Box }>("POST", "/api/documents", form, mode);
             if (!rows.length || state.mode !== mode) throw new ConnectionError();
             publish(state);
             gain += gainOf(before, state);
@@ -202,10 +203,11 @@ export function UploadProvider({ children }: { children: ReactNode }) {
     };
   }, [ready, send]);
 
-  const dismissManual = () => { if (mode) setReports(previous => ({ ...previous, [mode]: undefined })); };
+  const clearReport = () => { if (mode) setReports(previous => ({ ...previous, [mode]: undefined })); };
+  const dismissManual = () => { if (!report?.failures.size) clearReport(); };
   const value: UploadContext = {
     busy: progress ? batch.current.length : 0, progress, report: combined, dragging, send, hometax, pick: () => input.current?.click(),
-    dismissManual, dismiss: () => { dismissManual(); hometax?.dismiss(); },
+    dismissManual, dismiss: () => { clearReport(); hometax?.dismiss(); },
   };
 
   return (

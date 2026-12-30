@@ -17,3 +17,12 @@
 - 만나서 결제한 카드는 가게 단말기면 홈택스에 있고 배달대행사 단말기면 없다(같은 안내). 자료만으로 가릴 수 없어 확인을 받는다.
 - 대행사는 결제수단별 금액을 월별로 따로 낸다. [부가가치세법 제75조](https://law.go.kr/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1031739911)와 [전자상거래 등 관련 자료제출에 관한 고시 제3·4·7·18조](https://www.law.go.kr/LSW/flDownload.do?flSeq=155865287). 가게 이름으로 발행한 현금영수증은 여기서 빠진다. 홈택스의 "판매(결제)대행 자료"가 이 금액이므로 앱 자료를 함께 올렸을 때 더하지 않는다. [홈택스 화면 안내](https://bsbsc.kr/api/v1/resources/business_posting/28081)에는 신용카드 표와 대행 표가 따로 있다. 대행 표의 정확한 열 이름은 공개 자료에서 확인하지 못해 전용 형식을 만들지 않았다.
 - 결제 합계만 있는 자료(홈택스 카드, 쿠팡이츠, 토스페이먼츠, 포스, 여신금융협회)는 부가가치세법 제29조 제7항에 따라 부가세가 든 금액으로 나눈다. 면세사업자는 나누지 않는다. 면세 매출이 섞인 일반과세자는 거래에서 부가세를 고칠 수 있다.
+
+## 자동 수신을 허용한 판매자 사이트
+
+- [배민셀프서비스](https://ceo.baemin.com/guide/6285)에서 연결하는 self.baemin.com
+- [쿠팡이츠 사장님 포털](https://store.coupangeats.com/)의 store.coupangeats.com
+- [스마트스토어센터 도움말](https://help.sell.smartstore.naver.com/faq/content.help?faqId=4904)에서 연결하는 sell.smartstore.naver.com
+- [토스페이먼츠 개발자센터](https://docs.tosspayments.com/resources/glossary/dashboard)에서 연결하는 app.tosspayments.com
+
+토스포스는 [매출 리포트 안내](https://guide.tossplace.com/operate/sales-report)에서 다운로드하는 웹사이트 주소까지 확인되지 않아 직접 올리기를 사용한다.
