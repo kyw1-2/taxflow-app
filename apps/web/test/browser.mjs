@@ -1,39 +1,45 @@
-// node --import tsx apps/web/test/browser.mjs [flow ...] — 실제 API를 전혀 쓰지 않는 합성 장부 시험
+// node --import tsx apps/web/test/browser.mjs [flow ...] — 임시 장부와 임의 포트에서만 실행한다.
 import assert from "node:assert/strict";
 import path from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { chromium } from "playwright-core";
-import { createServer } from "vite";
+import { build } from "vite";
 import { createDemoBook, createDemoPersonal } from "@taxflow/tax-core";
 import * as flows from "./flows.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
-const today = "2026-10-14";
 const tests = ["family", "reviews", "lockedFiles", "materials", "cash", "copyForms", "profile", "home", "transfer"];
-const server = await createServer({ root, configFile: false, envDir: false, server: { host: "127.0.0.1", port: 0, hmr: false } });
-let browser;
+const temp = mkdtempSync(path.join(root, ".browser-"));
+const outDir = path.join(temp, "dist");
+let browser, server;
 try {
-  await server.listen();
-  const base = new URL(server.resolvedUrls.local[0]).origin;
+  Object.assign(process.env, { TAXFLOW_NO_AUTOSTART: "1", TAXFLOW_SHARED: "0", TAXFLOW_ROOT: path.resolve(root, "../.."),
+    TAXFLOW_DATA_DIR: path.join(temp, "data"), TAXFLOW_WEB_DIST: outDir });
+  await build({ root, configFile: false, envDir: false, logLevel: "error", build: { outDir, target: "es2022" } });
+  const { buildServer } = await import("../../../services/api/src/server.ts");
+  const { saveWorkspace, saveOriginal, todayKst } = await import("../../../services/api/src/store.ts");
+  server = await buildServer();
+  const base = await server.listen({ host: "127.0.0.1", port: 0 });
   const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find(p => p && existsSync(p));
   browser = await chromium.launch({ executablePath });
   for (const name of process.argv.length > 2 ? process.argv.slice(2) : tests) {
     assert.ok(tests.includes(name), name);
-    const state = { today, mode: "business", business: createDemoBook(today), personal: createDemoPersonal(today), shared: false, appVersion: "test" };
-    const page = await browser.newPage({ viewport: { width: 1280, height: 844 }, locale: "ko-KR", reducedMotion: "reduce" });
-    page.setDefaultTimeout(6000);
+    const today = todayKst();
+    const state = { version: 2, mode: "business", business: createDemoBook(today), personal: createDemoPersonal(today) };
+    const seed = () => saveWorkspace(null, state);
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: "ko-KR", reducedMotion: "reduce" });
+    page.setDefaultTimeout(10000);
     const errors = [];
     page.on("pageerror", error => { console.error(error.message); errors.push(error.message); });
-    await page.route("**/*", route => {
-      const { origin, pathname } = new URL(route.request().url());
-      if (origin !== base) return route.abort();
-      if (pathname === "/api/state") return route.fulfill({ json: state });
-      if (pathname.startsWith("/api/")) { errors.push(pathname); return route.abort(); }
-      return route.continue();
-    });
+    await page.route("**/*", route => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
+    const api = async (url, data) => {
+      const response = await page.request.fetch(base + url, { method: data ? "POST" : "GET", data });
+      assert.ok(response.ok(), `${url}: ${response.status()}`);
+      return response.json();
+    };
     const look = async (label, target) => {
       await page.addStyleTag({ content: '* { transition: none !important }' });
-      for (const [width, colorScheme] of [[390, "light"], [1280, "dark"], [390, "dark"], [1280, "light"]]) {
+      for (const [width, colorScheme] of [[1280, "light"], [1280, "dark"], [390, "dark"], [390, "light"]]) {
         await page.setViewportSize({ width, height: 844 });
         await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
         await page.evaluate(() => document.fonts.ready);
@@ -52,12 +58,13 @@ try {
         }
       }
     };
-    await flows[name]({ page, base, state, look });
+    await flows[name]({ page, base, state, today, seed, saveOriginal, api, look });
     assert.deepEqual(errors, []);
     await page.close();
     console.log(`✓ ${name}`);
   }
 } finally {
   await browser?.close();
-  await server.close();
+  await server?.close();
+  if (path.dirname(temp) === root && /^\.browser-\w{6}$/.test(path.basename(temp))) rmSync(temp, { recursive: true, force: true });
 }
