@@ -61,6 +61,8 @@ function toEntry(book: Book, draft: Draft, docId: string): Entry {
 export function isSame(a: Entry, b: Entry): boolean {
   if (a.date !== b.date || a.direction !== b.direction || a.total !== b.total) return false;
   if ([a,b].some(row => row.check && row.check !== REFUND_CHECK && row.check !== CONFLICT)) return false;
+  // 수기 매출은 월 합계일 수 있어 원본에 합치지 않고 별도로 대조한다.
+  if (a.direction === "sale" && (a.manual || b.manual)) return false;
   if (!sameCard(a.cardNo, b.cardNo)) return false;
   if (a.approvalNo && b.approvalNo) {
     if (approvalKey(a.approvalNo) !== approvalKey(b.approvalNo)) return false;
@@ -190,6 +192,7 @@ export function addManual(book: Book, { merchant, ...draft }: ManualDraft): Entr
   }, "");
   const added: Entry = { ...entry, docIds: [], manual: true };
   if (sale) added.reason = "직접 적은 판 돈이에요.";
+  else if (added.evidence === "etc") added.reason = "증빙이 없어 장부에만 남겨요.";
   book.entries.push(added);
   settleManual(book);
   reconcileLedger(book);
@@ -201,14 +204,29 @@ export function settleManual(book: Book) {
   const rows = book.entries.filter(entry => entry.manual && entry.direction === "sale");
   if (!rows.length) return;
   const slip = (entry: Entry) => entry.evidence === "card" ? "card" : entry.evidence.startsWith("cash_receipt") ? "cash" : null;
-  const month = (entry: Entry) => entry.date.slice(0, 7) + slip(entry);
-  const uploaded = new Set(book.entries.filter(e => e.docIds.length && e.direction === "sale" && slip(e)).map(month));
+  const sums = new Map<string, number>();
+  const daily = new Set<string>();
+  for (const e of book.entries) {
+    const kind = slip(e);
+    if (!kind || !e.docIds.length || e.direction !== "sale" || e.check) continue;
+    daily.add(e.date + "/" + e.total);
+    for (const date of [e.date,e.date.slice(0,7)]) {
+      for (const key of [date,date+kind]) sums.set(key,(sums.get(key) ?? 0)+e.total);
+    }
+  }
+  const overlaps = (e: Entry) => {
+    const month = e.date.slice(0,7);
+    if (slip(e)) return sums.has(month+slip(e));
+    if (!["etc","simple_receipt"].includes(e.evidence)) return false;
+    return daily.has(e.date+"/"+e.total) || [e.date,month].some(date =>
+      ["","card","cash"].some(kind => sums.get(date+kind) === e.total));
+  };
   for (const row of rows) {
     if (!row.amountEdited && !row.sources) {
       row.vat = book.profile.taxpayer === "exempt" || row.evidence === "invoice" ? 0 : Math.round(row.total / 11);
       row.supply = row.total - row.vat;
     }
-    if (!row.edited && !row.docIds.length && slip(row) && uploaded.has(month(row))) row.check ??= OVERLAP;
+    if (!row.separateSale && !row.docIds.length && overlaps(row)) row.check ??= OVERLAP;
     else if (row.check === OVERLAP) delete row.check;
   }
 }
@@ -395,6 +413,11 @@ export function patchEntry(book: Book, id: string, patch: EntryPatch): { entry: 
   if (!entry) return null;
   const { confirm, ...fields } = patch;
   if (entry.gift && patch.gift === undefined && Object.keys(fields).length) entry.gift.deducted = false;
+  if (entry.manual) {
+    if (confirm && entry.check === OVERLAP) entry.separateSale = true;
+    else if (["date","direction","evidence","supply","vat"].some(key => key in fields &&
+      fields[key as keyof typeof fields] !== entry[key as keyof Entry])) delete entry.separateSale;
+  }
   Object.assign(entry, fields);
   if (patch.supply !== undefined || patch.vat !== undefined) {
     entry.amountEdited = true;

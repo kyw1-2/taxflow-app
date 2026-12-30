@@ -48,6 +48,7 @@ export function members(data: Buffer, backup = 0): Member[] {
     const name = filename(raw,flags).replace(/\\/g,"/");
     const parts = name.split("/");
     const unsafe = !name || /^\/|^[A-Za-z]:|[\x00-\x1f]/.test(name) || parts.includes("..") || mode===0xa000;
+    if (unsafe && backup) throw invalid();
     if (!unsafe && (name.endsWith("/") || mode===0x4000 || parts.some(p=>p==="__MACOSX" || (backup ? p.startsWith("._") || p===".DS_Store" : p.startsWith("."))))) continue;
     if (!backup && files.length>=50) throw new ArchiveError("ZIP 안에 파일이 50개를 넘어요. 나눠 올려 주세요.");
     const limit = backup && parts.at(-1)==="workspace.json" ? 32*1024*1024 : FILE_BYTES;

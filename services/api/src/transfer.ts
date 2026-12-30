@@ -1,18 +1,20 @@
-import { randomUUID } from "node:crypto";
-import { copyFile, constants, mkdir, readFile, readdir, rename, rm, stat } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { lstat, mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { crc32 } from "node:zlib";
 import {
-  type Book, type Doc, type PersonalBook, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, businessForms, businessMaterials, createBook, createPersonalBook,
+  type Book, type Doc, type PersonalBook, DEDUCT_CATEGORIES, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, businessForms, businessMaterials, createBook, createPersonalBook,
   personalForms, personalMaterials, personalQuestions,
 } from "@taxflow/tax-core";
 import { z } from "zod";
 import { ArchiveError, type Member, members } from "./archive";
-import { type Mode, type Workspace, DATA_DIR, REPO_ROOT, readOriginal, saveOriginal, todayKst } from "./store";
-import { refreshTables } from "./upload";
+import { type Mode, type Workspace, DATA_DIR, REPO_ROOT, syncDirectory, readRegular, readOriginal, saveOriginal, todayKst } from "./store";
+import { MAX_DOCS, MAX_SHARED_DOCS, refreshTables } from "./upload";
 
 /** 받은 원본 크기 합계의 한도. 백업 하나를 메모리에 올려 읽을 수 있는 크기로 둔다. */
 export const backupLimit = (visitor: string | null) => (visitor ? 160 : 1024) * 1024 * 1024;
+const matches = (doc: Pick<Doc,"size"|"sha256">, data: Buffer) =>
+  doc.size === data.length && createHash("sha256").update(data).digest("hex") === doc.sha256;
 const notBackup = "TaxFlow에서 받은 장부 백업이 아니에요.";
 
 function header(signature: number, name: Buffer, data: { crc: number; size: number }, offset?: number) {
@@ -63,8 +65,9 @@ export function backup(visitor: string | null, workspace: Workspace, mode: Mode)
     yield { name: "workspace.json", data: Buffer.from(JSON.stringify({ version: 2, mode, [mode]: book })) };
     for (const doc of book.docs) {
       for (const [id, label] of [[doc.id, ` ${doc.name}`], [doc.previewId, ""]] as const) {
-        const data = id && await readOriginal(visitor, id).catch(() => null);
-        if (data) yield { name: `originals/${id}${label}`, data };
+        if (!id || (book.demo && !doc.size)) continue;
+        const data = await readOriginal(visitor, id);
+        yield { name: `originals/${id}${label.replace(/[\\/\x00-\x1f]/g," ")}`, data };
       }
     }
   }
@@ -73,25 +76,45 @@ export function backup(visitor: string | null, workspace: Workspace, mode: Mode)
 
 const key = z.string().regex(/^[\w-]{1,80}$/);
 const amount = z.number().refine(Number.isSafeInteger);
+const materialSkips = z.record(z.string(),z.array(key)).optional();
+const value = z.number().int().nonnegative().nullable();
+const yes = z.boolean().nullable();
+const businessAnswers = z.looseObject({
+  selfFiling:yes,children:value,dependents:value,pensionSavings:value,retirementPension:value,
+  yellowUmbrella:value,nationalPension:value,healthInsurance:value,incomePrepaid:value,vatPrepaid:value,
+  consumerFacing:yes,vehicle:z.enum(["passenger","deductible"]).nullable(),
+}).partial();
+const personalAnswers = z.looseObject({
+  selfFiling:yes,job:z.enum(["employee","freelancer","both"]).nullable(),gross:value,withheld:value,
+  spouse:yes,olderChildren:value,youngerChildren:value,newborn:value,parents:value,seniors:value,
+  disabled:value,married:yes,noHouse:yes,smallCompany:z.enum(["youth","other","no"]).nullable(),
+  freelanceCode:z.string().nullable(),bigFreelance:yes,
+}).partial();
 const line = { id: key, docIds: z.array(key).max(200), date: z.string().max(10), reason: z.string().optional(), check: z.string().optional() };
 const docs = z.array(z.looseObject({
-  id: key, previewId: key.optional(), name: z.string().max(400), ext: z.string().max(20), size: z.number(), sha256: z.string(), type: z.string(),
+  id: key, previewId: key.optional(), name: z.string().max(400).regex(/^[^\\/\x00-\x1f]+$/), ext: z.string().max(20), size: z.number().int().nonnegative(), sha256: z.string(), type: z.string(),
   status: z.enum(["done", "check", "failed"]), message: z.string(), entryCount: z.number(), duplicateCount: z.number(),
   fields: z.array(z.object({ label: z.string(), value: z.string() })),
-})).max(2_000);
+})).max(MAX_DOCS);
 const year = z.number().int().min(2000).max(2100);
 const businessSchema = z.looseObject({
   period: z.object({ year, half: z.union([z.literal(1), z.literal(2)]) }), docs,
-  profile: z.looseObject({}), answers: z.looseObject({}), learned: z.record(z.string(), z.looseObject({})),
+  version:z.literal(2).optional(), demo:z.boolean().optional(), materialSkips,
+  profile: z.object({taxpayer:z.enum(["general","exempt","simplified"]).optional()}).catchall(z.string()),
+  answers:businessAnswers, pastAnswers:z.record(z.string(),businessAnswers).optional(),
+  pastVat:z.record(z.string(),value).optional(), vatFilingDates:z.record(z.string(),z.iso.date()).optional(),
+  learned: z.record(z.string(), z.looseObject({})),
   entries: z.array(z.looseObject({
     ...line, merchant: z.string(), direction: z.enum(["sale", "purchase"]), evidence: z.enum(Object.keys(EVIDENCE_LABEL)),
     supply: amount, vat: amount, total: amount, account: z.enum(["sales", ...EXPENSE_ACCOUNTS]), use: z.enum(["business", "personal", "ask"]),
-  })).max(200_000),
+  }).refine(e => !!e.check || (e.supply + e.vat === e.total && z.iso.date().safeParse(e.date).success))).max(200_000),
 });
 const personalSchema = z.looseObject({
-  year, docs, person: z.looseObject({}), answers: z.looseObject({}),
-  pays: z.array(z.looseObject({ ...line, gross: amount, tax: amount })).max(20_000),
-  items: z.array(z.looseObject({ ...line, name: z.string(), category: z.string(), amount })).max(200_000),
+  version:z.literal(2).optional(), demo:z.boolean().optional(), materialSkips,
+  year, docs, person: z.record(z.string(),z.string()), answers:personalAnswers,
+  pastAnswers:z.record(z.string(),personalAnswers).optional(),
+  pays: z.array(z.looseObject({ ...line, kind:z.enum(["yearly","freelance","payslip"]), payer:z.string(), payerNo:z.string().optional(), gross: amount, tax: amount, settledTax:amount.optional(), pension:amount, health:amount, employment:amount })).max(20_000),
+  items: z.array(z.looseObject({ ...line, name: z.string(), category: z.enum(DEDUCT_CATEGORIES), amount })).max(200_000),
 });
 const fileSchema = z.looseObject({
   version: z.literal(2), mode: z.enum(["business", "personal"]).nullish(), business: businessSchema.optional(), personal: personalSchema.optional(),
@@ -100,26 +123,71 @@ const fileSchema = z.looseObject({
 /** 백업이나 예전 `.data` 폴더를 묶은 ZIP에서 장부를 읽는다. 끝까지 읽히고 계산까지 돼야 돌려준다. */
 export async function readBackup(data: Buffer, limit: number) {
   const files = members(data, limit);
-  const state = files.filter(file => file.name.split("/").at(-1) === "workspace.json").sort((a, b) => a.name.length - b.name.length)[0];
-  if (!state) throw new ArchiveError(notBackup);
+  const states = files.filter(file => file.name.split("/").at(-1) === "workspace.json");
+  const state = states[0];
+  if (!state || states.length !== 1 || files.some(file=>file.name.split("/").includes("visitors"))) throw new ArchiveError(notBackup);
   const base = state.name.slice(0, -"workspace.json".length);
   let parsed: z.infer<typeof fileSchema>;
-  try { parsed = fileSchema.parse(JSON.parse((await state.read()).toString("utf8"))); } catch { throw new ArchiveError(notBackup); }
+  try {
+    parsed = fileSchema.parse(JSON.parse((await state.read()).toString("utf8"), (key,value) => {
+      if (["__proto__","prototype","constructor"].includes(key)) throw new ArchiveError(notBackup);
+      return value;
+    }));
+  } catch { throw new ArchiveError(notBackup); }
 
   // 아이디는 파일 이름이 되므로 받은 값을 쓰지 않고 새로 매긴다.
   const ids = new Map<string, string>();
-  const all = [...parsed.business?.docs ?? [], ...parsed.personal?.docs ?? []];
-  for (const doc of all) for (const id of [doc.id, doc.previewId]) if (id) ids.set(id, randomUUID());
-  const renamed = JSON.parse(JSON.stringify({ business: parsed.business, personal: parsed.personal }), (_key, value) =>
-    typeof value === "string" ? ids.get(value) ?? value : value) as { business?: Book; personal?: PersonalBook };
+  const renamed = parsed as unknown as { business?: Book; personal?: PersonalBook };
+  const expected = new Map<string,Doc>();
+  for (const b of [renamed.business,renamed.personal]) {
+    if (!b) continue;
+    const local = new Map<string,string>();
+    const renameId = (old: string) => {
+      if (ids.has(old)) throw new ArchiveError(notBackup);
+      const id = randomUUID();
+      ids.set(old,id);
+      return id;
+    };
+    for (const doc of b.docs) {
+      const old = doc.id;
+      doc.id = renameId(old);
+      local.set(old,doc.id);
+      if (doc.previewId) doc.previewId = renameId(doc.previewId);
+      if (!b.demo || doc.size) expected.set(doc.id,doc);
+    }
+    // 상호, 회사명, 거래 번호 등 우연히 원본 번호와 같은 문자열은 바꾸지 않는다.
+    const reference = (old: string) => {
+      if (ids.has(old) && !local.has(old)) throw new ArchiveError(notBackup);
+      return local.get(old) ?? old;
+    };
+    for (const row of "entries" in b ? b.entries : [...b.pays,...b.items]) row.docIds = row.docIds.map(reference);
+    const refs = "entries" in b ? b.entries.map(e=>e.sources) :
+      [...b.pays.map(p=>p.details),...b.items.map(i=>i.bundleAmounts)];
+    for (const group of refs) {
+      if (group === undefined) continue;
+      if (!Array.isArray(group)) throw new ArchiveError(notBackup);
+      for (const s of group) {
+        if (typeof s?.docId !== "string") throw new ArchiveError(notBackup);
+        s.docId = reference(s.docId);
+      }
+    }
+  }
   const today = todayKst();
   const next: Partial<Pick<Workspace, "business" | "personal">> = {};
   // 예전 폴더에는 두 장부가 같이 있다. 쓰지 않은 빈 쪽은 지금 장부를 지우지 않게 뺀다.
-  if (renamed.business && (parsed.mode === "business" || renamed.business.docs.length || renamed.business.entries.length)) {
+  const used = (book: Book | PersonalBook) =>
+    book.docs.length || Object.values(book.answers).some(v=>v!=null) ||
+    Object.values(book.pastAnswers ?? {}).some(a=>Object.values(a).some(v=>v!=null)) ||
+    Object.keys(book.materialSkips ?? {}).length ||
+    ("entries" in book ? book.entries.length || Object.entries(book.profile).some(([k,v])=>k==="taxpayer" ? v!=="general" : !!v) ||
+      Object.keys(book.vatFilingDates ?? {}).length || Object.values(book.pastVat ?? {}).some(v=>v!=null) || Object.keys(book.learned).length :
+      book.items.length || book.pays.length || Object.values(book.person).some(Boolean) ||
+      Object.values(book.pastEmployers ?? {}).some(p=>p.company || p.companyNo));
+  if (renamed.business && (parsed.mode === "business" || used(renamed.business))) {
     const empty = createBook(today);
     next.business = { ...empty, ...renamed.business, profile: { ...empty.profile, ...renamed.business.profile }, answers: { ...empty.answers, ...renamed.business.answers } };
   }
-  if (renamed.personal && (parsed.mode === "personal" || renamed.personal.docs.length || renamed.personal.items.length || renamed.personal.pays.length)) {
+  if (renamed.personal && (parsed.mode === "personal" || used(renamed.personal))) {
     const empty = createPersonalBook(today);
     next.personal = { ...empty, ...renamed.personal, person: { ...empty.person, ...renamed.personal.person }, answers: { ...empty.answers, ...renamed.personal.answers } };
   }
@@ -130,24 +198,39 @@ export async function readBackup(data: Buffer, limit: number) {
     if (next.business) { businessForms(next.business); businessMaterials(next.business, today); }
     if (next.personal) { personalForms(next.personal); personalQuestions(next.personal); personalMaterials(next.personal, today); }
   } catch { throw new ArchiveError(notBackup); }
-  const originals = files.flatMap((file): [string, Member][] => {
-    const id = file.name.startsWith(`${base}originals/`) ? ids.get(file.name.slice(base.length + 10).split(" ")[0]!) : undefined;
-    return id ? [[id, file]] : [];
-  });
+  const originals = new Map<string,Member>();
+  for (const file of files) {
+    if (!file.name.startsWith(base+"originals/")) continue;
+    const leaf = file.name.slice(base.length+10);
+    if (leaf.includes("/")) throw new ArchiveError(notBackup);
+    const id = ids.get(leaf.split(" ")[0]!);
+    if (!id) continue; // 예전 폴더의 삭제 대기 원본
+    if (originals.has(id)) throw new ArchiveError(notBackup);
+    originals.set(id,file);
+  }
+  for (const [id,doc] of expected) if (originals.get(id)?.size !== doc.size) throw new ArchiveError(notBackup);
   return {
     mode, books: next,
-    /** 장부를 바꾸기 전에 원본을 모두 저장한다. 하나라도 깨졌으면 여기서 멈춘다. */
     async save(visitor: string | null) {
-      for (const [id, file] of originals) await saveOriginal(visitor, id, await file.read());
-      const saved = new Set(originals.map(([id]) => id));
-      const books: { docs: Doc[] }[] = [next.business, next.personal].filter(book => book !== undefined);
-      for (const doc of books.flatMap(book => book.docs)) if (doc.previewId && !saved.has(doc.previewId)) delete doc.previewId;
+      if (visitor && [next.business,next.personal].some(b=>b && b.docs.length>MAX_SHARED_DOCS)) {
+        throw new ArchiveError("보관함에 넣을 수 있는 파일 수를 넘었어요.");
+      }
+      for (const [id,file] of originals) {
+        const data = await file.read();
+        const doc = expected.get(id);
+        if (doc && !matches(doc,data)) throw new ArchiveError(notBackup);
+        await saveOriginal(visitor,id,data);
+      }
+      for (const doc of expected.values()) if (doc.previewId && !originals.has(doc.previewId)) delete doc.previewId;
     },
   };
 }
 
 const RELEASE = /^taxflow-\d+(?:\.\d+)+(?: \d+)?$/;
-const text = (file: string) => readFile(file, "utf8").catch(() => null);
+const infoOf = (file: string) => lstat(file).catch((error: NodeJS.ErrnoException) => {
+  if (error.code === "ENOENT") return null;
+  throw error;
+});
 
 /**
  * 새 버전을 처음 켰는데 옆에 예전 버전 폴더가 있으면 가장 최근에 쓴 장부를 복사해 이어 쓴다.
@@ -155,38 +238,73 @@ const text = (file: string) => readFile(file, "utf8").catch(() => null);
  */
 export async function inheritLedger(root = REPO_ROOT, dir = DATA_DIR): Promise<string | null> {
   if (dir !== path.join(root, ".data") || !RELEASE.test(path.basename(root))) return null;
-  if ((await readdir(dir).catch(() => [])).length) return null;
+  const current = await infoOf(dir);
+  if (current && (!current.isDirectory() || (await readdir(dir)).length)) return null;
   const parent = path.dirname(root);
   const found: { from: string; name: string; at: number }[] = [];
   for (const name of await readdir(parent).catch(() => [] as string[])) {
     if (name === path.basename(root) || !RELEASE.test(name)) continue;
     const from = path.join(parent, name, ".data");
-    const info = await stat(path.join(from, "workspace.json")).catch(() => null);
+    if (!(await infoOf(path.join(parent,name)))?.isDirectory() || !(await infoOf(from))?.isDirectory()) continue;
+    const info = await infoOf(path.join(from, "workspace.json"));
     if (info?.isFile()) found.push({ from, name, at: info.mtimeMs });
   }
   const latest = found.sort((a, b) => b.at - a.at)[0];
   if (!latest) return null;
-  const draft = `${dir}.part`;
-  const source = path.join(latest.from, "workspace.json");
-  try {
-    for (let tries = 0; tries < 3; tries += 1) {
-      await rm(draft, { recursive: true, force: true });
-      await mkdir(path.join(draft, "originals"), { recursive: true, mode: 0o700 });
-      const before = await text(source);
-      if (before === null || (JSON.parse(before) as Workspace).version !== 2) return null;
-      await copyFile(source, path.join(draft, "workspace.json"));
-      for (const id of await readdir(path.join(latest.from, "originals")).catch(() => [] as string[])) {
-        await copyFile(path.join(latest.from, "originals", id), path.join(draft, "originals", id), constants.COPYFILE_FICLONE).catch((error: NodeJS.ErrnoException) => {
-          if (error.code !== "ENOENT") throw error;
-        });
-      }
-      // 예전 앱이 아직 켜져 있어 그사이 장부가 바뀌었으면 다시 복사한다.
-      if (await text(source) !== before || await text(path.join(draft, "workspace.json")) !== before) continue;
-      await rename(draft, dir);
-      return latest.name;
+  const source = path.join(latest.from,"workspace.json");
+  // 복사 중단 후 남은 임시 폴더는 입력으로 쓰지 않는다. 동시에 켠 앱과 작업 공간을 공유하지 않는다.
+  await mkdir(root,{recursive:true});
+  await rm(dir+".part",{recursive:true,force:true});
+  for (const name of await readdir(root)) {
+    const pid = name.match(/^\.data\.part-(\d+)-[a-zA-Z0-9]{6}$/)?.[1];
+    if (!pid) continue;
+    try { process.kill(Number(pid),0); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code==="ESRCH") await rm(path.join(root,name),{recursive:true,force:true});
     }
-    return null;
-  } finally {
-    await rm(draft, { recursive: true, force: true }).catch(() => undefined);
   }
+  for (let retry=0; retry<3; retry++) {
+    const before = await readRegular(source);
+    const draft = await mkdtemp(dir+".part-"+process.pid+"-");
+    try {
+      const parsed = fileSchema.parse(JSON.parse(before.toString("utf8")));
+      if (!parsed.business || !parsed.personal) throw new Error(notBackup);
+      const dest = path.join(draft,"originals");
+      await mkdir(dest,{mode:0o700});
+      const origin = path.join(latest.from,"originals");
+      const originalDir = await infoOf(origin);
+      if (originalDir && !originalDir.isDirectory()) throw new Error(notBackup);
+      for (const book of [parsed.business,parsed.personal]) {
+        for (const doc of book.docs) {
+          if (book.demo && !doc.size) continue;
+          for (const id of [doc.id,doc.previewId]) {
+            if (!id) continue;
+            const data = await readRegular(path.join(origin,id));
+            if (id===doc.id && !matches(doc,data)) {
+              throw new Error(notBackup);
+            }
+            await writeFile(path.join(dest,id),data,{flag:"wx",mode:0o600,flush:true});
+          }
+        }
+      }
+      await syncDirectory(dest);
+      // 삭제 직전의 임시 복원본은 새 앱으로 옮기지 않는다.
+      const {before: _undo,...snapshot} = parsed;
+      await writeFile(path.join(draft,"workspace.json"),JSON.stringify(snapshot),{mode:0o600,flush:true});
+      await syncDirectory(draft);
+      if (!(await readRegular(source)).equals(before)) continue;
+      try { await rename(draft,dir); }
+      catch (error) {
+        if ((await infoOf(path.join(dir,"workspace.json")))?.isFile()) return null;
+        throw error;
+      }
+      await syncDirectory(root);
+      return latest.name;
+    } catch (error) {
+      if ((await readRegular(source)).equals(before)) throw error;
+    } finally {
+      await rm(draft,{recursive:true,force:true});
+    }
+  }
+  throw new Error("복사하는 동안 장부가 계속 바뀌었어요.");
 }

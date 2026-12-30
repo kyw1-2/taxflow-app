@@ -1,9 +1,9 @@
 import { expect, it, vi } from "vitest";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { PDFFont } from "pdf-lib";
-import { renderForm } from "../../../../services/api/src/forms-pdf";
+import { renderForm, renderAllForms } from "../../../../services/api/src/forms-pdf";
 import type { Workspace } from "../../../../services/api/src/store";
-import { businessForms, createBook, createPersonalBook, personalForms, type Entry, type FormId } from "../index";
+import { addManual, settleManual, businessForms, createBook, createPersonalBook, personalForms, type Entry, type FormId } from "../index";
 
 const date = "2026-09-21";
 const fresh = (): Workspace => ({ version: 2, mode: "business", business: createBook(date), personal: createPersonalBook(date) });
@@ -173,3 +173,87 @@ it("면세 계산서 발급·수취액은 부가세 89·90번에만 넣고 보�
     expect.soft(two!.at(y, 756)).toBe(String(entry(i).supply));
   }
 });
+
+it("제40호(4) 지급처별 급여·결정세액과 4천만원 초과율을 일반율 칸과 별지에서 대조", async () => {
+  const state = fresh();
+  state.mode = "personal";
+  const b = state.personal;
+  b.answers.freelanceCode = "940909";
+  const pay = { docIds: [], date, pension: 0, health: 0, employment: 0, tax: 100 };
+  for (let i=1; i<=7; i++) {
+    b.pays.push({ ...pay, id: "w"+i, payer: "회사"+i, kind: "yearly", gross: i*1_000_000, settledTax: i*10 });
+    b.pays.push({ ...pay, id: "f"+i, payer: "외주"+i, kind: "freelance", gross: 7_000_000 });
+  }
+  b.pays.push({ ...pay, id:"m", payer:"월급", kind:"payslip", gross:1_000_000 });
+  const pages = await read("income-simple",state);
+  expect(pages).toHaveLength(5);
+  let wage = 0, cost = 0, freeTax = 0;
+  for (let i=0; i<7; i++) {
+    const y = 193 + 20*(i%6);
+    const at = pages[2 + Math.floor(i/6)]!.at;
+    expect(at(y,204,286)).toBe("회사"+(i+1));
+    expect(+at(y,406,532)).toBe((i+1)*1_000_000);
+    expect(+at(y,740,828)).toBe((i+1)*10);
+    wage += +at(y,661,740);
+  }
+  for (let i=0; i<8; i++) {
+    const y = 1156 + 20*(i%6);
+    const at = pages[i<6 ? 1 : 4]!.at;
+    expect(at(y,507,551)).toBe(i<6 ? "64.1" : "49.7");
+    expect(at(y,552,595)).toBe("");
+    cost += +at(y,596,665);
+    freeTax += +at(y,760,828);
+  }
+  expect([cost,freeTax,wage]).toEqual([30_113_000,700,18_550_000]);
+});
+
+it("같은 지급처 합산과 정확히 4천만원인 경우 초과 행 없음", async () => {
+  const state = fresh();
+  state.mode = "personal";
+  for (const id of ["a","b"]) state.personal.pays.push({id, docIds:[], date, kind:"freelance", payer:"한곳",
+    gross:20_000_000, tax:600_000, pension:0,health:0,employment:0});
+  const [,page] = await read("income-simple",state);
+  expect(page!.at(1156,437,506)).toBe("40000000");
+  expect(page!.at(1176)).toBe("");
+});
+
+it("장부를 고르기 전에는 묶음 신고서를 만들지 않는다", async () => {
+  expect(await renderAllForms({...fresh(),mode:null})).toBeNull();
+});
+
+it("수기 매출의 4번·총수입과 묶음 PDF 전 페이지를 개별 서식 순서대로 대조", async () => {
+  const state = fresh();
+  const book = state.business;
+  addManual(book,{ date, direction:"sale", total:110000, merchant:"", evidence:"etc" });
+  const [vat] = await read("vat",state);
+  expect(vat!.at(408,460,645)).toBe("100000");
+  expect(vat!.at(408,700)).toBe("10000");
+  const [,income] = await read("income",state);
+  expect(income!.at(395,280,421)).toBe("100000");
+  const text = async (bytes: Uint8Array) => {
+    const task = getDocument({data:bytes,verbosity:0});
+    try {
+      const pdf = await task.promise;
+      const pages = [];
+      for (let i=1; i<=pdf.numPages; i++) {
+        const p = await pdf.getPage(i);
+        pages.push((await p.getTextContent()).items.map(t=>"str" in t ? t.str : "").join(""));
+      }
+      return pages;
+    } finally { await task.destroy(); }
+  };
+  for (const mode of ["business","personal"] as const) {
+    state.mode = mode;
+    const all = await renderAllForms(state);
+    const expected = [];
+    for (const f of mode==="business" ? businessForms(book) : personalForms(state.personal)) {
+      expected.push(...await text((await renderForm(f.id,state)).bytes));
+    }
+    expect(await text(all!.bytes)).toEqual(expected);
+  }
+  book.profile.taxpayer = "exempt";
+  settleManual(book);
+  state.mode = "business";
+  expect(businessForms(book).some(f=>f.id==="vat")).toBe(false);
+  expect((await read("income",state))[1]!.at(395,280,421)).toBe("110000");
+},15000);

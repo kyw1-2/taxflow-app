@@ -55,3 +55,33 @@ it("LibreOffice가 엑셀 2007 방식으로 잠근 파일도 연다", async () =
   const read = await readDocument(locked, "카드.xlsx", { passwords: ["900131"] });
   expect(JSON.stringify(read)).toContain("한빛문구");
 });
+
+it("암호 엑셀의 길이·무결성·매개변수가 손상되면 표를 반환하지 않는다", () => {
+  const source = lock(plain(),"sample");
+  for (const test of ["length","content","parameters"]) {
+    const box = XLSX.CFB.read(source,{type:"buffer"});
+    const stream = XLSX.CFB.find(box,test === "parameters" ? "/EncryptionInfo" : "/EncryptedPackage")!;
+    const data = Buffer.from(stream.content);
+    if (test==="length") data.writeUInt32LE(1,4);
+    if (test==="content") data[88] ^= 1;
+    if (test==="parameters") data.write("15",data.indexOf('blockSize="16"')+11);
+    stream.content = data;
+    const changed = Buffer.from(XLSX.CFB.write(box,{type:"buffer"}) as Buffer);
+    expect.soft(()=>unlockWorkbook(changed,["sample"]),test).toThrow(/invalid workbook/);
+  }
+});
+
+it("암호를 푼 뒤에도 ZIP 목록·검사값·압축 한도와 다음 파일 격리 유지", async () => {
+  for (const test of ["counts","crc","size"]) {
+    const source = plain();
+    const end = source.lastIndexOf(Buffer.from("504b0506","hex"));
+    const central = source.readUInt32LE(end+16);
+    if (test==="counts") source.writeUInt16LE(1,end+8);
+    if (test==="crc") source[central+16] ^= 1;
+    if (test==="size") source.writeUInt32LE(68*1024*1024,central+24);
+    await expect.soft(readDocument(lock(source,"sample"),"합성.xlsx",{passwords:["sample"]}),test).rejects.toThrow(/압축/);
+  }
+  const locked = lock(plain(),"sample");
+  await expect(readDocument(locked,"합성.xlsx",{passwords:["sample"],timeoutMs:1})).rejects.toThrow(/시간/);
+  expect((await readDocument(plain(),"합성.xlsx")).kind).toBe("table");
+},15000);

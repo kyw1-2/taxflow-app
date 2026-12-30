@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, symlink, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import JSZip from "jszip";
 import { PDFDocument } from "pdf-lib";
-import { calculateIncome, calculateVat, type Book, type Entry } from "../index";
+import { createHash } from "node:crypto";
+import { createBook, createPersonalBook, calculateIncome, calculateVat, type Book, type Entry } from "../index";
 
 let dir: string;
 let app: FastifyInstance;
@@ -73,6 +74,7 @@ it("직접 적은 현금 매출은 부가세 신고서 (4)와 총수입에 한 �
 });
 
 it("직접 적은 지출과 같은 영수증을 올리면 하나로 합치고, 지우면 적은 값으로 돌아온다", async () => {
+  await send("POST", "/api/mode", { mode: "business" });
   await send("POST", "/api/clear", { mode: "business" });
   const manual = await write({ direction: "purchase", date: "2025-10-02", merchant: "한빛문구", total: 33_000 });
   const { state } = (await sendFile("/api/documents", "카드이용내역.csv", "카드이용내역\n이용일,가맹점,이용금액,공급가액,부가세\n2025-10-02,한빛문구,33000,30000,3000\n")).json();
@@ -90,6 +92,7 @@ it("신고서를 순서대로 이은 PDF 하나로 준다", async () => {
 });
 
 it("백업한 장부와 원본을 넣고 되돌린다", async () => {
+  await send("POST","/api/mode",{mode:"business"});
   const { state } = (await sendFile("/api/documents", "10월 카드.csv", "카드이용내역\n이용일,가맹점,이용금액\n2025-10-05,문구점,11000\n")).json();
   const doc = state.business.docs[0];
   const original = (await send("GET", `/api/documents/${doc.id}/file`)).rawPayload;
@@ -137,7 +140,10 @@ it("새 버전 폴더를 처음 켜면 가장 최근 장부를 복사하고 예�
   const make = async (version: string, name: string) => {
     const data = path.join(dir, `taxflow-${version}`, ".data");
     await mkdir(path.join(data, "originals"), { recursive: true });
-    await writeFile(path.join(data, "workspace.json"), JSON.stringify({ version: 2, name }));
+    const business = createBook("2026-02-01");
+    business.docs.push({id:"one",name,ext:"txt",size:Buffer.byteLength(name),sha256:createHash("sha256").update(name).digest("hex"),
+      uploadedAt:"2026-02-01",status:"done",type:"table",fields:[],message:"",entryCount:0,duplicateCount:0});
+    await writeFile(path.join(data, "workspace.json"), JSON.stringify({version:2,mode:"business",business,personal:createPersonalBook("2026-02-01")}));
     await writeFile(path.join(data, "originals", "one"), name);
     return data;
   };
@@ -155,4 +161,148 @@ it("새 버전 폴더를 처음 켜면 가장 최근 장부를 복사하고 예�
   expect((await readdir(old)).sort()).toEqual(["originals", "workspace.json"]);
   expect(await inheritLedger(root, data)).toBeNull();
   expect(await inheritLedger(path.join(dir, "내 폴더"), path.join(dir, "내 폴더", ".data"))).toBeNull();
+});
+
+it.each(["카드","현금영수증"])("%s 매출과 직접 적은 월 합계는 순서와 무관하게 한 번만 계산", async kind => {
+  await send("POST","/api/mode",{mode:"business"});
+  for (const first of [true,false]) {
+    await send("POST","/api/clear",{mode:"business"});
+    const add = () => write({date:"2025-09-30"});
+    if (first) await add();
+    const {state} = (await sendFile("/api/documents",kind+"매출.csv",
+      table("2025-09-10,거래처,50000,5000,55000,12345678\n2025-09-12,거래처,50000,5000,55000,12345679").replace("카드",kind))).json();
+    if (!first) await add();
+    const manual = (await business()).entries.find(e=>e.manual)!;
+    expect(manual.check).toContain("이미 들어");
+    await send("PATCH","/api/entries/"+manual.id,{merchant:"월 합계"});
+    const b = await business();
+    expect(calculateIncome(b).revenue).toBe(100000);
+    expect(calculateVat(b).lines["3"]?.vat).toBe(10000);
+    expect(calculateVat(b).lines["4"]?.vat).toBe(0);
+    await send("DELETE","/api/documents/"+state.business.docs[0].id);
+    expect(calculateVat(await business()).lines["4"]?.vat).toBe(10000);
+  }
+});
+it("증빙 없는 지출은 비용에서 제외", async () => {
+  await send("POST","/api/mode",{mode:"business"});
+  await send("POST","/api/clear",{mode:"business"});
+  const cost = await write({direction:"purchase",merchant:"문구점"});
+  await send("PATCH","/api/entries/"+cost.id,{use:"business",account:"supplies"});
+  expect(calculateIncome(await business()).expenseTotal).toBe(0);
+  expect((await business()).entries[0]?.id).toBe(cost.id);
+});
+it("직접 적은 거래는 예시로 덮이지 않는다", async () => {
+  await send("POST","/api/mode",{mode:"business"});
+  await send("POST","/api/clear",{mode:"business"});
+  const cost = await write({direction:"purchase",merchant:"문구점"});
+  expect((await send("POST","/api/demo",{mode:"business"})).statusCode).toBe(409);
+  expect((await business()).entries[0]?.id).toBe(cost.id);
+});
+
+it("원본이 없거나 바뀐 백업, 경로·보관함이 섞인 백업은 원상태로 거절", async () => {
+  await send("POST","/api/mode",{mode:"business"});
+  await send("POST","/api/clear",{mode:"business"});
+  await sendFile("/api/documents","매출.csv",table("2025-09-11,손님,50000,5000,55000,12345678"));
+  const before = await business();
+  const saved = (await send("GET","/api/backup.zip")).rawPayload;
+  for (const flaw of ["누락","변조","이름","방문자","금액","중복","유형"]) {
+    const zip = await JSZip.loadAsync(saved);
+    const file = Object.keys(zip.files).find(f=>f.startsWith("originals/"))!;
+    const state = JSON.parse(await zip.file("workspace.json")!.async("string"));
+    if (flaw==="누락") zip.remove(file);
+    if (flaw==="변조") zip.file(file,Buffer.alloc(before.docs[0]!.size));
+    if (flaw==="이름") state.business.docs[0].name="../../other";
+    if (flaw==="방문자") zip.file("visitors/other/workspace.json",JSON.stringify(state));
+    if (flaw==="금액") state.business.entries[0].total++;
+    if (flaw==="중복") state.business.docs.push(state.business.docs[0]);
+    if (flaw==="유형") state.business.profile.birth=123;
+    zip.file("workspace.json",JSON.stringify(state));
+    expect.soft((await sendFile("/api/restore","backup.zip",await zip.generateAsync({type:"nodebuffer"}))).statusCode,flaw).toBe(400);
+  }
+  expect(await business()).toEqual(before);
+});
+it("복원 시 문서 번호와 같은 상호는 바꾸지 않는다", async () => {
+  await send("POST","/api/mode",{mode:"business"});
+  await send("POST","/api/clear",{mode:"business"});
+  await sendFile("/api/documents","매출.csv",table("2025-09-11,손님,50000,5000,55000,12345678"));
+  const name = (await business()).docs[0]!.id;
+  await send("PATCH","/api/profile",{name});
+  const file = (await send("GET","/api/backup.zip")).rawPayload;
+  const response = await sendFile("/api/restore","backup.zip",file);
+  expect(response.json().business.profile.name).toBe(name);
+});
+
+it("이어받을 원본이 빠졌거나 링크이면 새 장부를 만들지 않고 다음 실행에서 재시도", async () => {
+  const parent = await mkdtemp(path.join(dir,"versions-"));
+  const old = path.join(parent,"taxflow-2.3.0",".data");
+  const root = path.join(parent,"taxflow-2.4.0");
+  const data = path.join(root,".data");
+  await mkdir(path.join(old,"originals"),{recursive:true});
+  await mkdir(root);
+  await send("POST","/api/mode",{mode:"business"});
+  await send("POST","/api/clear",{mode:"business"});
+  const raw = table("2025-09-11,손님,50000,5000,55000,12345678");
+  await sendFile("/api/documents","매출.csv",raw);
+  const snapshot = (await send("GET","/api/state")).json();
+  await writeFile(path.join(old,"workspace.json"),JSON.stringify(snapshot));
+  const file = path.join(old,"originals",snapshot.business.docs[0].id);
+  await expect(inheritLedger(root,data)).rejects.toThrow();
+  await writeFile(path.join(parent,"outside"),raw);
+  await symlink(path.join(parent,"outside"),file);
+  await expect(inheritLedger(root,data)).rejects.toThrow();
+  expect(await readdir(root)).not.toContain(".data");
+  await rm(file);
+  await writeFile(file,raw);
+  const results = await Promise.all([inheritLedger(root,data),inheritLedger(root,data)]);
+  expect(results.filter(Boolean)).toEqual(["taxflow-2.3.0"]);
+  expect(await readFile(path.join(data,"originals",path.basename(file)),"utf8")).toBe(raw);
+  expect(await readFile(file,"utf8")).toBe(raw);
+});
+
+it.each(["2.0","2.1","2.2","2.3"])("%s 폴더 백업에서 다른 장부의 직접 입력한 답도 복원", async version => {
+  await send("POST","/api/clear",{mode:"personal"});
+  const b = createBook("2025-11-01");
+  const p = createPersonalBook("2025-11-01");
+  p.answers.gross = 42000000;
+  p.answers.spouse = false;
+  if (version !== "2.0") b.answers.selfFiling = true;
+  if (version >= "2.2") p.pastAnswers = {2024:{...p.answers,gross:20000000}};
+  if (version === "2.3") b.vatFilingDates = {"2025-1":"2025-07-22"};
+  const zip = new JSZip();
+  zip.file("old/workspace.json",JSON.stringify({version:2,mode:"business",personal:p,business:b}));
+  const reply = await sendFile("/api/restore","old.zip",await zip.generateAsync({type:"nodebuffer"}));
+  expect(reply.json()).toMatchObject({mode:"business",business:b,personal:p});
+});
+
+it("문자 금액이나 범위 밖 과세 유형을 복원하지 않는다", async () => {
+  const before = await business();
+  for (const b of [{...before,profile:{...before.profile,taxpayer:"other"}},{...before,answers:{...before.answers,vatPrepaid:"123원"}}]) {
+    const zip = new JSZip();
+    zip.file("workspace.json",JSON.stringify({version:2,mode:"business",business:b}));
+    expect((await sendFile("/api/restore","test.zip",await zip.generateAsync({type:"nodebuffer"}))).statusCode).toBe(400);
+  }
+  expect(await business()).toEqual(before);
+});
+
+it("보관함끼리 같은 원본 번호도 분리하고 원본 폴더 밖은 읽지 않는다", async () => {
+  const store = await import("../../../../services/api/src/store");
+  const {readBackup} = await import("../../../../services/api/src/transfer");
+  const a = store.newVisitorId(), b = store.newVisitorId();
+  const id = "00000000-0000-4000-8000-000000000001";
+  await store.saveOriginal(b,id,Buffer.from("다른 합성 자료"));
+  const data = Buffer.from("첫 합성 자료");
+  const book = createBook("2026-03-10");
+  book.docs.push({id,name:"합성.csv",ext:"csv",size:data.length,sha256:createHash("sha256").update(data).digest("hex"),
+    uploadedAt:"2026-03-10",status:"done",type:"table",fields:[],message:"",entryCount:0,duplicateCount:0});
+  const zip = new JSZip();
+  zip.file("workspace.json",JSON.stringify({version:2,mode:"business",business:book}));
+  zip.file("originals/"+id,data);
+  const restored = await readBackup(await zip.generateAsync({type:"nodebuffer"}),1024*1024);
+  await restored.save(a);
+  const newId = restored.books.business!.docs[0]!.id;
+  expect(newId).not.toBe(id);
+  expect(await store.readOriginal(a,newId)).toEqual(data);
+  expect(String(await store.readOriginal(b,id))).toBe("다른 합성 자료");
+  await expect(store.readOriginal(a,id)).rejects.toThrow();
+  await expect(store.readOriginal(a,"../../"+b+"/originals/"+id)).rejects.toThrow();
 });

@@ -6,7 +6,7 @@ import {
   type Book,
   type FormId,
   type InvoiceParty,
-  type PersonalBook,
+  type PersonalBook, type Pay, simpleExpense,
   type SlipSum,
   FREELANCE_CODES,
   businessForms,
@@ -592,6 +592,33 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
   }
 }
 
+type Payer = Pick<Pay, "payer" | "payerNo" | "gross" | "tax">;
+function byPayer(pays: Pay[], settled = false) {
+  const groups = new Map<string, Payer>();
+  for (const p of pays) {
+    const no = p.payerNo?.replace(/\D/g, "");
+    const key = no ? "n"+no : p.payer.trim() ? "p"+p.payer.trim() : "i"+p.id;
+    const row = groups.get(key) ?? { payer:p.payer, payerNo:p.payerNo, gross:0, tax:0 };
+    row.gross += p.gross;
+    row.tax += settled ? p.settledTax ?? p.tax : p.tax;
+    groups.set(key,row);
+  }
+  return [...groups].sort(([a],[b])=>a.localeCompare(b,"ko",{numeric:true})).map(([,p])=>p);
+}
+
+// 합계에서 한 번 계산한 공제액을 급여에 비례해 표시한다. 누적액의 차로 원 단위를 보존한다.
+function shares(total: number, weights: number[]) {
+  const sum = weights.reduce((a,b)=>a+b,0);
+  let used = 0, previous = 0;
+  return weights.map(weight => {
+    used += weight;
+    const next = sum ? Number(BigInt(total)*BigInt(used)/BigInt(sum)) : total;
+    const part = next - previous;
+    previous = next;
+    return part;
+  });
+}
+
 async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
   const r = calculatePersonal(book);
   const { person, answers } = book;
@@ -666,40 +693,38 @@ async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
   total(791, r.finalTax - r.withheld, true);
   total(841, r.finalTax - r.withheld, true);
   const rate = FREELANCE_CODES.find((item) => item.code === answers.freelanceCode) ?? FREELANCE_CODES[1]!;
-  const jobs = yearPays(book).filter((pay) => pay.kind === "freelance");
-  // 경비율은 합계로 계산하므로, 소득금액 합이 맞도록 마지막 줄에서 끝수를 맞춘다.
-  let used = 0;
-  const shown = jobs.length <= 6 ? jobs : [...jobs.slice(0, 5), jobs.slice(5).reduce((a, b) => ({ ...a, payer: "그 밖", payerNo: undefined, gross: a.gross + b.gross, tax: a.tax + b.tax }))];
-  shown.forEach((job, index) => {
-    const y = 1156 + index * 20;
-    const last = index === shown.length - 1;
-    const cost = last ? r.freelanceExpense - used : Math.floor((r.freelanceExpense * job.gross) / Math.max(1, r.freelance));
-    used += cost;
-    two.text(103, y, index + 1, { align: "center" });
-    two.text(156, y, job.payer, { align: "center", width: 70 });
-    two.text(251, y, job.payerNo, { align: "center" });
-    two.text(345, y, "40", { align: "center" });
-    two.text(408, y, rate.code, { align: "center" });
-    two.money(505, y, job.gross, { width: 66 });
-    if (r.simpleOk) two.text(529, y, String(rate.base), { align: "center" });
-    two.money(662, y, cost, { width: 65 });
-    two.money(748, y, job.gross - cost);
-    two.money(825, y, job.tax, { width: 64 });
-    two.text(876, y, job.payerNo, { align: "center", width: 94 });
-  });
-
+  const pays = yearPays(book);
+  const jobs = byPayer(pays.filter(p=>p.kind==="freelance"));
   const three = await add(2);
   const cell = (y: number, value: number) => three.money(918, y, value);
   if (r.gross > 0) {
-    const wages = yearPays(book).filter((pay) => pay.kind !== "freelance");
-    three.text(119, 192, "50", { align: "center" });
-    three.text(176, 192, "1", { align: "center" });
-    three.text(244, 192, wages[0]?.payer || person.company, { align: "center", width: 78 });
-    three.text(345, 192, wages[0]?.payerNo || person.companyNo, { align: "center" });
-    three.money(530, 192, r.gross, { width: 121 });
-    three.money(657, 192, wageDeduction(r.gross));
-    three.money(737, 192, r.wageIncome, { width: 74 });
-    three.money(825, 192, r.withheld - jobs.reduce((acc, job) => acc + job.tax, 0), { width: 82 });
+    const annual = pays.filter(p=>p.kind==="yearly");
+    const wages = byPayer(annual.length ? annual : pays.filter(p=>p.kind==="payslip"), !!annual.length);
+    const tax = r.withheld - jobs.reduce((sum,p)=>sum+p.tax,0);
+    // 직접 입력한 연간 합계는 지급처별 실제 금액을 알 수 없다.
+    if (!wages.length || (!annual.length && wages.length>1 && (answers.gross != null || answers.withheld != null))) {
+      wages.splice(0,wages.length,{ payer:wages.length ? "직접 입력 합계" : person.company,
+        payerNo:wages.length ? undefined : person.companyNo, gross:r.gross, tax });
+    }
+    const gross = shares(r.gross,wages.map(p=>p.gross));
+    const taxes = shares(tax,wages.map(p=>p.tax));
+    const costs = shares(wageDeduction(r.gross),gross);
+    let sheet = three;
+    for (const [i,p] of wages.entries()) {
+      if (i && !(i%6)) {
+        sheet = await add(2);
+        sheet.text(92, 42, "별지  근로소득명세 (계속)");
+      }
+      const y = 193 + (i%6)*20;
+      sheet.text(119,y,"50",{align:"center"});
+      sheet.text(176,y,i+1,{align:"center",width:48});
+      sheet.text(244,y,p.payer || (wages.length===1 ? person.company : ""),{align:"center",width:78});
+      sheet.text(345,y,p.payerNo || (wages.length===1 && (!p.payer || p.payer===person.company) ? person.companyNo : ""),{align:"center",width:115});
+      sheet.money(530,y,gross[i],{width:121});
+      sheet.money(657,y,costs[i],{width:121});
+      sheet.money(737,y,gross[i]! - costs[i]!,{width:74,zero:true});
+      sheet.money(825,y,taxes[i],{width:82});
+    }
     cell(338, deductions.health);
     cell(383, deductions.housing);
     cell(448, deductions.card);
@@ -717,6 +742,36 @@ async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
     cell(930, credits.rent);
     cell(952, wageCredits);
   }
+  // 제40호서식(4) 77번 두 칸은 일반율·자가율이다. 초과분도 일반율에 별도 행으로 쓴다.
+  let cumulative = 0, n = 0, page = two;
+  for (const job of jobs) {
+    const base = Math.min(job.gross, Math.max(0,40_000_000-cumulative));
+    let first = true;
+    for (const [amount,percent] of [[base,rate.base],[job.gross-base,rate.over]] as const) {
+      if (!amount && (job.gross || !first)) continue;
+      if (n && !(n%6)) {
+        page = await add(1);
+        page.text(92,42,"별지  사업소득명세 (계속)");
+      }
+      const y = 1156 + n%6*20;
+      const cost = simpleExpense(cumulative+amount,rate.code)-simpleExpense(cumulative,rate.code);
+      cumulative += amount;
+      page.text(103,y,++n,{align:"center",width:30});
+      page.text(156,y,job.payer,{align:"center",width:70});
+      page.text(251,y,job.payerNo,{align:"center",width:112});
+      page.text(345,y,"40",{align:"center"});
+      page.text(408,y,rate.code,{align:"center",width:52});
+      page.money(504,y,amount,{width:65});
+      page.text(529,y,String(percent),{align:"center"});
+      page.money(662,y,cost,{width:65,zero:true});
+      page.money(747,y,amount-cost,{width:80});
+      if (first) {
+        page.money(825,y,job.tax,{width:64});
+        page.text(876,y,job.payerNo,{align:"center",width:94});
+        first = false;
+      }
+    }
+  }
   three.text(722, 1062, person.name, { size: 9, width: 85, wrap: true });
 }
 
@@ -724,6 +779,7 @@ const ZOOM: Record<FormId, number> = { vat: 1.7, "card-slips": 1.7, "sales-invoi
 
 /** 지금 장부로 낼 수 있는 서식을 순서대로 이은 파일 하나 */
 export async function renderAllForms(workspace: Workspace): Promise<{ name: string; bytes: Uint8Array } | null> {
+  if (!workspace.mode) return null;
   const personal = workspace.mode === "personal";
   const forms = (personal ? personalForms(workspace.personal) : businessForms(workspace.business)).filter(form => !form.estimateOnly);
   if (!forms.length) return null;

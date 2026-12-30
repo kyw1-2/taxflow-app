@@ -55,6 +55,7 @@ export interface Entry {
     "approvalNo" | "originalApprovalNo" | "cardNo" | "registered" | "vatBlocked" | "electronic"> & Partial<Pick<Entry, "evidence">>>;
   /** 원본 없이 사용자가 직접 적은 거래 */
   manual?: true;
+  separateSale?: boolean;
   amountEdited?: boolean;
   date: string;
   merchant: string;

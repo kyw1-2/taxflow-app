@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -43,7 +44,7 @@ import {
   VISITOR_SECONDS,
   CapacityError,
   SHARED,
-  type Workspace,
+  type Workspace, type UndoAction,
   isVisitorId,
   loadWorkspace,
   newVisitorId,
@@ -118,13 +119,16 @@ const parse = <T>(schema: z.ZodType<T>, body: unknown): T => {
   if (!result.success) throw new UserError("입력한 값을 확인해 주세요.");
   return result.data;
 };
-const bookOf = (workspace: Workspace) => (workspace.mode === "personal" ? workspace.personal : workspace.business);
+function selectedMode({mode}: Workspace) {
+  if (!mode) throw new UserError("먼저 개인인지 사업자인지 골라 주세요.",409);
+  return mode;
+}
 const clean = <T extends object>(value: T) =>
   Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as Partial<T>;
 
 export async function buildServer(): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "warn" }, bodyLimit: 1024 * 1024, trustProxy: SHARED ? "127.0.0.1" : false });
-  await app.register(fastifyMultipart, { throwFileSizeLimit: false, limits: { fileSize: 25 * 1024 * 1024 + 1, files: 50 } });
+  await app.register(fastifyMultipart, { throwFileSizeLimit: false, limits: { fileSize: FILE_BYTES + 1, files: 50, fieldSize: 1024, fields: 4 } });
   app.addHook("onClose", closeOcr);
 
   app.addHook("onRequest", async (request, reply) => {
@@ -162,31 +166,31 @@ export async function buildServer(): Promise<FastifyInstance> {
     return id;
   };
   const view = ({ before: _before, ...workspace }: Workspace) => ({ ...workspace, today: todayKst(), shared: SHARED, appVersion: VERSION });
-  const change = (request: FastifyRequest, reply: FastifyReply, work: (workspace: Workspace, before: Workspace["before"]) => Promise<void> | void) => {
+  // 같은 묶음의 저장이 끝날 때마다 만료를 연장한다. 이전 타이머가 새 작업을 지우지 않게 한다.
+  const undoing = new Map<string | null, NodeJS.Timeout>();
+  app.addHook("onClose", () => undoing.forEach(timer => clearTimeout(timer)));
+  const actionFor = (visitor: string | null): UndoAction => {
+    const id = randomUUID();
+    return { id, saved() {
+      clearTimeout(undoing.get(visitor));
+      undoing.set(visitor,setTimeout(() => {
+        undoing.delete(visitor);
+        void withWorkspace(visitor,(workspace,before) => {
+          if (before && before.actionId !== id) workspace.before = before;
+        }).catch(error => app.log.error(error));
+      },UNDO_MS).unref());
+    }};
+  };
+  type Work = (workspace: Workspace, before: Workspace["before"]) => Promise<void> | void;
+  const change = (request: FastifyRequest, reply: FastifyReply, work: Work, remember = false) => {
     const visitor = visitorOf(request, reply);
     return withWorkspace(visitor, async (workspace, before) => {
       await work(workspace, before);
       refreshTables(workspace);
       return view(workspace);
-    });
+    }, remember ? actionFor(visitor) : undefined);
   };
-  /** 바로 지우되 잠깐 되돌릴 수 있게 직전 장부를 남긴다. 다음 변경이나 30초 뒤에는 원본까지 지운다. */
-  const undoing = new Map<string | null, NodeJS.Timeout>();
-  app.addHook("onClose", () => undoing.forEach((timer) => clearTimeout(timer)));
-  const remove = async (request: FastifyRequest, reply: FastifyReply, work: (workspace: Workspace) => Promise<void> | void) => {
-    const next = await change(request, reply, async (workspace) => {
-      const { business, personal } = structuredClone(workspace);
-      await work(workspace);
-      workspace.before ??= { business, personal };
-    });
-    const visitor = visitorOf(request, reply);
-    clearTimeout(undoing.get(visitor));
-    undoing.set(visitor, setTimeout(() => {
-      undoing.delete(visitor);
-      void withWorkspace(visitor, () => undefined).catch((error) => app.log.error(error));
-    }, UNDO_MS).unref());
-    return next;
-  };
+  const undoable = (request: FastifyRequest, reply: FastifyReply, work: Work) => change(request,reply,work,true);
   const idOf = (request: FastifyRequest) => (request.params as { id: string }).id;
 
   app.get("/api/health", async () => {
@@ -202,27 +206,21 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   app.post("/api/documents", async (request, reply) => {
     const visitor = visitorOf(request, reply);
-    const mode = await withWorkspace(visitor, (workspace) => {
-      if (!workspace.mode) throw new UserError("먼저 개인인지 사업자인지 골라 주세요.");
-      if (bookOf(workspace).demo) {
-        if (workspace.mode === "personal") workspace.personal = createPersonalBook(todayKst());
-        else workspace.business = createBook(todayKst());
-      }
-      return workspace.mode;
-    });
+    const mode = selectedMode(await loadWorkspace(visitor));
+    const action = actionFor(visitor);
     const results: UploadResult[] = [];
     // 한 요청은 한 번에 한 파일만 읽어 다른 방문자의 처리 공간을 남긴다.
     try {
       let password: string | undefined;
       let zipped = false;
-      for await (const part of request.parts({ limits: { fieldSize: 1024, fields: 4, fileSize: FILE_BYTES + 1, files: 50 } })) {
+      for await (const part of request.parts()) {
         if (part.type === "field") {
           if (part.fieldname === "password" && typeof part.value === "string" && !part.valueTruncated) password = part.value;
           continue;
         }
         const name = part.filename;
         const buffer = await part.toBuffer();
-        if (part.file.truncated || buffer.length > 25 * 1024 * 1024) {
+        if (part.file.truncated || buffer.length > FILE_BYTES) {
           results.push({ docId: null, name, status: "failed", message: "파일 하나는 25MB까지 올릴 수 있어요." });
           continue;
         }
@@ -235,13 +233,13 @@ export async function buildServer(): Promise<FastifyInstance> {
               const inner = member.name.split("/").at(-1)!.slice(0,160);
               try {
                 if (/\.zip$/i.test(inner)) throw new ArchiveError("안쪽 ZIP은 따로 올려 주세요.");
-                results.push(await ingestFile(visitor, { name: inner, buffer: await member.read(), password }, mode));
+                results.push(await ingestFile(visitor, { name: inner, buffer: await member.read(), password }, mode, action));
               } catch (error) {
                 results.push({ docId:null, name:inner, status:"failed", message:
                   error instanceof ArchiveError || error instanceof CapacityError ? error.message : "파일을 읽지 못했어요." });
               }
             }
-          } else results.push(await ingestFile(visitor, { name, buffer, password }, mode));
+          } else results.push(await ingestFile(visitor, { name, buffer, password }, mode, action));
         } catch (error) {
           if (error instanceof ArchiveError) {
             results.push({ docId:null, name, status:"failed", message:error.message });
@@ -278,7 +276,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       .send(buffer);
   });
   app.delete("/api/documents/:id", (request, reply) =>
-    remove(request, reply, (workspace) => {
+    undoable(request, reply, (workspace) => {
       removeDoc(workspace.business, idOf(request));
       removePersonalDoc(workspace.personal, idOf(request));
     }));
@@ -296,9 +294,12 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   /** 원본이 없는 거래. 하루치나 한 달치 현금 매출을 한 줄로 적는다. */
   app.post("/api/entries", (request, reply) =>
-    change(request, reply, ({ business }) => {
+    undoable(request, reply, (workspace) => {
+      if (workspace.mode !== "business") throw new UserError("사업자 장부에서 적어 주세요.",409);
       const body = parse(z.object({ direction: z.enum(["sale", "purchase"]), date, merchant: text.default(""), total: money.min(1), evidence }), request.body);
       if (body.date > todayKst()) throw new UserError("오늘까지의 날짜를 골라 주세요.");
+      if (workspace.business.demo) workspace.business = createBook(todayKst());
+      const { business } = workspace;
       addManual(business, body);
       settlePeriod(business, todayKst());
     }));
@@ -323,7 +324,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       if (patch.confirm) settlePeriod(business, todayKst());
     }));
   app.delete("/api/entries/:id", (request, reply) =>
-    remove(request, reply, ({ business }) => {
+    undoable(request, reply, ({ business }) => {
       markRemoved(business.docs, business.entries, idOf(request));
       business.entries = business.entries.filter((entry) => entry.id !== idOf(request));
       reconcileLedger(business);
@@ -352,7 +353,8 @@ export async function buildServer(): Promise<FastifyInstance> {
     change(request, reply, ({ business }) => { selectPeriod(business, parse(periodSchema, request.body)); }));
 
   app.patch("/api/personal", (request, reply) =>
-    change(request, reply, ({ personal }) => {
+    undoable(request, reply, ({ personal,mode }) => {
+      if (mode !== "personal") throw new UserError("개인 장부에서 답해 주세요.",409);
       const patch = parse(personalSchema, request.body);
       if (patch.year) selectPersonalYear(personal, patch.year);
       Object.assign(personal.person, clean(patch.person ?? {}));
@@ -376,7 +378,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       }
     }));
   app.delete("/api/pays/:id", (request, reply) =>
-    remove(request, reply, ({ personal }) => {
+    undoable(request, reply, ({ personal }) => {
       markRemoved(personal.docs, personal.pays, idOf(request));
       personal.pays = personal.pays.filter((item) => item.id !== idOf(request));
     }));
@@ -403,14 +405,14 @@ export async function buildServer(): Promise<FastifyInstance> {
       }
     }));
   app.delete("/api/items/:id", (request, reply) =>
-    remove(request, reply, ({ personal }) => {
+    undoable(request, reply, ({ personal }) => {
       markRemoved(personal.docs, personal.items, idOf(request));
       personal.items = personal.items.filter((item) => item.id !== idOf(request));
     }));
 
   app.post("/api/materials/:id/skip", (request, reply) =>
-    remove(request, reply, (workspace) => {
-      const book = bookOf(workspace);
+    undoable(request, reply, (workspace) => {
+      const book = workspace[selectedMode(workspace)];
       const list = "period" in book ? businessMaterials(book, todayKst()) : personalMaterials(book, todayKst());
       const id = idOf(request);
       if (!list.some(m => m.id === id && m.skippable)) throw new UserError("자료 목록이 바뀌었어요.", 409);
@@ -421,14 +423,15 @@ export async function buildServer(): Promise<FastifyInstance> {
   app.post("/api/undo", (request, reply) =>
     change(request, reply, (workspace, before) => {
       if (!before) throw new UserError("그 뒤에 바뀐 내용이 있어 되돌리지 못했어요.", 409);
-      Object.assign(workspace, before);
+      const {actionId: _actionId,...previous} = before;
+      Object.assign(workspace, previous);
     }));
 
   app.post("/api/demo", (request, reply) =>
     change(request, reply, (workspace) => {
       const { mode } = parse(modeSchema, request.body);
       const book = mode === "personal" ? workspace.personal : workspace.business;
-      const manual = mode === "personal" && (workspace.personal.items.length > 0 || workspace.personal.answers.gross !== null);
+      const manual = mode === "personal" ? workspace.personal.items.length > 0 || workspace.personal.answers.gross !== null : workspace.business.entries.length > 0;
       if ((manual || book.docs.length > 0) && !book.demo) throw new UserError("내 자료가 있어서 예시를 열지 않았어요.", 409);
       workspace.mode = mode;
       if (mode === "personal") workspace.personal = createDemoPersonal(todayKst());
@@ -446,7 +449,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   app.get("/api/backup.zip", async (request, reply) => {
     const visitor = visitorOf(request, reply);
     const workspace = await loadWorkspace(visitor);
-    const mode = workspace.mode ?? "business";
+    const mode = selectedMode(workspace);
     if (workspace[mode].docs.reduce((sum, doc) => sum + doc.size, 0) > backupLimit(visitor) * 0.9) {
       throw new UserError("원본이 너무 커서 한 파일로 묶지 못했어요. .data 폴더를 통째로 복사해 주세요.", 413);
     }
@@ -465,16 +468,22 @@ export async function buildServer(): Promise<FastifyInstance> {
     restoring = true;
     try {
       const limit = backupLimit(visitor);
-      const file = await request.file({ limits: { fileSize: limit, files: 1 } });
-      if (!file) throw new UserError("백업 파일을 골라 주세요.");
-      const data = await file.toBuffer();
-      if (file.file.truncated) throw new UserError(`백업 파일은 ${limit / 1024 / 1024}MB까지 넣을 수 있어요.`, 413);
+      let data: Buffer | undefined;
+      // 첫 파일의 끝과 요청의 끝은 다르다. 뒤의 파일이나 전송 중단까지 확인한 후 복원한다.
+      for await (const part of request.parts({limits:{fileSize:limit+1,files:2}})) {
+        if (part.type === "field") continue;
+        if (part.fieldname !== "file" || data) {
+          part.file.resume();
+          throw new UserError("백업 파일을 하나만 골라 주세요.");
+        }
+        data = await part.toBuffer();
+        if (part.file.truncated || data.length > limit) throw new UserError(`백업 파일은 ${limit / 1024 / 1024}MB까지 넣을 수 있어요.`,413);
+      }
+      if (!data || request.raw.complete === false || request.raw.aborted) throw new UserError("백업 파일을 끝까지 받지 못했어요.");
       const found = await readBackup(data, limit);
-      return await remove(request, reply, async (workspace) => {
-        const { business, personal, mode } = structuredClone(workspace);
+      return await undoable(request, reply, async (workspace) => {
         await found.save(visitor);
         Object.assign(workspace, found.books, { mode: found.mode });
-        workspace.before = { business, personal, mode };
       });
     } catch (error) {
       if (error instanceof ArchiveError) throw new UserError(error.message);
@@ -562,7 +571,9 @@ export async function buildServer(): Promise<FastifyInstance> {
 
 async function start(): Promise<void> {
   if (!SHARED) {
-    const from = await inheritLedger().catch((error) => { console.error("예전 장부를 이어받지 못했어요.", error); return null; });
+    const from = await inheritLedger().catch(() => {
+      throw new Error("예전 장부를 다 복사하지 못했어요. 예전 앱을 닫고 원본과 저장 공간을 확인한 뒤 다시 켜 주세요.");
+    });
     if (from) console.log(`${from}의 장부를 복사해 이어서 써요. 예전 폴더는 그대로 있어요.`);
   }
   const app = await buildServer();
