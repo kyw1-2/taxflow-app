@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { Readable } from "node:stream";
 import fastifyMultipart from "@fastify/multipart";
 import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
@@ -11,7 +12,7 @@ import {
   EXPENSE_ACCOUNTS,
   type DeductCategory,
   type Evidence,
-  businessMaterials, personalMaterials, materialPeriod,
+  addManual, businessMaterials, personalMaterials, materialPeriod,
   changeAnswers,
   periodRange,
   createBook,
@@ -33,7 +34,7 @@ import {
 } from "@taxflow/tax-core";
 import { version } from "../package.json";
 import { renderExcel } from "./excel";
-import { type FormId, FORM_FILES, renderForm } from "./forms-pdf";
+import { type FormId, FORM_FILES, renderAllForms, renderForm } from "./forms-pdf";
 import { getArticle, getCorpusMetadata, searchLawCorpus } from "./law-corpus";
 import { getNtsQaMetadata, searchNtsQa } from "./nts-qa";
 import { closeOcr, ocrName } from "./read";
@@ -52,6 +53,7 @@ import {
   withWorkspace,
 } from "./store";
 import { ArchiveError, FILE_BYTES, members } from "./archive";
+import { backup, backupLimit, inheritLedger, readBackup } from "./transfer";
 import { type UploadResult, ingestFile, markRemoved, refreshTables } from "./upload";
 
 const WEB_DIST = process.env.TAXFLOW_WEB_DIST
@@ -171,11 +173,11 @@ export async function buildServer(): Promise<FastifyInstance> {
   /** 바로 지우되 잠깐 되돌릴 수 있게 직전 장부를 남긴다. 다음 변경이나 30초 뒤에는 원본까지 지운다. */
   const undoing = new Map<string | null, NodeJS.Timeout>();
   app.addHook("onClose", () => undoing.forEach((timer) => clearTimeout(timer)));
-  const remove = async (request: FastifyRequest, reply: FastifyReply, work: (workspace: Workspace) => void) => {
-    const next = await change(request, reply, (workspace) => {
+  const remove = async (request: FastifyRequest, reply: FastifyReply, work: (workspace: Workspace) => Promise<void> | void) => {
+    const next = await change(request, reply, async (workspace) => {
       const { business, personal } = structuredClone(workspace);
-      work(workspace);
-      workspace.before = { business, personal };
+      await work(workspace);
+      workspace.before ??= { business, personal };
     });
     const visitor = visitorOf(request, reply);
     clearTimeout(undoing.get(visitor));
@@ -292,6 +294,14 @@ export async function buildServer(): Promise<FastifyInstance> {
       if (doc) delete doc.unsure;
     }));
 
+  /** 원본이 없는 거래. 하루치나 한 달치 현금 매출을 한 줄로 적는다. */
+  app.post("/api/entries", (request, reply) =>
+    change(request, reply, ({ business }) => {
+      const body = parse(z.object({ direction: z.enum(["sale", "purchase"]), date, merchant: text.default(""), total: money.min(1), evidence }), request.body);
+      if (body.date > todayKst()) throw new UserError("오늘까지의 날짜를 골라 주세요.");
+      addManual(business, body);
+      settlePeriod(business, todayKst());
+    }));
   app.patch("/api/entries/:id", (request, reply) =>
     change(request, reply, ({ business }) => {
       const patch = clean(parse(entrySchema, request.body)) as Parameters<typeof patchEntry>[2];
@@ -433,6 +443,57 @@ export async function buildServer(): Promise<FastifyInstance> {
       else workspace.business = createBook(todayKst());
     }));
 
+  app.get("/api/backup.zip", async (request, reply) => {
+    const visitor = visitorOf(request, reply);
+    const workspace = await loadWorkspace(visitor);
+    const mode = workspace.mode ?? "business";
+    if (workspace[mode].docs.reduce((sum, doc) => sum + doc.size, 0) > backupLimit(visitor) * 0.9) {
+      throw new UserError("원본이 너무 커서 한 파일로 묶지 못했어요. .data 폴더를 통째로 복사해 주세요.", 413);
+    }
+    const name = `TaxFlow ${mode === "personal" ? "개인" : "사업자"} 장부 ${todayKst()}.zip`;
+    return reply
+      .header("Content-Type", "application/zip")
+      .header("Content-Disposition", `attachment; filename="taxflow-backup.zip"; filename*=UTF-8''${encodeURIComponent(name)}`)
+      .header("Cache-Control", "no-store")
+      .send(Readable.from(backup(visitor, workspace, mode), { objectMode: false }));
+  });
+  // 백업 하나가 커서 한 번에 하나씩만 메모리에 올린다.
+  let restoring = false;
+  app.post("/api/restore", async (request, reply) => {
+    const visitor = visitorOf(request, reply);
+    if (restoring) throw new UserError("다른 백업을 넣는 중이에요. 잠시 뒤 다시 해 주세요.", 503);
+    restoring = true;
+    try {
+      const limit = backupLimit(visitor);
+      const file = await request.file({ limits: { fileSize: limit, files: 1 } });
+      if (!file) throw new UserError("백업 파일을 골라 주세요.");
+      const data = await file.toBuffer();
+      if (file.file.truncated) throw new UserError(`백업 파일은 ${limit / 1024 / 1024}MB까지 넣을 수 있어요.`, 413);
+      const found = await readBackup(data, limit);
+      return await remove(request, reply, async (workspace) => {
+        const { business, personal, mode } = structuredClone(workspace);
+        await found.save(visitor);
+        Object.assign(workspace, found.books, { mode: found.mode });
+        workspace.before = { business, personal, mode };
+      });
+    } catch (error) {
+      if (error instanceof ArchiveError) throw new UserError(error.message);
+      throw error;
+    } finally { restoring = false; }
+  });
+
+  app.get("/api/forms.pdf", async (request, reply) => {
+    const all = await renderAllForms(await loadWorkspace(visitorOf(request, reply)));
+    if (!all) throw new UserError("아직 만들 신고서가 없어요.", 404);
+    const download = (request.query as { download?: string }).download === "1";
+    return reply
+      .header("Content-Type", "application/pdf")
+      .header("Content-Disposition", `${download ? "attachment" : "inline"}; filename="taxflow-forms.pdf"; filename*=UTF-8''${encodeURIComponent(all.name)}`)
+      .header("X-Frame-Options", "SAMEORIGIN")
+      .header("Content-Security-Policy", "frame-ancestors 'self'")
+      .header("Cache-Control", "no-store")
+      .send(Buffer.from(all.bytes));
+  });
   app.get("/api/forms/:id", async (request, reply) => {
     const id = idOf(request).replace(/\.pdf$/, "") as FormId;
     if (!(id in FORM_FILES)) throw new UserError("없는 서식이에요.", 404);
@@ -500,6 +561,10 @@ export async function buildServer(): Promise<FastifyInstance> {
 }
 
 async function start(): Promise<void> {
+  if (!SHARED) {
+    const from = await inheritLedger().catch((error) => { console.error("예전 장부를 이어받지 못했어요.", error); return null; });
+    if (from) console.log(`${from}의 장부를 복사해 이어서 써요. 예전 폴더는 그대로 있어요.`);
+  }
   const app = await buildServer();
   const port = Number(process.env.PORT ?? 8787);
   const host = process.env.HOST ?? "127.0.0.1";

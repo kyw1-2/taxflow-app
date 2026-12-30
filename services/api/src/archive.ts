@@ -3,7 +3,6 @@ import { promisify } from "node:util";
 
 const expand = promisify(inflateRaw);
 export const FILE_BYTES = 25 * 1024 * 1024;
-export const BACKUP_BYTES = 256 * 1024 * 1024;
 export class ArchiveError extends Error {}
 const invalid = () => new ArchiveError("ZIP이 손상됐거나 지원하지 않는 형식이에요.");
 const utf8 = new TextDecoder("utf-8",{fatal:true});
@@ -22,15 +21,16 @@ export interface Member {
 }
 
 // 파일 이름은 표시용으로만 쓴다. 압축을 디스크 경로에 풀지 않는다.
-export function members(data: Buffer, backup = false): Member[] {
+/** backup은 장부 백업을 읽을 때만 주는 전체 크기 한도(바이트)다. */
+export function members(data: Buffer, backup = 0): Member[] {
   const footer = data.lastIndexOf(Buffer.from("504b0506","hex"));
   if (footer < 0 || footer+22 > data.length || footer+22+data.readUInt16LE(footer+20) !== data.length ||
       data.readUInt32LE(footer+4) !== 0) throw invalid();
   const count = data.readUInt16LE(footer+10);
   const start = data.readUInt32LE(footer+16);
-  if (count > (backup ? 9000 : 512) || start+data.readUInt32LE(footer+12) !== footer) throw invalid();
+  if (count > (backup ? 9_000 : 512) || start+data.readUInt32LE(footer+12) !== footer) throw invalid();
   const files: Member[] = [];
-  let remaining = backup ? BACKUP_BYTES : 128*1024*1024;
+  let remaining = backup || 128*1024*1024;
   let pos = start;
   for (let i=0; i<count; i++) {
     if (pos+46>footer || data.readUInt32LE(pos)!==0x02014b50) throw invalid();
@@ -48,9 +48,9 @@ export function members(data: Buffer, backup = false): Member[] {
     const name = filename(raw,flags).replace(/\\/g,"/");
     const parts = name.split("/");
     const unsafe = !name || /^\/|^[A-Za-z]:|[\x00-\x1f]/.test(name) || parts.includes("..") || mode===0xa000;
-    if (!unsafe && (name.endsWith("/") || mode===0x4000 || parts.some(p=>p==="__MACOSX" || p.startsWith(".")))) continue;
+    if (!unsafe && (name.endsWith("/") || mode===0x4000 || parts.some(p=>p==="__MACOSX" || (backup ? p.startsWith("._") || p===".DS_Store" : p.startsWith("."))))) continue;
     if (!backup && files.length>=50) throw new ArchiveError("ZIP 안에 파일이 50개를 넘어요. 나눠 올려 주세요.");
-    const limit = backup && name==="workspace.json" ? 32*1024*1024 : FILE_BYTES;
+    const limit = backup && parts.at(-1)==="workspace.json" ? 32*1024*1024 : FILE_BYTES;
     const excessive = size > limit || size > remaining || (size > 1024*1024 && size > packed*300);
     if (!excessive && !unsafe) remaining -= size;
     files.push({ name, size, async read() {

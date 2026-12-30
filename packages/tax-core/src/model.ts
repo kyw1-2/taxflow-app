@@ -52,7 +52,9 @@ export interface Entry {
   docIds: string[];
   /** 둘 이상의 자료가 합쳐질 때만, 삭제 시 복구할 원본별 값을 보관한다. */
   sources?: Array<{ docId: string; classification?: Pick<Entry, "account" | "use" | "reason"> } & Pick<Entry, "supply" | "vat" | "vatMissing" | "merchantNo" |
-    "approvalNo" | "originalApprovalNo" | "cardNo" | "registered" | "vatBlocked" | "electronic">>;
+    "approvalNo" | "originalApprovalNo" | "cardNo" | "registered" | "vatBlocked" | "electronic"> & Partial<Pick<Entry, "evidence">>>;
+  /** 원본 없이 사용자가 직접 적은 거래 */
+  manual?: true;
   amountEdited?: boolean;
   date: string;
   merchant: string;

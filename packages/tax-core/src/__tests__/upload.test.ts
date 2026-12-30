@@ -155,7 +155,7 @@ it("ZIP의 CP949 이름·숨은 항목·경로 탈출·과대 압축을 파일�
   zip.file("big.csv",Buffer.alloc(2*1024*1024),options);
   zip.file("next.csv",header+"2025-09-10,테스트,55000,123402",options);
   const data = await zip.generateAsync({type:"nodebuffer",compression:"DEFLATE",encodeFileName:
-    name => Buffer.from(name.replace("test.csv","\xc4\xab\xb5\xe5.csv"),"latin1")});
+    ((name: string) => Buffer.from(name.replace("test.csv","\xc4\xab\xb5\xe5.csv"),"latin1")) as unknown as (name: string) => string});
   await mode("business");
   const {results,state} = (await formFile("bundle.zip",data)).json();
   expect(results.map((r: any) => r.name)).toEqual(["카드.csv","escape.csv","big.csv","next.csv"]);

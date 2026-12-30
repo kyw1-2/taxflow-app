@@ -6,7 +6,7 @@ import { type Book, type PersonalBook, createBook, createPersonalBook } from "@t
 export const REPO_ROOT = process.env.TAXFLOW_ROOT
   ? path.resolve(process.env.TAXFLOW_ROOT)
   : path.resolve(import.meta.dirname, "../../..");
-const DATA_DIR = path.resolve(process.env.TAXFLOW_DATA_DIR ?? path.join(REPO_ROOT, ".data"));
+export const DATA_DIR = path.resolve(process.env.TAXFLOW_DATA_DIR ?? path.join(REPO_ROOT, ".data"));
 
 /** 여러 사람이 같이 쓰는 서버. 켜면 방문자마다 보관함이 따로 생기고 하루 뒤 지워진다. */
 export const SHARED = process.env.TAXFLOW_SHARED === "1";
@@ -29,7 +29,7 @@ export interface Workspace {
   business: Book;
   personal: PersonalBook;
   /** 방금 지운 것을 되돌리기 위한 직전 장부. 다음 변경이 저장되면 사라진다. */
-  before?: Pick<Workspace, "business" | "personal">;
+  before?: Pick<Workspace, "business" | "personal"> & { mode?: Mode | null };
 }
 
 export const todayKst = () => new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);

@@ -722,6 +722,23 @@ async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
 
 const ZOOM: Record<FormId, number> = { vat: 1.7, "card-slips": 1.7, "sales-invoices": 1.7, "purchase-invoices": 1.7, ledger: 1.5, income: 1.5, deduction: 1.7, "income-simple": 1.7 };
 
+/** 지금 장부로 낼 수 있는 서식을 순서대로 이은 파일 하나 */
+export async function renderAllForms(workspace: Workspace): Promise<{ name: string; bytes: Uint8Array } | null> {
+  const personal = workspace.mode === "personal";
+  const forms = (personal ? personalForms(workspace.personal) : businessForms(workspace.business)).filter(form => !form.estimateOnly);
+  if (!forms.length) return null;
+  const output = await PDFDocument.create();
+  for (const form of forms) {
+    const source = await PDFDocument.load((await renderForm(form.id, workspace)).bytes);
+    for (const page of await output.copyPages(source, source.getPageIndices())) output.addPage(page);
+  }
+  const { year, half } = workspace.business.period;
+  const name = `${personal ? `${workspace.personal.year}년` : `${year}년 ${half}기`} 신고서 모두`;
+  output.setTitle(name);
+  output.setCreator("TaxFlow");
+  return { name: `${name}.pdf`, bytes: await output.save() };
+}
+
 export async function renderForm(id: FormId, workspace: Workspace, today = new Date(Date.now() + 32_400_000).toISOString().slice(0, 10)): Promise<{ name: string; bytes: Uint8Array }> {
   const forms = workspace.mode === "personal" ? personalForms(workspace.personal) : workspace.mode === "business" ? businessForms(workspace.business) : [];
   if (!forms.some(form => form.id === id && !form.estimateOnly)) {

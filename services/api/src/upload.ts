@@ -15,6 +15,7 @@ import {
   ingestPersonalTable,
   parseTable,
   REFUND_CHECK,
+  settleManual,
   settlePeriod,
 } from "@taxflow/tax-core";
 import { type ReadResult, ReadError, PasswordError, readDocument, sniff } from "./read";
@@ -72,6 +73,7 @@ function reconcilePersonal(personal: Workspace["personal"]) {
 /** 승인이나 원본이 추가·삭제되면 파일 목록에도 지금 보류된 이유만 보여 준다. */
 export function refreshTables(workspace: Workspace) {
   reconcilePersonal(workspace.personal);
+  settleManual(workspace.business);
   const update = (docs: IndexedDoc[], rows: (Linked & { check?: string })[]) => {
     const checks = new Map<string, string[]>();
     for (const row of rows) {

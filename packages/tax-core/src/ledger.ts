@@ -76,14 +76,16 @@ const CONFLICT = "같은 거래의 원본마다 공급가액이나 부가세가 
 
 function sourcesOf(entry: Entry): NonNullable<Entry["sources"]> {
   const { supply, vat, vatMissing, merchantNo, approvalNo, originalApprovalNo, cardNo, registered, vatBlocked, electronic } = entry;
-  return entry.sources ?? entry.docIds.map(docId => ({
-    docId, supply, vat, vatMissing, merchantNo, approvalNo, originalApprovalNo, cardNo, registered, vatBlocked, electronic,
+  // 직접 적은 거래도 빈 docId로 남겨, 나중에 겹친 원본을 지우면 적었던 값으로 돌아온다.
+  return entry.sources ?? (entry.manual ? [""] : entry.docIds).map(docId => ({
+    docId, ...(entry.manual ? { evidence: entry.evidence } : {}), supply, vat, vatMissing, merchantNo, approvalNo, originalApprovalNo, cardNo, registered, vatBlocked, electronic,
     classification: { account: entry.account, use: entry.use, reason: entry.reason },
   }));
 }
 
 function rebuild(entry: Entry) {
-  const sources = entry.sources;
+  const papers = entry.sources?.filter(s => s.docId);
+  const sources = papers?.length ? papers : entry.sources;
   if (!sources?.length) return;
   const known = sources.filter(s => !s.vatMissing);
   const first = known[0] ?? sources[0]!;
@@ -108,7 +110,8 @@ function rebuild(entry: Entry) {
   entry.registered = sources.find(s => s.registered !== undefined)?.registered;
   entry.electronic = sources.find(s => s.electronic !== undefined)?.electronic;
   entry.vatBlocked = sources.find(s => s.vatBlocked)?.vatBlocked;
-  if (sources.length === 1) delete entry.sources;
+  if (first.evidence) entry.evidence = first.evidence;
+  if (entry.sources!.length === 1) delete entry.sources;
 }
 
 const overflow = "거래 합계가 정확히 계산할 수 있는 범위를 넘었어요. 금액과 단위를 확인해 주세요.";
@@ -159,7 +162,7 @@ export function addEntries(book: Book, entries: Entry[]): AddResult {
       matched.add(twin.id);
       rowIds.push(twin.id);
       duplicates += 1;
-      twin.sources = [...sourcesOf(twin), ...sourcesOf(entry)];
+      twin.sources = [...sourcesOf(twin), ...sourcesOf(entry).map(s => twin.manual ? { ...s, evidence: entry.evidence } : s)];
       twin.docIds = [...new Set([...twin.docIds, ...entry.docIds])];
       rebuild(twin);
       continue;
@@ -170,6 +173,44 @@ export function addEntries(book: Book, entries: Entry[]): AddResult {
   }
   reconcileLedger(book);
   return { added, duplicates, rowIds };
+}
+
+const OVERLAP = "올린 매출 자료에 이미 들어 있을 수 있어요. 따로 판 돈이면 확인을 눌러 주세요.";
+
+export interface ManualDraft { direction: Entry["direction"]; date: string; merchant: string; total: number; evidence: Evidence }
+
+/** 원본 없이 적은 거래. 같은 날 같은 금액을 두 번 적으면 두 건이다. */
+export function addManual(book: Book, { merchant, ...draft }: ManualDraft): Entry {
+  const sale = draft.direction === "sale";
+  // 산 돈의 부가세는 원본에서 확인해야 공제하므로 짐작하지 않는다.
+  const unknown = !sale && ["tax_invoice", "card", "cash_receipt"].includes(draft.evidence);
+  const { docIds: _none, ...entry } = toEntry(book, {
+    ...draft, merchant: merchant || (sale ? "현금 매출" : "직접 적은 지출"), hint: "", supply: draft.total, vat: 0,
+    ...(unknown ? { vatMissing: true } : {}),
+  }, "");
+  const added: Entry = { ...entry, docIds: [], manual: true };
+  if (sale) added.reason = "직접 적은 판 돈이에요.";
+  book.entries.push(added);
+  settleManual(book);
+  reconcileLedger(book);
+  return added;
+}
+
+/** 직접 적은 판 돈의 부가세를 과세 유형에 맞추고, 올린 매출 자료와 겹칠 수 있으면 확인 전까지 뺀다. */
+export function settleManual(book: Book) {
+  const rows = book.entries.filter(entry => entry.manual && entry.direction === "sale");
+  if (!rows.length) return;
+  const slip = (entry: Entry) => entry.evidence === "card" ? "card" : entry.evidence.startsWith("cash_receipt") ? "cash" : null;
+  const month = (entry: Entry) => entry.date.slice(0, 7) + slip(entry);
+  const uploaded = new Set(book.entries.filter(e => e.docIds.length && e.direction === "sale" && slip(e)).map(month));
+  for (const row of rows) {
+    if (!row.amountEdited && !row.sources) {
+      row.vat = book.profile.taxpayer === "exempt" || row.evidence === "invoice" ? 0 : Math.round(row.total / 11);
+      row.supply = row.total - row.vat;
+    }
+    if (!row.edited && !row.docIds.length && slip(row) && uploaded.has(month(row))) row.check ??= OVERLAP;
+    else if (row.check === OVERLAP) delete row.check;
+  }
 }
 
 export const entriesFromTable = (book: Book, rows: TableRow[], docId: string): Entry[] =>
@@ -441,7 +482,7 @@ export function removeDoc(book: Book, docId: string): void {
       }
       return next;
     })
-    .filter((entry) => entry.docIds.length > 0);
+    .filter((entry) => entry.manual || entry.docIds.length > 0);
   reconcileLedger(book);
 }
 

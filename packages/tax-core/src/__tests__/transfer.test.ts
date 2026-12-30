@@ -1,0 +1,158 @@
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import type { FastifyInstance } from "fastify";
+import JSZip from "jszip";
+import { PDFDocument } from "pdf-lib";
+import { calculateIncome, calculateVat, type Book, type Entry } from "../index";
+
+let dir: string;
+let app: FastifyInstance;
+let inheritLedger: typeof import("../../../../services/api/src/transfer").inheritLedger;
+beforeAll(async () => {
+  dir = await mkdtemp(path.join(process.cwd(), ".transfer-test-"));
+  vi.stubEnv("TAXFLOW_DATA_DIR", path.join(dir, "data"));
+  vi.stubEnv("TAXFLOW_NO_AUTOSTART", "1");
+  vi.stubEnv("TAXFLOW_SHARED", "0");
+  vi.stubEnv("LOG_LEVEL", "silent");
+  app = await (await import("../../../../services/api/src/server")).buildServer();
+  ({ inheritLedger } = await import("../../../../services/api/src/transfer"));
+});
+afterAll(async () => {
+  await app?.close();
+  await rm(dir, { recursive: true, force: true });
+  vi.unstubAllEnvs();
+});
+
+const send = (method: "POST" | "DELETE" | "GET" | "PATCH", url: string, payload?: object) => app.inject({ method, url, payload });
+function sendFile(url: string, name: string, data: Buffer | string) {
+  const payload = Buffer.concat([Buffer.from(`--b\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\n\r\n`), Buffer.from(data), Buffer.from("\r\n--b--\r\n")]);
+  return app.inject({ method: "POST", url, payload, headers: { "content-type": "multipart/form-data; boundary=b" } });
+}
+const business = async () => (await send("GET", "/api/state")).json().business as Book;
+const write = async (body: object) => {
+  const reply = await send("POST", "/api/entries", { direction: "sale", date: "2025-09-10", merchant: "", total: 110_000, evidence: "etc", ...body });
+  return reply.json().business.entries.at(-1) as Entry;
+};
+const table = (rows: string) => `카드매출내역\n승인일,가맹점,공급가액,부가세,합계,승인번호\n${rows}\n`;
+
+it("직접 적은 현금 매출은 부가세 신고서 (4)와 총수입에 한 번만 들어간다", async () => {
+  await send("POST", "/api/mode", { mode: "business" });
+  await send("PATCH", "/api/period", { year: 2025, half: 2 });
+  expect(await write({})).toMatchObject({ merchant: "현금 매출", supply: 100_000, vat: 10_000, manual: true, docIds: [] });
+  await write({});
+  let book = await business();
+  expect(book.entries).toHaveLength(2);
+  expect(calculateVat(book).lines["4"]).toMatchObject({ supply: 200_000, vat: 20_000 });
+  expect(calculateIncome(book).revenue).toBe(200_000);
+  await send("PATCH", "/api/profile", { taxpayer: "exempt" });
+  expect((await business()).entries[0]).toMatchObject({ supply: 110_000, vat: 0 });
+  await send("PATCH", "/api/profile", { taxpayer: "general" });
+
+  // 증빙 없는 지출은 장부에 남고, 카드 지출은 부가세를 짐작하지 않는다.
+  await write({ direction: "purchase", merchant: "문구점", total: 22_000 });
+  expect(await write({ direction: "purchase", merchant: "문구점", total: 33_000, evidence: "card" })).toMatchObject({ vat: 0, vatMissing: true });
+  book = await business();
+  expect(calculateVat(book).inputVat).toBe(0);
+  expect((await send("POST", "/api/entries", { direction: "sale", date: "2999-01-01", total: 1, evidence: "etc" })).statusCode).toBe(400);
+
+  // 올린 카드 매출이 있는 달에 카드 매출을 또 적으면 확인 전까지 빼 둔다.
+  const before = calculateVat(book).outputVat;
+  const manual = await write({ evidence: "card" });
+  expect(manual.check).toBeUndefined();
+  const { state, results } = (await sendFile("/api/documents", "카드매출.csv", table("2025-09-11,손님,50000,5000,55000,12345678"))).json();
+  expect(results[0].status).not.toBe("failed");
+  const held = (state.business.entries as Entry[]).find(e => e.id === manual.id)!;
+  expect(held.check).toMatch("이미 들어 있을 수 있어요");
+  expect(calculateVat(state.business).outputVat).toBe(before + 5_000);
+  await send("PATCH", `/api/entries/${manual.id}`, { confirm: true, date: held.date, direction: "sale", merchant: held.merchant, supply: held.supply, vat: held.vat });
+  expect((await business()).entries.find(e => e.id === manual.id)!.check).toBeUndefined();
+  // 다른 자료를 지워도 직접 적은 거래는 남는다.
+  await send("DELETE", `/api/documents/${state.business.docs[0].id}`);
+  expect((await business()).entries.filter(e => e.manual)).toHaveLength(5);
+});
+
+it("직접 적은 지출과 같은 영수증을 올리면 하나로 합치고, 지우면 적은 값으로 돌아온다", async () => {
+  await send("POST", "/api/clear", { mode: "business" });
+  const manual = await write({ direction: "purchase", date: "2025-10-02", merchant: "한빛문구", total: 33_000 });
+  const { state } = (await sendFile("/api/documents", "카드이용내역.csv", "카드이용내역\n이용일,가맹점,이용금액,공급가액,부가세\n2025-10-02,한빛문구,33000,30000,3000\n")).json();
+  expect(state.business.entries).toHaveLength(1);
+  expect(state.business.entries[0]).toMatchObject({ id: manual.id, vat: 3_000, evidence: "card" });
+  await send("DELETE", `/api/documents/${state.business.docs[0].id}`);
+  expect((await business()).entries).toMatchObject([{ id: manual.id, supply: 33_000, vat: 0, evidence: "etc", docIds: [] }]);
+});
+
+it("신고서를 순서대로 이은 PDF 하나로 준다", async () => {
+  const reply = await send("GET", "/api/forms.pdf?download=1");
+  expect(reply.headers["content-disposition"]).toContain("attachment");
+  const one = await PDFDocument.load((await send("GET", "/api/forms/vat.pdf")).rawPayload);
+  expect((await PDFDocument.load(reply.rawPayload)).getPageCount()).toBeGreaterThan(one.getPageCount());
+});
+
+it("백업한 장부와 원본을 넣고 되돌린다", async () => {
+  const { state } = (await sendFile("/api/documents", "10월 카드.csv", "카드이용내역\n이용일,가맹점,이용금액\n2025-10-05,문구점,11000\n")).json();
+  const doc = state.business.docs[0];
+  const original = (await send("GET", `/api/documents/${doc.id}/file`)).rawPayload;
+  const saved = await business();
+  const file = await send("GET", "/api/backup.zip");
+  expect(decodeURIComponent(String(file.headers["content-disposition"]))).toContain("사업자 장부");
+  const inside = await JSZip.loadAsync(file.rawPayload);
+  expect(Object.keys(inside.files)).toEqual(["workspace.json", `originals/${doc.id} 10월 카드.csv`]);
+  expect(Object.keys(JSON.parse(await inside.file("workspace.json")!.async("string")))).not.toContain("personal");
+
+  await send("POST", "/api/clear", { mode: "business" });
+  await send("PATCH", "/api/profile", { name: "새 가게" });
+  await send("POST", "/api/mode", { mode: "personal" });
+  const back = (await sendFile("/api/restore", "backup.zip", file.rawPayload)).json();
+  expect(back.mode).toBe("business");
+  expect(calculateVat(back.business)).toEqual(calculateVat(saved));
+  const [next] = back.business.docs;
+  expect(next.id).not.toBe(doc.id);
+  expect(back.business.entries.at(-1).docIds).toEqual([next.id]);
+  expect((await send("GET", `/api/documents/${next.id}/file`)).rawPayload).toEqual(original);
+  const undone = (await send("POST", "/api/undo")).json();
+  expect(undone).toMatchObject({ mode: "personal", business: { docs: [], profile: { name: "새 가게" } } });
+});
+
+it("이상한 백업은 지금 장부를 건드리지 않고 거절한다", async () => {
+  const before = (await send("GET", "/api/state")).json();
+  const pack = async (state: unknown, more: Record<string, string> = {}) => {
+    const zip = new JSZip();
+    zip.file("workspace.json", JSON.stringify(state));
+    for (const [name, data] of Object.entries(more)) zip.file(name, data);
+    return zip.generateAsync({ type: "nodebuffer" });
+  };
+  const book = { ...before.business, docs: [{ id: "../../../etc/passwd", name: "a", ext: "pdf", size: 1, sha256: "", type: "table", status: "done", message: "", fields: [], entryCount: 0, duplicateCount: 0 }] };
+  const bad = [Buffer.from("zip이 아님"), await pack({ version: 1 }), await pack({ version: 2, mode: "business" }), await pack({ version: 2, mode: "business", business: book }),
+    await pack({ version: 2, mode: "business", business: { ...before.business, entries: [{ id: "x" }] } })];
+  for (const data of bad) {
+    const reply = await sendFile("/api/restore", "backup.zip", data);
+    expect(reply.statusCode).toBe(400);
+    expect(reply.json().message).toBeTruthy();
+  }
+  expect((await send("GET", "/api/state")).json()).toEqual(before);
+});
+
+it("새 버전 폴더를 처음 켜면 가장 최근 장부를 복사하고 예전 폴더는 그대로 둔다", async () => {
+  const make = async (version: string, name: string) => {
+    const data = path.join(dir, `taxflow-${version}`, ".data");
+    await mkdir(path.join(data, "originals"), { recursive: true });
+    await writeFile(path.join(data, "workspace.json"), JSON.stringify({ version: 2, name }));
+    await writeFile(path.join(data, "originals", "one"), name);
+    return data;
+  };
+  await make("2.3.0", "예전");
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const old = await make("2.2.0", "최근에 쓴 것");
+  const root = path.join(dir, "taxflow-2.4.0");
+  const data = path.join(root, ".data");
+  // 앞서 복사하다 멈춘 흔적
+  await mkdir(`${data}.part`, { recursive: true });
+  await writeFile(path.join(`${data}.part`, "workspace.json"), "{");
+  expect(await inheritLedger(root, data)).toBe("taxflow-2.2.0");
+  expect(await readFile(path.join(data, "originals", "one"), "utf8")).toBe("최근에 쓴 것");
+  expect((await readdir(root)).sort()).toEqual([".data"]);
+  expect((await readdir(old)).sort()).toEqual(["originals", "workspace.json"]);
+  expect(await inheritLedger(root, data)).toBeNull();
+  expect(await inheritLedger(path.join(dir, "내 폴더"), path.join(dir, "내 폴더", ".data"))).toBeNull();
+});

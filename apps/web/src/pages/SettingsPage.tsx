@@ -92,7 +92,7 @@ function PersonalSettings() {
   const pays = yearPays(box.personal);
   const years = personalYears(box.today, year);
   const answer = (patch: Partial<PersonalAnswers>) => void act("PATCH", "/api/personal", { answers: patch });
-  const text = (key: keyof typeof person, label: string) => <Field label={label} value={person[key]} onSave={(value) => act("PATCH", "/api/personal", { person: { [key]: value } })} />;
+  const text = (key: keyof typeof person, label: string) => <Field label={label} value={person[key] ?? ""} onSave={(value) => act("PATCH", "/api/personal", { person: { [key]: value } })} />;
   const flag = (key: "spouse" | "married" | "noHouse" | "bigFreelance", label: string) =>
     <Choice label={label} value={answers[key] === null ? null : String(answers[key])} options={YES} onChange={(value) => answer({ [key]: value === "true" })} />;
   const count = (key: "olderChildren" | "youngerChildren" | "parents" | "seniors" | "disabled", label: string) =>
