@@ -309,7 +309,7 @@ export async function cash({ page, base, state, today, seed, api, look }) {
   page.on("request", req => {
     if (req.url() === `${base}/api/entries`) sent.push(req.postDataJSON());
   });
-  await page.goto(`${base}/files`);
+  await page.goto(base);
   await page.getByText("거래 직접 적기").click();
   const amount = page.locator("[name=total]:focus");
   await amount.fill("18000");
@@ -324,6 +324,7 @@ export async function cash({ page, base, state, today, seed, api, look }) {
   await page.getByText(/총 2건/).waitFor();
   assert.equal(sent[1].merchant, "합성상사");
   await page.keyboard.press("Escape");
+  await page.getByRole("link", { name: "자료", exact: true }).click();
   await page.locator(".rows").getByText("현금 매출").click();
   const sheet = page.getByRole("dialog");
   assert.equal(await sheet.locator("aside:visible").count(), 0);
@@ -417,17 +418,27 @@ export async function materials({ page, base, state, today, seed, api, look }) {
   assert.deepEqual((await api("/api/state")).business.materialSkips[`${year}-2`], ["card-9"]);
   await page.getByRole("button", { name: "되돌리기" }).click();
   await gap.waitFor();
-  assert.equal(await list.locator("li").first().isVisible(), false);
+  assert.equal(await page.locator(".backing li").first().isVisible(), false);
   await page.getByText("준비한 자료 3개").click();
   await page.getByText(/✓ 사업용 카드 내역/).waitFor();
   await api("/api/mode", { mode: "personal" });
   await page.reload();
   const employee = page.getByRole("button", { name: "회사에 다녀요" });
   await employee.waitFor();
-  assert.equal(await list.count(), 0);
+  assert.equal(await list.locator("details").count(), 0);
   await employee.click();
   await list.getByText(state.personal.year === year ? "근로소득 원천징수영수증" : "급여명세서").waitFor();
   assert.equal(await list.getByText("사업자등록증").count(), 0);
+  if (state.personal.year !== year) {
+    await page.getByLabel("소득 연도").selectOption(String(year));
+    await employee.click();
+  }
+  const bundle = list.locator("#material-bundle");
+  await bundle.locator("summary").click();
+  assert.equal(await list.getByText("연말정산 간소화 PDF", { exact: false }).count(), 1);
+  await bundle.getByText("해당 없음").click();
+  await bundle.waitFor({ state: "hidden" });
+  assert.doesNotMatch(await list.innerText(), /간소화 PDF/);
 }
 
 const lockedSheet = () => readFile(new URL("../../../packages/tax-core/src/__tests__/fixtures/locked-900131.xlsx", import.meta.url));

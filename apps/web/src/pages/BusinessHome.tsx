@@ -1,16 +1,17 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import { buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { about, comma, day } from "../lib/format";
 import { Rolling } from "../ui/base";
-import { HometaxButton, HometaxPanel } from "../ui/hometax";
-import { Backing, Materials } from "../ui/materials";
+import { HomeUploads } from "../ui/hometax";
+import { Backing } from "../ui/materials";
 import { Deadline, Left } from "../ui/deadline";
 import { type Ask, Questions } from "../ui/questions";
 import { savingLook, Tile } from "../ui/tile";
-import { ReviewNotice, UploadButton, UploadHero, UploadReportCard } from "../ui/upload";
+import { ReviewNotice, UploadHero, UploadReportCard } from "../ui/upload";
+import { CashButton, CashEntry } from "./FilesPage";
 
 const ENTRY_ANSWER: Record<string, object> = {
   business: { use: "business" },
@@ -20,6 +21,15 @@ const ENTRY_ANSWER: Record<string, object> = {
 };
 
 export function BusinessHome() {
+  // 첫 거래를 저장해 홈 구성이 바뀌어도 이어 적던 창은 유지한다.
+  const [writing, setWriting] = useState(false);
+  return <>
+    <Home onWrite={() => setWriting(true)} />
+    {writing && <CashEntry onClose={() => setWriting(false)} />}
+  </>;
+}
+
+function Home({ onWrite }: { onWrite: () => void }) {
   const { box, act } = useBox();
   const { business: book, today } = box;
   const view = useMemo(() => ({
@@ -33,11 +43,9 @@ export function BusinessHome() {
     return (
       <div className="page empty">
         <UploadReportCard />
-        <UploadHero title="영수증을 찍거나 고르세요" hint="카드 내역, 세금계산서, 사업자등록증도 함께 올릴 수 있어요." />
-        <section className="card"><HometaxButton /><HometaxPanel list /></section>
-        <Materials />
+        <UploadHero title="사업 자료 올리기" hint="영수증 사진, 카드 내역, 세금계산서, 사업자등록증을 함께 올려도 돼요." />
+        <HomeUploads empty><CashButton onClick={onWrite} /></HomeUploads>
         <p className="empty-help">
-          사업자등록증을 올리면 상호와 주소도 채워져요.{" "}
           <button type="button" className="text-link" onClick={() => void act("POST", "/api/demo", { mode: "business" })}>예시 먼저 보기</button>
         </p>
       </div>
@@ -68,23 +76,18 @@ export function BusinessHome() {
       <UploadReportCard />
       <section className="card hero">
         <p>{first.start.slice(0, 4)}년 {first.title} <span>{day(start)}~{day(end)}</span></p>
-        {amount === null ? <h1 className="hero-wait">{first.id === "income" ? "거래 자료를 올려 주세요" : "낼 세금 없음 · 신고만 해요"}</h1> :
+        {amount === null ? <h1 className="hero-wait">{first.id === "income" ? "거래 자료를 올려 주세요" : first.id === "exempt-status" ? "부가세 없이 수입만 신고해요" : "부가세 계산에 확인이 필요해요"}</h1> :
           <h1><small>{pending && "확인 전 거래 제외 · "}{amount >= 0 ? "예상 납부액" : "예상 환급액"}</small>
             {first.id === "income" ? about(Math.abs(amount)) : <><b><Rolling value={Math.abs(amount)} /></b>원</>}
           </h1>}
-        {first.note && <p>{first.note}</p>}
+        {first.note && first.id !== "exempt-status" && <p>{first.note}</p>}
         <ReviewNotice />
-        <p className="hero-due"><Left date={due} today={today} /><Deadline date={due} kind={first.id} /> 신고</p>
-        {vat && vat.lines["9"]!.count === 0 && <p className="hero-note">매출이 빠져 있어요. 카드 매출이나 매출 세금계산서를 올려 주세요.</p>}
+        <p className="hero-due"><Left date={due} today={today} /><Deadline date={due} kind={first.id} /></p>
         {!vat && rest.length > 0 && <dl className="facts">{deadlines}</dl>}
         <Link to={!vat && first.form ? `/forms/${first.form}` : "/forms"} className="button big weak wide">신고서 보기</Link>
       </section>
       <Questions asks={asks} title="남은 질문" />
-      <section className="card">
-        <div className="file-actions"><UploadButton /><HometaxButton /></div>
-        <HometaxPanel list />
-      </section>
-      <Materials />
+      <HomeUploads><CashButton onClick={onWrite} /></HomeUploads>
       </div>
       <div className="col">
       {(vat || annual?.amount != null || income.gifts.revenue > 0) && <section className="card"><h2>이렇게 계산했어요</h2><dl className="facts">

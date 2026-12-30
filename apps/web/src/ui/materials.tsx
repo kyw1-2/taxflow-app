@@ -1,31 +1,81 @@
 import { type ReactNode, useState } from "react";
 import { useLocation } from "react-router-dom";
-import { businessMaterials, personalMaterials, type Material } from "@taxflow/tax-core";
-import { useBox, useUndo } from "../lib/box";
+import { CheckCircle2, Circle } from "lucide-react";
+import { businessMaterials, materialPeriod, periodRange, personalMaterials, type Material } from "@taxflow/tax-core";
+import { type Box, useBox, useUndo } from "../lib/box";
+import { day } from "../lib/format";
 import { useUpload } from "../lib/upload";
 
-export function Materials() {
+export function materialTitle(m: Material) {
+  return m.id === "purchases" ? "쓴 돈 자료" : m.title;
+}
+
+interface Wanted { title: string; done: boolean; hint?: string }
+
+function wanted({ mode, business, personal, today }: Box, todo: Material[]): { period: string; list: Wanted[] } {
+  if (mode === "personal") {
+    const items = personal.items.filter(i => i.source === "hometax" && i.date.startsWith(`${personal.year}-`));
+    const done = !!items.length && items.every(i => !i.check);
+    const skipped = personal.materialSkips?.[materialPeriod(personal)]?.includes("bundle");
+    // 빠진 간소화 PDF는 아래에서 받는 방법과 ‘해당 없음’을 함께 보여 준다.
+    const show = !skipped && !todo.some(m => m.id === "bundle") && (done || !items.length);
+    return { period: `${personal.year}년`, list: show ? [{ title: "연말정산 간소화 PDF", done }] : [] };
+  }
+  const { period, profile } = business;
+  const { start, end } = profile.taxpayer === "general" ? periodRange(period)
+    : { start: `${period.year}-01-01`, end: `${period.year}-12-31` };
+  const from = profile.openDate > start && profile.openDate <= end ? profile.openDate : start;
+  const rows = business.entries.filter(e => !e.check && e.use !== "personal" && e.date >= from && e.date <= end && e.date <= today);
+  const has = (direction: "sale" | "purchase", evidence: "cash_receipt" | "tax_invoice") =>
+    rows.some(e => e.direction === direction && e.evidence === evidence && (evidence !== "tax_invoice" || e.electronic));
+  const card = (registered: boolean) => rows.some(e => e.direction === "purchase" && e.evidence === "card" && !!e.registered === registered);
+  const skipped = business.materialSkips?.[materialPeriod(business)] ?? [];
+  const list: Wanted[] = [];
+  if (!skipped.includes("purchases")) list.push(
+    { title: "사업용 신용카드", done: card(true) && !todo.some(m => m.id.startsWith("card-")) },
+    { title: "카드사 이용내역", done: card(false), hint: "등록 안 한 카드" },
+    { title: "현금영수증 매입", done: has("purchase", "cash_receipt") },
+    { title: "세금계산서 매입", done: has("purchase", "tax_invoice") });
+  if (!skipped.includes("sales")) list.push(
+    { title: "현금영수증 매출", done: has("sale", "cash_receipt") },
+    { title: "세금계산서 매출", done: has("sale", "tax_invoice") });
+  return { period: `${period.year}년 ${day(from)}~${day(end)}`, list };
+}
+
+function WantedList({ list }: { list: Wanted[] }) {
+  const left = list.filter(item => !item.done);
+  if (list.length > 1 && !left.length) return <p className="wanted-all"><CheckCircle2 size={20} aria-hidden />{list.length}가지를 모두 받았어요</p>;
+  return <ul>{[...left, ...list.filter(item => item.done)].map(({ title, done, hint }) => <li key={title} className={done ? "done" : undefined}>
+    {done ? <CheckCircle2 size={20} role="img" aria-label="받음" /> : <Circle size={20} aria-hidden />}
+    <span>{title}{hint && !done && <small>{hint}</small>}</span>
+  </li>)}</ul>;
+}
+
+export function Materials({ standalone = false }: { standalone?: boolean }) {
   const { box, act } = useBox();
   const { hash } = useLocation();
-  const { busy, pick } = useUpload();
+  const { busy, pick, hometax } = useUpload();
   const undo = useUndo();
   const [saving, setSaving] = useState(false);
   const list = box.mode === "personal" ? personalMaterials(box.personal, box.today) : businessMaterials(box.business, box.today);
-  const todo = [...list.filter(m => m.state === "missing"), ...list.filter(m => m.state === "maybe")];
+  const todo = list.filter(m => m.state !== "done");
+  const receive = hometax && wanted(box, todo);
   const skip = async (m: Material) => {
     setSaving(true);
-    if (await act("POST", `/api/materials/${encodeURIComponent(m.id)}/skip`)) undo(`${m.title} 항목을 뺐어요`);
+    if (await act("POST", `/api/materials/${encodeURIComponent(m.id)}/skip`)) undo(`${materialTitle(m)} 항목을 뺐어요`);
     setSaving(false);
   };
-  if (!todo.length) return null;
-  return <section className="card materials" aria-label="신고 자료">
-    <h2>더 필요한 자료 {todo.length}개</h2>
+  if (!todo.length && !receive?.list.length) return null;
+  return <section className={standalone ? "card materials" : "materials"} aria-label="신고 자료">
+    <h2>받을 자료</h2>
+    {receive && <div className="wanted"><p className="note">{receive.period}</p>
+      {!!receive.list.length && <WantedList list={receive.list} />}</div>}
     {todo.map(m => <details key={m.id} className="more" id={`material-${m.id}`} open={hash === `#material-${m.id}`}>
-      <summary>{m.title}{m.state === "maybe" && <span className="tag warn">해당하면</span>}</summary>
+      <summary>{materialTitle(m)}{m.state === "maybe" && <span className="tag warn">해당하면</span>}</summary>
       <div className="block">
         <p className="note">{m.why}</p><p>{m.how}</p>
         <div className="form-actions">
-          <button type="button" className="button" disabled={!!busy} onClick={pick}>자료 올리기</button>
+          <button type="button" className="button weak" disabled={!!busy} onClick={pick}>자료 올리기</button>
           {m.skippable && <button type="button" className="button quiet" disabled={saving || !!busy} onClick={() => void skip(m)}>해당 없음</button>}
         </div>
       </div>

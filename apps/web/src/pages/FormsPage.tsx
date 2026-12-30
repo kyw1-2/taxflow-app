@@ -6,6 +6,7 @@ import { type FormView, type Missing, businessFilings, businessForms, businessMa
 import { type Box, useBox } from "../lib/box";
 import { comma, won } from "../lib/format";
 import { Deadline } from "../ui/deadline";
+import { materialTitle } from "../ui/materials";
 import { UploadReportCard } from "../ui/upload";
 import { useUpload } from "../lib/upload";
 import { copiedCells, saveCells } from "../lib/copyProgress";
@@ -107,7 +108,7 @@ function Remaining({ form, fields, hasReport }: { form: FormView; fields: Missin
     {checks.length > 0 && <Link to="/files?show=review">{checks.map(item => item.label.replace(/^원본 확인 전 /, "확인 전 ")).join(" · ")}{go}</Link>}
     {required.length > 0 && <button type="button" onClick={() => jump(".missing li:not(.optional) input, .missing li:not(.optional):not(:has(input)) button")}>필수 빈칸 {required.length}개{go}</button>}
     {questions && <Link to="/#questions">남은 질문에 답하기{go}</Link>}
-    {first && <Link to={`/#material-${first.id}`}>{first.state === "maybe" ? "해당하면" : "빠진 자료"} · {first.title}{materials.length > 1 && ` 외 ${materials.length - 1}개`}{go}</Link>}
+    {first && <Link to={`/#material-${first.id}`}>{first.state === "maybe" ? "해당하면" : "받을 자료"} · {materialTitle(first)}{materials.length > 1 && ` 외 ${materials.length - 1}개`}{go}</Link>}
     {(first || upload) && <button type="button" disabled={!!busy} onClick={pick}>{first ? "자료 올리기" : `${upload?.label} 올리기`}<Plus size={20} aria-hidden /></button>}
     {optional > 0 && <button type="button" className="light" onClick={() => jump(".missing .optional input, .missing .optional button")}>선택 항목 {optional}개{go}</button>}
     {notes && <button type="button" className="light" onClick={() => jump(".form-side .notes")}>계산 근거 확인{go}</button>}
@@ -234,11 +235,11 @@ function Detail({ form, stamp, missing, hasReport }: { form: FormView; stamp: st
         <header className="card">
           <h1>{form.title}</h1>
           {form.result && <p className="form-result">{pending ? "확인 전 자료 제외 · 예상 " : form.estimateOnly ? "예상 " : ""}{form.result.label} <b>{won(form.result.amount)}</b></p>}
-          {kind === "exempt-status" && <p>낼 세금 없이 사업장 현황만 신고해요.</p>}
+          {kind === "exempt-status" && <p>부가세는 없고 종합소득세는 따로 신고해요.</p>}
           <p className="note"><Deadline date={form.due} kind={kind} /></p>
           <FilingPath form={form} />
         </header>
-        {form.estimateOnly && <p className="alert">단순경비율을 쓸 수 없어 예상 금액만 보여 드려요. {form.where}</p>}
+        {form.estimateOnly && <p className="alert">{form.id === "income-simple" ? `단순경비율을 쓸 수 없어 예상액만 보여 드려요. ${form.where}` : "신고서 작성에 필요한 내용을 아래에서 확인하세요."}</p>}
         <Remaining form={form} fields={missing} hasReport={hasReport} />
         {missing.length > 0 && (
           <section className="card missing" aria-label="신고서 빈칸">

@@ -279,7 +279,11 @@ function MoreRows({ left, more }: { left: number; more: () => void }) {
   </button>;
 }
 
-function CashEntry({ onClose }: { onClose: () => void }) {
+export function CashButton({ onClick }: { onClick: () => void }) {
+  return <button type="button" className="button quiet" onClick={onClick}><Plus size={18} aria-hidden />거래 직접 적기</button>;
+}
+
+export function CashEntry({ onClose }: { onClose: () => void }) {
   const { box, act } = useBox();
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState({ count: 0, total: 0 });
@@ -607,7 +611,7 @@ export function FilesPage() {
         <div className="file-actions">
           <UploadButton />
           <HometaxButton />
-          {!personal && <button type="button" className="button quiet" onClick={() => setWriting(true)}><Plus size={18} aria-hidden />거래 직접 적기</button>}
+          {!personal && <CashButton onClick={() => setWriting(true)} />}
         </div>
         <HometaxPanel />
       </section>

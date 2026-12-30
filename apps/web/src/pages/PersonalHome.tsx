@@ -1,16 +1,16 @@
 import { useMemo } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { calculatePersonal, incomeDue, personalQuestions, personalSavings } from "@taxflow/tax-core";
+import { calculatePersonal, incomeDue, personalQuestions, personalSavings, yearPays } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { personalYears, won } from "../lib/format";
 import { Rolling } from "../ui/base";
-import { HometaxButton, HometaxPanel } from "../ui/hometax";
-import { Backing, Materials } from "../ui/materials";
+import { HomeUploads } from "../ui/hometax";
+import { Backing } from "../ui/materials";
 import { Deadline, Left } from "../ui/deadline";
 import { type Ask, Questions } from "../ui/questions";
 import { SavingList } from "../ui/savings";
 import { FamilyAnswers, FamilyCard } from "../ui/family";
-import { ReviewNotice, UploadButton, UploadHero, UploadReportCard } from "../ui/upload";
+import { ReviewNotice, UploadHero, UploadReportCard } from "../ui/upload";
 
 export function PersonalHome() {
   const { box, act } = useBox();
@@ -34,10 +34,8 @@ export function PersonalHome() {
           ? "3.3% 소득은 사업소득 원천징수영수증을 올려 주세요."
           : "급여명세서, 원천징수영수증, 간소화 PDF, 병원·안경 영수증"} />
         <Questions key={book.year} asks={questions.filter((item) => item.key === "job" || item.key === "gross").map((item) => toAsk(item))} title="질문" />
-        <section className="card"><HometaxButton /><HometaxPanel list /></section>
-        <Materials />
+        <HomeUploads empty />
         <p className="empty-help">
-          {book.answers.job !== "freelancer" && "간소화 PDF는 홈택스에서 받을 수 있어요. "}
           <button type="button" className="text-link" onClick={() => void act("POST", "/api/demo", { mode: "personal" })}>예시 먼저 보기</button>
         </p>
       </div>
@@ -80,7 +78,8 @@ export function PersonalHome() {
             {result.payMonths < 12 && <p className="hero-note">급여 {result.payMonths}개월치를 1년으로 환산했어요. <Link className="text-link" to="/settings">실제 연봉 입력</Link></p>}
             {result.freelance > 0 && (!result.simpleOk || result.year !== 2025 || !book.answers.freelanceCode || book.answers.bigFreelance === null) &&
               <p className="hero-note">{result.simpleOk ? "2025년 단순경비율로 추정했어요. 업종과 적용 요건을 확인해 주세요." : "단순경비율 대상이 아니어서 사업 경비를 반영하지 않았어요. 장부 확인이 필요해요."}</p>}
-            {result.freelance > 0 && result.gross > 0 && <p className="hero-note">근로소득은 연말정산 결정세액으로 합산해요. 결정세액이 없으면 원천징수액으로 추정해요. <Link className="text-link" to="/files">급여 자료 확인</Link></p>}
+            {yearPays(book).filter(p => p.kind === "yearly").length > 1 && <p className="hero-note">전 직장 급여를 두 번 더하지 않았는지 확인하세요. <Link className="text-link" to="/files">급여 자료 확인</Link>{" "}<Link className="text-link" to="/settings">회사 이름 확인</Link></p>}
+            {result.freelance > 0 && result.gross > 0 && <p className="hero-note">급여에서 이미 낸 세금은 연말정산 결정세액을 써요. 없으면 원천징수액으로 추정해요. <Link className="text-link" to="/files">급여 자료 확인</Link></p>}
             <details className="breakdown">
               <summary>소득세 계산 내역</summary>
               <dl className="facts">
@@ -106,11 +105,7 @@ export function PersonalHome() {
         <Link to="/forms" className="button big weak wide">신고서 보기</Link>
       </section>
       <Questions key={`questions-${book.year}`} asks={asks} title="남은 질문" />
-      <section className="card">
-        <div className="file-actions"><UploadButton /><HometaxButton /></div>
-        <HometaxPanel list />
-      </section>
-      <Materials key={book.year} />
+      <HomeUploads key={book.year} />
       {!family && <FamilyAnswers key={`family-${book.year}`} />}
       </div>
       <div className="col">
