@@ -1,8 +1,9 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { expect, it, vi } from "vitest";
-import { type Filing, businessFilings, createDemoBook } from "@taxflow/tax-core";
+import { type Filing, businessFilings, businessForms, createDemoBook } from "@taxflow/tax-core";
 import { BusinessHome } from "../src/pages/BusinessHome";
+import { FormsPage } from "../src/pages/FormsPage";
 
 const today = "2025-12-31";
 const business = createDemoBook(today);
@@ -10,7 +11,7 @@ vi.mock("../src/lib/box", () => ({ useBox: () => ({ box: { business, today, mode
 vi.mock("../src/lib/upload", () => ({ useUpload: () => ({ busy: 0 }) }));
 vi.mock("@taxflow/tax-core", async importOriginal => {
   const core = await importOriginal<typeof import("@taxflow/tax-core")>();
-  return { ...core, businessFilings: vi.fn(core.businessFilings) };
+  return { ...core, businessFilings: vi.fn(core.businessFilings), businessForms: vi.fn(core.businessForms) };
 });
 
 const simple: Filing = {
@@ -53,4 +54,37 @@ it("신고만 하는 경우와 0원, 소득세 자료가 없는 경우를 구별
   expect(html).not.toContain("예상 납부액");
   expect(home("simplified", { ...simple, amount: 0 })).toContain("<b>0</b>원");
   expect(home("simplified", { ...income, amount: null })).toContain("거래 자료를 올려 주세요");
+});
+
+function calendar(html: string, filing: Filing, title: string) {
+  const name = `${filing.due} ${title}.ics`;
+  const links = [...html.matchAll(/href="data:text\/calendar;charset=utf-8,([^"]+)" download="([^"]+)"/g)];
+  const files = links.filter(([, , filename]) => filename === name);
+  expect(files).toHaveLength(1);
+  const text = decodeURIComponent(files[0][1]);
+  const date = filing.due.replaceAll("-", "");
+  expect(text).toContain(`UID:${filing.id}-${date}@taxflow.local\r\n`);
+  expect(text).toContain(`DTSTART;VALUE=DATE:${date}\r\nSUMMARY:${title}\r\n`);
+}
+
+it.each([
+  ["simplified", simple, "간이과세자 부가세 신고 마감"],
+  ["exempt", exempt, "사업장현황신고 마감"],
+] as const)("%s 홈과 신고서의 캘린더 이름·날짜가 같고 소득세도 저장할 수 있다", (type, filing, title) => {
+  const html = home(type, filing, income);
+  calendar(html, filing, title);
+  calendar(html, income, "종합소득세 신고 마감");
+  const forms = businessForms(business).filter(item => item.id === "ledger" || item.id === "income");
+  // 새 서식이 첨부 서식 뒤에 와도 홈과 같은 신고서를 먼저 보여 준다.
+  const form = { ...forms[0], id: filing.id, title: `${filing.title} 신고서`, due: filing.due, result: null,
+    lines: [{ no: "1", label: "업종", text: "합성 업종" }], missing: [], notes: [] };
+  vi.mocked(businessForms).mockReturnValueOnce([...forms, form] as typeof forms);
+  vi.mocked(businessFilings).mockReturnValueOnce([filing, income]);
+  const detail = renderToStaticMarkup(<MemoryRouter><FormsPage /></MemoryRouter>);
+  expect(detail).toContain(`<h1>${form.title}</h1>`);
+  expect(detail).toContain(`href="/forms/${filing.id}"`);
+  expect(detail).toContain(`href="/api/forms/${filing.id}.pdf?download=1"`);
+  expect(detail).toContain("합성 업종");
+  expect(detail).not.toContain("숫자를 누르면 복사");
+  calendar(detail, filing, title);
 });

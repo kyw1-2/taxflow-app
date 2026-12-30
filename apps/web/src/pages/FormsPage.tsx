@@ -2,7 +2,7 @@ import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Copy, Download, FileSpreadsheet, Printer } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
-import { type FormView, type Missing, businessForms, personalForms } from "@taxflow/tax-core";
+import { type FormView, type Missing, businessFilings, businessForms, personalForms } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { comma, won } from "../lib/format";
 import { Deadline } from "../ui/deadline";
@@ -78,7 +78,7 @@ function Lines({ form }: { form: FormView }) {
   const scope = `${box.mode}:${box.mode === "personal" ? box.personal.year : `${box.business.period.year}-${box.business.period.half}`}:${form.id}`;
   const [copied, setCopied] = useState(() => copiedCells(scope));
   const table = useRef<HTMLTableElement>(null);
-  const hasAmount = form.lines.some(line => line.amount !== undefined);
+  const hasAmount = form.lines.some(line => line.amount !== undefined || line.text !== undefined);
   const hasTax = form.lines.some(line => line.tax !== undefined);
   const tax = form.id === "deduction" ? "공제액" : "세액";
   const cells = form.lines.flatMap((line, i) => [line.amount, line.tax].flatMap((v, j) => v === undefined ? [] : [2 * i + j]));
@@ -113,10 +113,10 @@ function Lines({ form }: { form: FormView }) {
   };
   return <section>
     <h2>{form.estimateOnly ? "예상 계산 내역" : "신고서에 적을 값"}</h2>
-    <div className="copy-guide">
+    {cells.length > 0 && <div className="copy-guide">
       <span role="status">{!copied.length ? "숫자를 누르면 복사돼요" : next === undefined ? "모두 복사했어요" : `${copied.length}/${cells.length}칸 복사 · 다음은 ${next % 2 ? tax : "금액"}`}</span>
       {!!copied.length && <button className="text-link" type="button" onClick={() => update([])}>표시 지우기</button>}
-    </div>
+    </div>}
     <table className="lines" ref={table}>
       <thead><tr><th scope="col">항목</th>{hasAmount && <th scope="col">금액</th>}{hasTax && <th scope="col">{tax}</th>}</tr></thead>
       <tbody>
@@ -133,9 +133,15 @@ function Lines({ form }: { form: FormView }) {
   </section>;
 }
 
+function deadlineKind(id: string) {
+  if (id === "deduction" || id === "vat-simple" || id === "exempt-status") return id;
+  return ["income", "income-simple", "ledger"].includes(id) ? "income" : "vat";
+}
+
 function Detail({ form, stamp }: { form: FormView; stamp: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const url = `/api/forms/${form.id}.pdf`;
+  const kind = deadlineKind(form.id);
   const pending = form.missing.find(item => item.key === "ocr");
   const missing = form.missing.filter(item => item !== pending);
   const profile = missing.filter(item => item.kind === "profile");
@@ -152,7 +158,8 @@ function Detail({ form, stamp }: { form: FormView; stamp: string }) {
         <header>
           <h1>{form.title}</h1>
           {form.result && <p className="form-result">{pending ? "확인 전 자료 제외 · 예상 " : form.estimateOnly ? "예상 " : ""}{form.result.label} <b>{won(form.result.amount)}</b></p>}
-          <p className="note"><Deadline date={form.due} kind={form.id === "deduction" ? "deduction" : ["income", "income-simple", "ledger"].includes(form.id) ? "income" : "vat"} /> · {form.where}</p>
+          {kind === "exempt-status" && <p>낼 세금 없이 사업장 현황만 신고해요.</p>}
+          <p className="note"><Deadline date={form.due} kind={kind} /> · {form.where}</p>
         </header>
         {form.estimateOnly && <p className="alert">단순경비율을 쓸 수 없어 예상 금액만 보여 드려요.</p>}
         {pending && <Link className="review-link" to="/files?show=review">{pending.label.replace(/^원본 확인 전 /, "확인 전 ")}<b>확인하기</b></Link>}
@@ -171,7 +178,7 @@ function Detail({ form, stamp }: { form: FormView; stamp: string }) {
             </ul>
           </section>
         )}
-        <Lines key={stamp} form={form} />
+        {form.lines.length > 0 && <Lines key={stamp} form={form} />}
         {form.notes.length > 0 && <ul className="notes">{form.notes.map((note) => <li key={note}>{note}</li>)}</ul>}
         <a className="text-link export" href="/api/export.xlsx"><FileSpreadsheet size={18} aria-hidden /> 장부와 계산을 엑셀로 받기</a>
       </div>
@@ -187,7 +194,15 @@ export function FormsPage() {
   const { box } = useBox();
   const { report } = useUpload();
   const { id } = useParams();
-  const forms = useMemo(() => (box.mode === "personal" ? personalForms(box.personal) : businessForms(box.business)), [box]);
+  const forms = useMemo(() => {
+    if (box.mode === "personal") return personalForms(box.personal);
+    const list = businessForms(box.business);
+    if (box.business.profile.taxpayer === "general") return list;
+    // 간편장부 등 첨부 서식보다 홈에서 본 신고서를 먼저 연다.
+    const first = businessFilings(box.business)[0]?.form;
+    const main = list.find(item => item.id === first);
+    return main && main !== list[0] ? [main, ...list.filter(item => item !== main)] : list;
+  }, [box]);
   const form = forms.find((item) => item.id === id) ?? forms[0];
   // 값이 바뀔 때만 미리보기를 다시 그린다.
   const [stamp, setStamp] = useState("0");
@@ -197,7 +212,7 @@ export function FormsPage() {
     seen.current = box;
     setStamp(String(Date.now()));
   }, [box]);
-  if (!form) return <div className="page"><p className="nothing">이 과세유형은 만들어 드릴 신고서가 아직 없어요.</p></div>;
+  if (!form) return <div className="page"><p className="nothing">이 기간에 해당하는 신고서가 없어요. <Link className="text-link" to="/settings">신고 기간 확인</Link></p></div>;
   return (
     <div className="page wide">
       {report?.results.some(item => item.status === "failed" || item.reason === "password") && <UploadReportCard />}
