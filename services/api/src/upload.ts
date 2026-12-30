@@ -29,6 +29,7 @@ export interface UploadFile {
   /** 자동 수신은 복호화 후에도 거래 표인 경우에만 저장한다. */
   source?: "hometax" | "seller" | "card";
   retryMembers?: number[];
+  byName?: boolean;
   password?: string;
   name: string;
   buffer: Buffer;
@@ -106,12 +107,19 @@ export function refreshTables(workspace: Workspace) {
 }
 
 type Sheet = Extract<ReadResult, { kind: "table" }>;
-function transactionTables(read: Sheet, name: string, own: string, source?: UploadFile["source"]) {
+function transactionTables(read: Sheet, name: string, own: string, { source, byName }: Pick<UploadFile, "source" | "byName"> = {}) {
   return read.sheets.flatMap((sheet, i) => {
     const table = parseTable(sheet, name + " " + read.names[i], own);
     if (!table) return [];
     if (source === "seller" && !table.rows.some(r => r.sales && r.sales.source !== "매출표")) return [];
     if (source === "card" && !table.rows.length) return [];
+    // 브라우저가 주소를 남기지 않은 경우 파일 이름이 매출 증빙이 되지 않게 한다.
+    if (byName && !table.rows.some(r => r.approvalNo || r.cardNo || r.merchantNo || r.sales?.month || r.registered) &&
+        !sheet.some(row => {
+          const cells = row.map(v => String(v ?? "").replace(/\s/g, ""));
+          return cells.includes("공급가액") && (cells.includes("부가세") || cells.includes("세액")) ||
+            cells.some(s => /^(이용|승인|사용)(일자?|일시)$/.test(s)) && cells.some(s => /^(이용|승인|사용)금액/.test(s));
+        })) return [];
     return [table];
   });
 }
@@ -231,11 +239,12 @@ async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode, 
       message: file.password ? "암호가 맞지 않아요" : "파일 암호를 입력해 주세요." };
     problem = error instanceof ReadError ? error.message : "파일을 읽는 중에 문제가 생겼어요. 다시 올려 주세요.";
   }
-  const filtered = file.source === "seller" || file.source === "card";
-  if (filtered && read?.kind !== "table") return null;
+  const tableOnly = file.source === "seller" || file.source === "card";
+  if (tableOnly && read?.kind !== "table") return null;
+  if (file.byName && (!read || (read.kind === "pages" && extractDocument(read.pages).type === "unknown"))) return null;
   const saved = await withWorkspace(visitor, async (workspace) => {
-    const tables = filtered && read?.kind === "table"
-      ? transactionTables(read, name, mode === "personal" ? "" : workspace.business.profile.bizNo, file.source) : undefined;
+    const tables = (tableOnly || file.byName) && read?.kind === "table"
+      ? transactionTables(read, name, mode === "personal" ? "" : workspace.business.profile.bizNo, file) : undefined;
     if (tables && !tables.some(t => t.rows.some(r => mode === "business" || r.direction === "purchase"))) return "ignored" as const;
     if (workspace.mode !== mode || (workspace[mode].demo && !demo)) return "changed" as const;
     // 읽기에 성공하기 전에 예시나 직전 작업의 복원본을 지우지 않는다.
@@ -317,8 +326,9 @@ export async function ingestUpload(visitor: string | null, file: UploadFile, mod
       const inner = member.name.split("/").at(-1)!.slice(0,160);
       try {
         if (/\.zip$/i.test(inner)) throw new ArchiveError("안쪽 ZIP은 따로 올려 주세요.");
-        const row = await ingestFile(visitor, { name: inner, buffer: await member.read(), password, source: file.source }, mode, action);
+        const row = await ingestFile(visitor, { name: inner, buffer: await member.read(), password, source: file.source, byName: file.byName }, mode, action);
         if (row) results.push(row);
+        else results.push(failed(inner, "거래 내역을 확인할 수 없어 넣지 않았어요."));
       } catch (error) {
         results.push(failed(inner, error instanceof ArchiveError || error instanceof CapacityError ? error.message : "파일을 읽지 못했어요."));
       }

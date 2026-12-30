@@ -166,7 +166,7 @@ export function sourceOf([url, ref]: string[], file: string): Source | null {
   return page === "hometax" ? null : page;
 }
 
-export interface Received { id: string; name: string; buffer: Buffer; source: Source; retryMembers?: number[] }
+export interface Received { id: string; name: string; buffer: Buffer; source: Source; byName?: boolean; retryMembers?: number[] }
 
 function version(file: string, info: Stats) {
   return JSON.stringify([file, info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs, info.birthtimeMs]);
@@ -230,7 +230,7 @@ export async function* receive(mode: Mode, retryLocked: boolean): AsyncGenerator
     if (!buffer) continue;
     const retryMembers = locked.get(id)?.members;
     locked.delete(id);
-    yield { id, name, buffer, source, retryMembers };
+    yield { id, name, buffer, source, retryMembers, byName: !origin.some(web) };
     handled.add(id);
     if (!locked.has(id)) recent.set(fingerprint(id), Date.now() + LOOKBACK_MS);
     if (++processed >= 10) break;

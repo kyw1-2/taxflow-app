@@ -53,6 +53,8 @@ it.runIf(supported)("켜기 전에는 폴더를 보지 않고, 켜면 홈택스�
   }
   // 출처가 없는 파일은 홈택스 이름일 때만 받는다. 아직 받는 중인 파일은 보지 않는다.
   await download("가계부.csv", cash("100200305"));
+  await download("홈택스 안내문.csv", "항목,내용\n합성,공지사항");
+  await download("현금영수증 매출 계획.csv", "거래일,거래처,금액\n2026-08-11,합성계획,99999");
   await download("매출 전자세금계산서.csv.crdownload", cash("100200306"));
   await download("현금영수증 매입내역 (2).csv", cash("100200307", "07"));
   const named = await until(got => got.results.length);
@@ -64,7 +66,7 @@ it.runIf(supported)("켜기 전에는 폴더를 보지 않고, 켜면 홈택스�
   // 되돌려도 폴더의 원본은 그대로이고, 되돌린 파일이 저절로 다시 들어오지 않는다.
   expect((await json("undo", undefined, "POST")).business.docs).toHaveLength(supported ? 2 : 1);
   expect(await take()).toMatchObject({ results: [], state: null });
-  expect((await readdir(folder)).length).toBe(supported ? 7 : 4);
+  expect((await readdir(folder)).length).toBe(supported ? 9 : 6);
 }, 30000);
 
 it.runIf(supported)("카드사에서 받은 이용내역도 넣고, 홈택스와 겹친 거래는 한 번만 센다", async () => {
