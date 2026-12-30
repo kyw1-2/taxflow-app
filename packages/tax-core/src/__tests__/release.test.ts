@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   addEntries, businessForms, calculateIncome, calculatePersonal, calculateVat, cardDeduction, cardIssueRule,
   childCredit, childCutoff, createBook, createPersonalBook, entriesFromTable, extractDocument, incomeDue,
-  ingestExtraction, ingestPersonal, itemStatus, parseTable, patchEntry, personalForms, selectPeriod, selectPersonalYear,
+  ingestExtraction, ingestPersonal, removePersonalDoc, itemStatus, parseTable, patchEntry, personalForms, selectPeriod, selectPersonalYear,
   vatDue, vatStatus, yellowUmbrellaCap, type Book, type PersonalBook, type TableRow,
 } from "../index";
 
@@ -181,4 +181,18 @@ it("이직한 해에는 올린 순서와 상관없이 나중까지 다닌 회사
   typed.person.company = "직접 적은 회사";
   read(typed, past, "a"); read(typed, now, "b");
   expect(typed.person.company).toBe("직접 적은 회사");
+  const edited = createPersonalBook(today);
+  read(edited, past, "옛것");
+  edited.person.companyNo = "직접 고친 번호";
+  read(edited, now, "새것");
+  expect.soft(edited.person.companyNo).toBe("직접 고친 번호");
+  const deleted = createPersonalBook(today);
+  read(deleted, past, "옛것");
+  read(deleted, now, "새것");
+  selectPersonalYear(deleted, 2025);
+  removePersonalDoc(deleted, "새것");
+  selectPersonalYear(deleted, 2026);
+  expect.soft(deleted.person.company).toBe("합성첫회사");
+  removePersonalDoc(deleted, "옛것");
+  expect(deleted.person.company).toBe("");
 });

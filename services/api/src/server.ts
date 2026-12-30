@@ -27,7 +27,7 @@ import {
   isBizNo,
   formatBizNo,
   nextId,
-  markPayEdits,
+  markPayEdits, updateEmployer,
   patchEntry,
   removeDoc,
   reconcileLedger,
@@ -383,6 +383,9 @@ export async function buildServer(): Promise<FastifyInstance> {
       if (mode !== "personal") throw new UserError("개인 장부에서 답해 주세요.",409);
       const patch = parse(personalSchema, request.body);
       if (patch.year) selectPersonalYear(personal, patch.year);
+      if (patch.person?.company !== undefined || patch.person?.companyNo !== undefined) {
+        for (const pay of personal.pays) if (pay.date.startsWith(personal.year + "-")) delete pay.employerSource;
+      }
       Object.assign(personal.person, clean(patch.person ?? {}));
       Object.assign(personal.answers, clean(patch.answers ?? {}));
     }));
@@ -406,7 +409,9 @@ export async function buildServer(): Promise<FastifyInstance> {
   app.delete("/api/pays/:id", (request, reply) =>
     undoable(request, reply, ({ personal }) => {
       markRemoved(personal.docs, personal.pays, idOf(request));
+      const prior = personal.pays.find(item => item.id === idOf(request) && item.employerSource);
       personal.pays = personal.pays.filter((item) => item.id !== idOf(request));
+      if (prior) updateEmployer(personal, Number(prior.date.slice(0,4)), prior);
     }));
   /** 직접 적은 금액. 같은 종류를 다시 적으면 바꿔 넣는다. */
   app.post("/api/items", (request, reply) =>

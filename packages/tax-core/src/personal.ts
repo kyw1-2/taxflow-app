@@ -79,6 +79,8 @@ export interface Pay {
   settledTax?: number;
   /** 근무기간 마지막 날 */
   until?: string;
+  /** 이 자료로 신고서의 회사와 번호를 자동으로 채웠다. */
+  employerSource?: true;
   check?: string;
   dateMissing?: boolean;
   id: string;
@@ -412,6 +414,27 @@ export function markPayEdits(pay: Pay, patch: Partial<Pay>) {
   if (changed.length) pay.manualFields = [...new Set([...(pay.manualFields ?? []), ...changed])];
 }
 
+/** 직접 고친 이름·번호와 출처가 기록되지 않은 옛 장부는 그대로 둔다. */
+export function updateEmployer(book: PersonalBook, year: number, prior?: Pay) {
+  const target = year === book.year ? book.person : book.pastEmployers?.[year];
+  if (!target) return;
+  const inYear = (p: Pay) => p.date.startsWith(year + "-");
+  const previous = prior ?? book.pays.find(p => inYear(p) && p.employerSource);
+  if (previous) {
+    delete previous.employerSource;
+    if (target.company !== previous.payer || target.companyNo !== (previous.payerNo ?? "")) return;
+  } else if (target.company || target.companyNo) return;
+  const end = (p: Pay) => p.kind === "yearly" ? p.until : p.date;
+  let latest: Pay | undefined;
+  for (const pay of book.pays) {
+    if (!inYear(pay) || pay.check || pay.kind === "freelance" || !pay.payer) continue;
+    if (!latest || (end(latest) && end(pay) && end(pay)! > end(latest)!)) latest = pay;
+  }
+  target.company = latest?.payer ?? "";
+  target.companyNo = latest?.payerNo ?? "";
+  if (latest) latest.employerSource = true;
+}
+
 export function ingestPersonal(book: PersonalBook, found: Extraction, docId: string, today: string): PersonalIngest {
   const label = DOC_LABEL[found.type];
   if (found.type === "lease") {
@@ -442,13 +465,7 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
     }
     const pay: Pay = { id: nextId("p"), docIds: [docId], kind, date, check, dateMissing: !found.date || undefined, ...found.pay };
     book.pays.push(pay);
-    // 이직한 해에는 나중까지 다닌 회사에 공제신고서를 낸다. 직접 적은 회사 이름은 바꾸지 않는다.
-    const end = (p: Pay) => p.kind === "yearly" ? p.until : p.date;
-    const shown = yearPays(book).filter(p => p !== pay && !p.check && p.kind !== "freelance" && p.payer && p.payer === book.person.company);
-    const moved = !!end(pay) && shown.length > 0 && shown.every(p => !!end(p) && end(p)! < end(pay)!);
-    if (!check && kind !== "freelance" && date.startsWith(String(book.year)) && ((!book.person.company && !book.person.companyNo) || (moved && pay.payer))) {
-      Object.assign(book.person, { company: pay.payer, companyNo: pay.payerNo ?? "" });
-    }
+    if (!check && kind !== "freelance" && date.startsWith(String(book.year))) updateEmployer(book, book.year);
     const current = yearPays(book);
     const free = current.some((item) => item.kind === "freelance");
     const wage = current.some((item) => item.kind !== "freelance") || !!book.answers.gross;
@@ -1018,10 +1035,12 @@ export function removePersonalDoc(book: PersonalBook, docId: string): void {
     item.bundleAmounts = item.bundleAmounts.filter(row => row.docId !== docId);
     reconcileBundle(item);
   }
+  const prior = book.pays.find(p => p.employerSource && hadDoc.has(p.id));
   book.pays = drop(book.pays).filter((pay) => !hadDoc.has(pay.id) || pay.docIds.length > 0);
   for (const pay of book.pays) {
     if (!pay.details || !hadDoc.has(pay.id)) continue;
     pay.details = pay.details.filter(detail => detail.docId !== docId);
     reconcilePay(pay);
   }
+  if (prior) updateEmployer(book, Number(prior.date.slice(0,4)), prior);
 }
