@@ -1,7 +1,8 @@
 import { CheckCircle2, ChevronRight, CircleAlert, Files, Plus, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
-import { needsCheck } from "@taxflow/tax-core";
+import { isSaleOverlap, needsCheck, SALES_INCLUDED } from "@taxflow/tax-core";
+import { homeCashMonths, inHomeCash } from "../lib/sales";
 import { won } from "../lib/format";
 import { useBox } from "../lib/box";
 import { type UploadResult, useUpload } from "../lib/upload";
@@ -59,15 +60,32 @@ export function UploadReportCard() {
   }, [report?.hometax]);
   if (!report) return null;
   const { results, gain } = report;
+  const ids = new Set(results.filter(r => r.status === "check" || r.status === "done").map(r => r.docId));
+  const rows = box.mode === "business" ? box.business.entries : [];
+  const cash = homeCashMonths(rows);
+  const newCash = homeCashMonths(rows.filter(e => e.docIds.some(id => ids.has(id))));
+  const included = rows.filter(e => e.check === SALES_INCLUDED && (e.docIds.some(id => ids.has(id)) || inHomeCash(e,newCash)));
+  const onlyCash = included.every(e => inHomeCash(e,cash));
+  const overlaps = new Map<string,number>();
+  for (const row of rows) if (isSaleOverlap(row)) {
+    for (const id of row.docIds) overlaps.set(id,(overlaps.get(id) ?? 0)+1);
+  }
+  // 파일별 중복 안내 대신 묶음 전체에서 한 번만 알린다. 읽지 못한 줄 등 다른 안내는 남긴다.
+  const messageOf = (item: UploadResult) => included.length
+    ? item.message.replace(/ · 다른 매출 자료와 겹친 \d+건은 한 번만 셈했어요/g, "") : item.message;
   const bad = results.filter((item) => item.status === "failed" && !item.reason);
   const locked = results.filter(item => item.reason === "password" && !report.hometax?.includes(item));
   const downloaded = report.hometax?.filter(item => item.reason === "password") ?? [];
   const review = new Map<string, string[]>();
   for (const item of results) {
     if (item.status !== "check") continue;
-    const names = review.get(item.message);
+    const n = item.docId && overlaps.get(item.docId);
+    const message = n && item.message.includes(`확인 전 ${n}건`) && !item.message.includes("읽지 못한") &&
+      !box.business.docs.some(doc => doc.id === item.docId && "issue" in doc && doc.issue)
+      ? `겹칠 수 있는 ${n}건은 확인할 때까지 뺐어요.` : messageOf(item);
+    const names = review.get(message);
     if (names) names.push(item.name);
-    else review.set(item.message, [item.name]);
+    else review.set(message, [item.name]);
   }
   const good = results.filter((item) => item.status === "done");
   const same = results.filter((item) => item.status === "same").length;
@@ -80,12 +98,15 @@ export function UploadReportCard() {
         <p className="report-line good">
           <CheckCircle2 size={22} aria-hidden />
           <span>
-            <strong>{good.length === 1 ? good[0]!.message || "읽었어요" : `${good.length}개를 읽어서 넣었어요`}</strong>
+            <strong>{included.length && review.size ? `파일 ${ids.size}개를 읽었어요` : good.length === 1 ? messageOf(good[0]!) || "읽었어요" : `${good.length}개를 읽어서 넣었어요`}</strong>
             {gain >= 1 && (box.mode === "personal" || box.business.profile.taxpayer === "general") &&
               <em>예상 {box.mode === "personal" ? "소득세" : "부가세"} 부담이 {won(gain)} 줄었어요</em>}
           </span>
         </p>
       )}
+      {included.length > 0 && <p className="report-line"><Files size={22} aria-hidden /><span>
+        {onlyCash ? "홈택스 현금영수증과" : "다른 매출 자료와"} 겹친 {included.length}건은 한 번만 셈했어요
+      </span></p>}
       {[...review].map(([message, names]) => (
         <p className="report-line pending" key={message}>
           <CircleAlert size={22} aria-hidden /><span><strong>{names.join(", ")}</strong>{message}</span>

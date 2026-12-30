@@ -7,10 +7,11 @@ import {
   type DeductCategory, type DeductItem, type Doc, type Entry, type Pay,
   ACCOUNTS, DEDUCT_CATEGORIES, DEDUCT_LABEL, DOC_LABEL, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, itemLabel, itemStatus, vatStatus,
   giftDecision, GIFT_SOURCE, RENTAL_CASE,
-  needsCheck,
+  isSaleOverlap, needsCheck, SALES_INCLUDED,
 } from "@taxflow/tax-core";
 import { useBox, useUndo } from "../lib/box";
 import { comma, day, monthOf, toNumber, won } from "../lib/format";
+import { homeCashMonths, inHomeCash } from "../lib/sales";
 import { Field, MoneyForm, Segmented, Sheet, WonInput } from "../ui/base";
 import { HometaxButton, HometaxPanel } from "../ui/hometax";
 import { ACCOUNT_LOOK, deductLook, fileLook, PAY_LOOK, PERSONAL_USE, Tile } from "../ui/tile";
@@ -56,7 +57,21 @@ function ZoomImage({ url, name }: { url: string; name: string }) {
 type ReviewRow = Entry | Pay | DeductItem;
 const needsReview = (row: ReviewRow) => needsCheck(row) || ("use" in row && row.use === "ask");
 const manualOnly = (entry: Entry) => entry.manual && !entry.docIds.length;
-const saleOverlap = (entry: Entry) => manualOnly(entry) && entry.direction === "sale" && entry.check?.includes("올린 매출");
+const onDelivery = (e: Entry) => e.sales?.source === "배달의민족" && !e.sales.agency && e.evidence === "card";
+function saleMethod(e: Entry) {
+  if (onDelivery(e)) return "만나서 결제 · 카드";
+  if (e.sales?.source === "홈택스" && e.sales.agency) return "판매대행";
+  return EVIDENCE_LABEL[e.evidence];
+}
+
+function overlapNote(e: Entry) {
+  if (manualOnly(e)) {
+    const kind = e.evidence === "card" ? "카드 " : e.evidence.startsWith("cash_receipt") ? "현금영수증 " : "";
+    return `올린 ${kind}매출 중 같은 달 거래와 겹칠 수 있어요. 직접 적은 ${won(e.total)}은 계산에서 뺐어요.`;
+  }
+  if (onDelivery(e)) return `만나서 카드로 받은 ${won(e.total)}은 아직 뺐어요. 가게 단말기로 받았다면 카드 매출에 있는지 확인하세요.`;
+  return `${saleMethod(e)} ${won(e.total)}은 같은 달 매출과 겹칠 수 있어 계산에서 뺐어요.`;
+}
 
 /** 처음 누른 행부터 한 바퀴. 저장 후 서버가 함께 정리한 행도 건너뛴다. */
 function useReviews(rows: ReviewRow[], docs: Doc[]) {
@@ -101,7 +116,8 @@ function ReviewSheet({ row, docs, onClose, remaining }: { row: ReviewRow; docs: 
   const [supply, setSupply] = useState("supply" in row ? row.supply : 0);
   const [vat, setVat] = useState("vat" in row ? row.vat : 0);
   const name = "merchant" in row ? row.merchant : "payer" in row ? row.payer : row.name;
-  const overlap = "merchant" in row && saleOverlap(row);
+  const overlap = "merchant" in row && isSaleOverlap(row);
+  const agency = "merchant" in row && row.sales?.source === "홈택스" && row.sales.agency && row.check?.includes("배달앱");
   const url = `/api/${"merchant" in row ? "entries" : "payer" in row ? "pays" : "items"}/${row.id}`;
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -126,14 +142,13 @@ function ReviewSheet({ row, docs, onClose, remaining }: { row: ReviewRow; docs: 
     <label className="field"><span>{label} (원){term && <small> {term}</small>}</span>
       <WonInput name={key} value={value} signed={!!change} zero={!["gross", "amount", "supply"].includes(key)} onValue={change} />
     </label>;
-  const date = <label className="field"><span>{"gross" in row ? "소득 귀속일" : "거래일"}</span>
+  const date = <label className="field"><span>{"gross" in row ? "소득 귀속일" : "sales" in row && row.sales?.month ? "월 합계 기준일" : "거래일"}</span>
     <input type="date" name="date" defaultValue={row.dateMissing ? "" : row.date} required />
   </label>;
   return (
-    <Sheet title={name || "원본 확인"} onClose={onClose} remaining={remaining} focus={overlap ? undefined : `[name="${suspect(row)}"]`}>
-      <p className="alert"><CircleAlert size={20} aria-hidden />{overlap
-        ? `올린 ${row.evidence === "card" ? "카드" : "현금영수증"} 매출 중 같은 달 거래와 겹칠 수 있어요. 직접 적은 ${won(row.total)}은 계산에서 뺐어요.`
-        : row.check}</p>
+    <Sheet title={name || "원본 확인"} onClose={onClose} remaining={remaining} focus={overlap || agency ? undefined : `[name="${suspect(row)}"]`}>
+      <p className="alert"><CircleAlert size={20} aria-hidden />{overlap ? overlapNote(row) : agency
+        ? `판매대행 ${won(row.total)}은 앱 매출과 겹칠 수 있어요. 같은 매출이면 앱 내역만 남기세요.` : row.check}</p>
       <div className="review-pair">
       <aside><Original docs={docs.filter((doc) => row.docIds.includes(doc.id))} /></aside>
       <form onSubmit={save} className="review-form" onKeyDown={e => {
@@ -160,10 +175,10 @@ function ReviewSheet({ row, docs, onClose, remaining }: { row: ReviewRow; docs: 
           {number("health", "건강보험", row.health)}
           {number("employment", "고용보험", row.employment)}
         </> : number("amount", "금액", row.amount)}
-        {!overlap && <p className="note">확인하면 계산에 넣어요. 분류와 공제 요건은 따로 확인하세요.</p>}
+        {!overlap && !agency && <p className="note">확인하면 계산에 넣어요. 분류와 공제 요건은 따로 확인하세요.</p>}
         {error && <p role="alert" className="alert">{error}</p>}
-        <button type="submit" className="button" disabled={busy} aria-keyshortcuts="Control+Enter Meta+Enter">{overlap ? "따로 판 돈이에요 · 계산에 넣기" : "원본과 대조했어요"}</button>
-        <button type="button" className="button danger" disabled={busy} onClick={() => void remove(url, "이 내역을")}>{overlap ? "같은 거래예요 · 직접 적은 내역 지우기" : "이 내역 지우기"}</button>
+        <button type="submit" className="button" disabled={busy} aria-keyshortcuts="Control+Enter Meta+Enter">{overlap ? "따로 판 돈이에요 · 계산에 넣기" : agency ? "대행 합계로 계산하기" : "원본과 대조했어요"}</button>
+        <button type="button" className="button danger" disabled={busy} onClick={() => void remove(url, "이 내역을")}>{overlap || agency ? "같은 거래예요 · 이 줄 지우기" : "이 내역 지우기"}</button>
       </form>
       </div>
     </Sheet>
@@ -219,7 +234,8 @@ function EntrySheet({ entry, onClose, remaining }: { entry: Entry; onClose: () =
       <aside><Original docs={book.docs.filter((doc) => entry.docIds.includes(doc.id))} /></aside>
       <div className="review-form">
       <p className="sheet-amount">{won(entry.total)}</p>
-      <p className="note">{entry.check ?? entry.reason}</p>
+      <p className="note">{entry.check === SALES_INCLUDED && inHomeCash(entry, homeCashMonths(book.entries))
+        ? `${monthOf(entry.date)} 홈택스 현금영수증 합계에 들어 있어 다시 더하지 않았어요.` : entry.check ?? entry.reason}</p>
       {!sale && (
         <>
           <Segmented label="누가 쓴 돈인가요" value={entry.use === "ask" ? null : entry.use} onChange={(use) => void patch({ use })} options={[{ value: "business", label: "업무용" }, { value: "personal", label: "개인용" }]} />
@@ -288,7 +304,7 @@ export function CashEntry({ onClose }: { onClose: () => void }) {
   const { box, act } = useBox();
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState({ count: 0, total: 0 });
-  const overlaps = box.business.entries.filter(saleOverlap).length;
+  const overlaps = box.business.entries.filter(e => manualOnly(e) && isSaleOverlap(e)).length;
   const entry = useRef<HTMLFormElement>(null);
   // 저장하는 동안 잠근 칸이 다시 열린 뒤에 초점을 옮긴다.
   useEffect(() => {
@@ -367,6 +383,7 @@ function Entries() {
   const more = useCallback(() => setLimit(n => n + STEP), []);
   const choose = useCallback((entry: Entry) => needsReview(entry) ? start(entry) : setOpenId(entry.id), [start]);
   const months = useMemo(() => {
+    const cash = homeCashMonths(book.entries);
     const groups = new Map<string, Entry[]>();
     for (const entry of list.slice(0, limit)) {
       const month = entry.dateMissing ? "거래일 미확인" : monthOf(entry.date);
@@ -377,7 +394,7 @@ function Entries() {
     return [...groups].map(([month, entries]) => <section className="card month" key={month}>
       <h2>{month}</h2>
       <ul className="rows">
-        {entries.map(entry => <EntryRow key={entry.id} entry={entry} year={book.period.year}
+        {entries.map(entry => <EntryRow key={entry.id} entry={entry} year={book.period.year} inCash={inHomeCash(entry,cash)}
           deductible={general ? vatStatus(entry, book).ok : null} choose={choose} />)}
       </ul>
     </section>);
@@ -403,18 +420,21 @@ function Entries() {
   );
 }
 
-const EntryRow = memo(function EntryRow({ entry, year, deductible, choose }: {
-  entry: Entry; year: number; deductible: boolean | null; choose: (entry: Entry) => void;
+const EntryRow = memo(function EntryRow({ entry, year, inCash, deductible, choose }: {
+  entry: Entry; year: number; inCash: boolean; deductible: boolean | null; choose: (entry: Entry) => void;
 }) {
   const sale = entry.direction === "sale";
+  const plus = sale && !entry.check && entry.total > 0;
+  const when = entry.dateMissing ? "날짜 미확인" : entry.sales?.month ? "월 합계" : day(entry.date);
+  const label = entry.use === "personal" ? "개인용" : sale && entry.sales ? saleMethod(entry) : ACCOUNTS[entry.account].label;
   return <li>
-    <button type="button" onClick={() => choose(entry)}>
+    <button type="button" className={entry.check === SALES_INCLUDED ? "off" : undefined} onClick={() => choose(entry)}>
       <Tile look={entry.use === "personal" ? PERSONAL_USE : ACCOUNT_LOOK[entry.account]} />
-      <span className="row-main"><b>{entry.merchant}</b><span>{entry.dateMissing ? "날짜 미확인" : day(entry.date)} · {entry.use === "personal" ? "개인용" : ACCOUNTS[entry.account].label}</span></span>
+      <span className="row-main"><b>{entry.merchant}</b><span>{when} · {label}</span></span>
       <span className="row-side">
-        <b className={sale ? "plus" : undefined}>{sale ? "+" : ""}{won(entry.total)}</b>
-        {needsReview(entry) ? <span className="tag warn">{saleOverlap(entry) ? "중복 확인" : entry.check ? "원본 확인" : "용도 확인"}</span>
-          : entry.check ? <span>이미 포함</span>
+        <b className={plus ? "plus" : undefined}>{plus ? "+" : ""}{won(entry.total)}</b>
+        {needsReview(entry) ? <span className="tag warn">{isSaleOverlap(entry) ? "중복 확인" : entry.check ? "원본 확인" : "용도 확인"}</span>
+          : entry.check ? <span>{inCash ? "홈택스에 이미 포함" : "이미 포함"}</span>
           : !entry.date.startsWith(`${year}-`) ? <span>다른 연도 · 제외</span>
           : !sale && deductible !== null && <span className={deductible ? "ok" : undefined}>{deductible ? `공제 ${won(entry.vat)}` : "공제 안 됨"}</span>}
       </span>

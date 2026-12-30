@@ -89,6 +89,17 @@ export function UploadProvider({ children }: { children: ReactNode }) {
     return { mode, retry: [], locked: [], failures: new Map(), ...report, hometax: rows,
       results: [...report?.results ?? [], ...rows], gain: batches.reduce((sum, b) => sum + b.gain, report?.gain ?? 0) };
   }, [batches, mode, report]);
+  // 여러 파일은 차례로 읽는다. 나중에 올린 합계표가 앞선 파일의 보류 여부도 바꾼다.
+  const current = useMemo(() => {
+    if (!combined || mode !== "business") return combined;
+    const docs = new Map(box.business.docs.map(doc => [doc.id, doc]));
+    const results = combined.results.map(item => {
+      const doc = item.docId && docs.get(item.docId);
+      return doc && doc.type === "table" && (item.status === "done" || item.status === "check")
+        ? { ...item, status: doc.status, message: doc.message } : item;
+    });
+    return { ...combined, results };
+  }, [combined, mode, box.business.docs]);
   const [dragging, setDragging] = useState(false);
   const batch = useRef<File[]>([]);
   const refresh = useCallback(() => enqueue(async (_, publish) => {
@@ -206,7 +217,7 @@ export function UploadProvider({ children }: { children: ReactNode }) {
   const clearReport = () => { if (mode) setReports(previous => ({ ...previous, [mode]: undefined })); };
   const dismissManual = () => { if (!report?.failures.size) clearReport(); };
   const value: UploadContext = {
-    busy: progress ? batch.current.length : 0, progress, report: combined, dragging, send, hometax, pick: () => input.current?.click(),
+    busy: progress ? batch.current.length : 0, progress, report: current, dragging, send, hometax, pick: () => input.current?.click(),
     dismissManual, dismiss: () => { clearReport(); hometax?.dismiss(); },
   };
 

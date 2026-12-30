@@ -403,6 +403,60 @@ export async function overlap({ page, base, seed, today, api, look }) {
   assert.deepEqual(business.entries.map(e => e.total), [55000, 110000]);
 }
 
+export async function sales({ page, base, state, today, seed, api, look }) {
+  const { createBook, calculateIncome, calculateVat } = await import("@taxflow/tax-core");
+  const month = `${Number(today.slice(0,4))-1}-09`;
+  const csv = (name, text) => ({ name: `${name}.csv`, mimeType: "text/csv", buffer: Buffer.from(text) });
+  const files = [
+    csv("홈택스 카드", `승인년월,자료구분,매출액계,신용카드 결제,구매전용카드 결제,비과세금액\n${month},신용카드 자료,330000,330000,0,0`),
+    csv("현금영수증 매출", `거래년월,거래건수,총금액,공급가액,세액,봉사료\n${month},5,55000,50000,5000,0`),
+    csv(`${month} 배민`, "매출구분,공급가액,부가세,합계\n카드매출,100000,10000,110000\n현금매출,20000,2000,22000\n배민만나서결제 카드,10000,1000,11000"),
+    csv("쿠팡이츠", `주문번호,Store ID,매출인식시점,카드(판매),현금(판매),기타(판매),카드(환불),현금(환불),기타(환불)\n가,A,${month}-03,33000,11000,4400,0,0,0`),
+  ];
+  const tab = name => page.getByRole("navigation", { name: "메뉴" }).getByRole("link", { name, exact: true });
+  for (const [name,taxpayer] of [["합성분식집","simplified"],["합성카페","general"]]) {
+    const general = taxpayer === "general";
+    state.business = createBook(`${month}-30`);
+    Object.assign(state.business.profile, { name, taxpayer, bizType: "음식점업", bizItem: general ? "카페" : "분식" });
+    await seed();
+    await page.goto(base);
+    await page.getByTestId("file-input").setInputFiles(general ? [...files].reverse() : files);
+    const report = page.locator(".report");
+    await report.locator(".good").waitFor();
+    await report.getByText("파일 4개를 읽었어요").waitFor();
+    await report.getByText(/겹칠 수 있는 1건은 확인할 때까지/).waitFor();
+    assert.equal((await report.innerText()).match(/겹친 \d+건은 한 번만 셈했어요/g)?.join(), "겹친 2건은 한 번만 셈했어요");
+    await report.getByText(/홈택스 현금영수증과 겹친/).waitFor();
+    await report.getByRole("link", { name: "원본 확인하기" }).waitFor();
+    assert.equal(calculateIncome((await api("/api/state")).business).revenue, general ? 484000 : 532400);
+    if (!general) await look("sales-home", report);
+    await tab("자료").click();
+    const included = page.locator(".rows button").filter({ hasText: "홈택스에 이미 포함" });
+    await included.first().waitFor();
+    assert.equal(await included.count(), 2);
+    assert.equal(await included.locator(".plus").count(), 0);
+    assert.doesNotMatch(await page.locator(".month .rows").innerText(), /9월 30일/);
+    if (!general) await look("sales-rows",included.first());
+    const sheet = page.getByRole("dialog");
+    await included.first().click();
+    await sheet.getByText(/홈택스 현금영수증 합계에 들어 있어/).waitFor();
+    await sheet.getByRole("button", { name: "닫기" }).click();
+    await page.locator(".rows button").filter({ hasText: "만나서 결제" }).click();
+    await sheet.getByText(/가게 단말기/).waitFor();
+    if (!general) await look("sales-check");
+    await sheet.getByRole("button", { name: general ? /따로 판 돈이에요/ : /같은 거래예요/ }).click();
+    await report.getByRole("link", {name:"올린 자료 보기"}).waitFor();
+    const { business } = await api("/api/state");
+    assert.equal(calculateIncome(business).revenue, general ? 494000 : 532400);
+    if (general) assert.equal(calculateVat(business).outputVat,49400);
+    await tab("신고서").click();
+    assert.equal(await page.locator(".form-detail h1").innerText(), general ? "부가가치세 신고서" : "간이과세자 부가가치세 신고서");
+    assert.doesNotMatch(await page.locator(".remaining").innerText(), /확인 전/);
+    const total = page.locator("tr").filter({ hasText: general ? "판 돈 합계" : "과세표준과 매출세액" });
+    assert.match(await total.innerText(),general ? /494,000/ : /532,400/);
+  }
+}
+
 export async function materials({ page, base, state, today, seed, api, look }) {
   const { createDemoBook, createPersonalBook } = await import("@taxflow/tax-core");
   const year = Number(today.slice(0, 4)) - 1;
