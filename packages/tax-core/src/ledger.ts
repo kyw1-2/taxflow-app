@@ -268,7 +268,7 @@ export function ingestExtraction(book: Book, found: Extraction, docId: string, t
   }
   const answer = (key: keyof Book["answers"], text: string): Ingested => {
     if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 1e12 || found.check) return failed(found, found.check ?? `${label}의 금액을 확인할 수 없어요. 설정에 직접 적어 주세요.`);
-    if (!found.taxYear || (key === "vatPrepaid" && found.taxHalf !== book.period.half)) {
+    if (!found.taxYear || (key === "vatPrepaid" && (book.profile.taxpayer==="simplified" ? !!found.taxHalf : found.taxHalf !== book.period.half))) {
       return failed(found, "귀속연도나 과세기간을 대조하지 못했어요. 원본 확인 후 해당 기간 설정에 직접 적어 주세요.");
     }
     if (book.answers[key] != null) return failed(found, `${text}이 이미 있어 덮어쓰지 않았어요. 원본과 합계를 확인해 주세요.`);

@@ -83,6 +83,7 @@ const entrySchema = z.object({
   use: z.enum(["business", "personal"]), direction: z.enum(["sale", "purchase"]),
 }).partial();
 const answersSchema = z.object({
+  simpleIndustry:z.enum(["15","20","25","30","40"]), taxpayerChanged:z.boolean(),
   selfFiling: z.boolean(), children: count.nullable(), dependents: count.nullable(), pensionSavings: money.nullable(), retirementPension: money.nullable(),
   yellowUmbrella: money.nullable(), nationalPension: money.nullable(), healthInsurance: money.nullable(), incomePrepaid: money.nullable(),
   vatPrepaid: money.nullable(), consumerFacing: z.boolean().nullable(), vehicle: z.enum(["passenger", "deductible"]).nullable(),
@@ -334,8 +335,9 @@ export async function buildServer(): Promise<FastifyInstance> {
   app.patch("/api/vat-filing-date", (request, reply) =>
     change(request, reply, ({ business }) => {
       const body = parse(periodSchema.extend({ date: date.nullable() }), request.body);
-      if (body.date && body.date <= periodRange(body).end) throw new UserError("해당 반기가 끝난 뒤의 신고일을 입력해 주세요.");
-      const key = `${body.year}-${body.half}`;
+      const annual = business.profile.taxpayer==="simplified";
+      if (body.date && body.date <= (annual ? body.year+"-12-31" : periodRange(body).end)) throw new UserError("해당 반기가 끝난 뒤의 신고일을 입력해 주세요.");
+      const key = body.year+"-"+(annual?"simplified":body.half);
       business.vatFilingDates ??= {};
       if (body.date) business.vatFilingDates[key] = body.date;
       else delete business.vatFilingDates[key];

@@ -159,6 +159,8 @@ export interface Profile {
 
 /** 영수증만으로는 알 수 없어서 한 번만 물어보는 것들. null = 아직 안 물어봄 */
 export interface Answers {
+  simpleIndustry?: "15" | "20" | "25" | "30" | "40";
+  taxpayerChanged?: boolean;
   selfFiling?: boolean;
   children: number | null;
   dependents: number | null;
@@ -288,13 +290,14 @@ export function selectPeriod(book: Book, next: Period, automatic = false) {
   const { year, half } = book.period;
   if (year === next.year && half === next.half) return;
   book.pastVat ??= {};
-  book.pastVat[`${year}-${half}`] = book.answers.vatPrepaid;
+  const annual = book.profile.taxpayer === "simplified";
+  if (!annual) book.pastVat[`${year}-${half}`] = book.answers.vatPrepaid;
   if (year !== next.year) {
     book.pastAnswers ??= {};
     book.pastAnswers[year] = book.answers;
     book.answers = { ...EMPTY_ANSWERS, ...book.pastAnswers[next.year] };
   }
-  book.answers.vatPrepaid = book.pastVat[`${next.year}-${next.half}`] ?? null;
+  if (!annual) book.answers.vatPrepaid = book.pastVat[`${next.year}-${next.half}`] ?? null;
   book.period = next;
 }
 

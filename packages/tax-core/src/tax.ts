@@ -22,9 +22,15 @@ export interface VatStatus {
 
 /** 이 지출의 부가세를 돌려받을 수 있는지와 그 이유 (부가가치세법 제38·39조) */
 export function vatStatus(entry: Entry, book: Pick<Book, "answers" | "profile">): VatStatus {
+  if (book.profile.taxpayer === "exempt") return { ok: false, why: "면세사업자는 매입세액을 공제하지 않아요." };
+  const status = eligiblePurchase(entry,book);
+  return status.ok && book.profile.taxpayer==="simplified"
+    ? {ok:true,why:"공급대가의 0.5%를 납부세액 한도 안에서 공제해요."} : status;
+}
+
+export function eligiblePurchase(entry: Entry, book: Pick<Book, "answers" | "profile">): VatStatus {
   if (entry.check) return { ok: false, why: "원본 확인 전까지 계산에서 제외해요." };
   if (entry.direction === "sale") return { ok: false, why: "" };
-  if (book.profile.taxpayer !== "general") return { ok: false, why: "일반과세자만 부가세를 공제받아요." };
   if (entry.use === "personal") return { ok: false, why: "개인 지출은 공제되지 않아요." };
   if (entry.use === "ask") return { ok: false, why: "업무용인지 먼저 골라 주세요." };
   if (entry.vatBlocked) return { ok: false, why: entry.vatBlocked };
@@ -237,7 +243,7 @@ const isDirectCost = (entry: Entry) => entry.direction === "purchase" && entry.u
 /** 비용으로 들어가는 금액. 돌려받는 부가세는 비용이 아니다 (소득세법 제33조 제1항 제9호). */
 export const costOf = (entry: Entry, book: Pick<Book, "answers" | "profile">) =>
   entry.manual && !entry.docIds.length && entry.direction === "purchase" && entry.evidence === "etc" ? 0 :
-    vatStatus(entry, book).ok ? entry.supply : entry.total;
+    book.profile.taxpayer==="general" && vatStatus(entry, book).ok ? entry.supply : entry.total;
 
 /** 중소기업 기업업무추진비 기본한도 연 3,600만원 + 수입금액 0.3% (소득세법 제35조) */
 const entertainCap = (revenue: number, months: number) =>

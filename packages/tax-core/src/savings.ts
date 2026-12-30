@@ -1,3 +1,4 @@
+import { industries, needsConsumerAnswer, sector } from "./annual";
 import { ACCOUNTS, isMeal } from "./accounts";
 import type { Answers, Book, Entry } from "./model";
 import { inPeriod, inYear, learnedKey } from "./ledger";
@@ -104,7 +105,12 @@ export function buildQuestions(book: Book): Question[] {
       ],
     });
   }
-  if (answers.consumerFacing === null && book.entries.some((entry) => inYear(entry, book.period.year) && entry.direction === "sale" && (entry.evidence === "card" || entry.evidence === "cash_receipt"))) {
+  const industry = sector(book);
+  if (book.profile.taxpayer==="simplified" && !industry.rate && !industry.mixed) {
+    questions.unshift({ id:"answer:simpleIndustry",kind:"answer",answerKey:"simpleIndustry",
+      title:"어떤 일을 하세요?",detail:"등록증의 업태와 종목에 맞게 골라 주세요.",count:1,amount:0,
+      options:Object.entries(industries).map(([value,label])=>({value,label})) });
+  } else if (needsConsumerAnswer(book)) {
     questions.unshift({
       id: "answer:consumerFacing",
       kind: "answer",

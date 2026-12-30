@@ -80,6 +80,7 @@ const materialSkips = z.record(z.string(),z.array(key)).optional();
 const value = z.number().int().nonnegative().nullable();
 const yes = z.boolean().nullable();
 const businessAnswers = z.looseObject({
+  simpleIndustry:z.enum(["15","20","25","30","40"]), taxpayerChanged:z.boolean(),
   selfFiling:yes,children:value,dependents:value,pensionSavings:value,retirementPension:value,
   yellowUmbrella:value,nationalPension:value,healthInsurance:value,incomePrepaid:value,vatPrepaid:value,
   consumerFacing:yes,vehicle:z.enum(["passenger","deductible"]).nullable(),

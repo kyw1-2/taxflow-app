@@ -1,3 +1,4 @@
+import { annualRange, annualReview, simpleVat } from "./annual";
 import { inYear } from "./ledger";
 import type { Book } from "./model";
 import { calculateIncome, calculateVat, incomeDue, vatDue } from "./tax";
@@ -31,6 +32,13 @@ export function businessFilings(book: Book): Filing[] {
     const first = period.half === 1;
     list.push({ id: "vat", title: `${first ? "상" : "하"}반기 부가세`, start: `${period.year}-${first ? "01-01" : "07-01"}`, end: `${period.year}-${first ? "06-30" : "12-31"}`,
       due: vatDue(period), amount: vat.payable, form: "vat", note: null, review: vat.review });
+  } else if (profile.taxpayer === "simplified") {
+    const vat = simpleVat(book);
+    list.push({id:"vat-simple",title:"간이과세자 부가세",...annualRange(book),amount:vat.payable,form:"vat-simple",
+      note:vat.payable!==null && vat.exempt ? "납부의무 면제 · 신고는 필요해요." : null,review:vat.review});
+  } else {
+    list.push({id:"exempt-status",title:"사업장현황신고",...annualRange(book),amount:null,form:"exempt-status",
+      note:"부가세 없이 수입금액을 신고해요.",review:annualReview(book)});
   }
   list.push({ id: "income", title: "종합소득세", start: `${income.year}-01-01`, end: `${income.year}-12-31`, due: incomeDue(income.year),
     amount: book.entries.some(entry => inYear(entry, income.year)) ? income.payable : null, form: "income", note: null, review: [] });
