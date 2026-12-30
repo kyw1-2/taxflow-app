@@ -96,11 +96,56 @@ function stacked(upper:string[],lower:string[]) {
   });
 }
 
+// 홈택스 화면 예시와 열 이름은 data/forms/SALES.md에 정리한다.
+// 분기 표지 대신 결제수단을 대조할 수 있는 월별 표를 읽는다.
+const cardFields=["승인년월","자료구분","매출액계","신용카드결제","구매전용카드결제","비과세금액"];
+const cashFields=["거래년월","거래건수","총금액","공급가액","세액","봉사료"];
+function homeSales(rows: Cell[][], start: number, h: string[], card: boolean) {
+  const indexes=(card ? cardFields : cashFields).map(s=>h.indexOf(s));
+  const data:TableRow[]=[];
+  let issue:string|undefined;
+  const source="홈택스";
+  for (let j=start+1;j<rows.length;j++) {
+    const r=rows[j]!;
+    if (!r || r.some(c=>/합계|소계|총계/.test(clean(c)))) continue;
+    const period=salesDate(r[indexes[0]!]);
+    if (!period) {
+      if (parseWon(r[indexes[2]!])!==null) issue="연도와 월을 확인할 수 있는 홈택스 월별 매출자료를 올려 주세요.";
+      continue;
+    }
+    const [total,one,two,extra]=indexes.slice(2).map(k=>parseWon(r[k]));
+    if (total==null || one==null || two==null || extra==null) {
+      issue="금액이 비어 있거나 읽히지 않아요. 홈택스 월별 매출자료를 다시 받아 주세요.";
+      continue;
+    }
+    if (!total && !one && !two && !extra) continue;
+    if (card) {
+      const type=clean(r[indexes[1]!]);
+      const check=type!=="신용카드자료" || two || extra || total!==one
+        ? "구매전용카드·비과세·판매대행 금액이 섞였는지 확인해 주세요." : undefined;
+      split(data,period,{source,tax:check?undefined:"taxable"},[total],check);
+    } else {
+      const check=extra || one+two!==total || (two!==0 && Math.sign(two)!==Math.sign(total))
+        ? "봉사료와 현금영수증 총금액을 확인해 주세요." : undefined;
+      data.push({date:period.date,direction:"sale",merchant:"홈택스 현금영수증",hint:"",evidence:"cash_receipt",
+        supply:one,vat:two,total,check,sales:{source,month:true}});
+    }
+  }
+  return result(source,data,issue ?? (data.length ? undefined : guide));
+}
+
 /** 수수료를 뺀 정산표는 날짜와 금액이 있어도 매출로 읽지 않는다. */
 export function salesTable(rows:Cell[][],fileName:string): TableResult | null {
   let settlement=false;
   for (let i=0;i<rows.length;i++) {
     const raw=rows[i]!.map(clean);
+    if (cardFields.every(s=>raw.includes(s))) return homeSales(rows,i,raw,true);
+    if (cashFields.every(s=>raw.includes(s)) && /현금영수증.*매출|매출.*현금영수증/.test(
+      clean(fileName)+rows.slice(0,i).map(r=>r.map(clean).join("")).join(""))) return homeSales(rows,i,raw,false);
+    if (raw.includes("승인년월") && raw.includes("매출액계") && rows[i+1]) {
+      const both=raw.map((s,k)=>s+clean(rows[i+1]![k]));
+      if (cardFields.every(s=>both.includes(s))) return homeSales(rows,i+1,both,true);
+    }
     if (raw.some(x=>/정산금액|정산액|정산예정|입금예정금액/.test(x))) settlement=true;
     if (raw.includes("구분") && raw.includes("결제수단") && raw.includes("합계") &&
         rows.slice(i+1,i+12).some(r=>r.some(c=>/신용·체크카드|현금영수증발행분|정규영수증외매출분/.test(clean(c))))) {

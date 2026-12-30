@@ -75,7 +75,7 @@ const COLUMNS: [Column, RegExp][] = [
   ["card", /^(카드번호|이용카드|카드No\.?|카드)$/i],
   ["deduct", /^(공제여부결정|공제여부|공제구분|공제)$/],
   ["status", /^(승인구분|거래구분|거래종류|거래상태|구분|상태|취소여부|매출구분|거래유형|승인상태)$/],
-  ["purpose", /^(용도|발행용도|발급용도|거래용도)$/],
+  ["purpose", /^(용도|발행용도|발급용도|거래용도|용도구분)$/],
   ["item", /^(품목명?|업종|업종명|가맹점유형|비고|적요|메모)$/],
 ];
 
@@ -134,7 +134,10 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
   const headerText = (rows[header.index] ?? []).map(key).join(" ");
   const isInvoice = columns.has("supplierNo") || columns.has("buyerNo") || /세금계산서|계산서목록/.test(label);
   const isFreeInvoice = isInvoice && /(?<!세금)계산서/.test(label) && !/세금계산서/.test(label);
-  const isCash = /현금영수증/.test(label);
+  const cashSales = ["발행구분","매출일시","총금액","승인번호","발급수단","거래구분"].every(s=>headerText.split(" ").includes(s));
+  const isCash = cashSales || /현금영수증/.test(label);
+  const merchantSales = ["승인번호","카드구분","카드종류","승인금액","거래일자","거래시간","할부기간"].every(s=>headerText.split(" ").includes(s))
+    || /여신금융협회|cardsales\.or\.kr/i.test(label);
   const isDebit = /체크|직불/.test(label);
   const own = ownBizNo.replace(/\D/g, "");
   const body = rows.slice(header.index + 1);
@@ -143,6 +146,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
   if (/매출|판매내역|입금예정/.test(label) || /매출일자|매출금액|입금예정/.test(headerText)) fileDirection = "sale";
   if (/매입|사용내역|이용내역|지출|이용대금명세서|카드청구명세서|카드이용명세서/.test(key(label))) fileDirection = "purchase";
 
+  if (cashSales || merchantSales) fileDirection="sale";
   const result: TableRow[] = [];
   const headingLines = rows.slice(0, header.index).map(row => row.map(key).join(" "));
   const periods = headingLines.filter(line => /(?:조회|사용|이용|거래|대상|승인)\s*기간/.test(line));
@@ -241,7 +245,9 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
     const personal = /소득공제/.test(key(at(row, "purpose")));
     result.push({
       date,
-      merchant: merchant || "이름 없음",
+      merchant: merchant || (cashSales?"홈택스 현금영수증":merchantSales?"여신금융협회":"이름 없음"),
+      ...(resolved==="sale" && !isInvoice ? {sales:{source:merchantSales?"여신금융협회" as const:
+        cashSales || /홈택스/.test(label)?"홈택스" as const:"매출표" as const}} : {}),
       merchantNo: isBizNo(rawNo) ? formatBizNo(rawNo) : undefined,
       direction: resolved,
       evidence: isInvoice
@@ -317,7 +323,7 @@ export function reconcileCards(rows: CardRecord[]) {
   const refunds: CardRecord[] = [];
   for (const row of rows) {
     if (row.check === REFUND_CHECK) delete row.check;
-    if (row.check || row.evidence !== "card" || row.sales) continue;
+    if (row.check || row.evidence !== "card" || row.sales?.month || row.sales && ["스마트스토어","쿠팡이츠","토스페이먼츠","포스"].includes(row.sales.source)) continue;
     if (row.total < 0) { refunds.push(row); continue; }
     remaining.set(row, row.total);
     const keys = row.approvalNo ? ["a/" + approvalKey(row.approvalNo)] : [];
