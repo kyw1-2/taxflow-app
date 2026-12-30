@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createDemoBook } from "@taxflow/tax-core";
+import { createDemoBook, createDemoPersonal } from "@taxflow/tax-core";
 
 // journeys.mjs가 만든 격리 장부에서만 실행. 네트워크 시간과 브라우저에서 멈춘 시간을 구분한다.
 export async function large(page, base) {
@@ -55,14 +55,48 @@ export async function large(page, base) {
     results.over50 = gaps.filter(t => t > 50).length;
     const search = one('input[type="search"]');
     for (const word of ["합성", "합성문구점999", "", "합성문구점888", ""]) {
-      const previous = rows();
       await measure("search", () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(search, word);
         search.dispatchEvent(new Event("input", { bubbles: true }));
-      }, () => word === "합성" ? rows() <= previous && !one(".rows").textContent.includes("추가") : word ? rows() === 1 : rows() >= 100);
+      }, () => word === "합성" ? !one("main").textContent.includes("추가문구점") : word ? rows() === 1 : rows() >= 100);
+      if (word && !one(".rows button").textContent.includes(word)) throw new Error(`찾기: ${word}`);
     }
     return results;
   });
   assert.equal((await (await page.request.get(`${base}/api/state`)).json()).business.entries.length, 1006);
   console.log("1000건 · ms", JSON.stringify(metrics));
+  if (await page.locator(".rows button").count() === 100) {
+    await page.locator(".rows button").last().scrollIntoViewIfNeeded();
+    await page.locator(".rows button").nth(199).waitFor({ state: "attached" });
+    const search = page.getByLabel("거래 찾기");
+    await search.fill("합성문구점999");
+    const single = page.locator(".rows button");
+    await single.click();
+    await page.locator("dialog.sheet").getByText("합성문구점999").waitFor();
+    await page.keyboard.press("Escape");
+    assert.ok(await single.evaluate(el => el === document.activeElement));
+  }
+  const item = createDemoPersonal("2026-12-30").items[0];
+  await withWorkspace(null, w => {
+    w.mode = "personal";
+    w.personal.items = Array.from({ length: 1000 }, (_, i) => ({
+      ...item, id: `item${i}`, name: `합성영수증${i}`, source: "receipt", docIds: [], amount: 10000 + i,
+      date: `${w.personal.year}-01-01`,
+    }));
+  });
+  await page.goto(`${base}/files`);
+  await page.locator(".rows button").first().waitFor();
+  console.log("개인 1000건 시트 · ms", await page.evaluate(async () => {
+    const times = [];
+    for (let i = 0; i < 5; i++) {
+      await new Promise(requestAnimationFrame);
+      const start = performance.now();
+      document.querySelector(".rows button").click();
+      await Promise.resolve();
+      document.querySelector(".sheet-head").getBoundingClientRect();
+      times.push(Math.round(performance.now() - start));
+      document.querySelector(".sheet-head button").click();
+    }
+    return times;
+  }));
 }

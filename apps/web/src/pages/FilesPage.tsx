@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, CircleAlert, FileSpreadsheet, FileText, Image, Plus, Search, Trash2 } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import clsx from "clsx";
@@ -56,11 +56,11 @@ const needsReview = (row: ReviewRow) => !!row.check || ("use" in row && row.use 
 /** 처음 누른 행부터 한 바퀴. 저장 후 서버가 함께 정리한 행도 건너뛴다. */
 function useReviews(rows: ReviewRow[], docs: Doc[]) {
   const [order, setOrder] = useState<{ ids: string[]; originalsFirst: boolean } | null>(null);
-  const start = (row: ReviewRow) => {
+  const start = useCallback((row: ReviewRow) => {
     const index = rows.indexOf(row);
     const ids = [...rows.slice(index), ...rows.slice(0, index)].filter(needsReview).map(r => r.id);
     setOrder({ ids, originalsFirst: !!row.check });
-  };
+  }, [rows]);
   const pending = new Map(order ? rows.filter(needsReview).map(r => [r.id, r] as const) : []);
   const ids = order?.ids.filter(id => pending.has(id)) ?? [];
   // 원본을 대조해도 업무용인지 모르는 거래는 다른 원본을 먼저 끝내고 묻는다.
@@ -254,6 +254,22 @@ const SHOWS: { value: Show; label: string }[] = [
 ];
 const STEP = 100;
 
+/** 화면 아래에 가까워지면 다음 묶음을 그린다. 키보드로도 계속 펼칠 수 있다. */
+function MoreRows({ left, more }: { left: number; more: () => void }) {
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!window.IntersectionObserver) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) more();
+    }, { rootMargin: "400px 0px" });
+    observer.observe(button.current!);
+    return () => observer.disconnect();
+  }, [more]);
+  return <button type="button" ref={button} className="button quiet wide" onClick={more}>
+    {Math.min(left, STEP)}건 더 보기 · {left}건 남음
+  </button>;
+}
+
 function CashEntry({ onClose }: { onClose: () => void }) {
   const { box, act } = useBox();
   const [busy, setBusy] = useState(false);
@@ -305,12 +321,10 @@ function Entries() {
   const [limit, setLimit] = useState(STEP);
   const [openId, setOpenId] = useState<string | null>(null);
   const show = (params.get("show") ?? "all") as Show;
-  const list = useMemo(() => {
-    const word = query.trim().toLowerCase();
+  const ordered = useMemo(() => {
     return book.entries
       .filter((entry) => {
-        if (word && !`${entry.merchant} ${ACCOUNTS[entry.account].label} ${entry.total}`.toLowerCase().includes(word.replaceAll(",", ""))) return false;
-        if (show === "review") return entry.use === "ask" || Boolean(entry.check);
+        if (show === "review") return needsReview(entry);
         if (show !== "all" && !entry.date.startsWith(`${book.period.year}-`)) return false;
         if (show === "sale") return entry.direction === "sale";
         if (show === "deduct") return vatStatus(entry, book).ok;
@@ -320,19 +334,35 @@ function Entries() {
         return true;
       })
       .sort((a, b) => b.date.localeCompare(a.date));
-  }, [book, query, show]);
-  const groups = new Map<string, Entry[]>();
-  for (const entry of list.slice(0, limit)) {
-    const month = entry.dateMissing ? "거래일 미확인" : monthOf(entry.date);
-    groups.set(month, [...(groups.get(month) ?? []), entry]);
-  }
-  const open = book.entries.find((entry) => entry.id === openId);
-  const reviews = useReviews(list, book.docs);
+  }, [book, show]);
+  const word = query.trim().toLowerCase().replaceAll(",", "");
+  const list = useMemo(() => !word ? ordered : ordered.filter(entry =>
+    `${entry.merchant} ${ACCOUNTS[entry.account].label} ${entry.total}`.toLowerCase().includes(word)), [ordered, word]);
+  const open = openId && book.entries.find((entry) => entry.id === openId);
+  const { start, sheet } = useReviews(list, book.docs);
+  const more = useCallback(() => setLimit(n => n + STEP), []);
+  const choose = useCallback((entry: Entry) => needsReview(entry) ? start(entry) : setOpenId(entry.id), [start]);
+  const months = useMemo(() => {
+    const groups = new Map<string, Entry[]>();
+    for (const entry of list.slice(0, limit)) {
+      const month = entry.dateMissing ? "거래일 미확인" : monthOf(entry.date);
+      const group = groups.get(month);
+      if (group) group.push(entry);
+      else groups.set(month, [entry]);
+    }
+    return [...groups].map(([month, entries]) => <section className="month" key={month}>
+      <h2>{month}</h2>
+      <ul className="rows">
+        {entries.map(entry => <EntryRow key={entry.id} entry={entry} year={book.period.year}
+          deductible={vatStatus(entry, book).ok} choose={choose} />)}
+      </ul>
+    </section>);
+  }, [book, list, limit, choose]);
   const extra = show === "simple_receipt" ? "간이영수증" : show === "asset" ? "장비·비품" : null;
   return (
     <>
       <div className="filters">
-        <label className="search"><Search size={20} aria-hidden /><input type="search" aria-label="거래 찾기" placeholder="가게 이름이나 금액" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+        <label className="search"><Search size={20} aria-hidden /><input type="search" aria-label="거래 찾기" placeholder="거래처, 분류, 금액" value={query} onChange={(event) => { setQuery(event.target.value); setLimit(STEP); }} /></label>
         <div className="chips" role="group" aria-label="골라 보기">
           {extra && <button type="button" className="chip" aria-pressed>{extra}</button>}
           {SHOWS.map((item) => (
@@ -341,33 +371,30 @@ function Entries() {
         </div>
       </div>
       {list.length === 0 && <p className="nothing">{book.entries.length === 0 ? "아직 거래가 없어요. 영수증을 올려 주세요." : "여기에 맞는 거래가 없어요."}</p>}
-      {[...groups].map(([month, entries]) => (
-        <section className="month" key={month}>
-          <h2>{month}</h2>
-          <ul className="rows">
-            {entries.map((entry) => {
-              const status = vatStatus(entry, book);
-              return (
-                <li key={entry.id}>
-                  <button type="button" onClick={() => needsReview(entry) ? reviews.start(entry) : setOpenId(entry.id)}>
-                    <span className="row-main"><b>{entry.merchant}</b><span>{entry.dateMissing ? "날짜 미확인" : day(entry.date)} · {entry.use === "personal" ? "개인용" : ACCOUNTS[entry.account].label}</span></span>
-                    <span className="row-side">
-                      <b className={entry.direction === "sale" ? "plus" : undefined}>{entry.direction === "sale" ? "+" : ""}{won(entry.total)}</b>
-                      {needsReview(entry) ? <span className="tag warn">{entry.check ? "원본 확인" : "용도 확인"}</span> : !entry.date.startsWith(`${book.period.year}-`) ? <span>다른 연도 · 제외</span> : entry.direction === "sale" ? null : <span className={status.ok ? "ok" : undefined}>{status.ok ? `부가세 ${won(entry.vat)} 공제` : "부가세 공제 안 됨"}</span>}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      ))}
-      {list.length > limit && <button type="button" className="button quiet wide" onClick={() => setLimit(limit + STEP)}>{list.length - limit}건 더 보기</button>}
+      {months}
+      {list.length > limit && <MoreRows left={list.length - limit} more={more} />}
       {open && <EntrySheet entry={open} onClose={() => setOpenId(null)} />}
-      {reviews.sheet}
+      {sheet}
     </>
   );
 }
+
+const EntryRow = memo(function EntryRow({ entry, year, deductible, choose }: {
+  entry: Entry; year: number; deductible: boolean; choose: (entry: Entry) => void;
+}) {
+  const sale = entry.direction === "sale";
+  return <li>
+    <button type="button" onClick={() => choose(entry)}>
+      <span className="row-main"><b>{entry.merchant}</b><span>{entry.dateMissing ? "날짜 미확인" : day(entry.date)} · {entry.use === "personal" ? "개인용" : ACCOUNTS[entry.account].label}</span></span>
+      <span className="row-side">
+        <b className={sale ? "plus" : undefined}>{sale ? "+" : ""}{won(entry.total)}</b>
+        {needsReview(entry) ? <span className="tag warn">{entry.check ? "원본 확인" : "용도 확인"}</span>
+          : !entry.date.startsWith(`${year}-`) ? <span>다른 연도 · 제외</span>
+          : !sale && <span className={deductible ? "ok" : undefined}>{deductible ? `부가세 ${won(entry.vat)} 공제` : "부가세 공제 안 됨"}</span>}
+      </span>
+    </button>
+  </li>;
+});
 
 function ItemSheet({ item, onClose }: { item: DeductItem; onClose: () => void }) {
   const { box, act } = useBox();
@@ -441,12 +468,27 @@ function PersonalItems() {
   const { personal: book } = box;
   const [params, setParams] = useSearchParams();
   const review = params.get("show") === "review";
-  const pays = book.pays.filter((pay) => !review || pay.check).sort((a, b) => b.date.localeCompare(a.date));
-  const items = book.items.filter((item) => !review || item.check).sort((a, b) => Number(itemStatus(b, book).ok) - Number(itemStatus(a, book).ok) || b.amount - a.amount);
-  const reviews = useReviews([...pays, ...items], book.docs);
+  const { pays, items, rows, statuses } = useMemo(() => {
+    const pays = book.pays.filter(pay => !review || pay.check).sort((a, b) => b.date.localeCompare(a.date));
+    const items = book.items.filter(item => !review || item.check);
+    // 공제 여부는 다른 영수증과 비교하므로 정렬할 때마다 다시 계산하지 않는다.
+    const statuses = new Map(items.map(item => [item, itemStatus(item, book)]));
+    items.sort((a, b) => Number(statuses.get(b)!.ok) - Number(statuses.get(a)!.ok) || b.amount - a.amount);
+    return { pays, items, rows: [...pays, ...items], statuses };
+  }, [book, review]);
+  const { start, sheet } = useReviews(rows, book.docs);
   const [open, setOpen] = useState<{ type: "item" | "pay"; id: string } | "write" | null>(null);
   const item = open !== null && open !== "write" && open.type === "item" ? book.items.find((other) => other.id === open.id) : undefined;
   const pay = open !== null && open !== "write" && open.type === "pay" ? book.pays.find((other) => other.id === open.id) : undefined;
+  const deductions = useMemo(() => items.map(row => {
+    const status = statuses.get(row)!;
+    return <li key={row.id} className={status.ok || row.check ? undefined : "off"}>
+      <button type="button" onClick={() => row.check ? start(row) : setOpen({ type: "item", id: row.id })}>
+        <span className="row-main"><b>{row.category === "none" ? row.name : itemLabel(row)}</b><span>{row.source === "receipt" ? `${row.name} · ${row.dateMissing ? "날짜 미확인" : day(row.date)}` : row.name}</span></span>
+        <span className="row-side"><b>{won(row.amount)}</b>{row.check ? <span className="tag warn">원본 확인</span> : <span className={status.ok ? "ok" : undefined}>{status.ok ? "계산에 포함" : "계산에서 제외"}</span>}</span>
+      </button>
+    </li>;
+  }), [items, statuses, start]);
   return (
     <>
       <div className="chips" role="group" aria-label="골라 보기">
@@ -460,7 +502,7 @@ function PersonalItems() {
           <ul className="rows">
             {pays.map((row) => (
               <li key={row.id}>
-                <button type="button" onClick={() => row.check ? reviews.start(row) : setOpen({ type: "pay", id: row.id })}>
+                <button type="button" onClick={() => row.check ? start(row) : setOpen({ type: "pay", id: row.id })}>
                   <span className="row-main"><b>{row.payer || PAY_KIND[row.kind]}</b><span>{PAY_KIND[row.kind]} · {row.dateMissing ? "귀속일 미확인" : monthOf(row.date)}</span></span>
                   <span className="row-side"><b>{won(row.gross)}</b>{row.check ? <span className="tag warn">원본 확인</span> : !row.date.startsWith(String(book.year)) ? <span>다른 연도 · 제외</span> : <span>이미 낸 소득세 {won(row.tax)}</span>}</span>
                 </button>
@@ -472,24 +514,12 @@ function PersonalItems() {
       {(!review || items.length > 0) && <section className="month">
         <h2>공제받을 것</h2>
         {book.items.length === 0 && <p className="nothing">간소화 PDF나 영수증을 올리면 여기에 정리돼요.</p>}
-        <ul className="rows">
-          {items.map((row) => {
-            const status = itemStatus(row, book);
-            return (
-              <li key={row.id} className={status.ok || row.check ? undefined : "off"}>
-                <button type="button" onClick={() => row.check ? reviews.start(row) : setOpen({ type: "item", id: row.id })}>
-                  <span className="row-main"><b>{row.category === "none" ? row.name : itemLabel(row)}</b><span>{row.source === "receipt" ? `${row.name} · ${row.dateMissing ? "날짜 미확인" : day(row.date)}` : row.name}</span></span>
-                  <span className="row-side"><b>{won(row.amount)}</b>{row.check ? <span className="tag warn">원본 확인</span> : <span className={status.ok ? "ok" : undefined}>{status.ok ? "계산에 포함" : "계산에서 제외"}</span>}</span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+        <ul className="rows">{deductions}</ul>
         <button type="button" className="button quiet wide" onClick={() => setOpen("write")}><Plus size={18} aria-hidden /> 금액 직접 적기</button>
       </section>}
       {item && <ItemSheet item={item} onClose={() => setOpen(null)} />}
       {pay && <PaySheet pay={pay} onClose={() => setOpen(null)} />}
-      {reviews.sheet}
+      {sheet}
       {open === "write" && <WriteSheet onClose={() => setOpen(null)} />}
     </>
   );
