@@ -325,8 +325,9 @@ it("세무사 묶음은 현재 장부 엑셀·신고서·거래월별 원본만 
     const names = Object.keys(zip.files);
     expect(names.some(n => n.endsWith(".xlsx"))).toBe(true);
     expect(names.some(n => n.includes("workspace.json"))).toBe(false);
-    const file = names.find(n => n.startsWith("2026-02/") && n.endsWith("매출.csv"));
+    const file = names.find(n => n.startsWith("2026-02/") && n.endsWith(".csv"));
     if (mode === "business") {
+      expect(file).toBe("2026-02/2026-02-01 합성 55,000,000원.csv");
       expect(await zip.file(file!)!.async("string")).toBe(csv);
       const pdf = await zip.file(names.find(n => n.endsWith(".pdf"))!)!.async("uint8array");
       expect((await PDFDocument.load(pdf)).getPageCount()).toBeGreaterThan(2);
@@ -353,4 +354,13 @@ it("세무사 원본 이름은 거래일·가게·금액을 쓰고 여러 거래
   expect(Object.keys(zip.files)).toEqual(["2026-09/2026-09-03 한빛문구 33,000원.jpg","2026-09/2026-09-03 한빛문구 33,000원 (2).jpg",
     "2026-09/목록.csv","2026-09/목록 (2).csv","2026-09/_CON.csv"]);
   expect(await zip.file("2026-09/목록 (2).csv")!.async("string")).toBe("3");
+});
+
+it("세무사 묶음에서 한 공제 항목에 모인 여러 달 개인 카드 내역을 구분한다", async()=>{
+  await send("POST","/api/mode",{mode:"personal"});
+  await send("POST","/api/clear",{mode:"personal"});
+  const csv="카드이용내역\n이용일,가맹점,이용금액\n2025-10-02,합성문구,33000\n2025-11-02,합성문구,11000\n";
+  await sendFile("/api/documents","이용내역.csv",csv);
+  const zip=await JSZip.loadAsync((await send("GET","/api/bundle.zip")).rawPayload);
+  expect(await zip.file("여러 달/이용내역.csv")?.async("string")).toBe(csv);
 });

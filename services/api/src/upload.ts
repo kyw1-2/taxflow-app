@@ -59,7 +59,7 @@ type Outcome = Pick<Doc, "type" | "status" | "message" | "fields" | "entryCount"
 const failure = (message: string): Outcome => ({ type: "unknown", status: "failed", message, fields: [], entryCount: 0, duplicateCount: 0 });
 
 // 개인은 양수 지출을 기존처럼 합산하되 취소의 근거가 되는 거래를 묶음 안에 보존한다.
-type CardItem = DeductItem & { purchases?: CardRecord[] };
+export type CardItem = DeductItem & { purchases?: CardRecord[] };
 function reconcilePersonal(personal: Workspace["personal"]) {
   const items: CardItem[] = personal.items;
   reconcileCards(items.flatMap(item => item.purchases ?? []));

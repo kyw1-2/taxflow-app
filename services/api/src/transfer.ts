@@ -9,7 +9,7 @@ import {
 import { z } from "zod";
 import { ArchiveError, type Member, members } from "./archive";
 import { type Mode, type Workspace, DATA_DIR, REPO_ROOT, syncDirectory, readRegular, readOriginal, saveOriginal, todayKst } from "./store";
-import { MAX_DOCS, MAX_SHARED_DOCS, refreshTables } from "./upload";
+import { type CardItem, MAX_DOCS, MAX_SHARED_DOCS, refreshTables } from "./upload";
 
 /** 받은 원본 크기 합계의 한도. 백업 하나를 메모리에 올려 읽을 수 있는 크기로 둔다. */
 export const backupLimit = (visitor: string | null) => (visitor ? 160 : 1024) * 1024 * 1024;
@@ -80,13 +80,18 @@ export function bundle(visitor: string | null, book: Book | PersonalBook, report
   for (const row of "entries" in book ? book.entries : [...book.items, ...book.pays]) {
     const annual = ("source" in row && row.source === "hometax") || ("kind" in row && row.kind === "yearly");
     const dated = !row.dateMissing && /^20\d\d-\d\d-\d\d$/.test(row.date);
-    const who = "merchant" in row ? row.merchant : "payer" in row ? row.payer : row.name;
+    const purchases = "category" in row ? (row as CardItem).purchases : undefined;
+    const aggregate = ("sales" in row && row.sales?.month) || ("category" in row && !purchases && /^카드 내역 \d+건$/.test(row.name));
+    const who = "merchant" in row ? row.merchant : "payer" in row ? row.payer : purchases?.[0]?.merchant || row.name;
     const amount = "total" in row ? row.total : "gross" in row ? row.gross : row.amount;
     for (const id of row.docIds) {
       const link = links.get(id) ?? { folders: new Set<string>(), count: 0, title: undefined };
-      link.count++;
+      link.count += purchases?.length || 1;
+      for (const p of purchases ?? []) {
+        if (/^20\d\d-\d\d-\d\d$/.test(p.date)) link.folders.add(p.date.slice(0,7));
+      }
       if (dated) link.folders.add(annual ? row.date.slice(0,4)+"년 연간" : row.date.slice(0,7));
-      if (dated && !annual && !row.check && who && Number.isSafeInteger(amount)) {
+      if (dated && !annual && !aggregate && !row.check && who && who!=="이름 없음" && Number.isSafeInteger(amount)) {
         link.title = [row.date, who, amount.toLocaleString("ko-KR")+"원"].join(" ");
       }
       links.set(id,link);
@@ -117,7 +122,7 @@ export function bundle(visitor: string | null, book: Book | PersonalBook, report
         (Number.isInteger(doc.applied?.year) ? doc.applied!.year+"년 연간" : "기타");
       const original = clean(doc.name);
       const ext = original.match(/\.[a-z0-9]{1,10}$/i)?.[0] ?? "";
-      const title = link?.count===1 && doc.entryCount<=1 && !doc.duplicateCount && doc.status==="done" && doc.type!=="table"
+      const title = link?.count===1 && doc.entryCount<=1 && !doc.duplicateCount && doc.status==="done"
         ? link.title : undefined;
       const name = unique(folder,title || original.slice(0,original.length-ext.length),ext);
       yield { name,data:await readOriginal(visitor,doc.id) };
