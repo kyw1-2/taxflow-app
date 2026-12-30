@@ -1,4 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { Download } from "lucide-react";
 import { toast } from "sonner";
 import { call, useBox } from "../lib/box";
@@ -14,14 +15,21 @@ interface View {
 
 const STEP: Record<View["step"], string> = {
   idle: "",
-  login: "열린 창에서 홈택스에 로그인해 주세요. 로그인하면 파일을 이어서 넣어요.",
-  menu: "파일변환신고 화면을 여는 중이에요. 넘어가지 않으면 열린 창에서 파일변환신고를 눌러 주세요.",
-  attached: "파일을 넣었어요. 열린 창에서 형식검증, 내용검증을 거쳐 제출해야 신고가 끝나요.",
+  login: "열린 창에서 홈택스에 로그인해 주세요. 로그인 뒤 부가세 신고 화면을 찾아요.",
+  menu: "부가세 파일변환신고 화면을 찾고 있어요. 파일이 선택되지 않으면 파일만 받아 직접 올려 주세요.",
+  attached: "파일을 선택했어요. 형식·내용 검증 후 금액을 확인하고 제출해 주세요. 접수증까지 확인하세요.",
   closed: "홈택스 창이 닫혔어요. 다시 올리거나 파일을 받아 직접 올릴 수 있어요.",
   late: "15분 동안 화면을 찾지 못해 멈췄어요. 다시 올리거나 파일을 받아 직접 올릴 수 있어요.",
 };
 const BY_HAND = "받은 파일을 홈택스 → 부가가치세 신고 → 파일변환신고에 올리세요.";
 const messageOf = (error: unknown) => error instanceof Error ? error.message : "처리하지 못했어요.";
+
+function NextStep({ block }: { block: string }) {
+  if (/원본|업무용/.test(block)) return <Link className="button weak" to="/files?show=review">확인할 거래 보기</Link>;
+  if (/거래처|카드번호|전자|종이|까닭/.test(block)) return <Link className="button weak" to="/files">거래·증빙 확인</Link>;
+  if (/먼저 채워/.test(block)) return <Link className="button weak" to="/settings">사업자 정보 확인</Link>;
+  return null;
+}
 
 /** 부가세 신고 파일을 만들어 홈택스 창에 넣는다. 처음 한 번만 신고 파일에 꼭 필요한 값을 묻는다. */
 export function EfilePanel() {
@@ -79,8 +87,10 @@ export function EfilePanel() {
   const saved = view.ownerIdSet || !!view.hometaxId;
   return <section className="card efile" aria-label="홈택스에 올리기">
     <h2>홈택스에 올리기</h2>
-    {block ? <p className="note">{block}</p> : <>
-      <p className="note">신고 숫자를 파일로 만들어 홈택스에 넣어요. 로그인과 제출은 직접 해요.</p>
+    {block ? <><p className="note">{block}</p><NextStep block={block} /></> : <>
+      <p className="note">부가세 정기 확정신고 파일을 만들어 선택해요. 홈택스 로그인·검증·제출은 직접 해 주세요.</p>
+      <p className="note">실제 홈택스 검증은 아직 확인하지 못했어요. 파일에는 주민등록번호가 들어 있고 암호화되지 않아요.</p>
+      {view.askPremises && <p className="note">사업장 면적·보증금·월세·기본경비 등은 0으로 들어가요. 실제와 다르면 홈택스에서 직접 작성해 주세요.</p>}
       {view.zeroSales && <p role="status">이 기간 매출은 0원이에요. 빠진 매출이 있다면 먼저 자료를 올려 주세요.</p>}
       <form onSubmit={event => void submit(event)} onChange={event => setFilled(event.currentTarget.checkValidity())}>
         {!ready && <>
@@ -95,7 +105,7 @@ export function EfilePanel() {
                 <input name={name} inputMode="numeric" autoComplete="off" required pattern="\d{1,5}" title="숫자" /></label>)}
             </>}
           </div>
-          <p className="note">신고 파일에 꼭 들어가는 값이에요. 이 컴퓨터에만 저장하고 다음부터 묻지 않아요.</p>
+          <p className="note">입력한 값은 이 컴퓨터에 저장해요. 바꾸려면 저장한 값을 지우고 다시 적으세요.</p>
         </>}
         <div className="form-actions">
           <button type="submit" value="send" className="button big" disabled={!!busy || running || (!ready && !filled)}>{busy === "send" ? "파일 만드는 중" : view.zeroSales ? "매출 0원으로 홈택스에 올리기" : "홈택스에 올리기"}</button>
