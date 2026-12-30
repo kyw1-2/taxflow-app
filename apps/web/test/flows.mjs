@@ -222,6 +222,29 @@ export async function downloads({ page, base, state, seed, look }) {
   }
 }
 
+export async function printValues({ page, base, state, seed }) {
+  const { PDFDocument } = await import("pdf-lib");
+  await page.addInitScript(() => { window.print = () => { window.printedTable = true; }; });
+  for (const mode of ["business", "personal"]) {
+    state.mode = mode;
+    await seed();
+    await page.emulateMedia({ media: "screen", colorScheme: "dark" });
+    await page.goto(`${base}/forms`);
+    await page.getByRole("button", { name: "표 인쇄" }).click();
+    assert.ok(await page.evaluate(() => window.printedTable));
+    const numbers = await page.locator(".lines .copy").allTextContents();
+    assert.ok(numbers.length);
+    await page.emulateMedia({ media: "print" });
+    assert.equal(await page.locator(".top:visible, .form-paper:visible, .missing:visible, a:visible, svg:visible, .copy-guide:visible").count(), 0);
+    assert.deepEqual(await page.locator(".lines .copy:visible").allTextContents(), numbers);
+    assert.equal(await page.locator(".lines thead").evaluate(el => getComputedStyle(el).display), "table-header-group");
+    assert.equal(await page.locator(".lines tbody tr").first().evaluate(el => getComputedStyle(el).breakInside), "avoid");
+    await page.locator(".print-period").filter({ hasText: /예시 자료/ }).waitFor();
+    const pdf = await PDFDocument.load(await page.pdf({ format: "A4", margin: { top: "12mm", bottom: "12mm", left: "12mm", right: "12mm" } }));
+    assert.equal(pdf.getPageCount(), 1);
+  }
+}
+
 export async function copyForms({ page, base, seed, look }) {
   await seed();
   // 컴퓨터의 클립보드는 읽거나 덮어쓰지 않는다.

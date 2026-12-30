@@ -2,7 +2,7 @@ import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Copy, Download, FileArchive, FileSpreadsheet, Printer } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
-import { type FormView, type Missing, businessFilings, businessForms, businessMaterials, materialPeriod, periodRange, personalForms, personalMaterials } from "@taxflow/tax-core";
+import { type FormView, type Missing, businessFilings, businessForms, businessMaterials, materialPeriod, periodLabel, periodRange, personalForms, personalMaterials } from "@taxflow/tax-core";
 import { type Box, useBox } from "../lib/box";
 import { comma, won } from "../lib/format";
 import { Deadline } from "../ui/deadline";
@@ -148,8 +148,14 @@ function Lines({ form }: { form: FormView }) {
       {comma(value)}<Icon size={18} aria-hidden />
     </button>;
   };
-  return <section>
-    <h2>{form.estimateOnly ? "예상 계산 내역" : "신고서에 적을 값"}</h2>
+  const period = box.mode === "personal" ? `${box.personal.year}년` : deadlineKind(form.id) === "vat"
+    ? periodLabel(box.business.period) : `${box.business.period.year}년`;
+  return <section className="form-values">
+    <div className="values-heading">
+      <h2>{form.estimateOnly ? "예상 계산 내역" : "신고서에 적을 값"}</h2>
+      <button type="button" className="text-link" onClick={() => window.print()}>표 인쇄</button>
+    </div>
+    <p className="print-period">{(box.mode === "personal" ? box.personal : box.business).demo && "예시 자료 · "}{period} · 단위: 원</p>
     {cells.length > 0 && <div className="copy-guide">
       <span role="status">{!copied.length ? "숫자를 누르면 복사돼요" : next === undefined ? "모두 복사했어요" : `${copied.length}/${cells.length}칸 복사 · 다음은 ${next % 2 ? tax : "금액"}`}</span>
       {!!copied.length && <button className="text-link" type="button" onClick={() => update([])}>표시 지우기</button>}
@@ -230,7 +236,7 @@ function Detail({ form, stamp, missing }: { form: FormView; stamp: string; missi
         </header>
         {form.estimateOnly && <p className="alert">단순경비율을 쓸 수 없어 예상 금액만 보여 드려요. {form.where}</p>}
         {!form.estimateOnly && <div className="form-actions">
-          <button type="button" className="button big" onClick={print}><Printer size={20} aria-hidden /> 인쇄</button>
+          <button type="button" className="button big" onClick={print}><Printer size={20} aria-hidden /> 서식 인쇄</button>
           <a className="button big quiet" href={`${url}?download=1`}><Download size={20} aria-hidden /> PDF 받기</a>
           <a className="button big quiet only-small" href={url} target="_blank" rel="noreferrer">서식 보기</a>
         </div>}
@@ -290,7 +296,7 @@ export function FormsPage() {
   if (!form) return <div className="page"><p className="nothing">이 기간에 해당하는 신고서가 없어요. <Link className="text-link" to="/settings">신고 기간 확인</Link></p><Downloads forms={forms} /></div>;
   const fields = form.missing.filter(item => item.kind !== "review" && item.kind !== "upload");
   return (
-    <div className="page wide">
+    <div className="page wide filing-page">
       <Remaining form={form} fields={fields} />
       {report?.results.some(item => item.status === "failed" || item.reason === "password") && <UploadReportCard />}
       <Downloads forms={forms} />
