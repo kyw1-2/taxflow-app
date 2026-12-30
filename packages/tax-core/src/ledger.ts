@@ -18,6 +18,7 @@ export function learnedKey(entry: Pick<Entry, "merchant" | "merchantNo" | "date"
 }
 
 interface Draft {
+  sales?: Entry["sales"];
   date: string;
   merchant: string;
   merchantNo?: string;
@@ -40,6 +41,11 @@ interface Draft {
 const missingSaleVat = "매출 세액이 비어 있어요. 과세 여부와 부가세를 확인해 주세요.";
 
 function grossSale(book: Book, e: Entry) {
+  const mismatch = "자료의 과세·면세 구분과 사업자 유형을 확인해 주세요.";
+  if (e.sales?.tax && !e.edited) {
+    if ((e.sales.tax === "exempt") !== (book.profile.taxpayer === "exempt")) e.check ??= mismatch;
+    else if (e.check === mismatch) delete e.check;
+  }
   if (e.direction !== "sale" || !e.grossConfirmed || !e.vatMissing || e.evidence === "tax_invoice" || e.edited) return;
   if (book.profile.taxpayer === "general") e.check ??= missingSaleVat;
   else if (e.check === missingSaleVat) delete e.check;
@@ -58,7 +64,7 @@ function toEntry(book: Book, draft: Draft, docId: string): Entry {
   const { hint, ...rest } = draft;
   const base = { id: nextId("e"), docIds: [docId], ...rest };
   if (draft.direction === "sale") {
-    const sale: Entry = { ...base, account: "sales", use: "business", reason: "번 돈" };
+    const sale: Entry = { ...base, account: "sales", use: "business", reason: draft.sales?.month ? "월 매출 합계(월말 기준)" : "번 돈" };
     grossSale(book, sale);
     return sale;
   }

@@ -1,9 +1,11 @@
+import { salesTable, type SalesInfo } from "./sales";
 import type { Direction, Evidence } from "./model";
 import { formatBizNo, isBizNo, parseDate, parseWon } from "./parse";
 
 export type Cell = string | number | Date | boolean | null | undefined;
 
 export interface TableRow {
+  sales?: SalesInfo;
   date: string;
   merchant: string;
   merchantNo?: string;
@@ -118,6 +120,8 @@ function findHeader(rows: Cell[][]): Header | null {
 
 /** 홈택스·카드사에서 내려받은 표를 알아서 해석한다. 파일 종류를 고를 필요가 없다. */
 export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): TableResult | null {
+  const report = salesTable(rows,fileName);
+  if (report) return report;
   const header = findHeader(rows);
   if (!header) return null;
   const { columns } = header;
@@ -282,7 +286,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
 
 export const REFUND_CHECK = "짝이 되는 원승인을 확인할 수 없어요. 승인 내역도 올려 주세요.";
 export type CardRecord = Pick<TableRow, "date" | "direction" | "evidence" | "total" | "merchant" |
-  "merchantNo" | "approvalNo" | "originalApprovalNo" | "partialRefund" | "cardNo" | "check">;
+  "sales" | "merchantNo" | "approvalNo" | "originalApprovalNo" | "partialRefund" | "cardNo" | "check">;
 
 /** 같은 카드도 "4567-12**-****-1234", "본인 1234"처럼 자료마다 다르게 적힌다. 보이는 숫자가 어긋날 때만 다른 카드다. */
 export function sameCard(a?: string, b?: string): boolean {
@@ -313,7 +317,7 @@ export function reconcileCards(rows: CardRecord[]) {
   const refunds: CardRecord[] = [];
   for (const row of rows) {
     if (row.check === REFUND_CHECK) delete row.check;
-    if (row.check || row.evidence !== "card") continue;
+    if (row.check || row.evidence !== "card" || row.sales) continue;
     if (row.total < 0) { refunds.push(row); continue; }
     remaining.set(row, row.total);
     const keys = row.approvalNo ? ["a/" + approvalKey(row.approvalNo)] : [];

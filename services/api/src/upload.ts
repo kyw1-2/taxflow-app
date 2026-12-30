@@ -108,7 +108,7 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
   }
   const tables = read.sheets.flatMap((sheet) => parseTable(sheet, name, workspace.mode === "personal" ? "" : business.profile.bizNo) ?? []);
   if (tables.length === 0) {
-    return failure("날짜와 금액이 있는 표를 찾지 못했어요. 홈택스나 카드사에서 받은 파일 그대로 올려 주세요.");
+    return failure("거래일과 금액이 있는 카드 이용내역이나 결제수단별 부가세 신고 자료를 엑셀로 받아 올려 주세요.");
   }
   const issue = [...new Set(tables.flatMap(t => t.issue ? [t.issue] : []))].join(" ");
   if (issue && !tables.some(t => t.rows.length)) return failure(issue);

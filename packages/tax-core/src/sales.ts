@@ -1,0 +1,156 @@
+import { parseDate, parseWon } from "./parse";
+import type { Cell, TableResult, TableRow } from "./table";
+
+export interface SalesInfo {
+  source: "쿠팡이츠" | "스마트스토어" | "토스페이먼츠" | "포스" | "홈택스" | "여신금융협회" | "매출표";
+  month?: boolean;
+  sheet?: number;
+  order?: string;
+  tax?: "taxable" | "exempt";
+}
+const clean = (x: Cell) => String(x ?? "").normalize("NFC").replace(/\s+/g,"");
+const guide = "정산액 대신 매출 날짜와 결제수단별 금액이 있는 부가세 신고 자료를 올려 주세요.";
+function result(source: string, rows: TableRow[], issue?: string): TableResult {
+  return {title: source+" 매출 "+rows.length+"건", rows, issue, skipped:0, unsure:false};
+}
+
+// 월의 마지막 날은 정렬·신고기간을 위한 값이다. 거래일로 표시하지 않도록 월 합계 표시도 저장한다.
+export function salesDate(cell: Cell) {
+  const s=clean(cell);
+  const m=s.match(/^(20\d\d)(?:년|[./-])?(0?[1-9]|1[012])월?$/);
+  if (m) return {date:new Date(Date.UTC(+m[1]!,+m[2]!,0)).toISOString().slice(0,10),month:true};
+  const date=parseDate(cell);
+  return date ? {date,month:false} : null;
+}
+type Period = NonNullable<ReturnType<typeof salesDate>>;
+const methods = ["card","cash_receipt","etc"] as const;
+
+function split(rows:TableRow[], period:Period, sales:SalesInfo, amounts:number[], check?:string) {
+  for (const [i,total] of amounts.entries()) {
+    if (!total) continue;
+    const known=sales.tax==="taxable";
+    // 부가가치세법 제29조⑦. 과세라고 명시된 공급대가만 기존 직접 입력과 같은 방식으로 나눈다.
+    const vat=known ? Math.round(total/11) : 0;
+    rows.push({date:period.date,merchant:sales.source, direction:"sale",evidence:methods[i]!,supply:total-vat,vat,total,
+      grossConfirmed:true,vatMissing:!sales.tax || undefined,check,hint:"",sales:{...sales,month:period.month}});
+  }
+}
+
+function toss(rows:Cell[][], index:number, h:string[], name:string) {
+  const source="토스페이먼츠";
+  const before=rows.slice(0,index).map(r=>r.map(clean).join(" ")).filter(s=>s.includes("조회기간"));
+  const periodText=(before.length?before.join(" "):name).normalize("NFC");
+  const months=new Set(Array.from(periodText.matchAll(/(?<!\d)(20\d\d)\s*(?:년|[./-])?\s*(0?[1-9]|1[012])월?(?!\d)/g),
+    m=>m[1]+"-"+m[2]!.padStart(2,"0")));
+  const period=months.size===1 && !/반기|분기|[~〜]/.test(periodText) ? salesDate([...months][0]) : null;
+  const cols=h.flatMap((s,i)=> {
+    const p=salesDate(s);
+    return p?.month ? [{i,p}] : [];
+  });
+  if (!cols.length && period) cols.push({i:h.indexOf("합계"),p:period});
+  if (!cols.length) return result(source,[],"토스페이먼츠 부가세 신고 자료를 한 달씩 조회해 연도와 월이 보이게 올려 주세요.");
+  const data:TableRow[]=[];
+  const kind=h.indexOf("구분"), method=h.indexOf("결제수단");
+  for (const {i,p} of cols) {
+    let group=-1;
+    const sums=[0,0,0], subtotals:(number|undefined)[]=[], seen=new Set<number>();
+    for (let j=index+1;j<rows.length;j++) {
+      const r=rows[j]!, title=clean(r[kind]), sub=clean(r[method]);
+      if (title) group=["신용·체크카드","현금영수증발행분","기타(정규영수증외매출분)"].indexOf(title);
+      if (!sub || group<0 || !clean(r[i])) continue;
+      const value=parseWon(r[i]);
+      if (value===null) return result(source,[],guide);
+      if (sub.endsWith("합계")) {
+        if (subtotals[group]!==undefined) return result(source,[],guide);
+        subtotals[group]=value;
+      } else {
+        seen.add(group);
+        sums[group]=sums[group]!+value;
+      }
+    }
+    const mismatch=subtotals.some((v,k)=>seen.has(k) && v!==sums[k]);
+    split(data,p,{source},sums.map((v,k)=>subtotals[k]??v),mismatch?"결제수단별 합계가 상세내역과 달라요.":undefined);
+  }
+  return result(source,data,data.length?undefined:guide);
+}
+
+const eats=["신용카드(판매)","현금(판매)","기타(판매)","신용카드(환불)","현금(환불)","기타(환불)"];
+const smart=["과세매출금액","면세매출금액","신용카드매출전표","현금영수증","기타"];
+const pos=["실매출","카드","현금","간편결제"];
+const normalizeCard=(s:string)=>s.replace(/^카드\((판매|환불)\)$/,"신용카드($1)");
+const dates=/^(매출인식시점|세금신고기준일|세금신고일|일자|날짜|거래일자|매출일자)$/;
+function shape(h:string[]) {
+  return [eats,smart,pos].find(names=>names.every(s=>h.includes(s)));
+}
+function stacked(upper:string[],lower:string[]) {
+  let group="";
+  return upper.map((s,i)=>{
+    if (s) group=s;
+    const t=lower[i]??"";
+    if (!t) return s;
+    for(const key of [s+t,t+"("+group+")",group+"("+t+")",t,s]) {
+      const label=normalizeCard(key);
+      if (dates.test(label) || eats.includes(label) || smart.includes(label) || pos.includes(label)) return label;
+    }
+    return s;
+  });
+}
+
+/** 수수료를 뺀 정산표는 날짜와 금액이 있어도 매출로 읽지 않는다. */
+export function salesTable(rows:Cell[][],fileName:string): TableResult | null {
+  let settlement=false;
+  for (let i=0;i<rows.length;i++) {
+    const raw=rows[i]!.map(clean);
+    if (raw.some(x=>/정산금액|정산액|정산예정|입금예정금액/.test(x))) settlement=true;
+    if (raw.includes("구분") && raw.includes("결제수단") && raw.includes("합계") &&
+        rows.slice(i+1,i+12).some(r=>r.some(c=>/신용·체크카드|현금영수증발행분|정규영수증외매출분/.test(clean(c))))) {
+      return toss(rows,i,raw,fileName);
+    }
+    if (!raw.some(x=>/판매|환불|매출|현금영수증|신용카드|실매출|과세|면세/.test(x))) continue;
+    let h=raw.map(normalizeCard);
+    let layout=shape(h);
+    if (!layout && rows[i+1]) {
+      h=stacked(raw,rows[i+1]!.map(clean));
+      layout=shape(h);
+      if (layout) i++;
+    }
+    if (!layout) continue;
+    const source=layout===eats?"쿠팡이츠":layout===smart?"스마트스토어":"포스";
+    if (layout.some(s=>h.indexOf(s)!==h.lastIndexOf(s))) return result(source,[],guide);
+    const columns=layout.map(s=>h.indexOf(s));
+    const day=h.findIndex(s=>dates.test(s));
+    const order=h.indexOf("주문번호");
+    const data:TableRow[]=[];
+    let invalid=false;
+    for (let j=i+1;j<rows.length;j++) {
+      const r=rows[j]!;
+      if (!r || r.every(c=>!clean(c)) || r.some(c=>/^(총계|소계|합계|총합계)$/.test(clean(c)))) continue;
+      // 월별 표의 기간 값은 연도와 월이 명시된 경우만 사용한다.
+      const period=salesDate(r[day<0?0:day]);
+      if (!period || (day<0 && !period.month)) {
+        if (columns.some(k=>parseWon(r[k])!==null)) invalid=true;
+        continue;
+      }
+      const values=columns.map(k=>clean(r[k])?parseWon(r[k]):0);
+      if (values.includes(null)) {invalid=true;continue;}
+      const [a,b,c,d,e,f]=values as [number,number,number,number,number,number];
+      if (layout===eats) {
+        const amounts=[a-Math.abs(d),b-Math.abs(e),c-Math.abs(f)];
+        split(data,period,{source,order:clean(r[order])||undefined},amounts,
+          a<0 || b<0 || c<0 ? "판매와 환불의 부호를 확인해 주세요." : undefined);
+      } else if (layout===smart) {
+        const check=a+b!==c+d+e?"과세·면세 합계와 결제수단 합계가 달라요.":a && b?"과세와 면세를 결제수단별로 나눠 확인해 주세요.":undefined;
+        if (check && !c && !d && !e) invalid=true;
+        split(data,period,{source,tax:b?"exempt":"taxable"},[c,d,e],check);
+      } else {
+        if (a!==b+c+d) {invalid=true;continue;}
+        split(data,period,{source},[b,0,0]);
+        if (c || d) split(data,period,{source},[0,0,c+d],"현금영수증 발행 여부와 간편결제 수단을 확인해 주세요.");
+      }
+    }
+    return result(source,data,invalid || !data.length ? source+"에서 매출 날짜와 결제수단별 금액이 보이는 내역을 다시 받아 주세요." : undefined);
+  }
+  if ((settlement || /정산|배달의민족|배민|쿠팡|요기요|스마트스토어|11번가|이니시스|토스페이먼츠/.test(clean(fileName))) &&
+      !/세금계산서|카드이용내역|사업용신용카드/.test(clean(fileName))) return result("정산",[],guide);
+  return null;
+}
