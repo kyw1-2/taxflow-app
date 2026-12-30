@@ -1,5 +1,11 @@
 import { createDecipheriv, createHash, createHmac, timingSafeEqual } from "node:crypto";
 import * as XLSX from "xlsx";
+import { FILE_BYTES } from "./archive";
+
+const ole = Buffer.from("d0cf11e0a1b11ae1","hex");
+const packageName = Buffer.from("EncryptedPackage","utf16le");
+export const isLockedWorkbook = (file: Buffer) =>
+  file.subarray(0,ole.length).equals(ole) && file.includes(packageName);
 
 // 암호를 건 xlsx([MS-OFFCRYPTO] 2.3.4)는 OLE 상자 안에 AES로 잠근 ZIP이 들어 있다.
 const invalid = () => new Error("invalid workbook");
@@ -78,7 +84,7 @@ function standard(info: Buffer, body: Buffer, password: string): Buffer | null {
 
 /** 맞는 암호가 있으면 잠금을 푼 xlsx를, 없으면 null을 준다. 모르는 방식이면 오류를 낸다. */
 export function unlockWorkbook(file: Buffer, passwords: string[]): Buffer | null {
-  if (file.length > 25*1024*1024 || !file.subarray(0,8).equals(Buffer.from("d0cf11e0a1b11ae1","hex"))) throw invalid();
+  if (file.length > FILE_BYTES || !file.subarray(0,ole.length).equals(ole)) throw invalid();
   const box = XLSX.CFB.read(file, { type: "buffer" });
   const stream = (name: string) => Buffer.from(XLSX.CFB.find(box, `/${name}`)?.content as Uint8Array ?? []);
   const info = stream("EncryptionInfo");

@@ -8,7 +8,8 @@ import { crc32, inflateRawSync } from "node:zlib";
 import * as XLSX from "xlsx";
 import type { Cell } from "@taxflow/tax-core";
 import { REPO_ROOT } from "./store";
-import { unlockWorkbook } from "./unlock";
+import { FILE_BYTES } from "./archive";
+import { isLockedWorkbook, unlockWorkbook } from "./unlock";
 
 /** 화면에 그대로 보여줄 수 있는 실패 이유 */
 export class ReadError extends Error {}
@@ -216,7 +217,7 @@ function run(a){
         {timeout: 20000, killSignal:"SIGKILL"}, error => error ? reject(error) : resolve());
       job.stdin?.on("error",reject).end(password);
     });
-    if ((await stat(output)).size > 25*1024*1024) throw new ReadError(tooLarge);
+    if ((await stat(output)).size > FILE_BYTES) throw new ReadError(tooLarge);
     return await readFile(output);
   } finally { await rm(dir, {force:true,recursive:true}); }
 }
@@ -432,8 +433,7 @@ function readTable(buffer: Buffer, ext: string, passwords: string[]): Cell[][][]
       if (/^PK[\x00-\x08]{2}/.test(text)) throw new ReadError("엑셀 파일은 원래 형식으로 올려 주세요.");
       book = XLSX.read(text, { type: "string", raw: true });
     } else {
-      if (buffer.subarray(0,8).equals(Buffer.from("d0cf11e0a1b11ae1","hex")) &&
-          buffer.includes(Buffer.from("EncryptedPackage","utf16le"))) {
+      if (isLockedWorkbook(buffer)) {
         const plain = unlockWorkbook(buffer,passwords);
         if (!plain) throw new PasswordError("암호가 필요해요.");
         try {
@@ -555,7 +555,7 @@ function schedule() {
 }
 
 export async function readDocument(buffer: Buffer, name: string, options: ReaderOptions = {}): Promise<ReadResult> {
-  if (buffer.length > 25 * 1024 * 1024) throw new ReadError(tooLarge);
+  if (buffer.length > FILE_BYTES) throw new ReadError(tooLarge);
   const owner = options.owner ?? "local";
   // 사진 여러 장이 작은 표의 자리를 모두 차지하지 않도록 건수와 대기 메모리를 따로 제한한다.
   const bytes = buffer.buffer.byteLength;

@@ -128,7 +128,7 @@ const clean = <T extends object>(value: T) =>
 
 export async function buildServer(): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "warn" }, bodyLimit: 1024 * 1024, trustProxy: SHARED ? "127.0.0.1" : false });
-  await app.register(fastifyMultipart, { throwFileSizeLimit: false, limits: { fileSize: 25 * 1024 * 1024 + 1, files: 50 } });
+  await app.register(fastifyMultipart, { throwFileSizeLimit: false, limits: { fileSize: FILE_BYTES + 1, files: 50, fieldSize: 1024, fields: 4 } });
   app.addHook("onClose", closeOcr);
 
   app.addHook("onRequest", async (request, reply) => {
@@ -213,7 +213,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     try {
       let password: string | undefined;
       let zipped = false;
-      for await (const part of request.parts({ limits: { fieldSize: 1024, fields: 4, fileSize: FILE_BYTES + 1, files: 50 } })) {
+      for await (const part of request.parts()) {
         if (part.type === "field") {
           if (part.fieldname === "password" && typeof part.value === "string" && !part.valueTruncated) password = part.value;
           continue;
@@ -470,7 +470,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       const limit = backupLimit(visitor);
       let data: Buffer | undefined;
       // 첫 파일의 끝과 요청의 끝은 다르다. 뒤의 파일이나 전송 중단까지 확인한 후 복원한다.
-      for await (const part of request.parts({limits:{fileSize:limit+1,files:2,fields:4,fieldSize:1024}})) {
+      for await (const part of request.parts({limits:{fileSize:limit+1,files:2}})) {
         if (part.type === "field") continue;
         if (part.fieldname !== "file" || data) {
           part.file.resume();

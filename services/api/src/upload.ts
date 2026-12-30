@@ -36,7 +36,7 @@ export interface UploadResult {
   reason?: "password";
 }
 
-const MAX_DOCS = 2_000;
+export const MAX_DOCS = 2_000;
 export const MAX_SHARED_DOCS = 60;
 
 type TableInfo = { rowIds?: string[]; summary?: string; issue?: string };
