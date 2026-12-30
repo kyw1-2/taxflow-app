@@ -251,3 +251,15 @@ it("2월 10일까지 면세사업자는 올해 매출이 들어와도 전년도 
   settlePeriod(b, "2027-02-09");
   expect(b.period.year).toBe(2026);
 });
+
+it("40% 업종도 공식 (9)와 업종명세 (58)~(62)에 적는다", () => {
+  const b = store("simplified");
+  b.profile.bizType = "";
+  b.profile.industryCode = "701201";
+  b.answers.consumerFacing = true;
+  b.entries = [row(50_000_000, { evidence: "card" })];
+  const form = businessForms(b).find(f => f.id === "vat-simple")!;
+  expect(form.lines.find(l => l.no === "9")).toMatchObject({ label: "공급대가 × 40% × 10%", amount: 50_000_000, tax: 2_000_000 });
+  expect(form.lines.find(l => l.no === "62")).toMatchObject({ label: "업종별 합계", amount: 50_000_000 });
+  expect(form.lines.some(l => l.no === "10" || l.no === "63" || l.no === "67")).toBe(false);
+});
