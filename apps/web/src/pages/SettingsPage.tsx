@@ -10,7 +10,7 @@ import { HometaxFolder } from "../ui/hometax";
 import { UploadReportCard } from "../ui/upload";
 
 const PROFILE: { key: keyof Profile; label: string; type?: "date" | "email" | "tel"; hint?: string; wide?: true }[] = [
-  { key: "name", label: "상호" }, { key: "owner", label: "대표자 이름" }, { key: "bizNo", label: "사업자등록번호" }, { key: "birth", label: "생년월일", type: "date" },
+  { key: "name", label: "상호" }, { key: "owner", label: "대표자 이름" }, { key: "bizNo", label: "사업자등록번호", wide: true }, { key: "birth", label: "생년월일", type: "date" },
   { key: "openDate", label: "개업일", type: "date" }, { key: "address", label: "사업장 주소", wide: true }, { key: "bizType", label: "업태" }, { key: "bizItem", label: "종목" },
   { key: "industryCode", label: "업종코드", hint: "홈택스에서 '기준·단순경비율' 검색으로 찾을 수 있어요." }, { key: "phone", label: "사업장 전화", type: "tel" }, { key: "mobile", label: "휴대전화", type: "tel" }, { key: "email", label: "이메일", type: "email", wide: true },
 ];

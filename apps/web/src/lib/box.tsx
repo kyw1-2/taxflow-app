@@ -39,6 +39,7 @@ export async function call<T>(method: string, url: string, body?: unknown): Prom
 type Publish = (next: Box, keepUndo?: boolean) => void;
 interface BoxContext {
   box: Box;
+  undoToast: RefObject<string | number | null>;
   enqueue: (work: (current: Box, publish: Publish) => Promise<void>) => Promise<void>;
   /** 파일을 다 읽으면 끝난다. 장부를 통째로 바꾸는 일은 이것을 기다린다. */
   reading: RefObject<Promise<void>>;
@@ -53,9 +54,11 @@ export function BoxProvider({ children }: { children: ReactNode }) {
   const latest = useRef<Box | null>(null);
   const queue = useRef(Promise.resolve());
   const reading = useRef(Promise.resolve());
+  const undoToast = useRef<string | number | null>(null);
   const publish = useCallback<Publish>((next, keepUndo) => {
     if (!keepUndo) {
-      toast.dismiss("undo");
+      if (undoToast.current !== null) toast.dismiss(undoToast.current);
+      undoToast.current = null;
       if (latest.current) clearCells();
     }
     latest.current = next;
@@ -100,7 +103,7 @@ export function BoxProvider({ children }: { children: ReactNode }) {
       return false;
     }
   }, [enqueue]);
-  const value = useMemo(() => (box ? { box, enqueue, act, reading } : null), [box, act, enqueue]);
+  const value = useMemo(() => (box ? { box, enqueue, act, reading, undoToast } : null), [box, act, enqueue]);
 
   if (!value) {
     return (
@@ -119,11 +122,16 @@ export function useBox(): BoxContext {
 }
 
 export function useUndo(position: "top-center" | "bottom-center" = "top-center") {
-  const { act } = useBox();
-  return useCallback((message: string, onUndone?: () => void) => toast.success(message, {
-    id: "undo", duration: 20_000, position,
-    action: { label: "되돌리기", onClick: async () => {
-      if (await act("POST", "/api/undo", undefined, "되돌렸어요")) onUndone?.();
-    } },
-  }), [act, position]);
+  const { act, undoToast } = useBox();
+  return useCallback((message: string, onUndone?: () => void) => {
+    // 닫히는 중인 알림과 같은 ID를 쓰면 새 되돌리기 버튼까지 사라진다.
+    const id = toast.success(message, {
+      duration: 20_000, position,
+      action: { label: "되돌리기", onClick: async () => {
+        if (undoToast.current !== id) return;
+        if (await act("POST", "/api/undo", undefined, "되돌렸어요")) onUndone?.();
+      } },
+    });
+    undoToast.current = id;
+  }, [act, position, undoToast]);
 }
