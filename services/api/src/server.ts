@@ -119,13 +119,16 @@ const parse = <T>(schema: z.ZodType<T>, body: unknown): T => {
   if (!result.success) throw new UserError("입력한 값을 확인해 주세요.");
   return result.data;
 };
-const bookOf = (workspace: Workspace) => (workspace.mode === "personal" ? workspace.personal : workspace.business);
+function selectedMode({mode}: Workspace) {
+  if (!mode) throw new UserError("먼저 개인인지 사업자인지 골라 주세요.",409);
+  return mode;
+}
 const clean = <T extends object>(value: T) =>
   Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as Partial<T>;
 
 export async function buildServer(): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "warn" }, bodyLimit: 1024 * 1024, trustProxy: SHARED ? "127.0.0.1" : false });
-  await app.register(fastifyMultipart, { throwFileSizeLimit: false, limits: { fileSize: 25 * 1024 * 1024 + 1, files: 50 } });
+  await app.register(fastifyMultipart, { throwFileSizeLimit: false, limits: { fileSize: FILE_BYTES + 1, files: 50, fieldSize: 1024, fields: 4 } });
   app.addHook("onClose", closeOcr);
 
   app.addHook("onRequest", async (request, reply) => {
@@ -203,27 +206,21 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   app.post("/api/documents", async (request, reply) => {
     const visitor = visitorOf(request, reply);
-    const mode = await withWorkspace(visitor, (workspace) => {
-      if (!workspace.mode) throw new UserError("먼저 개인인지 사업자인지 골라 주세요.");
-      if (bookOf(workspace).demo) {
-        if (workspace.mode === "personal") workspace.personal = createPersonalBook(todayKst());
-        else workspace.business = createBook(todayKst());
-      }
-      return workspace.mode;
-    });
+    const mode = selectedMode(await loadWorkspace(visitor));
+    const action = actionFor(visitor);
     const results: UploadResult[] = [];
     // 한 요청은 한 번에 한 파일만 읽어 다른 방문자의 처리 공간을 남긴다.
     try {
       let password: string | undefined;
       let zipped = false;
-      for await (const part of request.parts({ limits: { fieldSize: 1024, fields: 4, fileSize: FILE_BYTES + 1, files: 50 } })) {
+      for await (const part of request.parts()) {
         if (part.type === "field") {
           if (part.fieldname === "password" && typeof part.value === "string" && !part.valueTruncated) password = part.value;
           continue;
         }
         const name = part.filename;
         const buffer = await part.toBuffer();
-        if (part.file.truncated || buffer.length > 25 * 1024 * 1024) {
+        if (part.file.truncated || buffer.length > FILE_BYTES) {
           results.push({ docId: null, name, status: "failed", message: "파일 하나는 25MB까지 올릴 수 있어요." });
           continue;
         }
@@ -236,13 +233,13 @@ export async function buildServer(): Promise<FastifyInstance> {
               const inner = member.name.split("/").at(-1)!.slice(0,160);
               try {
                 if (/\.zip$/i.test(inner)) throw new ArchiveError("안쪽 ZIP은 따로 올려 주세요.");
-                results.push(await ingestFile(visitor, { name: inner, buffer: await member.read(), password }, mode));
+                results.push(await ingestFile(visitor, { name: inner, buffer: await member.read(), password }, mode, action));
               } catch (error) {
                 results.push({ docId:null, name:inner, status:"failed", message:
                   error instanceof ArchiveError || error instanceof CapacityError ? error.message : "파일을 읽지 못했어요." });
               }
             }
-          } else results.push(await ingestFile(visitor, { name, buffer, password }, mode));
+          } else results.push(await ingestFile(visitor, { name, buffer, password }, mode, action));
         } catch (error) {
           if (error instanceof ArchiveError) {
             results.push({ docId:null, name, status:"failed", message:error.message });
@@ -415,7 +412,7 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   app.post("/api/materials/:id/skip", (request, reply) =>
     undoable(request, reply, (workspace) => {
-      const book = bookOf(workspace);
+      const book = workspace[selectedMode(workspace)];
       const list = "period" in book ? businessMaterials(book, todayKst()) : personalMaterials(book, todayKst());
       const id = idOf(request);
       if (!list.some(m => m.id === id && m.skippable)) throw new UserError("자료 목록이 바뀌었어요.", 409);
@@ -452,7 +449,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   app.get("/api/backup.zip", async (request, reply) => {
     const visitor = visitorOf(request, reply);
     const workspace = await loadWorkspace(visitor);
-    const mode = workspace.mode ?? "business";
+    const mode = selectedMode(workspace);
     if (workspace[mode].docs.reduce((sum, doc) => sum + doc.size, 0) > backupLimit(visitor) * 0.9) {
       throw new UserError("원본이 너무 커서 한 파일로 묶지 못했어요. .data 폴더를 통째로 복사해 주세요.", 413);
     }
@@ -471,10 +468,18 @@ export async function buildServer(): Promise<FastifyInstance> {
     restoring = true;
     try {
       const limit = backupLimit(visitor);
-      const file = await request.file({ limits: { fileSize: limit, files: 1 } });
-      if (!file) throw new UserError("백업 파일을 골라 주세요.");
-      const data = await file.toBuffer();
-      if (file.file.truncated) throw new UserError(`백업 파일은 ${limit / 1024 / 1024}MB까지 넣을 수 있어요.`, 413);
+      let data: Buffer | undefined;
+      // 첫 파일의 끝과 요청의 끝은 다르다. 뒤의 파일이나 전송 중단까지 확인한 후 복원한다.
+      for await (const part of request.parts({limits:{fileSize:limit+1,files:2}})) {
+        if (part.type === "field") continue;
+        if (part.fieldname !== "file" || data) {
+          part.file.resume();
+          throw new UserError("백업 파일을 하나만 골라 주세요.");
+        }
+        data = await part.toBuffer();
+        if (part.file.truncated || data.length > limit) throw new UserError(`백업 파일은 ${limit / 1024 / 1024}MB까지 넣을 수 있어요.`,413);
+      }
+      if (!data || request.raw.complete === false || request.raw.aborted) throw new UserError("백업 파일을 끝까지 받지 못했어요.");
       const found = await readBackup(data, limit);
       return await undoable(request, reply, async (workspace) => {
         await found.save(visitor);

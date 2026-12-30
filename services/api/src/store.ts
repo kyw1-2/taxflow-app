@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { randomBytes } from "node:crypto";
-import { constants, mkdir, open, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { constants, lstat, mkdir, open, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { type Book, type PersonalBook, createBook, createPersonalBook } from "@taxflow/tax-core";
 
@@ -29,7 +29,7 @@ export interface Workspace {
   mode: Mode | null;
   business: Book;
   personal: PersonalBook;
-  /** 방금 지운 것을 되돌리기 위한 직전 장부. 다음 변경이 저장되면 사라진다. */
+  /** 한 요청을 되돌리기 위한 직전 장부. 다음 변경이 저장되면 사라진다. */
   before?: Pick<Workspace, "business" | "personal"> & { mode?: Mode | null; actionId?: string };
 }
 
@@ -238,8 +238,10 @@ export async function saveOriginal(visitor: string | null, id: string, buffer: B
   await syncDirectory(dir);
   await syncDirectory(dirOf(visitor));
 }
-export async function readOriginal(visitor: string | null, id: string) {
-  const file = await open(originalPath(visitor,id),constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+export const readOriginal = async (visitor: string | null, id: string) => readRegular(originalPath(visitor,id));
+export async function readRegular(name: string) {
+  if (!(await lstat(name)).isFile()) throw new Error("일반 파일이 아니에요.");
+  const file = await open(name,constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try { return await file.readFile(); } finally { await file.close(); }
 }
 export const deleteOriginal = async (visitor: string | null, id: string) => rm(originalPath(visitor,id), { force: true });

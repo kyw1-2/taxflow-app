@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, writeFile, constants } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { crc32 } from "node:zlib";
 import {
@@ -8,11 +8,13 @@ import {
 } from "@taxflow/tax-core";
 import { z } from "zod";
 import { ArchiveError, type Member, members } from "./archive";
-import { type Mode, type Workspace, DATA_DIR, REPO_ROOT, syncDirectory, readOriginal, saveOriginal, todayKst } from "./store";
-import { MAX_SHARED_DOCS, refreshTables } from "./upload";
+import { type Mode, type Workspace, DATA_DIR, REPO_ROOT, syncDirectory, readRegular, readOriginal, saveOriginal, todayKst } from "./store";
+import { MAX_DOCS, MAX_SHARED_DOCS, refreshTables } from "./upload";
 
 /** 받은 원본 크기 합계의 한도. 백업 하나를 메모리에 올려 읽을 수 있는 크기로 둔다. */
 export const backupLimit = (visitor: string | null) => (visitor ? 160 : 1024) * 1024 * 1024;
+const matches = (doc: Pick<Doc,"size"|"sha256">, data: Buffer) =>
+  doc.size === data.length && createHash("sha256").update(data).digest("hex") === doc.sha256;
 const notBackup = "TaxFlow에서 받은 장부 백업이 아니에요.";
 
 function header(signature: number, name: Buffer, data: { crc: number; size: number }, offset?: number) {
@@ -93,7 +95,7 @@ const docs = z.array(z.looseObject({
   id: key, previewId: key.optional(), name: z.string().max(400).regex(/^[^\\/\x00-\x1f]+$/), ext: z.string().max(20), size: z.number().int().nonnegative(), sha256: z.string(), type: z.string(),
   status: z.enum(["done", "check", "failed"]), message: z.string(), entryCount: z.number(), duplicateCount: z.number(),
   fields: z.array(z.object({ label: z.string(), value: z.string() })),
-})).max(2_000);
+})).max(MAX_DOCS);
 const year = z.number().int().min(2000).max(2100);
 const businessSchema = z.looseObject({
   period: z.object({ year, half: z.union([z.literal(1), z.literal(2)]) }), docs,
@@ -216,7 +218,7 @@ export async function readBackup(data: Buffer, limit: number) {
       for (const [id,file] of originals) {
         const data = await file.read();
         const doc = expected.get(id);
-        if (doc && createHash("sha256").update(data).digest("hex") !== doc.sha256) throw new ArchiveError(notBackup);
+        if (doc && !matches(doc,data)) throw new ArchiveError(notBackup);
         await saveOriginal(visitor,id,data);
       }
       for (const doc of expected.values()) if (doc.previewId && !originals.has(doc.previewId)) delete doc.previewId;
@@ -229,11 +231,6 @@ const infoOf = (file: string) => lstat(file).catch((error: NodeJS.ErrnoException
   if (error.code === "ENOENT") return null;
   throw error;
 });
-async function regular(file: string) {
-  if (!(await infoOf(file))?.isFile()) throw new Error("이어받을 원본을 찾지 못했어요.");
-  const handle = await open(file,constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-  try { return await handle.readFile(); } finally { await handle.close(); }
-}
 
 /**
  * 새 버전을 처음 켰는데 옆에 예전 버전 폴더가 있으면 가장 최근에 쓴 장부를 복사해 이어 쓴다.
@@ -267,8 +264,8 @@ export async function inheritLedger(root = REPO_ROOT, dir = DATA_DIR): Promise<s
     }
   }
   for (let retry=0; retry<3; retry++) {
+    const before = await readRegular(source);
     const draft = await mkdtemp(dir+".part-"+process.pid+"-");
-    const before = await regular(source).catch(async error => { await rm(draft,{recursive:true}); throw error; });
     try {
       const parsed = fileSchema.parse(JSON.parse(before.toString("utf8")));
       if (!parsed.business || !parsed.personal) throw new Error(notBackup);
@@ -282,8 +279,8 @@ export async function inheritLedger(root = REPO_ROOT, dir = DATA_DIR): Promise<s
           if (book.demo && !doc.size) continue;
           for (const id of [doc.id,doc.previewId]) {
             if (!id) continue;
-            const data = await regular(path.join(origin,id));
-            if (id===doc.id && (doc.size !== data.length || createHash("sha256").update(data).digest("hex") !== doc.sha256)) {
+            const data = await readRegular(path.join(origin,id));
+            if (id===doc.id && !matches(doc,data)) {
               throw new Error(notBackup);
             }
             await writeFile(path.join(dest,id),data,{flag:"wx",mode:0o600,flush:true});
@@ -295,7 +292,7 @@ export async function inheritLedger(root = REPO_ROOT, dir = DATA_DIR): Promise<s
       const {before: _undo,...snapshot} = parsed;
       await writeFile(path.join(draft,"workspace.json"),JSON.stringify(snapshot),{mode:0o600,flush:true});
       await syncDirectory(draft);
-      if (!(await regular(source)).equals(before)) continue;
+      if (!(await readRegular(source)).equals(before)) continue;
       try { await rename(draft,dir); }
       catch (error) {
         if ((await infoOf(path.join(dir,"workspace.json")))?.isFile()) return null;
@@ -304,7 +301,7 @@ export async function inheritLedger(root = REPO_ROOT, dir = DATA_DIR): Promise<s
       await syncDirectory(root);
       return latest.name;
     } catch (error) {
-      if ((await regular(source)).equals(before)) throw error;
+      if ((await readRegular(source)).equals(before)) throw error;
     } finally {
       await rm(draft,{recursive:true,force:true});
     }
