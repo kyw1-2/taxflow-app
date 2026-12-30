@@ -24,3 +24,53 @@ it("직업과 귀속연도에 맞는 지급 자료만 안내", () => {
   b.answers.job = "both";
   expect(personalMaterials(b,today).map(m=>m.id)).toEqual(expect.arrayContaining(["wages","freelance","bundle"]));
 });
+
+const todo = (items: ReturnType<typeof businessMaterials>) => items.filter(m=>m.state!=="done").map(m=>m.id);
+it.each([
+  ["막 개업","2026-12-08",[],[]],
+  ["개업 전","2026-12-25",[],[]],
+  ["폐업한 달까지 내역","2026-07-01",["s07","c07","c08","c09"],[]],
+  ["한 달만 장사","2026-08-01",["s08","c08"],[]],
+  ["계산서만 발급·수취","2026-07-01",["s07","i07"],[]],
+  ["매입만 있음","2026-07-01",["i08"],["sales"]],
+  ["면세","2026-07-01",["i08"],["sales"]],
+  ["카드 공백","2026-07-01",["s08","c08","c10","c11"],["card-9"]],
+  ["개인 지출은 공백의 근거 아님","2026-07-01",["s08","c08","p10","c11"],[]],
+  ["올리고 확인 중","2026-07-01",["s08","c08","?09","c10","c11"],[]],
+  ["카드가 서로 다름","2026-07-01",["s08","c08","d10","d11"],[]],
+] as const)("사업자 안내 — %s",(title,openDate,rows,expected)=>{
+  const b=createBook(today);
+  Object.assign(b.profile,{name:"합성",bizNo:"0000000000",openDate,taxpayer:title==="면세"?"exempt":"general"});
+  b.entries=rows.map((row,i)=>({
+    date:"2026-"+row.slice(1)+"-02", direction:row[0]==="s"?"sale":"purchase",
+    evidence:row[0]==="i" || row[0]==="s" ? "tax_invoice":"card",
+    use:row[0]==="p"?"personal":"business", check:row[0]==="?"?"확인":undefined,
+    id:String(i),docIds:["d"],merchant:"테스트",account:"etc",reason:"",total:11000,supply:10000,vat:1000,
+    cardNo:row[0]==="d"?"2222":"1111"
+  } as Entry));
+  const list=businessMaterials(b,today);
+  expect(todo(list)).toEqual(expected);
+  if(title==="면세") expect(list.find(m=>m.id==="sales")!.title).not.toContain("세금계산서");
+});
+
+it.each([
+  ["월급만","employee",["yearly"],["bundle"]],
+  ["3.3%만","freelancer",["freelance"],[]],
+  ["둘 다","both",["yearly","freelance"],["bundle"]],
+  ["이직","employee",["yearly","yearly","payslip"],["bundle"]],
+  ["연봉·세금 직접 입력","employee",[],["bundle"]],
+  ["무급","employee",[],[]],
+  ["간소화 대조 중","employee",["yearly"],[]],
+  ["지급 자료 확인 중","freelancer",["freelance"],[]],
+] as const)("개인 안내 — %s",(title,job,kinds,expected)=>{
+  const p=createPersonalBook(today);
+  p.year=2025;
+  p.answers.job=job;
+  if(title==="연봉·세금 직접 입력") Object.assign(p.answers,{gross:36000000,withheld:0});
+  if(title==="무급") p.answers.gross=0;
+  if(title==="간소화 대조 중") p.items.push({id:"i",name:"합성",docIds:["d"],date:"2025-12-31",category:"usage",
+    amount:1000,source:"hometax",pay:"card",check:"확인",reason:""});
+  p.pays=kinds.map((kind,i)=>({id:String(i),payer:"회사"+i,docIds:["d"],date:"2025-11-01",kind,
+    gross:3000000,tax:90000,pension:0,health:0,employment:0,check:title==="지급 자료 확인 중"?"확인":undefined}));
+  expect(todo(personalMaterials(p,today))).toEqual(expected);
+});
