@@ -309,9 +309,10 @@ svg { flex: none; }
 .remaining { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; }
 .remaining h2 { margin-right: 4px; }
 .remaining .button { white-space: normal; }
-.forms-nav { display: flex; align-items: center; gap: 10px; }
-.forms-nav > a { flex: none; margin-left: auto; padding-inline: 12px; }
-.forms-nav nav { min-width: 0; }
+.form-downloads { display: flex; flex-wrap: wrap; gap: 8px; }
+.form-downloads .button { flex: 1 1 140px; white-space: normal; padding: 6px 10px; text-align: center; }
+.form-downloads .bundle { flex: 1.4 1 280px; }
+.form-downloads .note { display: block; font-weight: 400; }
 .form-tabs { margin: 0; padding: 2px 0; }
 .form-tabs .chip { max-width: 100%; padding-block: 6px; }
 .form-detail { display: grid; grid-template-columns: minmax(0, 520px) minmax(0, 1fr); gap: 32px; align-items: start; }
@@ -359,7 +360,6 @@ svg { flex: none; }
   .copy { padding-inline: 10px; }
 }
 .notes { display: grid; gap: 6px; color: var(--sub); font-size: 1rem; }
-.export { display: inline-flex; align-items: center; gap: 6px; justify-self: start; min-height: 44px; }
 
 /* 설정·찾기 */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 16px; }

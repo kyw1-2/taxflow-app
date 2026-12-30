@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Copy, Download, FileSpreadsheet, Printer } from "lucide-react";
+import { Check, Copy, Download, FileArchive, FileSpreadsheet, Printer } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { type FormView, type Missing, businessFilings, businessForms, businessMaterials, materialPeriod, periodRange, personalForms, personalMaterials } from "@taxflow/tax-core";
@@ -244,7 +244,6 @@ function Detail({ form, stamp, missing }: { form: FormView; stamp: string; missi
         )}
         {form.lines.length > 0 && <Lines key={stamp} form={form} />}
         {form.notes.length > 0 && <ul className="notes" tabIndex={-1}>{form.notes.map((note) => <li key={note}>{note}</li>)}</ul>}
-        <a className="text-link export" href="/api/export.xlsx"><FileSpreadsheet size={18} aria-hidden /> 장부와 계산을 엑셀로 받기</a>
       </div>
       {!form.estimateOnly && <figure className="form-paper">
         <iframe ref={frame} key={stamp} src={`${url}?v=${stamp}#toolbar=0&navpanes=0&view=FitH`} title={`${form.title} 공식 서식`} />
@@ -252,6 +251,18 @@ function Detail({ form, stamp, missing }: { form: FormView; stamp: string; missi
       </figure>}
     </div>
   );
+}
+
+function Downloads({ forms }: { forms: FormView[] }) {
+  const pdf = forms.some(item => !item.estimateOnly);
+  return <div className="form-downloads" role="group" aria-label="지금 장부 내려받기">
+    {pdf && <a className="button quiet" href="/api/forms.pdf?download=1"><Download size={20} aria-hidden />신고서 모두 받기 (PDF)</a>}
+    <a className="button quiet" href="/api/export.xlsx"><FileSpreadsheet size={20} aria-hidden />장부·계산 엑셀</a>
+    <a className="button quiet bundle" href="/api/bundle.zip">
+      <FileArchive size={20} aria-hidden />
+      <span>세무사에게 보낼 묶음 (ZIP)<span className="note">엑셀{pdf && " · 신고서 PDF"} · 월별 원본</span></span>
+    </a>
+  </div>;
 }
 
 export function FormsPage() {
@@ -276,18 +287,16 @@ export function FormsPage() {
     seen.current = box;
     setStamp(String(Date.now()));
   }, [box]);
-  if (!form) return <div className="page"><p className="nothing">이 기간에 해당하는 신고서가 없어요. <Link className="text-link" to="/settings">신고 기간 확인</Link></p></div>;
+  if (!form) return <div className="page"><p className="nothing">이 기간에 해당하는 신고서가 없어요. <Link className="text-link" to="/settings">신고 기간 확인</Link></p><Downloads forms={forms} /></div>;
   const fields = form.missing.filter(item => item.kind !== "review" && item.kind !== "upload");
   return (
     <div className="page wide">
       <Remaining form={form} fields={fields} />
       {report?.results.some(item => item.status === "failed" || item.reason === "password") && <UploadReportCard />}
-      <div className="forms-nav">
-        {forms.length > 1 && <nav className="chips form-tabs" aria-label="신고서 고르기">
-          {forms.map((item) => <Link key={item.id} to={`/forms/${item.id}`} replace className="chip" aria-current={item.id === form.id ? "page" : undefined}>{item.title}</Link>)}
-        </nav>}
-        {forms.some(item => !item.estimateOnly) && <a className="button quiet" href="/api/forms.pdf?download=1"><Download size={19} aria-hidden />모두 받기</a>}
-      </div>
+      <Downloads forms={forms} />
+      {forms.length > 1 && <nav className="chips form-tabs" aria-label="신고서 고르기">
+        {forms.map((item) => <Link key={item.id} to={`/forms/${item.id}`} replace className="chip" aria-current={item.id === form.id ? "page" : undefined}>{item.title}</Link>)}
+      </nav>}
       <Detail key={form.id} form={form} stamp={stamp} missing={fields} />
     </div>
   );

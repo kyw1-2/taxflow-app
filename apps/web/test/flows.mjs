@@ -200,6 +200,28 @@ export async function excel({ page, base, state, seed }) {
   }
 }
 
+export async function downloads({ page, base, state, seed, look }) {
+  // 묶음은 화면의 GET 계약만 검사한다. 실제 ZIP 구성은 서버 시험 대상이다.
+  await page.route(`${base}/api/bundle.zip`, route => {
+    assert.equal(route.request().method(), "GET");
+    return route.fulfill({ contentType: "application/zip", headers: { "Content-Disposition": "attachment; filename=test.zip" }, body: "fixture" });
+  });
+  for (const mode of ["business", "personal"]) {
+    state.mode = mode;
+    await seed();
+    await page.goto(`${base}/forms`);
+    const group = page.getByRole("group", { name: "지금 장부 내려받기" });
+    await group.waitFor();
+    assert.deepEqual(await group.locator("a").evaluateAll(links => links.map(a => a.getAttribute("href"))),
+      ["/api/forms.pdf?download=1", "/api/export.xlsx", "/api/bundle.zip"]);
+    await look(`downloads-${mode}`, group);
+    const [bundle] = await Promise.all([page.waitForEvent("download"), group.getByRole("link", { name: /세무사에게 보낼 묶음/ }).click()]);
+    assert.equal(bundle.suggestedFilename(), "test.zip");
+    const [excel] = await Promise.all([page.waitForEvent("download"), group.getByRole("link", { name: /장부·계산 엑셀/ }).click()]);
+    assert.match(excel.suggestedFilename(), /\.xlsx$/);
+  }
+}
+
 export async function copyForms({ page, base, seed, look }) {
   await seed();
   // 컴퓨터의 클립보드는 읽거나 덮어쓰지 않는다.
