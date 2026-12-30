@@ -60,8 +60,8 @@ export function businessMaterials(book: Book, today: string): Material[] {
     seen.add(month);
     if (e.check || e.total<=0) continue;
     const key = e.cardNo?.replace(/\s|-/g,"").match(/\d{4}$/)?.[0] ?? e.cardNo ?? "";
-    if (!byCard.has(key)) byCard.set(key,new Set());
-    byCard.get(key).add(month);
+    const months = byCard.get(key) ?? new Set<number>();
+    byCard.set(key,months.add(month));
   }
   for (let m=Number(start.slice(5,7))+1; m<Number(end.slice(5,7)); m++) {
     if (!seen.has(m) && [...byCard.values()].some(months=>months.size>=3 && months.has(m-1) && months.has(m+1))) {
