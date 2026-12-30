@@ -4,7 +4,7 @@ import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promise
 import path from "node:path";
 import {
   type Book, type Entry, annualRange, businessForms, calculateVat, cardSlips, eligiblePurchase, exemptInvoices, groupInvoices, inScope,
-  type InvoiceParty, periodRange, simpleVat, vatStatus,
+  type InvoiceParty, SALES_INCLUDED, periodRange, simpleVat, vatStatus,
 } from "@taxflow/tax-core";
 import { DATA_DIR, REPO_ROOT, todayKst } from "./store";
 
@@ -96,7 +96,7 @@ export function efileBlock(book: Book, today = todayKst()): string | null {
   if (blanks.length) return `먼저 채워 주세요: ${[...new Set(blanks)].join(", ")}`;
   if (form.estimateOnly) return "아직 확인할 내용이 있어요. 아래 안내를 먼저 풀어 주세요.";
 
-  const rows = book.entries.filter(entry => entry.date >= start && entry.date <= end && entry.use !== "personal");
+  const rows = book.entries.filter(entry => entry.date >= start && entry.date <= end && entry.use !== "personal" && entry.check !== SALES_INCLUDED);
   const waiting = rows.filter(entry => entry.check);
   if (waiting.length) return `원본을 확인할 거래가 있어요: ${names(waiting)}`;
   const sales = rows.filter(entry => entry.direction === "sale"), buys = rows.filter(entry => entry.direction === "purchase");

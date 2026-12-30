@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { calculateVat, createDemoBook, simpleVat, type Book, type Entry } from "@taxflow/tax-core";
+import { SALES_INCLUDED, calculateVat, createDemoBook, simpleVat, type Book, type Entry } from "@taxflow/tax-core";
 
 // 모두 지어낸 값이다.
 let efile: typeof import("../../../../services/api/src/efile");
@@ -106,6 +106,20 @@ it("연중 개업한 간이과세자의 과세기간은 개업일부터다", asy
   const head = read((await build(book)).path)[0]!.fields;
   expect(head["과세기간시작일자"]).toBe("20260503");
   expect(head["과세기간종료일자"]).toBe("20261231");
+});
+
+it("이미 합친 매출은 한 번만 신고하고 미확인 거래는 막는다", async () => {
+  const book = demo();
+  book.answers.selfFiling = false;
+  book.answers.consumerFacing = false;
+  const sale: Entry = { ...book.entries.find(e => e.direction === "sale")!, date: "2026-10-05",
+    evidence: "card", supply: 100_000, vat: 10_000, total: 110_000 };
+  book.entries = [sale, { ...sale, id: "copy", check: SALES_INCLUDED }];
+  const main = read((await build(book)).path)[1]!.fields;
+  expect(Number(main["매출과세카드현금발행금액"])).toBe(100_000);
+  expect(Number(main["차감납부할세액"])).toBe(10_000);
+  book.entries[1]!.check = "겹침 확인";
+  await expect(build(book)).rejects.toThrow(/확인/);
 });
 
 it("긴 이름은 글자를 깨지 않고 칸 크기에 맞춘다", () => {
