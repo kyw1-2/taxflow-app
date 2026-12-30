@@ -8,6 +8,8 @@ export interface SalesInfo {
   sheet?: number;
   order?: string;
   store?: string;
+  /** 짝이 없는 카드 취소를 원본과 대조해 확인했다. */
+  refundConfirmed?: true;
   tax?: "taxable" | "exempt";
   /** 배달앱·오픈마켓·결제대행사 이름으로 결제된 돈. 홈택스의 신용카드 자료에는 들어 있지 않다. */
   agency?: boolean;

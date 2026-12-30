@@ -339,3 +339,33 @@ it("확인한 대행 합계는 앱 카드와 기타를 합쳐 한 번만 대조�
   expect(b.entries.some(needsCheck)).toBe(false);
   expect(calculateIncome(b).revenue).toBe(33000);
 });
+
+it("과세 전환 뒤 승인 사본을 또 올려도 나눠 둔 부가세를 원본 세액으로 보지 않는다", () => {
+  const b = store("general");
+  const copy = (id: string, vat?: number) => put(b, [["거래일자","매출금액","승인번호","부가세"],
+    ["2026-09-02",11000,"123456",vat ?? ""]],`여신금융협회${id}.csv`);
+  copy("가"); copy("나");
+  changeProfile(b,{taxpayer:"exempt"});
+  copy("다");
+  expect(b.entries).toHaveLength(1);
+  expect(b.entries[0]?.check).toBeUndefined();
+  expect(b.entries[0]?.vat).toBe(0);
+  changeProfile(b,{taxpayer:"general"});
+  copy("라",999);
+  expect(calculateIncome(b).revenue).toBe(10001);
+  removeDoc(b,"여신금융협회라.csv");
+  expect(calculateIncome(b).revenue).toBe(10000);
+});
+
+it("원본으로 확인한 환불은 다시 묻지 않고 환불액을 바꾸면 재대조한다", () => {
+  const b = store();
+  put(b, [["거래일자","매출금액","승인번호"],["2026-09-02",-11000,"123456"]],"여신금융협회.csv");
+  const row = b.entries[0]!;
+  expect(row.check).toContain("원승인");
+  patchEntry(b,row.id,{confirm:true});
+  changeProfile(b,{taxpayer:"general"});
+  expect(row.check).toBeUndefined();
+  expect(row.vat).toBe(-1000);
+  patchEntry(b,row.id,{supply:-11000});
+  expect(row.check).toContain("원승인");
+});

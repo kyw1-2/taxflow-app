@@ -130,6 +130,8 @@ function sourcesOf(entry: Entry): NonNullable<Entry["sources"]> {
   // 직접 적은 거래도 빈 docId로 남겨, 나중에 겹친 원본을 지우면 적었던 값으로 돌아온다.
   return entry.sources ?? (entry.manual ? [""] : entry.docIds).map(docId => ({
     docId, ...(entry.manual ? { evidence: entry.evidence } : {}), supply, vat, vatMissing, merchantNo, approvalNo, originalApprovalNo, cardNo, registered, vatBlocked, electronic,
+    // 결제액에서 나눈 값은 원본에 적혀 있던 세액이 아니다. 명시된 세액과 구별해 둔다.
+    ...(entry.sales && entry.direction === "sale" ? { grossConfirmed: !!entry.grossConfirmed, vatMissing: entry.grossConfirmed || vatMissing } : {}),
     classification: { account: entry.account, use: entry.use, reason: entry.reason },
   }));
 }
@@ -146,6 +148,7 @@ function rebuild(entry: Entry) {
     entry.vat = first.vat;
     entry.total = first.supply + first.vat;
     entry.vatMissing = first.vatMissing;
+    if ("grossConfirmed" in first) entry.grossConfirmed = first.grossConfirmed === true;
     if (known.some(s => s.vat !== first.vat || s.supply !== first.supply)) entry.check ??= CONFLICT;
   }
   // 총액으로 추정한 자산 여부보다 공급가가 확인된 자료의 분류를 우선한다.
@@ -170,9 +173,19 @@ const overflow = "거래 합계가 정확히 계산할 수 있는 범위를 넘�
 export function reconcileLedger(book: Book) {
   for (const row of book.entries) if (row.check === overflow || overlapping(row.check)) delete row.check;
   // 같은 날의 부분 취소가 원승인 잔액을 넘을 때에도 파일 순서로 결과가 바뀌지 않게 한다.
-  const cards = book.entries.filter(e => e.evidence === "card" || e.check === REFUND_CHECK);
-  cards.sort((a,b) => a.total - b.total || (a.approvalNo ?? "").localeCompare(b.approvalNo ?? ""));
-  reconcileCards(cards);
+  const refunds: Entry[] = [], cards: Entry[] = [];
+  for (const e of book.entries) {
+    if (e.evidence !== "card" && e.check !== REFUND_CHECK) continue;
+    if (e.direction === "sale" && e.total < 0) refunds.push(e);
+    else cards.push(e);
+  }
+  refunds.sort((a,b) => a.total - b.total || (a.approvalNo ?? "").localeCompare(b.approvalNo ?? ""));
+  for (const row of refunds) cards.push(row);
+  const match = () => {
+    reconcileCards(cards);
+    for (const row of refunds) if (row.check === REFUND_CHECK && row.sales?.refundConfirmed) delete row.check;
+  };
+  match();
   reconcileSales(book.entries);
   settleManual(book);
   // 입력 순서에 따라 마지막 한 줄만 빠지지 않도록 같은 해·방향·부호의 거래를 함께 대조한다.
@@ -188,7 +201,7 @@ export function reconcileLedger(book: Book) {
     for (const row of book.entries) {
       if (!row.check && row.use !== "personal" && unsafe.has(group(row))) row.check = overflow;
     }
-    reconcileCards(cards);
+    match();
   }
 }
 
@@ -222,7 +235,9 @@ export function addEntries(book: Book, entries: Entry[]): AddResult {
       const originals = (row: Entry) => sourcesOf(row).map(s => preserve || twin.manual ? { evidence: row.evidence, ...s } : s);
       twin.sources = [...originals(twin), ...originals(entry)];
       twin.docIds = [...new Set([...twin.docIds, ...entry.docIds])];
+      if (overlapping(twin.check)) delete twin.check;
       rebuild(twin);
+      grossSale(book, twin);
       continue;
     }
     book.entries.push(entry);
@@ -472,9 +487,12 @@ export function patchEntry(book: Book, id: string, patch: EntryPatch): { entry: 
   const { confirm, ...fields } = patch;
   if (entry.gift && patch.gift === undefined && Object.keys(fields).length) entry.gift.deducted = false;
   if (entry.manual || entry.sales || entry.direction === "sale") {
+    const changed = ["date","direction","evidence","supply","vat"].some(key => key in fields &&
+      fields[key as keyof typeof fields] !== entry[key as keyof Entry]);
+    if (entry.sales && confirm && entry.check === REFUND_CHECK) entry.sales = { ...entry.sales, refundConfirmed: true };
+    else if (entry.sales?.refundConfirmed && changed) delete entry.sales.refundConfirmed;
     if (confirm && (entry.check === OVERLAP || overlapping(entry.check))) entry.separateSale = true;
-    else if (["date","direction","evidence","supply","vat"].some(key => key in fields &&
-      fields[key as keyof typeof fields] !== entry[key as keyof Entry])) delete entry.separateSale;
+    else if (changed) delete entry.separateSale;
   }
   // 대조 창은 고치지 않은 금액도 전송한다. 중복 여부에 답한 것만으로 세액을 고정하지 않는다.
   const unchanged = confirm && (entry.manual || entry.grossConfirmed) && entry.direction === "sale" &&
