@@ -19,8 +19,9 @@ import {
   settleManual,
   settlePeriod,
 } from "@taxflow/tax-core";
+import { ArchiveError, FILE_BYTES, members } from "./archive";
 import { type ReadResult, ReadError, BusyError, PasswordError, readDocument, sniff } from "./read";
-import { type Mode, type Workspace, type UndoAction, loadWorkspace, saveOriginal, todayKst, withWorkspace } from "./store";
+import { CapacityError, type Mode, type Workspace, type UndoAction, loadWorkspace, saveOriginal, todayKst, withWorkspace } from "./store";
 
 export interface UploadFile {
   password?: string;
@@ -272,4 +273,29 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
   if (saved === "changed") return changed;
   if (saved === "full") return full;
   return { docId: saved.id, name, status: saved.status, message: saved.message };
+}
+
+/** 파일 하나를 넣는다. ZIP이면 안의 파일을 하나씩 넣는다. */
+export async function ingestUpload(visitor: string | null, file: UploadFile, mode: Mode, action: UndoAction): Promise<UploadResult[]> {
+  const { name, buffer, password } = file;
+  const failed = (name: string, message: string): UploadResult => ({ docId: null, name, status: "failed", message });
+  if (buffer.length > FILE_BYTES) return [failed(name, "파일 하나는 25MB까지 올릴 수 있어요.")];
+  const results: UploadResult[] = [];
+  try {
+    if (!/\.zip$/i.test(name)) return [await ingestFile(visitor, file, mode, action)];
+    for (const member of members(buffer)) {
+      const inner = member.name.split("/").at(-1)!.slice(0,160);
+      try {
+        if (/\.zip$/i.test(inner)) throw new ArchiveError("안쪽 ZIP은 따로 올려 주세요.");
+        results.push(await ingestFile(visitor, { name: inner, buffer: await member.read(), password }, mode, action));
+      } catch (error) {
+        results.push(failed(inner, error instanceof ArchiveError || error instanceof CapacityError ? error.message : "파일을 읽지 못했어요."));
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof ArchiveError || error instanceof CapacityError)) console.error("upload failed");
+    results.push(failed(name, error instanceof ArchiveError || error instanceof CapacityError
+      ? error.message : "파일을 저장하지 못했어요. 저장 공간을 확인해 주세요."));
+  }
+  return results;
 }

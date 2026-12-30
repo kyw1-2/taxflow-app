@@ -1,0 +1,111 @@
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { localApi } from "./local-api.mjs";
+
+// 모든 거래와 번호는 합성이다. 진짜 다운로드 폴더 대신 시험용 폴더를 본다.
+let folder, server, call;
+beforeAll(async () => {
+  folder = await mkdtemp(path.join(process.cwd(), ".downloads-test-"));
+  server = await localApi({ env: { TAXFLOW_DOWNLOADS: folder } });
+  call = server.client();
+  await json("mode", { mode: "business" });
+  await json("profile", { bizNo: "1208147521", openDate: "2020-01-01" }, "PATCH");
+}, 15000);
+afterAll(async () => { await server?.stop(); await rm(folder, { recursive: true, force: true }); });
+const json = async (route, body, method) => { const r = await call(route, body, method); return { status: r.status, ...await r.json() }; };
+const take = body => json("hometax/receive", body, "POST");
+const mac = process.platform === "darwin";
+/** 브라우저처럼 임시 이름으로 받아 이름을 바꾼 뒤 출처를 적는다. */
+async function download(name, text, from) {
+  const file = path.join(folder, name);
+  await writeFile(file, text);
+  if (!mac || !from) return;
+  const plist = `<?xml version="1.0"?><plist version="1.0"><array><string>${from}</string></array></plist>`;
+  const binary = execFileSync("/usr/bin/plutil", ["-convert", "binary1", "-o", "-", "-"], { input: plist });
+  execFileSync("/usr/bin/xattr", ["-wx", "com.apple.metadata:kMDItemWhereFroms", binary.toString("hex"), file]);
+}
+const until = async (check) => {
+  for (let i = 0; i < 30; i++) {
+    const got = await take();
+    if (check(got)) return got;
+    await new Promise(done => setTimeout(done, 200));
+  }
+  throw new Error("파일을 받지 못했다");
+};
+const cash = (no, day = "05") => `현금영수증 매입내역\n매입일시,가맹점명,공급가액,부가세,매입금액,승인번호\n2026-08-${day} 10:00:00,합성마트,20000,2000,22000,${no}\n`;
+const HOME = "blob:https://hometax.go.kr/0a1b";
+
+it("켜기 전에는 폴더를 보지 않고, 켜면 홈택스에서 받은 파일만 넣는다", async () => {
+  await download("현금영수증 매입내역.csv", cash("100200301"), HOME);
+  expect(await take()).toMatchObject({ results: [], state: null });
+  expect((await json("state")).hometax).toEqual({ on: false, folder });
+
+  expect((await json("hometax", { on: true }, "PUT")).hometax.on).toBe(true);
+  // 방금 전에 받아 둔 파일도 들어온다.
+  const first = await until(got => got.results.length);
+  expect(first.results).toMatchObject([{ status: "done", name: "현금영수증 매입내역.csv" }]);
+  expect(first.state.business.entries).toHaveLength(1);
+  // 같은 파일을 되풀이해 넣지 않는다.
+  expect(await take()).toMatchObject({ results: [], state: null });
+
+  if (mac) {
+    // 이름이 비슷해도 다른 곳에서 받은 파일은 건드리지 않고, 이름이 낯설어도 홈택스 파일은 받는다.
+    await download("현금영수증 매입내역 (1).csv", cash("100200302"), "https://hometax.go.kr.example.com/a");
+    await download("사업용신용카드.csv", cash("100200303"), "https://card.example.com/a");
+    await download("목록.csv", cash("100200304", "06"), "https://tet.hometax.go.kr/x");
+    const next = await until(got => got.results.length);
+    expect(next.results.map(r => r.name)).toEqual(["목록.csv"]);
+  }
+  // 출처가 없는 파일은 홈택스 이름일 때만 받는다. 아직 받는 중인 파일은 보지 않는다.
+  await download("가계부.csv", cash("100200305"));
+  await download("매출 전자세금계산서.csv.crdownload", cash("100200306"));
+  await download("현금영수증 매입내역 (2).csv", cash("100200307", "07"));
+  const named = await until(got => got.results.length);
+  expect(named.results.map(r => r.name)).toEqual(["현금영수증 매입내역 (2).csv"]);
+  await take();
+  const { business } = await json("state");
+  expect(business.docs).toHaveLength(mac ? 3 : 2);
+
+  // 되돌려도 폴더의 원본은 그대로이고, 되돌린 파일이 저절로 다시 들어오지 않는다.
+  expect((await json("undo", undefined, "POST")).business.docs).toHaveLength(mac ? 2 : 1);
+  expect(await take()).toMatchObject({ results: [], state: null });
+  expect((await readdir(folder)).length).toBe(mac ? 7 : 4);
+}, 30000);
+
+it("암호가 걸린 파일은 맞는 암호를 받을 때까지 기억했다가 한 번만 넣는다", async () => {
+  await download("홈택스 카드.xlsx", await readFile(path.join(import.meta.dirname, "fixtures/locked-900131.xlsx")), HOME);
+  expect((await until(got => got.results.length)).results).toMatchObject([{ status: "failed", reason: "password" }]);
+  expect(await take()).toMatchObject({ results: [] });
+  expect((await take({ password: "1" })).results).toMatchObject([{ reason: "password", message: "암호가 맞지 않아요" }]);
+  const opened = await take({ password: "900131" });
+  expect(opened.results).toHaveLength(1);
+  expect(opened.results[0].reason).toBeUndefined();
+  expect(opened.results[0].docId).toBeTruthy();
+  expect(await take({ password: "900131" })).toMatchObject({ results: [] });
+}, 15000);
+
+it("끄면 멈추고, 없는 폴더는 이유를 알려 준다", async () => {
+  await json("hometax", { on: false }, "PUT");
+  await download("현금영수증 매입내역 (3).csv", cash("100200309"), HOME);
+  await new Promise(done => setTimeout(done, 3200));
+  expect(await take()).toMatchObject({ results: [], state: null });
+  const wrong = await json("hometax", { on: true, folder: path.join(folder, "없음") }, "PUT");
+  expect(wrong.status).toBe(409);
+  expect(wrong.message).toContain("찾지 못했어요");
+  expect((await json("state")).hometax).toEqual({ on: false, folder });
+  const other = path.join(folder, "받는 곳");
+  await mkdir(other);
+  expect((await json("hometax", { on: true, folder: other }, "PUT")).hometax).toEqual({ on: true, folder: other });
+}, 15000);
+
+it("여러 사람이 쓰는 서버에서는 열지 않는다", async () => {
+  const shared = await localApi({ shared: true });
+  try {
+    const visit = shared.client(1);
+    expect((await (await visit("state")).json()).hometax).toBeNull();
+    expect((await visit("hometax", { on: true }, "PUT")).status).toBe(404);
+    expect((await visit("hometax/receive", undefined, "POST")).status).toBe(404);
+  } finally { await shared.stop(); }
+}, 15000);
