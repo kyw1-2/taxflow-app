@@ -36,7 +36,7 @@ import {
 import { version } from "../package.json";
 import { renderExcel } from "./excel";
 import { type FormId, FORM_FILES, renderAllForms, renderForm } from "./forms-pdf";
-import { HometaxError, PROVIDERS, type Provider, fetchFiles, forgetKey, hometaxReady, loadKey, requestApproval, saveKey } from "./hometax";
+import { HometaxError, hometaxView, keepLocked, loadHometax, receive, setHometax } from "./hometax";
 import { getArticle, getCorpusMetadata, searchLawCorpus } from "./law-corpus";
 import { getNtsQaMetadata, searchNtsQa } from "./nts-qa";
 import { closeOcr, ocrName } from "./read";
@@ -54,9 +54,9 @@ import {
   todayKst,
   withWorkspace,
 } from "./store";
-import { ArchiveError, FILE_BYTES, members } from "./archive";
+import { ArchiveError, FILE_BYTES } from "./archive";
 import { backup, backupLimit, bundle, inheritLedger, readBackup } from "./transfer";
-import { type UploadResult, ingestFile, markRemoved, refreshTables } from "./upload";
+import { type UploadResult, ingestUpload, markRemoved, refreshTables } from "./upload";
 
 const WEB_DIST = process.env.TAXFLOW_WEB_DIST
   ? path.resolve(process.env.TAXFLOW_WEB_DIST)
@@ -132,7 +132,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "warn" }, bodyLimit: 1024 * 1024, trustProxy: SHARED ? "127.0.0.1" : false });
   await app.register(fastifyMultipart, { throwFileSizeLimit: false, limits: { fileSize: FILE_BYTES + 1, files: 50, fieldSize: 1024, fields: 4 } });
   app.addHook("onClose", closeOcr);
-  if (!SHARED) await loadKey();
+  if (!SHARED) await loadHometax();
 
   app.addHook("onRequest", async (request, reply) => {
     reply.headers({
@@ -169,7 +169,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     return id;
   };
   const view = ({ before: _before, ...workspace }: Workspace) => ({ ...workspace, today: todayKst(), shared: SHARED, appVersion: VERSION,
-    hometax: SHARED ? null : { ready: hometaxReady() } });
+    hometax: SHARED ? null : hometaxView() });
   // 같은 묶음의 저장이 끝날 때마다 만료를 연장한다. 이전 타이머가 새 작업을 지우지 않게 한다.
   const undoing = new Map<string | null, NodeJS.Timeout>();
   app.addHook("onClose", () => undoing.forEach(timer => clearTimeout(timer)));
@@ -228,30 +228,13 @@ export async function buildServer(): Promise<FastifyInstance> {
           results.push({ docId: null, name, status: "failed", message: "파일 하나는 25MB까지 올릴 수 있어요." });
           continue;
         }
-        try {
-          if (zipped || (/\.zip$/i.test(name) && results.length)) {
-            results.push({ docId:null, name, status:"failed", message:"ZIP은 한 번에 하나씩 올려 주세요." });
-          } else if (/\.zip$/i.test(name)) {
-            zipped = true;
-            for (const member of members(buffer)) {
-              const inner = member.name.split("/").at(-1)!.slice(0,160);
-              try {
-                if (/\.zip$/i.test(inner)) throw new ArchiveError("안쪽 ZIP은 따로 올려 주세요.");
-                results.push(await ingestFile(visitor, { name: inner, buffer: await member.read(), password }, mode, action));
-              } catch (error) {
-                results.push({ docId:null, name:inner, status:"failed", message:
-                  error instanceof ArchiveError || error instanceof CapacityError ? error.message : "파일을 읽지 못했어요." });
-              }
-            }
-          } else results.push(await ingestFile(visitor, { name, buffer, password }, mode, action));
-        } catch (error) {
-          if (error instanceof ArchiveError) {
-            results.push({ docId:null, name, status:"failed", message:error.message });
-            continue;
-          }
-          if (!(error instanceof CapacityError)) request.log.error("upload failed");
-          results.push({ docId: null, name, status: "failed", message: error instanceof CapacityError ? error.message : "파일을 저장하지 못했어요. 저장 공간을 확인해 주세요." });
+        const zip = /\.zip$/i.test(name);
+        if (zipped || (zip && results.length)) {
+          results.push({ docId:null, name, status:"failed", message:"ZIP은 한 번에 하나씩 올려 주세요." });
+          continue;
         }
+        zipped = zip;
+        results.push(...await ingestUpload(visitor, { name, buffer, password }, mode, action));
       }
     } catch (error) {
       if (!results.length) throw error;
@@ -259,6 +242,31 @@ export async function buildServer(): Promise<FastifyInstance> {
         message: (error as FastifyError).code === "FST_FILES_LIMIT" ? "한 번에 50개까지 올릴 수 있어요." : "나머지 파일을 받지 못했어요." });
     }
     if (results.length === 0) throw new UserError("올린 파일이 없어요.");
+    return { results, state: view(await loadWorkspace(visitor)) };
+  });
+
+  /** 홈택스에서 받기. 이 컴퓨터의 다운로드 폴더를 보므로 여러 사람이 쓰는 서버에서는 열지 않는다. */
+  const ownComputer = () => { if (SHARED) throw new UserError("내 컴퓨터에 설치한 TaxFlow에서만 쓸 수 있어요.", 404); };
+  app.put("/api/hometax", async (request, reply) => {
+    ownComputer();
+    await setHometax(parse(z.object({ on: z.boolean(), folder: z.string().trim().min(1).max(1000).optional() }), request.body));
+    return view(await loadWorkspace(visitorOf(request, reply)));
+  });
+  // 화면이 켜져 있는 동안 몇 초마다 부른다. 새 파일이 없으면 장부를 보내지 않는다.
+  app.post("/api/hometax/receive", async (request, reply) => {
+    ownComputer();
+    const visitor = visitorOf(request, reply);
+    const { password } = parse(z.object({ password: z.string().max(100).optional() }), request.body ?? {});
+    const { mode } = await loadWorkspace(visitor);
+    const files = mode ? await receive(password !== undefined) : [];
+    if (!mode || !files.length) return { results: [], state: null };
+    const action = actionFor(visitor);
+    const results: UploadResult[] = [];
+    for (const file of files) {
+      const rows = await ingestUpload(visitor, { name: file.name, buffer: file.buffer, password }, mode, action);
+      if (rows.some(row => row.reason === "password")) keepLocked(file);
+      results.push(...rows);
+    }
     return { results, state: view(await loadWorkspace(visitor)) };
   });
 
@@ -295,49 +303,6 @@ export async function buildServer(): Promise<FastifyInstance> {
       const doc = business.docs.find((item) => item.id === idOf(request));
       if (doc) delete doc.unsure;
     }));
-
-  /** 홈택스에서 바로 가져오기. 개인정보와 유료 키를 쓰므로 여러 사람이 쓰는 서버에서는 열지 않는다. */
-  const ownComputer = () => { if (SHARED) throw new UserError("내 컴퓨터에 설치한 TaxFlow에서만 쓸 수 있어요.", 404); };
-  app.put("/api/hometax/key", async (request, reply) => {
-    ownComputer();
-    const { key } = parse(z.object({ key: z.string().trim().regex(/^[\w-]{8,200}$/) }), request.body);
-    await saveKey(key);
-    return view(await loadWorkspace(visitorOf(request, reply)));
-  });
-  app.delete("/api/hometax/key", async (request, reply) => {
-    ownComputer();
-    await forgetKey();
-    return view(await loadWorkspace(visitorOf(request, reply)));
-  });
-  app.post("/api/hometax/request", async (request, reply) => {
-    ownComputer();
-    const person = parse(z.object({
-      provider: z.enum(Object.keys(PROVIDERS) as [Provider, ...Provider[]]),
-      name: text.min(2), birth: z.iso.date(), phone: z.string().transform(v => v.replace(/\D/g, "")).pipe(z.string().regex(/^01\d{8,9}$/)),
-    }), request.body);
-    const { mode, business } = await loadWorkspace(visitorOf(request, reply));
-    if (mode !== "business" || business.demo) throw new UserError("내 사업자 장부에서 가져와 주세요.", 409);
-    await requestApproval(person, business.profile.bizNo);
-    // 다음에는 다시 적지 않도록 비어 있던 칸만 채운다.
-    return change(request, reply, ({ business: { profile } }) => {
-      profile.owner ||= person.name;
-      profile.birth ||= person.birth;
-      profile.mobile ||= person.phone.replace(/^(\d{3})(\d{3,4})(\d{4})$/, "$1-$2-$3");
-    });
-  });
-  app.post("/api/hometax/fetch", async (request, reply) => {
-    ownComputer();
-    const visitor = visitorOf(request, reply);
-    const { mode, business } = await loadWorkspace(visitor);
-    if (mode !== "business" || business.demo) throw new UserError("내 사업자 장부에서 가져와 주세요.", 409);
-    const action = actionFor(visitor);
-    const results: UploadResult[] = [];
-    for (const { name, buffer, message } of await fetchFiles(business, todayKst())) {
-      if (buffer) results.push(await ingestFile(visitor, { name, buffer }, "business", action));
-      else if (message) results.push({ docId: null, name, status: "failed", message });
-    }
-    return { results, state: view(await loadWorkspace(visitor)) };
-  });
 
   /** 원본이 없는 거래. 하루치나 한 달치 현금 매출을 한 줄로 적는다. */
   app.post("/api/entries", (request, reply) =>
@@ -608,7 +573,7 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   app.setErrorHandler((error: FastifyError | UserError, request, reply) => {
     if (error instanceof CapacityError) return reply.code(507).send({ message: error.message });
-    if (error instanceof HometaxError) return reply.code(502).send({ message: error.message });
+    if (error instanceof HometaxError) return reply.code(409).send({ message: error.message });
     if (error instanceof UserError) return reply.code(error.status).send({ message: error.message });
     const code = (error as FastifyError).code;
     if (code === "FST_REQ_FILE_TOO_LARGE") return reply.code(413).send({ message: "파일 하나는 25MB까지 올릴 수 있어요." });

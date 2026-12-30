@@ -315,9 +315,6 @@ export async function inheritLedger(root = REPO_ROOT, dir = DATA_DIR): Promise<s
         }
       }
       await syncDirectory(dest);
-      // 홈택스 연결 키는 백업에는 넣지 않지만, 같은 컴퓨터의 새 버전에서는 이어 쓴다.
-      const key = path.join(latest.from,"hometax.json");
-      if ((await infoOf(key))?.isFile()) await writeFile(path.join(draft,"hometax.json"),await readRegular(key),{flag:"wx",mode:0o600});
       // 삭제 직전의 임시 복원본은 새 앱으로 옮기지 않는다.
       const {before: _undo,...snapshot} = parsed;
       await writeFile(path.join(draft,"workspace.json"),JSON.stringify(snapshot),{mode:0o600,flush:true});
