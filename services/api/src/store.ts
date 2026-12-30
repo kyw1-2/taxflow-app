@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { randomBytes } from "node:crypto";
 import { constants, mkdir, open, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -29,7 +30,7 @@ export interface Workspace {
   business: Book;
   personal: PersonalBook;
   /** 방금 지운 것을 되돌리기 위한 직전 장부. 다음 변경이 저장되면 사라진다. */
-  before?: Pick<Workspace, "business" | "personal"> & { mode?: Mode | null };
+  before?: Pick<Workspace, "business" | "personal"> & { mode?: Mode | null; actionId?: string };
 }
 
 export const todayKst = () => new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
@@ -143,14 +144,13 @@ async function cleanup(visitor: string | null, keep: Set<string>) {
 
 export async function saveWorkspace(visitor: string | null, workspace: Workspace): Promise<void> {
   const file = stateFile(visitor);
-  let data = JSON.stringify(workspace);
-  if (visitor && workspace.before && Buffer.byteLength(data) > MAX_STATE_BYTES) {
-    if ("mode" in workspace.before) throw new CapacityError("복원 전 장부를 보관할 공간이 부족해요.");
-    delete workspace.before;
-    data = JSON.stringify(workspace);
-  }
+  const data = JSON.stringify(workspace);
   if (visitor) {
-    if (Buffer.byteLength(data) > MAX_STATE_BYTES) throw new CapacityError("장부 용량을 넘었어요. 필요 없는 파일을 지워 주세요.");
+    // 직전 장부도 같은 용량 검사를 거쳤다. 되돌리기 사본 때문에 정상 입력을 버리지 않는다.
+    const active = workspace.before ? JSON.stringify({...workspace,before:undefined}) : data;
+    if (Buffer.byteLength(active) > MAX_STATE_BYTES || Buffer.byteLength(data) > 2*MAX_STATE_BYTES+256) {
+      throw new CapacityError("장부 용량을 넘었어요. 필요 없는 파일을 지워 주세요.");
+    }
     await reserve(visitor);
   } else await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const temp = `${file}.${process.pid}.tmp`;
@@ -180,16 +180,26 @@ export function loadWorkspace(visitor: string | null) {
   return queued(visitor, () => readWorkspace(visitor));
 }
 
+export interface UndoAction { id: string; saved(): void }
+
 /** 같은 장부를 동시에 고치지 않도록 한 줄로 세운다. 되돌릴 장부는 이번 변경에만 넘기고 비운다. */
-export function withWorkspace<T>(visitor: string | null, work: (workspace: Workspace, before: Workspace["before"]) => Promise<T> | T): Promise<T> {
+export function withWorkspace<T>(visitor: string | null, work: (workspace: Workspace, before: Workspace["before"]) => Promise<T> | T, action?: UndoAction): Promise<T> {
   return queued(visitor, async () => {
     const workspace = await readWorkspace(visitor);
     const before = originalIds(workspace);
     const undo = workspace.before;
     delete workspace.before;
     try {
+      const previous = action && undo?.actionId !== action.id ? structuredClone(workspace) : undefined;
       const result = await work(workspace, undo);
+      if (action) {
+        if (previous && isDeepStrictEqual(previous,workspace)) return result;
+        workspace.before = previous
+          ? {business:previous.business,personal:previous.personal,mode:previous.mode,actionId:action.id}
+          : undo;
+      }
       await saveWorkspace(visitor, workspace);
+      action?.saved();
       await cleanup(visitor, originalIds(workspace)).catch(() => undefined);
       return result;
     } catch (error) {

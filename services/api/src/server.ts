@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -43,7 +44,7 @@ import {
   VISITOR_SECONDS,
   CapacityError,
   SHARED,
-  type Workspace,
+  type Workspace, type UndoAction,
   isVisitorId,
   loadWorkspace,
   newVisitorId,
@@ -162,31 +163,31 @@ export async function buildServer(): Promise<FastifyInstance> {
     return id;
   };
   const view = ({ before: _before, ...workspace }: Workspace) => ({ ...workspace, today: todayKst(), shared: SHARED, appVersion: VERSION });
-  const change = (request: FastifyRequest, reply: FastifyReply, work: (workspace: Workspace, before: Workspace["before"]) => Promise<void> | void) => {
+  // 같은 묶음의 저장이 끝날 때마다 만료를 연장한다. 이전 타이머가 새 작업을 지우지 않게 한다.
+  const undoing = new Map<string | null, NodeJS.Timeout>();
+  app.addHook("onClose", () => undoing.forEach(timer => clearTimeout(timer)));
+  const actionFor = (visitor: string | null): UndoAction => {
+    const id = randomUUID();
+    return { id, saved() {
+      clearTimeout(undoing.get(visitor));
+      undoing.set(visitor,setTimeout(() => {
+        undoing.delete(visitor);
+        void withWorkspace(visitor,(workspace,before) => {
+          if (before && before.actionId !== id) workspace.before = before;
+        }).catch(error => app.log.error(error));
+      },UNDO_MS).unref());
+    }};
+  };
+  type Work = (workspace: Workspace, before: Workspace["before"]) => Promise<void> | void;
+  const change = (request: FastifyRequest, reply: FastifyReply, work: Work, remember = false) => {
     const visitor = visitorOf(request, reply);
     return withWorkspace(visitor, async (workspace, before) => {
       await work(workspace, before);
       refreshTables(workspace);
       return view(workspace);
-    });
+    }, remember ? actionFor(visitor) : undefined);
   };
-  /** 바로 지우되 잠깐 되돌릴 수 있게 직전 장부를 남긴다. 다음 변경이나 30초 뒤에는 원본까지 지운다. */
-  const undoing = new Map<string | null, NodeJS.Timeout>();
-  app.addHook("onClose", () => undoing.forEach((timer) => clearTimeout(timer)));
-  const remove = async (request: FastifyRequest, reply: FastifyReply, work: (workspace: Workspace) => Promise<void> | void) => {
-    const next = await change(request, reply, async (workspace) => {
-      const { business, personal } = structuredClone(workspace);
-      await work(workspace);
-      workspace.before ??= { business, personal };
-    });
-    const visitor = visitorOf(request, reply);
-    clearTimeout(undoing.get(visitor));
-    undoing.set(visitor, setTimeout(() => {
-      undoing.delete(visitor);
-      void withWorkspace(visitor, () => undefined).catch((error) => app.log.error(error));
-    }, UNDO_MS).unref());
-    return next;
-  };
+  const undoable = (request: FastifyRequest, reply: FastifyReply, work: Work) => change(request,reply,work,true);
   const idOf = (request: FastifyRequest) => (request.params as { id: string }).id;
 
   app.get("/api/health", async () => {
@@ -278,7 +279,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       .send(buffer);
   });
   app.delete("/api/documents/:id", (request, reply) =>
-    remove(request, reply, (workspace) => {
+    undoable(request, reply, (workspace) => {
       removeDoc(workspace.business, idOf(request));
       removePersonalDoc(workspace.personal, idOf(request));
     }));
@@ -296,7 +297,8 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   /** 원본이 없는 거래. 하루치나 한 달치 현금 매출을 한 줄로 적는다. */
   app.post("/api/entries", (request, reply) =>
-    change(request, reply, (workspace) => {
+    undoable(request, reply, (workspace) => {
+      if (workspace.mode !== "business") throw new UserError("사업자 장부에서 적어 주세요.",409);
       const body = parse(z.object({ direction: z.enum(["sale", "purchase"]), date, merchant: text.default(""), total: money.min(1), evidence }), request.body);
       if (body.date > todayKst()) throw new UserError("오늘까지의 날짜를 골라 주세요.");
       if (workspace.business.demo) workspace.business = createBook(todayKst());
@@ -325,7 +327,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       if (patch.confirm) settlePeriod(business, todayKst());
     }));
   app.delete("/api/entries/:id", (request, reply) =>
-    remove(request, reply, ({ business }) => {
+    undoable(request, reply, ({ business }) => {
       markRemoved(business.docs, business.entries, idOf(request));
       business.entries = business.entries.filter((entry) => entry.id !== idOf(request));
       reconcileLedger(business);
@@ -354,7 +356,8 @@ export async function buildServer(): Promise<FastifyInstance> {
     change(request, reply, ({ business }) => { selectPeriod(business, parse(periodSchema, request.body)); }));
 
   app.patch("/api/personal", (request, reply) =>
-    change(request, reply, ({ personal }) => {
+    undoable(request, reply, ({ personal,mode }) => {
+      if (mode !== "personal") throw new UserError("개인 장부에서 답해 주세요.",409);
       const patch = parse(personalSchema, request.body);
       if (patch.year) selectPersonalYear(personal, patch.year);
       Object.assign(personal.person, clean(patch.person ?? {}));
@@ -378,7 +381,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       }
     }));
   app.delete("/api/pays/:id", (request, reply) =>
-    remove(request, reply, ({ personal }) => {
+    undoable(request, reply, ({ personal }) => {
       markRemoved(personal.docs, personal.pays, idOf(request));
       personal.pays = personal.pays.filter((item) => item.id !== idOf(request));
     }));
@@ -405,13 +408,13 @@ export async function buildServer(): Promise<FastifyInstance> {
       }
     }));
   app.delete("/api/items/:id", (request, reply) =>
-    remove(request, reply, ({ personal }) => {
+    undoable(request, reply, ({ personal }) => {
       markRemoved(personal.docs, personal.items, idOf(request));
       personal.items = personal.items.filter((item) => item.id !== idOf(request));
     }));
 
   app.post("/api/materials/:id/skip", (request, reply) =>
-    remove(request, reply, (workspace) => {
+    undoable(request, reply, (workspace) => {
       const book = bookOf(workspace);
       const list = "period" in book ? businessMaterials(book, todayKst()) : personalMaterials(book, todayKst());
       const id = idOf(request);
@@ -423,7 +426,8 @@ export async function buildServer(): Promise<FastifyInstance> {
   app.post("/api/undo", (request, reply) =>
     change(request, reply, (workspace, before) => {
       if (!before) throw new UserError("그 뒤에 바뀐 내용이 있어 되돌리지 못했어요.", 409);
-      Object.assign(workspace, before);
+      const {actionId: _actionId,...previous} = before;
+      Object.assign(workspace, previous);
     }));
 
   app.post("/api/demo", (request, reply) =>
@@ -472,11 +476,9 @@ export async function buildServer(): Promise<FastifyInstance> {
       const data = await file.toBuffer();
       if (file.file.truncated) throw new UserError(`백업 파일은 ${limit / 1024 / 1024}MB까지 넣을 수 있어요.`, 413);
       const found = await readBackup(data, limit);
-      return await remove(request, reply, async (workspace) => {
-        const { business, personal, mode } = structuredClone(workspace);
+      return await undoable(request, reply, async (workspace) => {
         await found.save(visitor);
         Object.assign(workspace, found.books, { mode: found.mode });
-        workspace.before = { business, personal, mode };
       });
     } catch (error) {
       if (error instanceof ArchiveError) throw new UserError(error.message);
