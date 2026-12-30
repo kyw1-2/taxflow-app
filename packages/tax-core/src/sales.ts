@@ -52,8 +52,12 @@ function periodOfReport(rows:Cell[][],index:number,name:string) {
 }
 
 // 배민 셀프서비스의 결제수단별 매출 합계는 사장님 부담 할인이 이미 빠진 금액이다.
+function repeated(header:string[], fields:string[]) {
+  return fields.some(key=>header.indexOf(key)!==header.lastIndexOf(key));
+}
 function baemin(rows:Cell[][],index:number,h:string[],name:string) {
   const source="배달의민족";
+  if (repeated(h,baeminFields) || h.filter(c=>dates.test(c)).length>1) return result(source,[],guide);
   const month=periodOfReport(rows,index,name);
   const day=h.findIndex(c=>dates.test(c));
   const data:TableRow[]=[];
@@ -81,11 +85,13 @@ function baemin(rows:Cell[][],index:number,h:string[],name:string) {
 
 function toss(rows:Cell[][], index:number, h:string[], name:string) {
   const source="토스페이먼츠";
+  if (repeated(h,["구분","결제수단","합계"])) return result(source,[],guide);
   const period=periodOfReport(rows,index,name);
   const cols=h.flatMap((s,i)=> {
     const p=salesDate(s);
     return p?.month ? [{i,p}] : [];
   });
+  if (new Set(cols.map(c=>c.p.date)).size!==cols.length) return result(source,[],guide);
   if (!cols.length && period) cols.push({i:h.indexOf("합계"),p:period});
   if (!cols.length) return result(source,[],"토스페이먼츠 부가세 신고 자료를 한 달씩 조회해 연도와 월이 보이게 올려 주세요.");
   const data:TableRow[]=[];
@@ -113,6 +119,7 @@ function toss(rows:Cell[][], index:number, h:string[], name:string) {
   return result(source,data,data.length?undefined:guide);
 }
 
+const baeminFields=["매출구분","공급가액","부가세","합계"];
 const eats=["신용카드(판매)","현금(판매)","기타(판매)","신용카드(환불)","현금(환불)","기타(환불)"];
 const smart=["과세매출금액","면세매출금액","신용카드매출전표","현금영수증","기타"];
 const pos=["실매출","카드","현금","간편결제"];
@@ -140,7 +147,9 @@ function stacked(upper:string[],lower:string[]) {
 const cardFields=["승인년월","자료구분","매출액계","신용카드결제","구매전용카드결제","비과세금액"];
 const cashFields=["거래년월","거래건수","총금액","공급가액","세액","봉사료"];
 function homeSales(rows: Cell[][], start: number, h: string[], card: boolean) {
-  const indexes=(card ? cardFields : cashFields).map(s=>h.indexOf(s));
+  const fields=card ? cardFields : cashFields;
+  if (repeated(h,fields)) return result("홈택스",[],guide);
+  const indexes=fields.map(s=>h.indexOf(s));
   const data:TableRow[]=[];
   let issue:string|undefined;
   const source="홈택스";
@@ -176,14 +185,15 @@ function homeSales(rows: Cell[][], start: number, h: string[], card: boolean) {
 
 /** 수수료를 뺀 정산표는 날짜와 금액이 있어도 매출로 읽지 않는다. */
 export function salesTable(rows:Cell[][],fileName:string): TableResult | null {
+  let cashSales=/현금영수증.*매출|매출.*현금영수증/.test(clean(fileName));
   for (let i=0;i<rows.length;i++) {
     const raw=rows[i]!.map(clean);
-    if (["매출구분","공급가액","부가세","합계"].every(s=>raw.includes(s)) &&
+    if (!cashSales && raw.some(c=>c.includes("현금영수증"))) cashSales=raw.some(c=>c.includes("매출"));
+    if (baeminFields.every(s=>raw.includes(s)) &&
         (/배민|배달의민족/.test(clean(fileName)) || rows.slice(i+1,i+12).some(r=>r.some(x=>clean(x).startsWith("배민만나서결제")))))
       return baemin(rows,i,raw,fileName);
     if (cardFields.every(s=>raw.includes(s))) return homeSales(rows,i,raw,true);
-    if (cashFields.every(s=>raw.includes(s)) && /현금영수증.*매출|매출.*현금영수증/.test(
-      clean(fileName)+rows.slice(0,i).map(r=>r.map(clean).join("")).join(""))) return homeSales(rows,i,raw,false);
+    if (cashSales && cashFields.every(s=>raw.includes(s))) return homeSales(rows,i,raw,false);
     if (raw.includes("승인년월") && raw.includes("매출액계") && rows[i+1]) {
       const both=raw.map((s,k)=>s+clean(rows[i+1]![k]));
       if (cardFields.every(s=>both.includes(s))) return homeSales(rows,i+1,both,true);
@@ -202,9 +212,12 @@ export function salesTable(rows:Cell[][],fileName:string): TableResult | null {
     }
     if (!layout) continue;
     const source=layout===eats?"쿠팡이츠":layout===smart?"스마트스토어":"포스";
-    if (layout.some(s=>h.indexOf(s)!==h.lastIndexOf(s))) return result(source,[],guide);
+    const dateFields=h.filter(s=>dates.test(s));
+    if (repeated(h,[...layout,"주문번호","StoreID",...dateFields])) return result(source,[],guide);
     const columns=layout.map(s=>h.indexOf(s));
-    const day=h.findIndex(s=>dates.test(s));
+    const preferred=layout===eats?"매출인식시점":layout===smart?"세금신고기준일":undefined;
+    const day=preferred && h.includes(preferred)?h.indexOf(preferred):dateFields.length===1?h.indexOf(dateFields[0]!):-1;
+    if (day<0 && (dateFields.length || columns.includes(0) || ["주문번호","StoreID"].includes(h[0]!))) return result(source,[],guide);
     const order=h.indexOf("주문번호");
     const store=h.indexOf("StoreID");
     const data:TableRow[]=[];
@@ -214,7 +227,7 @@ export function salesTable(rows:Cell[][],fileName:string): TableResult | null {
       if (!r || r.every(c=>!clean(c)) || r.some(c=>/^(총계|소계|합계|총합계)$/.test(clean(c)))) continue;
       // 월별 표의 기간 값은 연도와 월이 명시된 경우만 사용한다.
       const period=salesDate(r[day<0?0:day]);
-      if (!period || (day<0 && !period.month)) {
+      if (!period || (day<0 && (!period.month || /^\d+$/.test(clean(r[0]))))) {
         if (columns.some(k=>parseWon(r[k])!==null)) invalid=true;
         continue;
       }

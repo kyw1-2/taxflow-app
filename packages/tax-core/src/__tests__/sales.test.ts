@@ -220,3 +220,18 @@ it("간이에서 일반으로 바꾼 뒤 겹치던 원본을 지워도 세액이
   expect(b.entries[0]?.check).toContain("세액");
   expect(calculateIncome(b).revenue).toBe(0);
 });
+
+it("주문번호와 금액이 연월처럼 보여도 매출 날짜로 쓰지 않는다",()=>{
+  const table=parseTable([eats.filter(k=>k!=="매출인식 시점"),
+    ["202609","A",11000,0,0,0,0,0,0,0,0,0]],"쿠팡이츠.xlsx");
+  expect(table?.rows).toEqual([]);
+  expect(table?.issue).toContain("날짜");
+  expect(parseTable([smart.slice(1),[202609,0,202609,0,0]],"스마트스토어.xlsx")?.rows).toEqual([]);
+});
+
+it("두 번 적힌 결제수단이나 매출 날짜를 임의 선택하지 않는다",()=>{
+  const table=parseTable([[...smart,"세금신고기준일"],["2026-08",11000,0,11000,0,0,"2026-09"]],"스마트스토어.xlsx");
+  expect(table?.rows).toEqual([]);
+  const home=parseTable([[...cardHead,"매출액계"],[...cardRow("2026-09",11000),22000]],"홈택스.xlsx");
+  expect(home?.rows).toEqual([]);
+});
