@@ -327,6 +327,8 @@ svg { flex: none; }
 .missing li { display: grid; gap: 6px; }
 .missing li > span:first-child { font-weight: 600; }
 .missing li > .button { justify-self: start; }
+.profile-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 12px; }
+.profile-fields .button, .profile-fields label:has([name=address]) { grid-column: 1 / -1; }
 .lines { width: 100%; border-collapse: collapse; margin-top: 8px; }
 .lines th, .lines td { border-bottom: 1px solid var(--line); padding: 2px 0; text-align: right; font-weight: 400; }
 .lines thead th { color: var(--sub); font-size: 1rem; padding: 6px 0; }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Copy, Download, FileSpreadsheet, Printer } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -12,11 +12,36 @@ import { CountButtons, MoneyForm, TextForm } from "../ui/base";
 
 const PLACEHOLDER: Record<string, string> = { bizNo: "숫자 10자리", birth: "1990-01-31", openDate: "2024-03-02", industryCode: "숫자 6자리" };
 
+function MissingProfile({ items }: { items: Missing[] }) {
+  const { act } = useBox();
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  // 등록증을 뒤늦게 올려 채워진 칸이나 비워 둔 칸은 덮어쓰지 않는다.
+  const filled = items.filter(({ key }) => draft[key]?.trim());
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy || !filled.length) return;
+    setBusy(true);
+    const patch = Object.fromEntries(filled.map(({ key }) => [key, draft[key]!.trim()]));
+    if (await act("PATCH", "/api/profile", patch)) setDraft({});
+    setBusy(false);
+  };
+  return <li><form onSubmit={save}>
+    <fieldset className="profile-fields" disabled={busy}>
+      {items.map(({ key, label }) => <label key={key} className="field">
+        <span>{label}</span>
+        <input name={key} inputMode={key === "bizNo" ? "numeric" : undefined} placeholder={PLACEHOLDER[key]}
+          value={draft[key] ?? ""} onChange={e => setDraft({ ...draft, [key]: e.target.value })} />
+      </label>)}
+      <button className="button" type="submit" disabled={!filled.length}>적은 칸 저장</button>
+    </fieldset>
+  </form></li>;
+}
+
 function MissingItem({ item }: { item: Missing }) {
   const { act } = useBox();
   const { pick } = useUpload();
   const navigate = useNavigate();
-  if (item.kind === "profile") return <li><span>{item.label}</span><TextForm label={item.label} placeholder={PLACEHOLDER[item.key]} onSave={(value) => act("PATCH", "/api/profile", { [item.key]: value })} /></li>;
   if (item.kind === "person") return <li><span>{item.label}</span><TextForm label={item.label} onSave={(value) => act("PATCH", "/api/personal", { person: { [item.key]: value } })} /></li>;
   if (item.kind === "answer") {
     const save = (value: number) => act("PATCH", "/api/answers", { [item.key]: value });
@@ -103,6 +128,7 @@ function Detail({ form, stamp }: { form: FormView; stamp: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const url = `/api/forms/${form.id}.pdf`;
   const pending = form.missing.some(item => item.key === "ocr");
+  const profile = form.missing.filter(item => item.kind === "profile");
   const print = () => {
     const target = frame.current;
     // 휴대폰처럼 미리보기가 없는 화면에서는 PDF를 새 창으로 연다.
@@ -129,7 +155,10 @@ function Detail({ form, stamp }: { form: FormView; stamp: string }) {
         {form.missing.length > 0 && (
           <section className="missing">
             <h2>비어 있는 칸 {form.missing.length}개</h2>
-            <ul>{form.missing.map((item) => <MissingItem key={item.key} item={item} />)}</ul>
+            <ul>
+              {profile.length > 0 && <MissingProfile items={profile} />}
+              {form.missing.filter(item => item.kind !== "profile").map(item => <MissingItem key={item.key} item={item} />)}
+            </ul>
           </section>
         )}
         <Lines key={stamp} form={form} />

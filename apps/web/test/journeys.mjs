@@ -119,8 +119,14 @@ async function journey(name, page, base, today) {
   for (const [key, value] of Object.entries(values)) {
     const input = page.getByLabel(key, { exact: true });
     await fill(input, value);
-    await click(input.locator("..").getByText("저장", { exact: true }));
-    await input.waitFor({ state: "hidden" });
+    if (personal || rev) {
+      await click(input.locator("..").getByText("저장", { exact: true }));
+      await input.waitFor({ state: "hidden" });
+    }
+  }
+  if (!personal && !rev) {
+    await click(button("적은 칸 저장"));
+    await page.locator(".profile-fields").waitFor({ state: "hidden" });
   }
   if (!personal) await click(button("없어요"));
   await page.locator(".missing").waitFor({ state: "hidden" });
@@ -128,6 +134,7 @@ async function journey(name, page, base, today) {
   await click(page.getByRole("link", { name: "PDF 받기", exact: true }));
   const bytes = Buffer.concat(await Array.fromAsync(await (await download).createReadStream()));
   assert.equal(bytes.subarray(0, 5).toString(), "%PDF-");
+  if (!rev) assert.deepEqual([presses, fields], personal ? [8, 1] : name === "cafe" ? [11, 9] : [6, 6]);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
   console.log(rev ?? "work", name, await page.locator("h1").innerText(), { presses, fields, bytes: bytes.length });
 }

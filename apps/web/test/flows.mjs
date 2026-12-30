@@ -58,6 +58,34 @@ export async function home({ page, base, state, look }) {
   assert.equal(await page.getByLabel("소득 연도").inputValue(), "2025");
 }
 
+export async function profile({ page, base, state, look }) {
+  Object.assign(state.business.profile, { name: "", owner: "", address: "", bizNo: "" });
+  const patches = [];
+  await page.route("**/api/forms/*.pdf*", r => r.fulfill({ contentType: "text/html", body: "합성 서식" }));
+  await page.route("**/api/profile", route => {
+    const patch = route.request().postDataJSON();
+    patches.push(patch);
+    if (patch.bizNo) return route.fulfill({ status: 400, json: { message: "번호 확인" } });
+    Object.assign(state.business.profile, patch);
+    return route.fulfill({ json: state });
+  });
+  await page.goto(`${base}/forms/vat`);
+  const number = page.getByLabel("사업자등록번호", { exact: true });
+  const name = page.getByLabel("상호", { exact: true });
+  await name.fill("합성 가게 ");
+  await number.fill("123");
+  await page.getByLabel("대표자 이름").fill("합성인");
+  await look("profile", name);
+  await number.press("Enter");
+  await page.getByText("번호 확인").waitFor();
+  assert.equal(await name.inputValue(), "합성 가게 ");
+  await number.fill("");
+  await page.getByText("적은 칸 저장").click();
+  await name.waitFor({ state: "hidden" });
+  assert.deepEqual(patches, [{ name: "합성 가게", owner: "합성인", bizNo: "123" }, { name: "합성 가게", owner: "합성인" }]);
+  assert.equal(await page.locator(".profile-fields input").count(), 2);
+}
+
 export async function copyForms({ page, base, look }) {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText: async text => { window.copied = text; } } });
