@@ -37,6 +37,7 @@ function wanted({ mode, business, personal, today }: Box, todo: Material[]): { p
     { title: "현금영수증 매입", done: has("purchase", "cash_receipt") },
     { title: "세금계산서 매입", done: has("purchase", "tax_invoice") });
   if (!skipped.includes("sales")) list.push(
+    { title: "카드 매출", done: rows.some(e => e.direction === "sale" && e.evidence === "card"), hint: "배달앱은 따로" },
     { title: "현금영수증 매출", done: has("sale", "cash_receipt") },
     { title: "세금계산서 매출", done: has("sale", "tax_invoice") });
   return { period: `${period.year}년 ${day(from)}~${day(end)}`, list };
