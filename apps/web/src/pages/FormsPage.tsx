@@ -6,6 +6,7 @@ import { type FormView, type Missing, businessForms, personalForms } from "@taxf
 import { useBox } from "../lib/box";
 import { comma, won } from "../lib/format";
 import { Deadline } from "../ui/deadline";
+import { UploadReportCard } from "../ui/upload";
 import { useUpload } from "../lib/upload";
 import { copiedCells, saveCells } from "../lib/copyProgress";
 import { CountButtons, MoneyForm, TextForm } from "../ui/base";
@@ -14,6 +15,7 @@ const PLACEHOLDER: Record<string, string> = { bizNo: "숫자 10자리", birth: "
 
 function MissingProfile({ items }: { items: Missing[] }) {
   const { act } = useBox();
+  const { busy: uploading, pick, progress } = useUpload();
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   // 등록증을 뒤늦게 올려 채워진 칸이나 비워 둔 칸은 덮어쓰지 않는다.
@@ -26,16 +28,20 @@ function MissingProfile({ items }: { items: Missing[] }) {
     if (await act("PATCH", "/api/profile", patch)) setDraft({});
     setBusy(false);
   };
-  return <li><form onSubmit={save}>
-    <fieldset className="profile-fields" disabled={busy}>
-      {items.map(({ key, label }) => <label key={key} className="field">
-        <span>{label}</span>
-        <input name={key} inputMode={key === "bizNo" ? "numeric" : undefined} placeholder={PLACEHOLDER[key]}
-          value={draft[key] ?? ""} onChange={e => setDraft({ ...draft, [key]: e.target.value })} />
-      </label>)}
-      <button className="button" type="submit" disabled={!filled.length}>적은 칸 저장</button>
-    </fieldset>
-  </form></li>;
+  return <li>
+    {items.some(item => item.key === "bizNo") && items.some(item => item.key === "name") &&
+      <button type="button" className="button quiet" disabled={!!uploading || !!filled.length} onClick={pick}>{progress || "사업자등록증으로 채우기"}</button>}
+    <form onSubmit={save}>
+      <fieldset className="profile-fields" disabled={busy}>
+        {items.map(({ key, label }) => <label key={key} className="field">
+          <span>{label}</span>
+          <input name={key} inputMode={key === "bizNo" ? "numeric" : undefined} placeholder={PLACEHOLDER[key]}
+            value={draft[key] ?? ""} onChange={e => setDraft({ ...draft, [key]: e.target.value })} />
+        </label>)}
+        <button className="button" type="submit" disabled={!filled.length}>적은 칸 저장</button>
+      </fieldset>
+    </form>
+  </li>;
 }
 
 function MissingItem({ item }: { item: Missing }) {
@@ -175,6 +181,7 @@ function Detail({ form, stamp }: { form: FormView; stamp: string }) {
 
 export function FormsPage() {
   const { box } = useBox();
+  const { report } = useUpload();
   const { id } = useParams();
   const forms = useMemo(() => (box.mode === "personal" ? personalForms(box.personal) : businessForms(box.business)), [box]);
   const form = forms.find((item) => item.id === id) ?? forms[0];
@@ -189,6 +196,7 @@ export function FormsPage() {
   if (!form) return <div className="page"><p className="nothing">이 과세유형은 만들어 드릴 신고서가 아직 없어요.</p></div>;
   return (
     <div className="page wide">
+      {report?.results.some(item => item.status === "failed" || item.reason === "password") && <UploadReportCard />}
       <div className="forms-nav">
         {forms.length > 1 && <nav className="chips form-tabs" aria-label="신고서 고르기">
           {forms.map((item) => <Link key={item.id} to={`/forms/${item.id}`} replace className="chip" aria-current={item.id === form.id ? "page" : undefined}>{item.title}</Link>)}

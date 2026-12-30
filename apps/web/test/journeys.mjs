@@ -1,4 +1,4 @@
-// node --import tsx apps/web/test/journeys.mjs [026a8ad|f2c17be] [salary|design|cafe|shop|large ...]
+// node --import tsx apps/web/test/journeys.mjs [026a8ad|f2c17be] [salary|design|cafe|shop|registration|large ...]
 // 실제 로컬 API와 일회용 장부만 사용한다. 비교 시 git show로 화면 소스만 바꾼다.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -71,7 +71,12 @@ async function journey(name, page, base, today) {
   if (name === "salary") await pdf("급여.pdf", `${year}년 귀속 근로소득 원천징수영수증\n총급여 40,000,000\n결정세액 800,000 80,000\n기납부세액 1,000,000 100,000`);
   if (name === "design") await pdf("디자인.pdf", `거주자의 사업소득 원천징수영수증\n법인명(상호) 합성미디어\n${year} 07 20,000,000 3 600,000 60,000 660,000`);
   if (!personal) csv("매출세금계산서.csv", `작성일자,상호,공급가액,세액,합계금액,품목명\n${year}-${month(1)}-02,합성유통,5000000,500000,5500000,상품`);
-  if (name === "shop") csv("매입세금계산서.csv", `작성일자,상호,공급가액,세액,합계금액,품목명\n${year}-${month(1)}-03,합성포장,100000,10000,110000,상품`);
+  if (name === "shop" || name === "registration") csv("매입세금계산서.csv", `작성일자,상호,공급가액,세액,합계금액,품목명\n${year}-${month(1)}-03,합성포장,100000,10000,110000,상품`);
+  let registration;
+  if (name === "registration") {
+    await pdf("사업자등록증.pdf", "사업자등록증 (일반과세자)\n등록번호 123-45-67891\n상호: 합성상점\n성명: 합성인\n사업장소재지: 합성시 예시로 1\n업태: 소매\n종목: 온라인 판매");
+    registration = files.pop();
+  }
   if (name === "cafe") {
     for (let i = 1; i <= 6; i++) csv(`카드${i}.csv`, `카드이용내역\n이용일,가맹점,이용금액,승인번호\n${year}-${month(i)}-01,합성문구점,11000,1000000${i}\n${year}-${month(i)}-02,합성사무용품,22000,2000000${i}`);
     for (let i = 1; i <= 3; i++) await pdf(`영수증${i}.pdf`, `신용카드 매출전표\n합성문구점\n승인번호 9000000${i}\n합계 ${i}0,000`);
@@ -116,7 +121,13 @@ async function journey(name, page, base, today) {
   }
   await click(page.locator('.tabs a[href="/forms"]'));
   const values = personal ? { 이름: "합성인" } : { 사업자등록번호: "1234567891", 상호: name === "shop" ? "합성상점" : "합성카페", "대표자 이름": "합성인", "사업장 주소": "합성시 예시로 1", 업태: "소매", 종목: name === "shop" ? "온라인 판매" : "커피" };
-  for (const [key, value] of Object.entries(values)) {
+  if (registration) {
+    const choose = page.waitForEvent("filechooser");
+    await click(button("사업자등록증으로 채우기"));
+    await (await choose).setFiles(registration);
+    await page.locator(".profile-fields").waitFor({ state: "hidden" });
+    assert.equal((await state()).business.profile.name, "합성상점");
+  } else for (const [key, value] of Object.entries(values)) {
     const input = page.getByLabel(key, { exact: true });
     await fill(input, value);
     if (personal || rev) {
@@ -124,7 +135,7 @@ async function journey(name, page, base, today) {
       await input.waitFor({ state: "hidden" });
     }
   }
-  if (!personal && !rev) {
+  if (!personal && !rev && !registration) {
     await click(button("적은 칸 저장"));
     await page.locator(".profile-fields").waitFor({ state: "hidden" });
   }
@@ -134,7 +145,7 @@ async function journey(name, page, base, today) {
   await click(page.getByRole("link", { name: "PDF 받기", exact: true }));
   const bytes = Buffer.concat(await Array.fromAsync(await (await download).createReadStream()));
   assert.equal(bytes.subarray(0, 5).toString(), "%PDF-");
-  if (!rev) assert.deepEqual([presses, fields], personal ? [8, 1] : name === "cafe" ? [11, 9] : [6, 6]);
+  if (!rev) assert.deepEqual([presses, fields], personal ? [8, 1] : name === "cafe" ? [11, 9] : [6, registration ? 0 : 6]);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
   console.log(rev ?? "work", name, await page.locator("h1").innerText(), { presses, fields, bytes: bytes.length });
 }
