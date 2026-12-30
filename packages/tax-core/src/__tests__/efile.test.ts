@@ -187,6 +187,86 @@ it("머리와 업종 명세는 짧은 부속 서식 때문에 잘리지 않는�
   await expect(build(book)).rejects.toThrow(/KSC-5601/);
 });
 
+// 2026.11 원문 표에서 독립적으로 옮긴 길이와 누적 위치. krvat의 역변환만으로 검증하지 않는다.
+function bytes(file: string) {
+  const lines = readFileSync(file).toString("latin1").split("\r\n");
+  expect(lines.pop()).toBe("");
+  const rows = read(file);
+  const widths: Record<string, number> = { HEAD: 600, "I103200.17": 1200, "I106000.17": 1000,
+    "VAT.15": 150, "VAT.14": 100, "I104400.14": 200, "I103400.17": 250, "I103800.17": 200,
+    "I103300.17": 200, "I103300.18": 100, "CARD.HL": 140, "CARD.DL": 140, "CARD.TL": 140 };
+  expect(lines).toHaveLength(rows.length);
+  rows.forEach(({ record }, n) => {
+    const line = lines[n]!;
+    expect(line.length, record).toBe(record.startsWith("TI.") ? 170 : record.startsWith("INV.") ? 230 : widths[record]);
+    if (record.startsWith("I")) expect(line.slice(0, 9)).toBe(record.slice(-2) + record.slice(0, 7));
+    if (record.startsWith("VAT.")) expect(line.slice(0, 9)).toBe(record.slice(-2) + lines[0]!.slice(2, 9));
+  });
+  return { head: lines[0]!, main: lines[1]!, line: (id: string) => lines[rows.findIndex(r => r.record === id)]!,
+    field: (id: string, name: string) => Number(rows.find(r => r.record === id)!.fields[name]),
+    credit: (code: string) => Number(rows.find(r => r.fields["공제감면코드"] === code)?.fields["공제감면세액"]) };
+}
+
+it("101 원시 바이트 · 결제수단·기타 매출·발행공제·예정고지", async () => {
+  const book = demo();
+  const sale = book.entries.find(e => e.direction === "sale")!;
+  book.entries = (["card", "cash_receipt", "etc", "etc"] as const).map((evidence, i) => ({
+    ...sale, id: "sales" + i, date: "2026-11-01", merchant: ["카드", "현금", "배달앱", "오픈마켓"][i]!,
+    evidence, supply: (i + 1) * 100_000, vat: (i + 1) * 10_000, total: (i + 1) * 110_000,
+  }));
+  book.answers.vatPrepaid = 20_000;
+  const { head, main, line, credit } = bytes((await build(book)).path);
+  expect(head.slice(0, 9)).toBe("11I103200");
+  expect(head.slice(22, 37)).toBe("410101202602C07");
+  expect(+main.slice(63, 78)).toBe(300_000);
+  expect(+main.slice(93, 106)).toBe(700_000);
+  expect(+main.slice(290, 305)).toBe(1_000_000);
+  expect(+main.slice(755, 770)).toBe(5_000);
+  expect(main.slice(755, 770)).toBe(main.slice(770, 785));
+  expect(credit("410")).toBe(4_290);
+  expect(credit("310")).toBe(5_000);
+  expect(+main.slice(811, 824)).toBe(20_000);
+  expect(+main.slice(863, 878)).toBe(70_710);
+  const slips = line("I103400.17");
+  expect([+slips.slice(24, 37), +slips.slice(37, 50)]).toEqual([110_000, 220_000]);
+});
+
+it("101 원시 바이트 · 수정분 음수·증여·고정자산·접대비·환급", async () => {
+  const book = demo();
+  buy(book, { electronic: false, supply: -10_000, vat: -1_000, total: -11_000 });
+  buy(book, { account: "goods", merchantNo: "0000000000", gift: { date: "2026-11-11", kind: "customer",
+    market: 200_000, incomeValue: 200_000, basis: "합성 판매가", deducted: true, ordinary: true, ownRisk: true } });
+  buy(book, { account: "asset", supply: 3_000_000, vat: 300_000, total: 3_300_000 });
+  buy(book, { account: "entertain" });
+  book.entries = book.entries.slice(-4);
+  const { main, line, field } = bytes((await build(book)).path);
+  expect(+main.slice(93, 106)).toBe(200_000);
+  expect(line("TI.2").slice(106, 120)).toBe("0000000001000}");
+  expect(field("TI.6", "합계분_거래처수")).toBe(2);
+  expect(field("TI.6", "합계분_세금계산서매수")).toBe(3);
+  expect(field("I103800.17", "세액_합계_고정자산")).toBe(300_000);
+  expect(field("I103300.18", "매입세액")).toBe(10_000);
+  expect(main.slice(863, 878)).toBe("-00000000294000");
+  expect(+main.slice(37, 50)).toBe(0); // 매입자발행·대손·의제매입을 일반 거래에서 만들지 않는다.
+  expect(+main.slice(277, 290)).toBe(0);
+  expect(+main.slice(478, 504)).toBe(0);
+});
+
+it("102 원시 바이트 · 음식점 카드매출과 0.5% 매입공제의 원 미만", async () => {
+  const book = foodSales(55_000_000);
+  const source = demo();
+  buy(source, { supply: 100_010, vat: 10_001, total: 110_011 });
+  book.entries.push(source.entries.at(-1)!);
+  const { head, main, credit } = bytes((await build(book)).path);
+  expect(head.slice(0, 9)).toBe("12I106000");
+  expect(head.slice(22, 37)).toBe("410101202601C03");
+  expect(+main.slice(174, 189)).toBe(55_000_000);
+  expect(+main.slice(932, 945)).toBe(550);
+  expect(credit("421")).toBe(715_000);
+  expect(credit("310")).toBe(5_000);
+  expect(+main.slice(457, 472)).toBe(104_450);
+});
+
 it("긴 이름은 글자를 깨지 않고 칸 크기에 맞춘다", () => {
   expect(efile.fit("가나다라마바사 아자", 15)).toBe("가나다라마바사");
   expect(efile.fit("  A 가 나 ", 6)).toBe("A 가");
