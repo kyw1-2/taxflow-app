@@ -57,7 +57,8 @@ export async function renderExcel(workspace: Workspace): Promise<{ name: string;
   book.creator = "TaxFlow";
   const { business, personal } = workspace;
   const annual = `${workspace.mode === "personal" ? personal.year : business.period.year}년 연간`;
-  const half = `${business.period.year}년 ${business.period.half}기`;
+  // 간이·면세는 첨부 서식과 빠진 자료도 한 해 단위다.
+  const half = business.profile.taxpayer === "general" ? `${business.period.year}년 ${business.period.half}기` : annual;
   const periodOf = (form: FormView) => ["vat", "sales-invoices", "purchase-invoices", "card-slips"].includes(form.id) ? half : annual;
   const current = workspace.mode === "personal" ? personal : business;
   const today = todayKst();
