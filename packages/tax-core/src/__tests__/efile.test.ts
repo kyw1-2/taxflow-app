@@ -188,3 +188,16 @@ it("주민등록번호는 돌려주지 않고, 지우면 파일까지 사라진�
   expect(readdirSync(dir)).toEqual([]);
   await expect(build(demo())).rejects.toThrow("주민등록번호와 홈택스 아이디");
 });
+
+it("개인으로 바꾸면 사업자 신고 파일을 다시 받을 수 없다", async () => {
+  const { buildServer } = await import("../../../../services/api/src/server");
+  const server = await buildServer();
+  try {
+    await efile.saveEfileSettings({ ownerIdNo: "0000000000000", hometaxId: "synthetic" });
+    const { filename } = await build(demo(book => { book.entries = []; }));
+    const res = await server.inject({ url: "/api/mode", method: "POST", payload: { mode: "personal" } });
+    expect(res.statusCode).toBe(200);
+    const file = await server.inject({ url: "/api/efile/" + filename });
+    expect(file.statusCode).toBe(409);
+  } finally { await server.close(); }
+});
