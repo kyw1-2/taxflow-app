@@ -115,18 +115,18 @@ export function efileBlock(book: Book, today = todayKst()): string | null {
   if (!general && sales.some(entry => entry.evidence === "tax_invoice" && entry.date <= `${book.period.year}-06-30`))
     return "상반기에 세금계산서를 발급해서 7월 예정신고 내역이 필요해요. 홈택스에서 직접 신고해 주세요.";
   const invoices = rows.filter(entry => entry.evidence === "tax_invoice" || entry.evidence === "invoice");
-  // 일반과세자 신고서는 구분이 없는 세금계산서를 전자로 보고 합계를 낸다. 간이는 따로 묻는다.
-  const unknown = general ? [] : invoices.filter(entry => entry.electronic === undefined);
-  if (unknown.length) return `전자인지 종이인지 골라 주세요: ${names(unknown)}`;
+  // 합계표의 전자분과 그 외 명세는 서로 바꿔 쓸 수 없다. 구분이 없으면 기존 거래의 증빙 선택으로 연결한다.
+  const unknown = invoices.filter(entry => entry.electronic === undefined);
+  if (unknown.length) return `내역에서 읽은 값 고치기 → 증빙에서 전자 또는 종이를 골라 주세요: ${names(unknown)}`;
   const nameless = invoices.filter(entry => entry.electronic === false && ![10, 13].includes(digits(entry.merchantNo).length));
-  if (nameless.length) return `종이 세금계산서에 거래처 사업자등록번호가 필요해요: ${names(nameless)}`;
+  if (nameless.length) return `종이 세금계산서에 거래처 사업자등록번호가 필요해요: ${names(nameless)}. 번호가 있는 원본을 올리거나 홈택스에서 직접 작성해 주세요.`;
   const deductible = (entry: Entry) => vatStatus(entry, book).ok;
   // 등록하지 않은 카드는 카드번호와 가맹점 번호를 모두 적는다. 등록한 카드인 것처럼 합계로 적지 않는다.
   const cards = buys.filter(entry => entry.evidence === "card" && !entry.registered && deductible(entry)
     && !(/^\d{10,19}$/.test((entry.cardNo ?? "").replace(/[\s-]/g, "")) && isBizNo(digits(entry.merchantNo))));
   if (cards.length) return `카드번호나 가맹점 사업자번호가 다 보이지 않는 카드 사용이 있어요: ${names(cards)}. 홈택스에 등록한 카드라면 홈택스의 사업용 카드 내역을 올려 주세요.`;
   const vague = general ? buys.filter(entry => entry.evidence === "tax_invoice" && entry.vat !== 0 && !deductible(entry) && !reasonOf(entry, answers.vehicle)) : [];
-  if (vague.length) return `부가세를 돌려받지 못하는 까닭을 정하지 못한 세금계산서가 있어요: ${names(vague)}`;
+  if (vague.length) return `부가세를 돌려받지 못하는 까닭을 정하지 못한 세금계산서가 있어요: ${names(vague)}. 지출 분류를 확인하고, 맞다면 홈택스에서 사유를 직접 선택해 주세요.`;
   return null;
 }
 
@@ -232,7 +232,6 @@ export function efileInput(book: Book, settings: Settings, today: string) {
   }
   const exempt = groupInvoices(grouped, "purchase", "invoice");
   const exemptSum = (parties: InvoiceParty[]) => ({ partners: parties.length, count: total(parties).count, amount: total(parties).supply });
-  const guessed = rows.filter(entry => (entry.evidence === "tax_invoice" || entry.evidence === "invoice") && entry.electronic === undefined).length;
   return {
     input: {
       ...base, taxpayer_type: "general", period: { year: period.year, half: period.half, stage: "final", ...opened },
@@ -262,7 +261,7 @@ export function efileInput(book: Book, settings: Settings, today: string) {
       차감합계금액: lines["18"]!.supply, 차감합계세액: lines["18"]!.vat, "납부(환급)세액": lines["net"]!.vat, 그밖의경감공제세액: lines["19"]!.vat, 그밖의경감공제명세합계세액: lines["63"]!.vat,
       경감공제합계세액: lines["21"]!.vat, 예정고지세액: lines["24"]!.vat, 차감납부할세액: vat.payable, 계산서수취금액: exemptInvoices(book).purchase,
     } },
-    payable: vat.payable, notes: guessed ? [`전자·종이 표시가 없는 계산서 ${guessed}장은 전자로 적었어요. 종이로 받았다면 내역에서 바꾼 뒤 다시 만드세요.`] : [],
+    payable: vat.payable, notes: [] as string[],
   };
 }
 

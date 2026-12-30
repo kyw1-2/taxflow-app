@@ -292,6 +292,15 @@ it("사업장현황명세서 업종은 숙박과 음식업 사이 코드를 제�
     .toEqual([true, true, false, false, true, true]);
 });
 
+it("구분 없는 계산서를 전자분으로 만들지 않고 증빙을 고르면 종이 명세에 들어간다", async () => {
+  const book = demo();
+  buy(book, { electronic: undefined });
+  await expect(build(book)).rejects.toThrow(/전자.*종이.*합성상사/);
+  book.entries.at(-1)!.electronic = false;
+  const rows = read((await build(book)).path);
+  expect(Number(rows.find(row => row.record === "TI.2")!.fields["공급가액"])).toBe(100_000);
+});
+
 it("긴 이름은 글자를 깨지 않고 칸 크기에 맞춘다", () => {
   expect(efile.fit("가나다라마바사 아자", 15)).toBe("가나다라마바사");
   expect(efile.fit("  A 가 나 ", 6)).toBe("A 가");
