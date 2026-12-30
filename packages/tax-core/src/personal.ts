@@ -769,8 +769,8 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   };
   const wage = wageTax > 0 ? take(wageCredit(wageTax, gross) * (wageTax - reduction) / wageTax) : 0;
   const claimed = answers.married && year >= 2024 && year <= 2026;
-  const conflict = claimed && [2024, 2025, 2026].some(y => y !== year && book.pastAnswers?.[y]?.married);
-  if (conflict) reviewReasons.add("혼인공제 보류: 여러 연도에 생애 1회 공제를 선택했어요. 혼인신고 연도와 기존 신고 내역을 확인해 주세요.");
+  const conflict = claimed && [2024, 2025, 2026].find(y => y !== year && book.pastAnswers?.[y]?.married);
+  if (conflict) reviewReasons.add(`혼인공제 보류: ${conflict}년에도 선택했어요. 혼인신고한 해에만 남겨 주세요.`);
   const marriage = claimed && !conflict ? take(500_000) : 0;
   if (marriage > 0) reviewReasons.add("혼인신고 연도와 생애 1회 공제 여부를 확인해 주세요. 혼인무효 후 수정신고 등은 별도 검토가 필요해요.");
   const child = take(childCredit(older, year));

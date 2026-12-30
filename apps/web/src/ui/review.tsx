@@ -16,13 +16,33 @@ function businessTarget(note: string, changed: boolean): Target | undefined {
   if (/^취소 내역|^계산서의 전자|^발행공제|^재고 사용| · /.test(note)) return ["/files", "거래·증빙 확인"];
 }
 
+function personalTarget(note: string, annualPay: boolean): Target | undefined {
+  if (/^혼인공제|^혼인신고/.test(note)) return ["/settings#married", "혼인신고 연도 확인"];
+  if (/^업종과 직전/.test(note)) return ["/settings#freelanceCode", "업종·수입 확인"];
+  if (/^단순경비율 대상/.test(note)) return ["/settings#bigFreelance", "직전 연도 수입 확인"];
+  if (/^근로소득 전액/.test(note)) return ["/settings#smallCompany", "중소기업 감면 확인"];
+  if (/^월세는/.test(note)) return ["/settings#noHouse", "무주택 여부 확인"];
+  if (/^급여명세서/.test(note)) return ["/settings#gross", "실제 연봉 입력"];
+  if (/^합산 신고/.test(note) && !annualPay) return ["/settings#withheld", "이미 낸 소득세 확인"];
+  if (/^근무처별|^합산 신고|체육시설|문화체육 합계|^일반 기부금/.test(note)) return ["/files", "소득·공제 자료 확인"];
+}
+
+export function IncomeCorrection() {
+  const { box: {personal: {answers}} } = useBox();
+  return <>
+    {answers.gross === 0 && <Link className="text-link" to="/settings#gross">연간 총급여 수정</Link>}
+    {answers.job && <Link className="text-link" to="/settings#job">소득 종류 바꾸기</Link>}
+  </>;
+}
+
 /** 홈과 신고서에서 같은 보류 사유는 같은 입력칸으로 보낸다. */
 export function ReviewLinks({ reasons }: { reasons: string[] }) {
   const { box } = useBox();
   const links = new Map<string, string>();
   for (const reason of reasons) {
     const note = reason.replace(/^검토 필요: /, "");
-    const target = box.mode === "business" && businessTarget(note, !!box.business.answers.taxpayerChanged);
+    const target = box.mode === "business" ? businessTarget(note, !!box.business.answers.taxpayerChanged)
+      : personalTarget(note, box.personal.pays.some(p => !p.check && p.kind === "yearly" && p.date.startsWith(box.personal.year + "-")));
     if (target) links.set(...target);
   }
   return <>{Array.from(links, ([to, label]) => <Link key={to} className="button quiet" to={to}>{label}</Link>)}</>;

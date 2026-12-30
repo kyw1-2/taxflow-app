@@ -7,7 +7,7 @@ import { type Box, useBox } from "../lib/box";
 import { comma, won } from "../lib/format";
 import { Deadline } from "../ui/deadline";
 import { materialTitle } from "../ui/materials";
-import { ReviewLinks } from "../ui/review";
+import { IncomeCorrection, ReviewLinks } from "../ui/review";
 import { UploadReportCard } from "../ui/upload";
 import { useUpload } from "../lib/upload";
 import { copiedCells, saveCells } from "../lib/copyProgress";
@@ -238,6 +238,7 @@ function Detail({ forms, form, stamp, missing, hasReport }: { forms: FormView[];
       <div className="form-side">
         <header className="card">
           <h1>{form.title}</h1>
+          {!form.result && (form.id === "income-simple" || form.id === "deduction") && <IncomeCorrection />}
           {form.result && <p className="form-result">{pending ? "확인 전 자료 제외 · 예상 " : form.estimateOnly ? "예상 " : ""}{form.result.label} <b>{won(form.result.amount)}</b></p>}
           {kind === "exempt-status" && <p>부가세는 없고 종합소득세는 따로 신고해요.</p>}
           <p className="note"><Deadline date={form.due} kind={kind} /></p>

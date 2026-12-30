@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
-import { businessFilings, changeAnswers, changeProfile, businessForms, calculateIncome, createBook, createPersonalBook, patchEntry, materialPeriod, type Entry } from "@taxflow/tax-core";
+import { calculatePersonal, personalForms, selectPersonalYear, type Pay, businessFilings, changeAnswers, changeProfile, businessForms, calculateIncome, createBook, createPersonalBook, patchEntry, materialPeriod, type Entry } from "@taxflow/tax-core";
 import { FormsPage } from "../src/pages/FormsPage";
 import { BusinessHome } from "../src/pages/BusinessHome";
 import { SettingsPage } from "../src/pages/SettingsPage";
@@ -103,4 +103,68 @@ it("일반 발행공제 보류는 해당 설정으로 이동한다", () => {
   expect(screen("/forms/vat")).toContain('href="/settings#consumerFacing"');
   changeAnswers(b,{consumerFacing:true});
   expect(firstTax()).toBeLessThan(before);
+});
+
+function pay(kind: Pay["kind"], gross: number) {
+  box.mode = "personal";
+  const b = box.personal;
+  const row: Pay = { id: String(b.pays.length), docIds:[], kind, date:b.year+"-03-02", payer:"합성"+b.pays.length,
+    gross, tax:Math.trunc(gross*0.03), pension:0, health:0, employment:0 };
+  b.pays.push(row);
+  return row;
+}
+
+it.each([2025,2026])("%i년 총급여 0원 선택 뒤에도 실제 급여로 돌아갈 수 있다", year => {
+  box.mode = "personal";
+  const b = box.personal;
+  selectPersonalYear(b,year);
+  Object.assign(b.answers,{job:"employee",gross:0});
+  expect(personalForms(b)[0]!.result).toBeNull();
+  expect(screen()).toContain('href="/settings#gross"');
+  expect(screen("/forms/deduction")).toContain('href="/settings#gross"');
+  expect(screen("/settings")).toContain('id="gross"');
+  b.answers.gross=40_000_000;
+  expect(personalForms(b)[0]!.result!.amount).toBeGreaterThan(0);
+});
+
+it("혼인공제 보류에서 중복 연도와 직접 고칠 칸을 찾는다", () => {
+  box.mode="personal";
+  const b=box.personal;
+  b.answers.married=true;
+  selectPersonalYear(b,2025);
+  Object.assign(b.answers,{gross:60_000_000,married:true});
+  const before=calculatePersonal(b);
+  expect(before.credits.marriage).toBe(0);
+  for(const path of ["/","/forms/deduction"]) {
+    expect(screen(path)).toContain('href="/settings#married"');
+    expect(screen(path)).toContain("2026년에도");
+  }
+  expect(screen("/settings")).toContain('id="married"');
+  selectPersonalYear(b,2026);
+  b.answers.married=false;
+  selectPersonalYear(b,2025);
+  expect(calculatePersonal(b).refund-before.refund).toBe(500_000);
+});
+
+it("이직·겸업의 합산 신고에서 실제 결정세액을 넣으면 추정이 풀린다", () => {
+  const b=box.personal;
+  const prev=pay("yearly",20_000_000);
+  pay("yearly",30_000_000).settledTax=300_000;
+  pay("freelance",5_000_000);
+  const before=calculatePersonal(b);
+  expect(screen("/forms/income-simple")).toContain('href="/files"');
+  expect(screen()).toContain('href="/settings#freelanceCode"');
+  expect(screen("/settings")).toContain('id="freelanceCode"');
+  prev.settledTax=500_000;
+  expect(calculatePersonal(b).refund-before.refund).toBe(-100_000);
+  expect(calculatePersonal(b).reviewReasons.join()).not.toContain("합산 신고의 기납부");
+});
+
+it("프리랜서가 급여도 있으면 직업 답을 다시 선택할 수 있다", () => {
+  box.mode="personal";
+  box.personal.answers.job="freelancer";
+  expect(screen()).toContain('href="/settings#job"');
+  expect(screen("/settings")).toContain('id="job"');
+  box.personal.answers.job="both";
+  expect(screen()).toContain("세전 연봉");
 });
