@@ -418,7 +418,7 @@ function checkImage(b: Buffer, ext: string) {
   }
 }
 
-function readTable(buffer: Buffer, ext: string, passwords: string[]): Extract<ReadResult,{kind:"table"}> {
+function readTable(buffer: Buffer, ext: string, passwords: string[]): Extract<ReadResult, { kind: "table" }> {
   try {
     if (buffer.length >= 4) checkArchive(buffer);
     let book: XLSX.WorkBook;
@@ -478,7 +478,7 @@ function readTable(buffer: Buffer, ext: string, passwords: string[]): Extract<Re
       }));
       return XLSX.utils.sheet_to_json<Cell[]>(sheet, { header: 1, raw: false, defval: "" });
     });
-    return {kind:"table", sheets, names:book.SheetNames};
+    return { kind: "table", sheets, names: book.SheetNames };
   } catch (error) {
     if (error instanceof ReadError) throw error;
     throw new ReadError(

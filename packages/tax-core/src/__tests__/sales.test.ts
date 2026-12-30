@@ -1,237 +1,237 @@
 import { expect, it } from "vitest";
 import { addEntries, addManual, changeProfile, calculateIncome, calculateVat, createBook, entriesFromTable, parseTable, patchEntry, removeDoc, type Cell, type Book } from "../index";
 
-const smart = ["세금신고기준일","과세매출금액","면세매출금액","신용카드 매출전표","현금영수증","기타"];
-const eats = ["주문번호","Store ID","매출인식 시점","신용카드(판매)","현금(판매)","기타(판매)","상점부담할인(판매)","컵보증금(판매)",
-  "신용카드(환불)","현금(환불)","기타(환불)","상점부담할인(환불)","컵보증금(환불)"];
-const store = (taxpayer: Book["profile"]["taxpayer"]="simplified")=>{
-  const b=createBook("2026-09-04");
-  b.profile.taxpayer=taxpayer;
+const smart = ["세금신고기준일", "과세매출금액", "면세매출금액", "신용카드 매출전표", "현금영수증", "기타"];
+const eats = ["주문번호", "Store ID", "매출인식 시점", "신용카드(판매)", "현금(판매)", "기타(판매)", "상점부담할인(판매)", "컵보증금(판매)",
+  "신용카드(환불)", "현금(환불)", "기타(환불)", "상점부담할인(환불)", "컵보증금(환불)"];
+const store = (taxpayer: Book["profile"]["taxpayer"] = "simplified") => {
+  const b = createBook("2026-09-04");
+  b.profile.taxpayer = taxpayer;
   return b;
 };
-function put(b:Book, rows:Cell[][], name:string) {
-  const table=parseTable(rows,name);
+function put(b: Book, rows: Cell[][], name: string) {
+  const table = parseTable(rows, name);
   expect(table?.rows.length).toBeGreaterThan(0);
-  return addEntries(b,entriesFromTable(b,table!.rows,name));
+  return addEntries(b, entriesFromTable(b, table!.rows, name));
 }
 
-it("쿠팡이츠 판매에서 환불만 차감하고 상점할인·보증금·정산액을 더하지 않는다",()=>{
-  const b=store();
-  put(b,[[...eats,"정산금액"],["가","A","2026-09-03 14:24:22",30000,10000,3000,5000,300,5000,0,0,0,0,33000],
-    ["나","A","2026-09-04",0,0,0,0,0,0,-2000,0,0,0,0]],"쿠팡이츠.xlsx");
-  expect(b.entries.map(e=>[e.evidence,e.total])).toEqual([["card",25000],["cash_receipt",10000],["etc",3000],["cash_receipt",-2000]]);
+it("쿠팡이츠 판매에서 환불만 차감하고 상점할인·보증금·정산액을 더하지 않는다", () => {
+  const b = store();
+  put(b, [[...eats, "정산금액"], ["가", "A", "2026-09-03 14:24:22", 30000, 10000, 3000, 5000, 300, 5000, 0, 0, 0, 0, 33000],
+    ["나", "A", "2026-09-04", 0, 0, 0, 0, 0, 0, -2000, 0, 0, 0, 0]], "쿠팡이츠.xlsx");
+  expect(b.entries.map(e => [e.evidence, e.total])).toEqual([["card", 25000], ["cash_receipt", 10000], ["etc", 3000], ["cash_receipt", -2000]]);
   expect(calculateIncome(b).revenue).toBe(36000);
 });
 
-it("스마트스토어 월별 두 줄 머리글·안내문·합계와 취소, 결제수단별 과세 합산",()=>{
-  const b=store("general");
-  put(b,[["안내"],["세금신고일","과세매출금액","면세매출금액","신용카드","현금영수증","기타"],
-    ["","","","매출전표","",""],["2026.08",55000,0,33000,11000,11000],
-    ["2026년 9월",-11000,0,-11000,0,0],["합계",44000,0,22000,11000,11000],["※ 내려받기 안내"]],"스마트스토어.xlsx");
-  expect(b.entries.map(e=>e.date)).toEqual(["2026-08-31","2026-08-31","2026-08-31","2026-09-30"]);
+it("스마트스토어 월별 두 줄 머리글·안내문·합계와 취소, 결제수단별 과세 합산", () => {
+  const b = store("general");
+  put(b, [["안내"], ["세금신고일", "과세매출금액", "면세매출금액", "신용카드", "현금영수증", "기타"],
+    ["", "", "", "매출전표", "", ""], ["2026.08", 55000, 0, 33000, 11000, 11000],
+    ["2026년 9월", -11000, 0, -11000, 0, 0], ["합계", 44000, 0, 22000, 11000, 11000], ["※ 내려받기 안내"]], "스마트스토어.xlsx");
+  expect(b.entries.map(e => e.date)).toEqual(["2026-08-31", "2026-08-31", "2026-08-31", "2026-09-30"]);
   expect(calculateIncome(b).revenue).toBe(40000);
-  expect(calculateVat(b).lines["3"]).toMatchObject({supply:30000,vat:3000});
-  expect(calculateVat(b).lines["4"]).toMatchObject({supply:10000,vat:1000});
+  expect(calculateVat(b).lines["3"]).toMatchObject({ supply: 30000, vat: 3000 });
+  expect(calculateVat(b).lines["4"]).toMatchObject({ supply: 10000, vat: 1000 });
 });
 
-it("과면세가 섞이거나 총액이 맞지 않는 줄은 근거가 있는 합계에 더하지 않는다",()=>{
-  const b=store("general");
-  put(b,[smart,["2026-09-03",11000,0,11000,0,0],["2026-09-04",11000,2000,12000,1000,0],
-    ["2026-09-05",22000,0,11000,0,0]],"스마트스토어.csv");
+it("과면세가 섞이거나 총액이 맞지 않는 줄은 근거가 있는 합계에 더하지 않는다", () => {
+  const b = store("general");
+  put(b, [smart, ["2026-09-03", 11000, 0, 11000, 0, 0], ["2026-09-04", 11000, 2000, 12000, 1000, 0],
+    ["2026-09-05", 22000, 0, 11000, 0, 0]], "스마트스토어.csv");
   expect(calculateIncome(b).revenue).toBe(10000);
-  expect(b.entries.some(e=>e.check?.includes("면세"))).toBe(true);
-  expect(b.entries.some(e=>e.check?.includes("합계"))).toBe(true);
+  expect(b.entries.some(e => e.check?.includes("면세"))).toBe(true);
+  expect(b.entries.some(e => e.check?.includes("합계"))).toBe(true);
 });
 
-it("토스페이먼츠는 결제수단 상세와 소계를 한 번만 센다",()=>{
-  const b=store();
-  put(b,[["조회기간","2026년 9월"],["구분","결제수단","합계"],["신용·체크카드","신용·체크카드",21449],["","신용·체크카드 합계",21449],
-    ["현금영수증 발행분","토스머니",10000],["","네이버페이 충전포인트",-357],["","현금영수증 별도발급",127833],["","현금영수증 발행분 합계",137476],
-    ["기타 (정규영수증 외 매출분)","계좌이체",700],["","토스포인트",400],["","기타 합계",1100]],"토스페이먼츠 부가세신고 자료.xlsx");
-  expect(b.entries.map(e=>e.total)).toEqual([21449,137476,1100]);
+it("토스페이먼츠는 결제수단 상세와 소계를 한 번만 센다", () => {
+  const b = store();
+  put(b, [["조회기간", "2026년 9월"], ["구분", "결제수단", "합계"], ["신용·체크카드", "신용·체크카드", 21449], ["", "신용·체크카드 합계", 21449],
+    ["현금영수증 발행분", "토스머니", 10000], ["", "네이버페이 충전포인트", -357], ["", "현금영수증 별도발급", 127833], ["", "현금영수증 발행분 합계", 137476],
+    ["기타 (정규영수증 외 매출분)", "계좌이체", 700], ["", "토스포인트", 400], ["", "기타 합계", 1100]], "토스페이먼츠 부가세신고 자료.xlsx");
+  expect(b.entries.map(e => e.total)).toEqual([21449, 137476, 1100]);
   expect(calculateIncome(b).revenue).toBe(160025);
 });
 
-it("포스의 실매출에는 이미 할인이 반영돼 있다",()=>{
-  const b=store();
-  put(b,[["일자","총매출","할인","실매출","카드","현금","간편결제"],["2026-09-02",40000,5000,35000,35000,0,0]],"토스포스 매출 리포트.xlsx");
+it("포스의 실매출에는 이미 할인이 반영돼 있다", () => {
+  const b = store();
+  put(b, [["일자", "총매출", "할인", "실매출", "카드", "현금", "간편결제"], ["2026-09-02", 40000, 5000, 35000, 35000, 0, 0]], "토스포스 매출 리포트.xlsx");
   expect(calculateIncome(b).revenue).toBe(35000);
 });
 
-it("정산 파일의 입금액을 매출이나 매입으로 잘못 읽지 않는다",()=>{
-  for(const name of ["배달의민족 정산.csv","쿠팡 정산.xlsx","11번가 정산","요기요 정산","PG 정산"]){
-    const r=parseTable([["거래일","상호","금액","수수료","정산금액"],["2026-09-01","합성",9000,1000,9000]],name);
+it("정산 파일의 입금액을 매출이나 매입으로 잘못 읽지 않는다", () => {
+  for (const name of ["배달의민족 정산.csv", "쿠팡 정산.xlsx", "11번가 정산", "요기요 정산", "PG 정산"]) {
+    const r = parseTable([["거래일", "상호", "금액", "수수료", "정산금액"], ["2026-09-01", "합성", 9000, 1000, 9000]], name);
     expect(r?.rows).toEqual([]);
     expect(r?.issue).toContain("부가세");
   }
 });
 
-const cardHead=["순번","승인년월","자료구분","건수","매출액계","신용카드 결제","구매전용카드 결제","비과세금액"];
-const cardRow=(date:string,n:number)=>[1,date,"신용카드 자료",2,n,n,0,0];
-const cashHead=["거래년월","거래건수","총금액","공급가액","세액","봉사료"];
-it("홈택스 분기 표지·월별 카드 자료·하단 합계를 중복 없이 읽는다",()=>{
-  const b=store("general");
-  put(b,[["신용카드 / 판매(결제)대행 매출자료 조회"],["현금영수증 발행금액 제외"],
-    ["순번","승인분기","자료구분","건수","매출액합계"],[1,"2026-3분기","신용카드 자료",4,55000],
-    cardHead,cardRow("2026-08",33000),cardRow("2026-09",22000),["합계","","",4,55000,55000,0,0],["※ 안내"]],"홈택스.xlsx");
-  expect(b.entries.map(e=>[e.date,e.evidence,e.total])).toEqual([["2026-08-31","card",33000],["2026-09-30","card",22000]]);
+const cardHead = ["순번", "승인년월", "자료구분", "건수", "매출액계", "신용카드 결제", "구매전용카드 결제", "비과세금액"];
+const cardRow = (date: string, n: number) => [1, date, "신용카드 자료", 2, n, n, 0, 0];
+const cashHead = ["거래년월", "거래건수", "총금액", "공급가액", "세액", "봉사료"];
+it("홈택스 분기 표지·월별 카드 자료·하단 합계를 중복 없이 읽는다", () => {
+  const b = store("general");
+  put(b, [["신용카드 / 판매(결제)대행 매출자료 조회"], ["현금영수증 발행금액 제외"],
+    ["순번", "승인분기", "자료구분", "건수", "매출액합계"], [1, "2026-3분기", "신용카드 자료", 4, 55000],
+    cardHead, cardRow("2026-08", 33000), cardRow("2026-09", 22000), ["합계", "", "", 4, 55000, 55000, 0, 0], ["※ 안내"]], "홈택스.xlsx");
+  expect(b.entries.map(e => [e.date, e.evidence, e.total])).toEqual([["2026-08-31", "card", 33000], ["2026-09-30", "card", 22000]]);
   expect(calculateIncome(b).revenue).toBe(50000);
 });
 
-it("홈택스 현금영수증 건별 발급·취소와 월 누계의 금액을 보존한다",()=>{
-  const b=store("general");
-  put(b,[cashHead,["2026-08",50,110000,99995,10005,0],["하반기 합계",50,110000,99995,10005,0]],"현금영수증 매출내역누계.xlsx");
-  put(b,[["발행구분","매출일시","공급가액","부가세","봉사료","총금액","승인번호","발급수단","거래구분","용도구분","비고"],
-    ["일반","2026-09-02 10:30:11",10000,1000,0,11000,"111111","","승인","소득공제",""],
-    ["일반","2026-09-03 10:30:11",10000,1000,0,11000,"111112","","취소","소득공제",""]],"내역.xlsx");
-  expect(b.entries.map(e=>[e.evidence,e.total])).toEqual([["cash_receipt",110000],["cash_receipt_personal",11000],["cash_receipt_personal",-11000]]);
+it("홈택스 현금영수증 건별 발급·취소와 월 누계의 금액을 보존한다", () => {
+  const b = store("general");
+  put(b, [cashHead, ["2026-08", 50, 110000, 99995, 10005, 0], ["하반기 합계", 50, 110000, 99995, 10005, 0]], "현금영수증 매출내역누계.xlsx");
+  put(b, [["발행구분", "매출일시", "공급가액", "부가세", "봉사료", "총금액", "승인번호", "발급수단", "거래구분", "용도구분", "비고"],
+    ["일반", "2026-09-02 10:30:11", 10000, 1000, 0, 11000, "111111", "", "승인", "소득공제", ""],
+    ["일반", "2026-09-03 10:30:11", 10000, 1000, 0, 11000, "111112", "", "취소", "소득공제", ""]], "내역.xlsx");
+  expect(b.entries.map(e => [e.evidence, e.total])).toEqual([["cash_receipt", 110000], ["cash_receipt_personal", 11000], ["cash_receipt_personal", -11000]]);
   expect(calculateIncome(b).revenue).toBe(99995);
 });
 
-it("여신금융협회 가맹점 승인내역은 매입으로 뒤집히지 않는다",()=>{
-  const t=parseTable([["승인번호","카드구분","카드종류","승인금액","거래일자","거래시간","할부기간"],
-    ["123456","개인","신용",33000,"20260915","112233","일시불"]],"여신금융협회 승인내역.csv");
+it("여신금융협회 가맹점 승인내역은 매입으로 뒤집히지 않는다", () => {
+  const t = parseTable([["승인번호", "카드구분", "카드종류", "승인금액", "거래일자", "거래시간", "할부기간"],
+    ["123456", "개인", "신용", 33000, "20260915", "112233", "일시불"]], "여신금융협회 승인내역.csv");
   expect(t?.unsure).toBe(false);
-  expect(t?.rows[0]).toMatchObject({direction:"sale",total:33000,evidence:"card"});
+  expect(t?.rows[0]).toMatchObject({ direction: "sale", total: 33000, evidence: "card" });
 });
 
-it.each([true,false])("홈택스·배달앱 중복은 같은 달과 수단만 보류하고 삭제하면 복원 (카드 먼저 %s)",first=>{
-  const b=store();
-  const card=()=>put(b,[cardHead,cardRow("2026-09",110000)],"홈택스 카드.xlsx");
-  const delivery=()=>put(b,[eats,["가","A","2026-09-08",33000,11000,4400,2000,0,0,0,0,0,0],
-    ["나","A","2026-08-20",5500,0,0,0,0,0,0,0,0,0]],"쿠팡이츠.xlsx");
-  for(const f of first?[card,delivery]:[delivery,card]) f();
+it.each([true, false])("홈택스·배달앱 중복은 같은 달과 수단만 보류하고 삭제하면 복원 (카드 먼저 %s)", first => {
+  const b = store();
+  const card = () => put(b, [cardHead, cardRow("2026-09", 110000)], "홈택스 카드.xlsx");
+  const delivery = () => put(b, [eats, ["가", "A", "2026-09-08", 33000, 11000, 4400, 2000, 0, 0, 0, 0, 0, 0],
+    ["나", "A", "2026-08-20", 5500, 0, 0, 0, 0, 0, 0, 0, 0, 0]], "쿠팡이츠.xlsx");
+  for (const f of first ? [card, delivery] : [delivery, card]) f();
   expect(calculateIncome(b).revenue).toBe(130900);
-  expect(b.entries.filter(e=>e.check).map(e=>e.total)).toEqual([33000]);
-  put(b,[cashHead,["2026-09",7,22000,20000,2000,0]],"현금영수증 매출내역.xlsx");
+  expect(b.entries.filter(e => e.check).map(e => e.total)).toEqual([33000]);
+  put(b, [cashHead, ["2026-09", 7, 22000, 20000, 2000, 0]], "현금영수증 매출내역.xlsx");
   expect(calculateIncome(b).revenue).toBe(141900);
-  removeDoc(b,"홈택스 카드.xlsx");
+  removeDoc(b, "홈택스 카드.xlsx");
   expect(calculateIncome(b).revenue).toBe(64900);
-  const cash=b.entries.find(e=>e.check)!;
-  patchEntry(b,cash.id,{confirm:true});
+  const cash = b.entries.find(e => e.check)!;
+  patchEntry(b, cash.id, { confirm: true });
   expect(calculateIncome(b).revenue).toBe(75900);
 });
-it("월 합계와 일별 매출은 한 번, 다른 플랫폼과 다른 수단의 같은 금액은 각각",()=>{
-  const b=store();
-  put(b,[smart,["2026-09-08",22000,0,11000,0,11000]],"일별.xlsx");
-  put(b,[smart,["2026-09",22000,0,11000,0,11000]],"월별.xlsx");
+it("월 합계와 일별 매출은 한 번, 다른 플랫폼과 다른 수단의 같은 금액은 각각", () => {
+  const b = store();
+  put(b, [smart, ["2026-09-08", 22000, 0, 11000, 0, 11000]], "일별.xlsx");
+  put(b, [smart, ["2026-09", 22000, 0, 11000, 0, 11000]], "월별.xlsx");
   expect(calculateIncome(b).revenue).toBe(22000);
-  put(b,[eats,["가","A","2026-09-08",11000,0,0,0,0,0,0,0,0,0]],"쿠팡이츠.xlsx");
+  put(b, [eats, ["가", "A", "2026-09-08", 11000, 0, 0, 0, 0, 0, 0, 0, 0, 0]], "쿠팡이츠.xlsx");
   expect(calculateIncome(b).revenue).toBe(33000);
-  removeDoc(b,"월별.xlsx");
+  removeDoc(b, "월별.xlsx");
   expect(calculateIncome(b).revenue).toBe(33000);
 });
-it("업체가 다른 승인과 취소는 짝이 되지 않는다",()=>{
-  const b=store();
-  put(b,[["거래일자","매출금액","거래구분","승인번호"],["2026-09-01",11000,"승인","123456"]],"홈택스 매출내역.csv");
-  put(b,[["거래일자","매출금액","거래구분","승인번호"],["2026-09-02",11000,"취소","123456"]],"다른 가맹점 매출내역.csv");
+it("업체가 다른 승인과 취소는 짝이 되지 않는다", () => {
+  const b = store();
+  put(b, [["거래일자", "매출금액", "거래구분", "승인번호"], ["2026-09-01", 11000, "승인", "123456"]], "홈택스 매출내역.csv");
+  put(b, [["거래일자", "매출금액", "거래구분", "승인번호"], ["2026-09-02", 11000, "취소", "123456"]], "다른 가맹점 매출내역.csv");
   expect(b.entries[1]?.check).toBeTruthy();
 });
 
-it("배민 신고 매출과 매입 세금계산서는 주문금액과 수수료로 따로 계산",()=>{
-  const b=store("general");
-  put(b,[["매출구분","공급가액","부가세","합계"],["기타매출",9200,920,10120],["카드매출",800000,80000,880000],
-    ["현금매출",100000,10000,110000],["배민만나서결제 카드",10000,1000,11000],["합계",919200,91920,1011120]],"2026-09 배민 부가세 신고내역.xlsx");
-  expect(b.entries.map(e=>e.evidence)).toEqual(["etc","card","cash_receipt","card"]);
+it("배민 신고 매출과 매입 세금계산서는 주문금액과 수수료로 따로 계산", () => {
+  const b = store("general");
+  put(b, [["매출구분", "공급가액", "부가세", "합계"], ["기타매출", 9200, 920, 10120], ["카드매출", 800000, 80000, 880000],
+    ["현금매출", 100000, 10000, 110000], ["배민만나서결제 카드", 10000, 1000, 11000], ["합계", 919200, 91920, 1011120]], "2026-09 배민 부가세 신고내역.xlsx");
+  expect(b.entries.map(e => e.evidence)).toEqual(["etc", "card", "cash_receipt", "card"]);
   expect(calculateIncome(b).revenue).toBe(919200);
   expect(calculateVat(b).lines["3"]!.supply).toBe(910000);
   expect(calculateVat(b).lines["4"]!.supply).toBe(9200);
-  put(b,[["작성일자","상호","공급가액","세액","합계금액","품목명"],["2026-09-30","합성배달",20000,2000,22000,"수수료"]],"배민 매입 세금계산서.xlsx");
+  put(b, [["작성일자", "상호", "공급가액", "세액", "합계금액", "품목명"], ["2026-09-30", "합성배달", 20000, 2000, 22000, "수수료"]], "배민 매입 세금계산서.xlsx");
   expect(calculateIncome(b).expenseTotal).toBe(20000);
 });
 
-it("배민 현장 현금은 현금영수증 발행을 단정하지 않고 반기 합계를 한 달에 넣지 않는다",()=>{
-  const h=["매출구분","공급가액","부가세","합계"];
-  const r=["배민만나서결제 현금",10000,1000,11000];
-  expect(parseTable([h,r],"배민 2026년 9월.xlsx")?.rows[0]?.check).toContain("현금영수증");
-  expect(parseTable([h,r],"배민 2026년 상반기.xlsx")?.rows).toEqual([]);
+it("배민 현장 현금은 현금영수증 발행을 단정하지 않고 반기 합계를 한 달에 넣지 않는다", () => {
+  const h = ["매출구분", "공급가액", "부가세", "합계"];
+  const r = ["배민만나서결제 현금", 10000, 1000, 11000];
+  expect(parseTable([h, r], "배민 2026년 9월.xlsx")?.rows[0]?.check).toContain("현금영수증");
+  expect(parseTable([h, r], "배민 2026년 상반기.xlsx")?.rows).toEqual([]);
 });
 
-it("건별 매출과 배달 주문은 날짜가 겹칠 때만 보류한다",()=>{
-  const b=store();
-  put(b,[["거래일자","매출금액","승인번호"],["2026-09-01",11000,"123456"]],"홈택스 매출내역.csv");
-  put(b,[eats,["가","A","2026-09-02",22000,0,0,0,0,0,0,0,0,0],
-    ["나","A","2026-09-01",11000,0,0,0,0,0,0,0,0,0]],"쿠팡이츠.xlsx");
-  expect(b.entries.filter(e=>e.check).map(e=>e.sales?.order)).toEqual(["나"]);
+it("건별 매출과 배달 주문은 날짜가 겹칠 때만 보류한다", () => {
+  const b = store();
+  put(b, [["거래일자", "매출금액", "승인번호"], ["2026-09-01", 11000, "123456"]], "홈택스 매출내역.csv");
+  put(b, [eats, ["가", "A", "2026-09-02", 22000, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    ["나", "A", "2026-09-01", 11000, 0, 0, 0, 0, 0, 0, 0, 0, 0]], "쿠팡이츠.xlsx");
+  expect(b.entries.filter(e => e.check).map(e => e.sales?.order)).toEqual(["나"]);
   expect(calculateIncome(b).revenue).toBe(33000);
 });
 
-it("같은 주문을 두 시트에서 읽어도 중복은 보류하고 다른 매장의 같은 번호는 보존한다",()=>{
-  const b=store();
-  const rows=["A","A","B"].map(id=>["가",id,"2026-09-02",11000,0,0,0,0,0,0,0,0,0]);
-  const entries=rows.flatMap((row,sheet)=>{
-    const table=parseTable([eats,row],"쿠팡이츠.xlsx")!;
-    table.rows[0]!.sales!.sheet=sheet;
-    return entriesFromTable(b,table.rows,"한문서");
+it("같은 주문을 두 시트에서 읽어도 중복은 보류하고 다른 매장의 같은 번호는 보존한다", () => {
+  const b = store();
+  const rows = ["A", "A", "B"].map(id => ["가", id, "2026-09-02", 11000, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  const entries = rows.flatMap((row, sheet) => {
+    const table = parseTable([eats, row], "쿠팡이츠.xlsx")!;
+    table.rows[0]!.sales!.sheet = sheet;
+    return entriesFromTable(b, table.rows, "한문서");
   });
-  addEntries(b,entries);
+  addEntries(b, entries);
   expect(calculateIncome(b).revenue).toBe(22000);
-  expect(b.entries.filter(e=>e.check)).toHaveLength(1);
+  expect(b.entries.filter(e => e.check)).toHaveLength(1);
 });
 
-it.each([true,false])("기타매출과 같은 금액을 직접 적으면 보류하고 삭제하면 복원 (직접 먼저 %s)",first=>{
-  const b=store();
-  const manual=()=>addManual(b,{direction:"sale",date:"2026-09-05",merchant:"",total:11000,evidence:"etc"});
-  if(first)manual();
-  put(b,[smart,["2026-09",22000,0,11000,0,11000]],"월별.xlsx");
-  if(!first)manual();
+it.each([true, false])("기타매출과 같은 금액을 직접 적으면 보류하고 삭제하면 복원 (직접 먼저 %s)", first => {
+  const b = store();
+  const manual = () => addManual(b, { direction: "sale", date: "2026-09-05", merchant: "", total: 11000, evidence: "etc" });
+  if (first) manual();
+  put(b, [smart, ["2026-09", 22000, 0, 11000, 0, 11000]], "월별.xlsx");
+  if (!first) manual();
   expect(calculateIncome(b).revenue).toBe(22000);
-  removeDoc(b,"월별.xlsx");
+  removeDoc(b, "월별.xlsx");
   expect(calculateIncome(b).revenue).toBe(11000);
 });
 
-it("정산 안내 시트와 가맹점 이름 때문에 정상 카드 지출을 거절하지 않는다",()=>{
-  expect(parseTable([["부가세 신고 안내"]],"배민 2026.09.xlsx 안내")).toBeNull();
-  const header=["이용일자","가맹점","이용금액","승인번호"];
-  const row=["2026-09-01","합성 정산금액 서비스",33000,"112233"];
-  for(const file of ["카드 사용내역.csv","쿠팡 카드 사용내역.csv"])
-    expect(parseTable([header,row],file)?.rows[0]).toMatchObject({total:33000,direction:"purchase"});
-  expect(parseTable([["거래일","상호","금액"],["2026-09-01","합성",9900]],"입금 예정.xlsx")?.rows).toEqual([]);
+it("정산 안내 시트와 가맹점 이름 때문에 정상 카드 지출을 거절하지 않는다", () => {
+  expect(parseTable([["부가세 신고 안내"]], "배민 2026.09.xlsx 안내")).toBeNull();
+  const header = ["이용일자", "가맹점", "이용금액", "승인번호"];
+  const row = ["2026-09-01", "합성 정산금액 서비스", 33000, "112233"];
+  for (const file of ["카드 사용내역.csv", "쿠팡 카드 사용내역.csv"])
+    expect(parseTable([header, row], file)?.rows[0]).toMatchObject({ total: 33000, direction: "purchase" });
+  expect(parseTable([["거래일", "상호", "금액"], ["2026-09-01", "합성", 9900]], "입금 예정.xlsx")?.rows).toEqual([]);
 });
 
-it("조회기간이 한 달 안에 있을 때만 날짜 없는 배민 합계를 사용한다",()=>{
-  const report=(end:string)=>parseTable([["조회 기간","2026-09-01 ~ "+end],["매출구분","공급가액","부가세","합계"],
-    ["기타매출",10000,1000,11000]],"배민 신고자료.xlsx");
+it("조회기간이 한 달 안에 있을 때만 날짜 없는 배민 합계를 사용한다", () => {
+  const report = (end: string) => parseTable([["조회 기간", "2026-09-01 ~ " + end], ["매출구분", "공급가액", "부가세", "합계"],
+    ["기타매출", 10000, 1000, 11000]], "배민 신고자료.xlsx");
   expect(report("2026-09-30")?.rows[0]?.date).toBe("2026-09-30");
   expect(report("2026-10-01")?.rows).toEqual([]);
 });
 
-it("홈택스 승인년월 날짜 셀도 월 합계로 처리한다",()=>{
-  const r=cardRow("2026-09-01",11000);
-  const row=parseTable([cardHead,r],"홈택스.xlsx")!.rows[0]!;
-  expect([row.date,row.sales?.month]).toEqual(["2026-09-30",true]);
+it("홈택스 승인년월 날짜 셀도 월 합계로 처리한다", () => {
+  const r = cardRow("2026-09-01", 11000);
+  const row = parseTable([cardHead, r], "홈택스.xlsx")!.rows[0]!;
+  expect([row.date, row.sales?.month]).toEqual(["2026-09-30", true]);
 });
 
-it("옛 장부의 카드 매출도 새 플랫폼 월 합계와 대조한다",()=>{
-  const b=store();
-  put(b,[["거래일자","매출금액","승인번호"],["2026-09-01",11000,"123456"]],"매출내역.csv");
+it("옛 장부의 카드 매출도 새 플랫폼 월 합계와 대조한다", () => {
+  const b = store();
+  put(b, [["거래일자", "매출금액", "승인번호"], ["2026-09-01", 11000, "123456"]], "매출내역.csv");
   delete b.entries[0]!.sales;
-  put(b,[smart,["2026-09",11000,0,11000,0,0]],"월별.xlsx");
+  put(b, [smart, ["2026-09", 11000, 0, 11000, 0, 0]], "월별.xlsx");
   expect(calculateIncome(b).revenue).toBe(11000);
   expect(b.entries[1]?.check).toBeTruthy();
 });
 
-it("간이에서 일반으로 바꾼 뒤 겹치던 원본을 지워도 세액이 비어 있으면 보류한다",()=>{
-  const b=store();
-  put(b,[cardHead,cardRow("2026-09",11000)],"홈택스.xlsx");
-  put(b,[eats,["가","A","2026-09-02",11000,0,0,0,0,0,0,0,0,0]],"주문.xlsx");
-  changeProfile(b,{taxpayer:"general"});
-  removeDoc(b,"홈택스.xlsx");
+it("간이에서 일반으로 바꾼 뒤 겹치던 원본을 지워도 세액이 비어 있으면 보류한다", () => {
+  const b = store();
+  put(b, [cardHead, cardRow("2026-09", 11000)], "홈택스.xlsx");
+  put(b, [eats, ["가", "A", "2026-09-02", 11000, 0, 0, 0, 0, 0, 0, 0, 0, 0]], "주문.xlsx");
+  changeProfile(b, { taxpayer: "general" });
+  removeDoc(b, "홈택스.xlsx");
   expect(b.entries[0]?.check).toContain("세액");
   expect(calculateIncome(b).revenue).toBe(0);
 });
 
-it("주문번호와 금액이 연월처럼 보여도 매출 날짜로 쓰지 않는다",()=>{
-  const table=parseTable([eats.filter(k=>k!=="매출인식 시점"),
-    ["202609","A",11000,0,0,0,0,0,0,0,0,0]],"쿠팡이츠.xlsx");
+it("주문번호와 금액이 연월처럼 보여도 매출 날짜로 쓰지 않는다", () => {
+  const table = parseTable([eats.filter(k => k !== "매출인식 시점"),
+    ["202609", "A", 11000, 0, 0, 0, 0, 0, 0, 0, 0, 0]], "쿠팡이츠.xlsx");
   expect(table?.rows).toEqual([]);
   expect(table?.issue).toContain("날짜");
-  expect(parseTable([smart.slice(1),[202609,0,202609,0,0]],"스마트스토어.xlsx")?.rows).toEqual([]);
+  expect(parseTable([smart.slice(1), [202609, 0, 202609, 0, 0]], "스마트스토어.xlsx")?.rows).toEqual([]);
 });
 
-it("두 번 적힌 결제수단이나 매출 날짜를 임의 선택하지 않는다",()=>{
-  const table=parseTable([[...smart,"세금신고기준일"],["2026-08",11000,0,11000,0,0,"2026-09"]],"스마트스토어.xlsx");
+it("두 번 적힌 결제수단이나 매출 날짜를 임의 선택하지 않는다", () => {
+  const table = parseTable([[...smart, "세금신고기준일"], ["2026-08", 11000, 0, 11000, 0, 0, "2026-09"]], "스마트스토어.xlsx");
   expect(table?.rows).toEqual([]);
-  const home=parseTable([[...cardHead,"매출액계"],[...cardRow("2026-09",11000),22000]],"홈택스.xlsx");
+  const home = parseTable([[...cardHead, "매출액계"], [...cardRow("2026-09", 11000), 22000]], "홈택스.xlsx");
   expect(home?.rows).toEqual([]);
 });

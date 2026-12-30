@@ -120,7 +120,7 @@ function findHeader(rows: Cell[][]): Header | null {
 
 /** 홈택스·카드사에서 내려받은 표를 알아서 해석한다. 파일 종류를 고를 필요가 없다. */
 export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): TableResult | null {
-  const report = salesTable(rows,fileName);
+  const report = salesTable(rows, fileName);
   if (report) return report;
   const header = findHeader(rows);
   if (!header) return null;
@@ -133,12 +133,12 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
   const label = `${fileName.normalize("NFC")} ${heading}`;
   const headerText = (rows[header.index] ?? []).map(key).join(" ");
   const isInvoice = columns.has("supplierNo") || columns.has("buyerNo") || /세금계산서|계산서목록/.test(label);
-  const warning = !isInvoice && settlementWarning(label,headerText);
+  const warning = !isInvoice && settlementWarning(label, headerText);
   if (warning) return warning;
   const isFreeInvoice = isInvoice && /(?<!세금)계산서/.test(label) && !/세금계산서/.test(label);
-  const cashSales = ["발행구분","매출일시","총금액","승인번호","발급수단","거래구분"].every(s=>headerText.split(" ").includes(s));
+  const cashSales = ["발행구분", "매출일시", "총금액", "승인번호", "발급수단", "거래구분"].every(s => headerText.split(" ").includes(s));
   const isCash = cashSales || /현금영수증/.test(label);
-  const merchantSales = ["승인번호","카드구분","카드종류","승인금액","거래일자","거래시간","할부기간"].every(s=>headerText.split(" ").includes(s))
+  const merchantSales = ["승인번호", "카드구분", "카드종류", "승인금액", "거래일자", "거래시간", "할부기간"].every(s => headerText.split(" ").includes(s))
     || /여신금융협회|cardsales\.or\.kr/i.test(label);
   const isDebit = /체크|직불/.test(label);
   const own = ownBizNo.replace(/\D/g, "");
@@ -148,7 +148,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
   if (/매출|판매내역/.test(label) || /매출일자|매출금액/.test(headerText)) fileDirection = "sale";
   if (/매입|사용내역|이용내역|지출|이용대금명세서|카드청구명세서|카드이용명세서/.test(key(label))) fileDirection = "purchase";
 
-  if (cashSales || merchantSales) fileDirection="sale";
+  if (cashSales || merchantSales) fileDirection = "sale";
   const result: TableRow[] = [];
   const headingLines = rows.slice(0, header.index).map(row => row.map(key).join(" "));
   const periods = headingLines.filter(line => /(?:조회|사용|이용|거래|대상|승인)\s*기간/.test(line));
@@ -247,9 +247,9 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
     const personal = /소득공제/.test(key(at(row, "purpose")));
     result.push({
       date,
-      merchant: merchant || (cashSales?"홈택스 현금영수증":merchantSales?"여신금융협회":"이름 없음"),
-      ...(resolved==="sale" && !isInvoice ? {sales:{source:merchantSales?"여신금융협회" as const:
-        cashSales || /홈택스/.test(label)?"홈택스" as const:"매출표" as const}} : {}),
+      merchant: merchant || (cashSales ? "홈택스 현금영수증" : merchantSales ? "여신금융협회" : "이름 없음"),
+      ...(resolved === "sale" && !isInvoice ? {sales: {source: merchantSales ? "여신금융협회" as const :
+        cashSales || /홈택스/.test(label) ? "홈택스" as const : "매출표" as const}} : {}),
       merchantNo: isBizNo(rawNo) ? formatBizNo(rawNo) : undefined,
       direction: resolved,
       evidence: isInvoice
@@ -347,7 +347,7 @@ export function reconcileCards(rows: CardRecord[]) {
       for (const key of keys) {
         for (const a of approvals.get(key) ?? []) {
           if (a === found || a.date > r.date || a.direction !== r.direction || remaining.get(a)! < amount) continue;
-          if (a.sales && r.sales && a.sales.source!==r.sales.source) continue;
+          if (a.sales && r.sales && a.sales.source !== r.sales.source) continue;
           if (!sameCard(a.cardNo, r.cardNo)) continue;
           if (a.merchantNo && r.merchantNo ? a.merchantNo !== r.merchantNo : name(a) !== name(r)) continue;
           if (found) return null; // 후보가 두 개면 더 찾지 않고 보류한다.

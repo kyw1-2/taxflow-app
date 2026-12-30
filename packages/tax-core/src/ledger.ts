@@ -92,13 +92,13 @@ export function isSame(a: Entry, b: Entry): boolean {
   if ([a,b].some(row => row.check && row.check !== REFUND_CHECK && row.check !== CONFLICT)) return false;
   // 수기 매출은 월 합계일 수 있어 원본에 합치지 않고 별도로 대조한다.
   if (a.direction === "sale" && (a.manual || b.manual)) return false;
-  if (a.direction==="sale" && (!a.sales || !b.sales)) {
-    const report=a.sales ?? b.sales;
+  if (a.direction === "sale" && (!a.sales || !b.sales)) {
+    const report = a.sales ?? b.sales;
     if (report && isSalesReport(report)) return false;
   }
-  if (a.direction==="sale" && a.sales && b.sales) {
-    if (a.evidence!==b.evidence || a.sales.source!==b.sales.source || a.sales.month || b.sales.month) return false;
-    if (a.sales.order || b.sales.order) return a.sales.order===b.sales.order && a.sales.store===b.sales.store;
+  if (a.direction === "sale" && a.sales && b.sales) {
+    if (a.evidence !== b.evidence || a.sales.source !== b.sales.source || a.sales.month || b.sales.month) return false;
+    if (a.sales.order || b.sales.order) return a.sales.order === b.sales.order && a.sales.store === b.sales.store;
     if (isSalesReport(a.sales)) return false;
   }
   if (!sameCard(a.cardNo, b.cardNo)) return false;
@@ -248,7 +248,7 @@ export function settleManual(book: Book) {
   const sums = new Map<string, number>();
   const daily = new Set<string>();
   for (const e of book.entries) {
-    const kind = slip(e) ?? (e.sales && e.evidence==="etc" ? "etc" : null);
+    const kind = slip(e) ?? (e.sales && e.evidence === "etc" ? "etc" : null);
     if (!kind || !e.docIds.length || e.direction !== "sale" || e.check) continue;
     daily.add(e.date + "/" + e.total);
     for (const date of [e.date,e.date.slice(0,7)]) {
@@ -260,7 +260,7 @@ export function settleManual(book: Book) {
     if (slip(e)) return sums.has(month+slip(e));
     if (!["etc","simple_receipt"].includes(e.evidence)) return false;
     return daily.has(e.date+"/"+e.total) || [e.date,month].some(date =>
-      ["","card","cash","etc"].some(kind => sums.get(date+kind) === e.total));
+      ["", "card", "cash", "etc"].some(kind => sums.get(date + kind) === e.total));
   };
   for (const row of rows) {
     if (!row.amountEdited && !row.sources) {

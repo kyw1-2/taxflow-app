@@ -106,9 +106,9 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
       ? ingestPersonal(personal, found, docId, today).doc
       : ingestExtraction(business, found, docId, today).doc;
   }
-  const tables = read.sheets.flatMap((sheet,i) => {
-    const title = name+" "+read.names[i];
-    const table = parseTable(sheet,title,workspace.mode==="personal" ? "" : business.profile.bizNo);
+  const tables = read.sheets.flatMap((sheet, i) => {
+    const title = name + " " + read.names[i];
+    const table = parseTable(sheet, title, workspace.mode === "personal" ? "" : business.profile.bizNo);
     return table ? [table] : [];
   });
   if (tables.length === 0) {
@@ -158,8 +158,8 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
       entryCount: parts.reduce((n, part) => n + part.entryCount, 0),
     };
   }
-  const entries: Entry[] = tables.flatMap((table,sheet) => entriesFromTable(business, table.rows, docId).map(entry => {
-    if (entry.sales) entry.sales.sheet=sheet;
+  const entries: Entry[] = tables.flatMap((table, sheet) => entriesFromTable(business, table.rows, docId).map(entry => {
+    if (entry.sales) entry.sales.sheet = sheet;
     if (entry.check === REFUND_CHECK) delete entry.check;
     if (table.unsure) entry.check ??= "매출·매입 방향이 불분명해요. 원본의 거래처와 거래 구분을 확인해 주세요.";
     if (entry.date > today) entry.check ??= "앞날의 날짜로 읽혔어요. 원본의 거래일을 확인해 주세요.";
@@ -284,7 +284,7 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
 export async function looksLikeTable({ name, buffer }: UploadFile): Promise<boolean> {
   try {
     const read = await readDocument(buffer, name, {});
-    return read.kind === "table" && read.sheets.some((sheet,i) => parseTable(sheet,name+" "+read.names[i])?.rows.length);
+    return read.kind === "table" && read.sheets.some((sheet, i) => parseTable(sheet, name + " " + read.names[i])?.rows.length);
   } catch (error) { return error instanceof PasswordError; }
 }
 

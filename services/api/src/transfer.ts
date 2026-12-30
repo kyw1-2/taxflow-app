@@ -88,24 +88,24 @@ export function bundle(visitor: string | null, book: Book | PersonalBook, report
       const link = links.get(id) ?? { folders: new Set<string>(), count: 0, title: undefined };
       link.count += purchases?.length || 1;
       for (const p of purchases ?? []) {
-        if (/^20\d\d-\d\d-\d\d$/.test(p.date)) link.folders.add(p.date.slice(0,7));
+        if (/^20\d\d-\d\d-\d\d$/.test(p.date)) link.folders.add(p.date.slice(0, 7));
       }
-      if (dated) link.folders.add(annual ? row.date.slice(0,4)+"년 연간" : row.date.slice(0,7));
-      if (dated && !annual && !aggregate && !row.check && who && who!=="이름 없음" && Number.isSafeInteger(amount)) {
-        link.title = [row.date, who, amount.toLocaleString("ko-KR")+"원"].join(" ");
+      if (dated) link.folders.add(annual ? row.date.slice(0, 4) + "년 연간" : row.date.slice(0, 7));
+      if (dated && !annual && !aggregate && !row.check && who && who !== "이름 없음" && Number.isSafeInteger(amount)) {
+        link.title = [row.date, who, amount.toLocaleString("ko-KR") + "원"].join(" ");
       }
-      links.set(id,link);
+      links.set(id, link);
     }
   }
   const used = new Set<string>();
-  const clean = (s: string) => s.normalize("NFC").replace(/[\\/:*?"<>|\x00-\x1f\u202a-\u202e\u2066-\u2069]/g," ")
-    .replace(/\s+/g," ").replace(/^[. ]+|[. ]+$/g,"");
+  const clean = (s: string) => s.normalize("NFC").replace(/[\\/:*?"<>|\x00-\x1f\u202a-\u202e\u2066-\u2069]/g, " ")
+    .replace(/\s+/g, " ").replace(/^[. ]+|[. ]+$/g, "");
   function unique(folder: string, title: string, ext: string) {
     let stem = clean(title) || "자료";
     if (/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(stem)) stem = "_" + stem;
-    if (Buffer.byteLength(stem)>210) stem = [...stem].slice(0,32).join("")+"…"+[...stem].slice(-18).join("");
-    for (let i=1;;i++) {
-      const name = folder+"/"+stem+(i===1?"":" ("+i+")")+ext;
+    if (Buffer.byteLength(stem) > 210) stem = [...stem].slice(0, 32).join("") + "…" + [...stem].slice(-18).join("");
+    for (let i = 1; ; i++) {
+      const name = folder + "/" + stem + (i === 1 ? "" : " (" + i + ")") + ext;
       const key = name.normalize("NFC").toLowerCase();
       if (used.has(key)) continue;
       used.add(key);
@@ -118,14 +118,14 @@ export function bundle(visitor: string | null, book: Book | PersonalBook, report
       if (book.demo && !doc.size) continue;
       const link = links.get(doc.id);
       const folders = [...(link?.folders ?? [])];
-      const folder = folders.length>1 ? "여러 달" : folders[0] ??
-        (Number.isInteger(doc.applied?.year) ? doc.applied!.year+"년 연간" : "기타");
+      const folder = folders.length > 1 ? "여러 달" : folders[0] ??
+        (Number.isInteger(doc.applied?.year) ? doc.applied!.year + "년 연간" : "기타");
       const original = clean(doc.name);
       const ext = original.match(/\.[a-z0-9]{1,10}$/i)?.[0] ?? "";
-      const title = link?.count===1 && doc.entryCount<=1 && !doc.duplicateCount && doc.status==="done"
+      const title = link?.count === 1 && doc.entryCount <= 1 && !doc.duplicateCount && doc.status === "done"
         ? link.title : undefined;
-      const name = unique(folder,title || original.slice(0,original.length-ext.length),ext);
-      yield { name,data:await readOriginal(visitor,doc.id) };
+      const name = unique(folder, title || original.slice(0, original.length - ext.length), ext);
+      yield { name, data: await readOriginal(visitor, doc.id) };
     }
   }
   return pack(files());
