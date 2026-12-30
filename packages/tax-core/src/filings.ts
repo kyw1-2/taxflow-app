@@ -1,0 +1,38 @@
+import { inYear } from "./ledger";
+import type { Book } from "./model";
+import { calculateIncome, calculateVat, incomeDue, vatDue } from "./tax";
+
+/** 이 사업자가 해야 하는 신고 하나. 가까운 것부터 준다. */
+export interface Filing {
+  id: "vat" | "vat-simple" | "exempt-status" | "income";
+  /** "하반기 부가세"처럼 화면에 크게 쓰는 이름 */
+  title: string;
+  /** 무엇을 언제부터 언제까지 계산했는지 */
+  start: string;
+  end: string;
+  due: string;
+  /** 낼 세금(+)이나 돌려받을 세금(-). 낼 세금이 없는 신고는 null */
+  amount: number | null;
+  /** 연결할 서식. 아직 만들지 못하면 null */
+  form: string | null;
+  /** 납부의무 면제처럼 금액 아래에 한 줄로 알릴 말 */
+  note: string | null;
+  /** 확인 전에는 믿기 어려운 까닭 */
+  review: string[];
+}
+
+/** 과세 유형에 맞는 신고 목록. 첫 번째가 홈에 크게 나온다. */
+export function businessFilings(book: Book): Filing[] {
+  const { period, profile } = book;
+  const income = calculateIncome(book);
+  const list: Filing[] = [];
+  if (profile.taxpayer === "general") {
+    const vat = calculateVat(book);
+    const first = period.half === 1;
+    list.push({ id: "vat", title: `${first ? "상" : "하"}반기 부가세`, start: `${period.year}-${first ? "01-01" : "07-01"}`, end: `${period.year}-${first ? "06-30" : "12-31"}`,
+      due: vatDue(period), amount: vat.payable, form: "vat", note: null, review: vat.review });
+  }
+  list.push({ id: "income", title: "종합소득세", start: `${income.year}-01-01`, end: `${income.year}-12-31`, due: incomeDue(income.year),
+    amount: book.entries.some(entry => inYear(entry, income.year)) ? income.payable : null, form: "income", note: null, review: [] });
+  return list;
+}
