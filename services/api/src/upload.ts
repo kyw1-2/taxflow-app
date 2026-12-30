@@ -36,7 +36,7 @@ export interface UploadResult {
 }
 
 const MAX_DOCS = 2_000;
-const MAX_SHARED_DOCS = 60;
+export const MAX_SHARED_DOCS = 60;
 
 type TableInfo = { rowIds?: string[]; summary?: string; issue?: string };
 type IndexedDoc = Doc & TableInfo & { removed?: number[] };

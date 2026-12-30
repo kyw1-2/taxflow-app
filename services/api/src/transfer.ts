@@ -1,15 +1,15 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { copyFile, constants, mkdir, readFile, readdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { crc32 } from "node:zlib";
 import {
-  type Book, type Doc, type PersonalBook, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, businessForms, businessMaterials, createBook, createPersonalBook,
+  type Book, type Doc, type PersonalBook, DEDUCT_CATEGORIES, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, businessForms, businessMaterials, createBook, createPersonalBook,
   personalForms, personalMaterials, personalQuestions,
 } from "@taxflow/tax-core";
 import { z } from "zod";
 import { ArchiveError, type Member, members } from "./archive";
 import { type Mode, type Workspace, DATA_DIR, REPO_ROOT, readOriginal, saveOriginal, todayKst } from "./store";
-import { refreshTables } from "./upload";
+import { MAX_SHARED_DOCS, refreshTables } from "./upload";
 
 /** 받은 원본 크기 합계의 한도. 백업 하나를 메모리에 올려 읽을 수 있는 크기로 둔다. */
 export const backupLimit = (visitor: string | null) => (visitor ? 160 : 1024) * 1024 * 1024;
@@ -63,8 +63,9 @@ export function backup(visitor: string | null, workspace: Workspace, mode: Mode)
     yield { name: "workspace.json", data: Buffer.from(JSON.stringify({ version: 2, mode, [mode]: book })) };
     for (const doc of book.docs) {
       for (const [id, label] of [[doc.id, ` ${doc.name}`], [doc.previewId, ""]] as const) {
-        const data = id && await readOriginal(visitor, id).catch(() => null);
-        if (data) yield { name: `originals/${id}${label}`, data };
+        if (!id || (book.demo && !doc.size)) continue;
+        const data = await readOriginal(visitor, id);
+        yield { name: `originals/${id}${label.replace(/[\\/\x00-\x1f]/g," ")}`, data };
       }
     }
   }
@@ -73,25 +74,30 @@ export function backup(visitor: string | null, workspace: Workspace, mode: Mode)
 
 const key = z.string().regex(/^[\w-]{1,80}$/);
 const amount = z.number().refine(Number.isSafeInteger);
+const materialSkips = z.record(z.string(),z.array(key)).optional();
+const answer = z.union([amount,z.boolean(),z.string(),z.null()]);
+const answers = z.record(z.string(),answer);
 const line = { id: key, docIds: z.array(key).max(200), date: z.string().max(10), reason: z.string().optional(), check: z.string().optional() };
 const docs = z.array(z.looseObject({
-  id: key, previewId: key.optional(), name: z.string().max(400), ext: z.string().max(20), size: z.number(), sha256: z.string(), type: z.string(),
+  id: key, previewId: key.optional(), name: z.string().max(400).regex(/^[^\\/\x00-\x1f]+$/), ext: z.string().max(20), size: z.number().int().nonnegative(), sha256: z.string(), type: z.string(),
   status: z.enum(["done", "check", "failed"]), message: z.string(), entryCount: z.number(), duplicateCount: z.number(),
   fields: z.array(z.object({ label: z.string(), value: z.string() })),
 })).max(2_000);
 const year = z.number().int().min(2000).max(2100);
 const businessSchema = z.looseObject({
   period: z.object({ year, half: z.union([z.literal(1), z.literal(2)]) }), docs,
-  profile: z.looseObject({}), answers: z.looseObject({}), learned: z.record(z.string(), z.looseObject({})),
+  version:z.literal(2).optional(), demo:z.boolean().optional(), materialSkips,
+  profile: z.record(z.string(),z.string()), answers, learned: z.record(z.string(), z.looseObject({})),
   entries: z.array(z.looseObject({
     ...line, merchant: z.string(), direction: z.enum(["sale", "purchase"]), evidence: z.enum(Object.keys(EVIDENCE_LABEL)),
     supply: amount, vat: amount, total: amount, account: z.enum(["sales", ...EXPENSE_ACCOUNTS]), use: z.enum(["business", "personal", "ask"]),
-  })).max(200_000),
+  }).refine(e => !!e.check || (e.supply + e.vat === e.total && z.iso.date().safeParse(e.date).success))).max(200_000),
 });
 const personalSchema = z.looseObject({
-  year, docs, person: z.looseObject({}), answers: z.looseObject({}),
-  pays: z.array(z.looseObject({ ...line, gross: amount, tax: amount })).max(20_000),
-  items: z.array(z.looseObject({ ...line, name: z.string(), category: z.string(), amount })).max(200_000),
+  version:z.literal(2).optional(), demo:z.boolean().optional(), materialSkips,
+  year, docs, person: z.record(z.string(),z.string()), answers,
+  pays: z.array(z.looseObject({ ...line, kind:z.enum(["yearly","freelance","payslip"]), payer:z.string(), payerNo:z.string().optional(), gross: amount, tax: amount, settledTax:amount.optional(), pension:amount, health:amount, employment:amount })).max(20_000),
+  items: z.array(z.looseObject({ ...line, name: z.string(), category: z.enum(DEDUCT_CATEGORIES), amount })).max(200_000),
 });
 const fileSchema = z.looseObject({
   version: z.literal(2), mode: z.enum(["business", "personal"]).nullish(), business: businessSchema.optional(), personal: personalSchema.optional(),
@@ -100,18 +106,55 @@ const fileSchema = z.looseObject({
 /** 백업이나 예전 `.data` 폴더를 묶은 ZIP에서 장부를 읽는다. 끝까지 읽히고 계산까지 돼야 돌려준다. */
 export async function readBackup(data: Buffer, limit: number) {
   const files = members(data, limit);
-  const state = files.filter(file => file.name.split("/").at(-1) === "workspace.json").sort((a, b) => a.name.length - b.name.length)[0];
-  if (!state) throw new ArchiveError(notBackup);
+  const states = files.filter(file => file.name.split("/").at(-1) === "workspace.json");
+  const state = states[0];
+  if (!state || states.length !== 1 || files.some(file=>file.name.split("/").includes("visitors"))) throw new ArchiveError(notBackup);
   const base = state.name.slice(0, -"workspace.json".length);
   let parsed: z.infer<typeof fileSchema>;
-  try { parsed = fileSchema.parse(JSON.parse((await state.read()).toString("utf8"))); } catch { throw new ArchiveError(notBackup); }
+  try {
+    parsed = fileSchema.parse(JSON.parse((await state.read()).toString("utf8"), (key,value) => {
+      if (["__proto__","prototype","constructor"].includes(key)) throw new ArchiveError(notBackup);
+      return value;
+    }));
+  } catch { throw new ArchiveError(notBackup); }
 
   // 아이디는 파일 이름이 되므로 받은 값을 쓰지 않고 새로 매긴다.
   const ids = new Map<string, string>();
-  const all = [...parsed.business?.docs ?? [], ...parsed.personal?.docs ?? []];
-  for (const doc of all) for (const id of [doc.id, doc.previewId]) if (id) ids.set(id, randomUUID());
-  const renamed = JSON.parse(JSON.stringify({ business: parsed.business, personal: parsed.personal }), (_key, value) =>
-    typeof value === "string" ? ids.get(value) ?? value : value) as { business?: Book; personal?: PersonalBook };
+  const renamed = parsed as unknown as { business?: Book; personal?: PersonalBook };
+  const expected = new Map<string,Doc>();
+  for (const b of [renamed.business,renamed.personal]) {
+    if (!b) continue;
+    const local = new Map<string,string>();
+    const renameId = (old: string) => {
+      if (ids.has(old)) throw new ArchiveError(notBackup);
+      const id = randomUUID();
+      ids.set(old,id);
+      return id;
+    };
+    for (const doc of b.docs) {
+      const old = doc.id;
+      doc.id = renameId(old);
+      local.set(old,doc.id);
+      if (doc.previewId) doc.previewId = renameId(doc.previewId);
+      if (!b.demo || doc.size) expected.set(doc.id,doc);
+    }
+    // 상호, 회사명, 거래 번호 등 우연히 원본 번호와 같은 문자열은 바꾸지 않는다.
+    const reference = (old: string) => {
+      if (ids.has(old) && !local.has(old)) throw new ArchiveError(notBackup);
+      return local.get(old) ?? old;
+    };
+    for (const row of "entries" in b ? b.entries : [...b.pays,...b.items]) row.docIds = row.docIds.map(reference);
+    const refs = "entries" in b ? b.entries.map(e=>e.sources) :
+      [...b.pays.map(p=>p.details),...b.items.map(i=>i.bundleAmounts)];
+    for (const group of refs) {
+      if (group === undefined) continue;
+      if (!Array.isArray(group)) throw new ArchiveError(notBackup);
+      for (const s of group) {
+        if (typeof s?.docId !== "string") throw new ArchiveError(notBackup);
+        s.docId = reference(s.docId);
+      }
+    }
+  }
   const today = todayKst();
   const next: Partial<Pick<Workspace, "business" | "personal">> = {};
   // 예전 폴더에는 두 장부가 같이 있다. 쓰지 않은 빈 쪽은 지금 장부를 지우지 않게 뺀다.
@@ -130,18 +173,30 @@ export async function readBackup(data: Buffer, limit: number) {
     if (next.business) { businessForms(next.business); businessMaterials(next.business, today); }
     if (next.personal) { personalForms(next.personal); personalQuestions(next.personal); personalMaterials(next.personal, today); }
   } catch { throw new ArchiveError(notBackup); }
-  const originals = files.flatMap((file): [string, Member][] => {
-    const id = file.name.startsWith(`${base}originals/`) ? ids.get(file.name.slice(base.length + 10).split(" ")[0]!) : undefined;
-    return id ? [[id, file]] : [];
-  });
+  const originals = new Map<string,Member>();
+  for (const file of files) {
+    if (!file.name.startsWith(base+"originals/")) continue;
+    const leaf = file.name.slice(base.length+10);
+    if (leaf.includes("/")) throw new ArchiveError(notBackup);
+    const id = ids.get(leaf.split(" ")[0]!);
+    if (!id) continue; // 예전 폴더의 삭제 대기 원본
+    if (originals.has(id)) throw new ArchiveError(notBackup);
+    originals.set(id,file);
+  }
+  for (const [id,doc] of expected) if (originals.get(id)?.size !== doc.size) throw new ArchiveError(notBackup);
   return {
     mode, books: next,
-    /** 장부를 바꾸기 전에 원본을 모두 저장한다. 하나라도 깨졌으면 여기서 멈춘다. */
     async save(visitor: string | null) {
-      for (const [id, file] of originals) await saveOriginal(visitor, id, await file.read());
-      const saved = new Set(originals.map(([id]) => id));
-      const books: { docs: Doc[] }[] = [next.business, next.personal].filter(book => book !== undefined);
-      for (const doc of books.flatMap(book => book.docs)) if (doc.previewId && !saved.has(doc.previewId)) delete doc.previewId;
+      if (visitor && [next.business,next.personal].some(b=>b && b.docs.length>MAX_SHARED_DOCS)) {
+        throw new ArchiveError("보관함에 넣을 수 있는 파일 수를 넘었어요.");
+      }
+      for (const [id,file] of originals) {
+        const data = await file.read();
+        const doc = expected.get(id);
+        if (doc && createHash("sha256").update(data).digest("hex") !== doc.sha256) throw new ArchiveError(notBackup);
+        await saveOriginal(visitor,id,data);
+      }
+      for (const doc of expected.values()) if (doc.previewId && !originals.has(doc.previewId)) delete doc.previewId;
     },
   };
 }

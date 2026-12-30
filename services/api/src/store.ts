@@ -145,6 +145,7 @@ export async function saveWorkspace(visitor: string | null, workspace: Workspace
   const file = stateFile(visitor);
   let data = JSON.stringify(workspace);
   if (visitor && workspace.before && Buffer.byteLength(data) > MAX_STATE_BYTES) {
+    if ("mode" in workspace.before) throw new CapacityError("복원 전 장부를 보관할 공간이 부족해요.");
     delete workspace.before;
     data = JSON.stringify(workspace);
   }

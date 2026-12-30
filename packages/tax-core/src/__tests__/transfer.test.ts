@@ -91,6 +91,7 @@ it("신고서를 순서대로 이은 PDF 하나로 준다", async () => {
 });
 
 it("백업한 장부와 원본을 넣고 되돌린다", async () => {
+  await send("POST","/api/mode",{mode:"business"});
   const { state } = (await sendFile("/api/documents", "10월 카드.csv", "카드이용내역\n이용일,가맹점,이용금액\n2025-10-05,문구점,11000\n")).json();
   const doc = state.business.docs[0];
   const original = (await send("GET", `/api/documents/${doc.id}/file`)).rawPayload;
@@ -192,4 +193,37 @@ it("직접 적은 거래는 예시로 덮이지 않는다", async () => {
   const cost = await write({direction:"purchase",merchant:"문구점"});
   expect((await send("POST","/api/demo",{mode:"business"})).statusCode).toBe(409);
   expect((await business()).entries[0]?.id).toBe(cost.id);
+});
+
+it("원본이 없거나 바뀐 백업, 경로·보관함이 섞인 백업은 원상태로 거절", async () => {
+  await send("POST","/api/mode",{mode:"business"});
+  await send("POST","/api/clear",{mode:"business"});
+  await sendFile("/api/documents","매출.csv",table("2025-09-11,손님,50000,5000,55000,12345678"));
+  const before = await business();
+  const saved = (await send("GET","/api/backup.zip")).rawPayload;
+  for (const flaw of ["누락","변조","이름","방문자","금액","중복","유형"]) {
+    const zip = await JSZip.loadAsync(saved);
+    const file = Object.keys(zip.files).find(f=>f.startsWith("originals/"))!;
+    const state = JSON.parse(await zip.file("workspace.json")!.async("string"));
+    if (flaw==="누락") zip.remove(file);
+    if (flaw==="변조") zip.file(file,Buffer.alloc(before.docs[0]!.size));
+    if (flaw==="이름") state.business.docs[0].name="../../other";
+    if (flaw==="방문자") zip.file("visitors/other/workspace.json",JSON.stringify(state));
+    if (flaw==="금액") state.business.entries[0].total++;
+    if (flaw==="중복") state.business.docs.push(state.business.docs[0]);
+    if (flaw==="유형") state.business.profile.birth=123;
+    zip.file("workspace.json",JSON.stringify(state));
+    expect.soft((await sendFile("/api/restore","backup.zip",await zip.generateAsync({type:"nodebuffer"}))).statusCode,flaw).toBe(400);
+  }
+  expect(await business()).toEqual(before);
+});
+it("복원 시 문서 번호와 같은 상호는 바꾸지 않는다", async () => {
+  await send("POST","/api/mode",{mode:"business"});
+  await send("POST","/api/clear",{mode:"business"});
+  await sendFile("/api/documents","매출.csv",table("2025-09-11,손님,50000,5000,55000,12345678"));
+  const name = (await business()).docs[0]!.id;
+  await send("PATCH","/api/profile",{name});
+  const file = (await send("GET","/api/backup.zip")).rawPayload;
+  const response = await sendFile("/api/restore","backup.zip",file);
+  expect(response.json().business.profile.name).toBe(name);
 });
