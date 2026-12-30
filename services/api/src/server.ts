@@ -194,12 +194,14 @@ export async function buildServer(): Promise<FastifyInstance> {
   type Work = (workspace: Workspace, before: Workspace["before"]) => Promise<void> | void;
   const change = (request: FastifyRequest, reply: FastifyReply, work: Work, remember = false) => {
     const visitor = visitorOf(request, reply);
-    return withWorkspace(visitor, async (workspace, before) => {
+    const save = () => withWorkspace(visitor, async (workspace, before) => {
       checkMode(request, workspace);
       await work(workspace, before);
       refreshTables(workspace);
       return view(workspace);
     }, remember ? actionFor(visitor) : undefined);
+    const replace = ["/api/mode", "/api/clear", "/api/demo", "/api/restore", "/api/undo"].includes(request.routeOptions.url ?? "");
+    return !SHARED && replace ? downloadTask(save) : save();
   };
   const undoable = (request: FastifyRequest, reply: FastifyReply, work: Work) => change(request,reply,work,true);
   const idOf = (request: FastifyRequest) => (request.params as { id: string }).id;
@@ -264,9 +266,9 @@ export async function buildServer(): Promise<FastifyInstance> {
     ownComputer();
     const visitor = visitorOf(request, reply);
     const { password } = parse(z.object({ password: z.string().max(100).optional() }), request.body ?? {});
-    const { mode } = checkMode(request, await loadWorkspace(visitor));
-    if (!mode) return { results: [], state: null };
     return downloadTask(async () => {
+      const { mode } = checkMode(request, await loadWorkspace(visitor));
+      if (!mode) return { results: [], state: null };
       const action = actionFor(visitor);
       const results: UploadResult[] = [];
       for await (const file of receive(mode, password !== undefined)) {

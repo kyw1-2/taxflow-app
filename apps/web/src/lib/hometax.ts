@@ -67,7 +67,11 @@ export function useHometax(gainOf: (before: Box, after: Box) => number) {
       });
       if (saved.length && !changed) {
         undo(`내려받은 파일 ${saved.length}개를 넣었어요`, () => setBatches(all => ({ ...all,
-          [book]: all[book].filter(b => !b.results.includes(saved[0]!)),
+          [book]: all[book].flatMap(b => {
+            if (!b.results.includes(saved[0]!)) return [b];
+            const remaining = b.results.filter(r => !saved.includes(r));
+            return remaining.length ? [{ gain: 0, results: remaining }] : [];
+          }),
         })));
       }
       if (!password && current.hometax?.on && document.hidden) {

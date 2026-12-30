@@ -1105,3 +1105,28 @@ export async function queueUndo({page, base, seed, api}) {
   assert.equal(wrong,0,"이전 되돌리기가 새 업로드를 취소하면 안 된다");
   assert.equal((await api("/api/state")).business.docs.length,1);
 }
+
+export async function receiveUndo({page, base, seed, api, downloads}) {
+  const { downloadFixture } = await import("../../../packages/tax-core/src/__tests__/download-fixture.mjs");
+  const dir = downloads + "-retry";
+  await mkdir(dir);
+  await seed();
+  await api("/api/clear",{mode:"business"});
+  const zip = new JSZip().file("먼저.csv","카드이용내역\n이용일,가맹점,이용금액\n2025-09-07,합성문구,11000")
+    .file("잠금.xlsx",await lockedSheet());
+  await downloadFixture(path.join(dir,"자동.zip"), await zip.generateAsync({type:"nodebuffer"}), "https://hometax.go.kr/");
+  const configure = data=>page.request.put(base+"/api/hometax",{data});
+  await configure({on:true,folder:dir});
+  try {
+    await page.goto(base+"/files");
+    const field=page.getByLabel("파일 암호");
+    await field.waitFor();
+    await page.getByRole("button",{name:"되돌리기",exact:true}).click();
+    await page.getByText("되돌렸어요").waitFor();
+    assert.equal(await field.count(),1,"먼저 저장한 항목만 되돌리고 남은 암호 대기는 유지");
+    await field.fill("900131");
+    await field.press("Enter");
+    await field.waitFor({state:"hidden"});
+    assert.deepEqual((await api("/api/state")).business.docs.map(d=>d.name),["잠금.xlsx"]);
+  } finally {await configure({on:false,folder:downloads});}
+}
