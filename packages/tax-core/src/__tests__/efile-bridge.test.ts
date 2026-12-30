@@ -20,6 +20,11 @@ const server = createServer((req, res) => {
   const pages: Record<string, string> = {
     "/": `로그인 형식검증 안내 ${input("help")}<script>setTimeout(()=>location.replace("/signed"),350)</script>`,
     "/signed": `로그아웃<script>window.open("/tab")</script>`,
+    "/direct": `로그아웃<script>location.replace("/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml")</script>`,
+    "/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml": `<title>국세청 홈택스 - 메인</title>로그아웃
+      <a onclick="this.nextElementSibling.hidden=false">전체메뉴</a>
+      <a hidden onclick="this.nextElementSibling.hidden=false">세금신고</a>
+      <a hidden href="/vat">부가가치세 과세신고(일반·간이·대리납부)</a>`,
     "/tab": `로그아웃 ${form("tab")}`,
     "/vat": `로그아웃 ${input("outside")}<a href="/slow" target="${popup ? "_blank" : "box"}"
       onclick="fetch('/event/menu')">${popup ? "<strong>파일변환신고</strong><p>회계프로그램</p>" : "파일 변환신고(회계프로그램)"}</a>
@@ -58,7 +63,7 @@ afterAll(() => {
 it.skipIf(!executable).each(["iframe", "popup"])("홈택스 %s · 로그인과 전환을 기다리고 부가세 파일만 한 번 선택한다", async kind => {
   popup = kind === "popup";
   events.length = 0;
-  await bridge.uploadToHometax(file, site, 75);
+  await bridge.uploadToHometax(file, popup ? { ...site, filing: site.home + "/direct" } : site, 75);
   for (let i = 0; i < 100 && bridge.uploadStep() !== "attached"; i++) await sleep(80);
   await sleep(120);
   expect(events).toEqual(["menu", "vat"]);

@@ -118,7 +118,7 @@ async function open(site: Site) {
 }
 
 interface Frame { session: string; context: number }
-interface Flow { root: string; moved: boolean; beforeClick?: Set<string>; mine: number }
+interface Flow { root: string; moved: boolean; portal: number; beforeClick?: Set<string>; mine: number }
 interface Look { vatMenu: boolean; signedIn: boolean; expired: boolean; menu: boolean; candidate: boolean; occupied: boolean }
 
 // 한 번에 한 화면 안에서만 찾는다. 다른 프레임의 안내문과 첨부 칸을 짝짓지 않는다.
@@ -152,6 +152,20 @@ const inspect = (action: "look" | "menu" | "file", ext: string) => `(() => {
 const evaluate = async (browser: Chrome, frame: Frame, file: string, action: "look" | "menu" | "file") =>
   (await browser.send("Runtime.evaluate", { contextId: frame.context, expression: inspect(action, path.extname(file).toLowerCase()),
     returnByValue: action !== "file", userGesture: action === "menu" }, frame.session)).result as Json;
+
+// 공개 과세신고 주소가 메인으로 돌아오는 경우. 전체메뉴에서 확인한 세 링크만 한 번씩 따라간다.
+const portalLinks = ["전체메뉴", "세금신고", "부가가치세과세신고(일반·간이·대리납부)"];
+async function followPortal(browser: Chrome, frame: Frame, index: number) {
+  const expression = `(() => {
+    if (document.title.trim() !== "국세청 홈택스 - 메인") return false;
+    const links = [...document.querySelectorAll("a")].filter(e => e.getClientRects().length &&
+      getComputedStyle(e).visibility === "visible" && e.innerText.replace(/\\s+/g, "") === ${JSON.stringify(portalLinks[index])});
+    if (links.length !== 1) return false;
+    links[0].click(); return true;
+  })()`;
+  const result = await browser.send("Runtime.evaluate", { contextId: frame.context, expression, returnByValue: true, userGesture: true }, frame.session);
+  return result.result?.value === true;
+}
 
 async function advance(browser: Chrome, site: Site, file: string, flow: Flow): Promise<UploadStep> {
   const targets: Json[] = (await browser.send("Target.getTargets")).targetInfos;
@@ -190,6 +204,9 @@ async function advance(browser: Chrome, site: Site, file: string, flow: Flow): P
       const vatMenu = root.url.split("#")[0] === site.filing || seen.some(s => s.root && s.look.vatMenu);
       if (vatMenu && menus.length === 1 && (await evaluate(browser, menus[0]!.frame, file, "menu")).value)
         flow.beforeClick = new Set(targets.map(t => t.targetId));
+      else if (!vatMenu && flow.portal < portalLinks.length &&
+        new URL(root.url).searchParams.get("w2xPath") === "/ui/pp/index_pp.xml" &&
+        await followPortal(browser, seen[0]!.frame, flow.portal)) flow.portal++;
     } else {
       const options = seen.filter(s => s.look.candidate);
       if (options.length !== 1 || options[0]!.look.occupied) return "menu";
@@ -219,7 +236,7 @@ export async function uploadToHometax(file: string, site: Site = HOMETAX, every 
   const pages = (targetInfos as Json[]).filter(t => t.type === "page" && !t.openerId && onSite(t.url, site));
   const { targetId: root } = pages.length === 1 ? pages[0]! : await browser.send("Target.createTarget", { url: site.home });
   void (async () => {
-    const until = Date.now() + WAIT_MS, memory: Flow = { root, moved: false, mine };
+    const until = Date.now() + WAIT_MS, memory: Flow = { root, moved: false, mine, portal: 0 };
     while (mine === run) {
       // 화면이 바뀌는 순간에는 읽지 못할 수 있다. 다음 차례에 다시 본다.
       const next = await advance(browser, site, file, memory).catch(() => step);
