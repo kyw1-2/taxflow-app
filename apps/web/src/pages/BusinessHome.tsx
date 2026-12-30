@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { ChevronRight } from "lucide-react";
 import { Link } from "react-router-dom";
-import { buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat } from "@taxflow/tax-core";
+import { buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, needsCheck } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { about, comma, day } from "../lib/format";
 import { Rolling } from "../ui/base";
@@ -49,9 +49,9 @@ export function BusinessHome() {
   const checks = [...new Set([...filings.flatMap(f => f.review), ...income.gifts.review])];
   const { end, due, amount } = first;
   const start = book.profile.openDate > first.start && book.profile.openDate <= end ? book.profile.openDate : first.start;
-  const pending = book.entries.some(e => e.check && (e.dateMissing || (e.date >= first.start && e.date <= end)));
+  const pending = book.entries.some(e => needsCheck(e) && (e.dateMissing || (e.date >= first.start && e.date <= end)));
   const annual = rest.find(f => f.id === "income");
-  const incomePending = annual && book.entries.some(e => e.check && (e.dateMissing || (e.date >= annual.start && e.date <= annual.end)));
+  const incomePending = annual && book.entries.some(e => needsCheck(e) && (e.dateMissing || (e.date >= annual.start && e.date <= annual.end)));
   const deadlines = rest.map(f => <div key={f.id}>
     <dt>{vat && f.id === "income" ? "소득세 신고" : f.form ? <Link className="text-link" to={`/forms/${f.form}`}>{f.title}</Link> : f.title}</dt>
     <dd><Deadline date={f.due} kind={f.id} /></dd>

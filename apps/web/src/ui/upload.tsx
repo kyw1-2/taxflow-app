@@ -1,6 +1,7 @@
 import { CheckCircle2, ChevronRight, CircleAlert, Files, Plus, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
+import { needsCheck } from "@taxflow/tax-core";
 import { won } from "../lib/format";
 import { useBox } from "../lib/box";
 import { type UploadResult, useUpload } from "../lib/upload";
@@ -110,7 +111,7 @@ export function ReviewNotice() {
   const { box } = useBox();
   const personal = box.mode === "personal";
   const rows = personal ? [...box.personal.pays, ...box.personal.items] : box.business.entries;
-  const pending = rows.filter((row) => row.check).length;
+  const pending = rows.filter(needsCheck).length;
   const manual = !personal && box.business.entries.some(row => row.check && row.manual && !row.docIds.length);
   const docs = (personal ? box.personal.docs : box.business.docs).filter((doc) => doc.unsure || doc.status === "failed");
   const { report } = useUpload();

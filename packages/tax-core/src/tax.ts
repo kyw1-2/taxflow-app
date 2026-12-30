@@ -1,6 +1,7 @@
 import type { AccountCode, Book, Entry, Period } from "./model";
 import { filingDay, periodRange, selectPeriod } from "./model";
 import { inPeriod, inYear } from "./ledger";
+import { SALES_INCLUDED } from "./sales";
 import { giftAdjustment, giftIncome } from "./gift";
 import { parseDate } from "./parse";
 import {
@@ -100,7 +101,7 @@ function issueCredit(book: Book, slips: Entry[], limit: number, review: string[]
     return only(0);
   }
   const prior = year - 1;
-  const priorSales = book.entries.filter(e => e.direction === "sale" && e.date.startsWith(`${prior}-`));
+  const priorSales = book.entries.filter(e => e.direction === "sale" && e.date.startsWith(`${prior}-`) && e.check !== SALES_INCLUDED);
   const priorGifts = ([1, 2] as const).map(h => giftAdjustment(book, { year: prior, half: h }));
   if (priorSales.some(e => e.check || (isSlip(e) && (e.vat === 0 || mixedSlip(e)))) || priorGifts.some(g => g.review.length)) {
     review.push(`발행공제 보류: ${prior}년 매출·증여를 검토한 뒤 사업장별 공급가액 10억원 기준을 확인해 주세요.`);
@@ -118,7 +119,7 @@ function issueCredit(book: Book, slips: Entry[], limit: number, review: string[]
   if (half === 2) {
     const first = { year, half: 1 } as const;
     const { start, end } = periodRange(first);
-    const rows = book.entries.filter(e => e.date >= start && e.date <= end);
+    const rows = book.entries.filter(e => e.date >= start && e.date <= end && e.check !== SALES_INCLUDED);
     if (rows.some(e => e.check || (e.direction === "sale" && isSlip(e) && mixedSlip(e))) || giftAdjustment(book, first).review.length) {
       review.push(`발행공제 보류: ${year}년 1기 미확정 거래를 검토하고 이미 사용한 공제액을 확인해 주세요.`);
       return only(0);

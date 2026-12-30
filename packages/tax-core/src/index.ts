@@ -3,6 +3,7 @@ export * from "./parse";
 export * from "./accounts";
 export * from "./extract";
 export * from "./table";
+export { needsCheck, SALES_INCLUDED } from "./sales";
 export * from "./ledger";
 export * from "./tax";
 export * from "./gift";

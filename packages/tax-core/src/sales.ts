@@ -9,6 +9,8 @@ export interface SalesInfo {
   order?: string;
   store?: string;
   tax?: "taxable" | "exempt";
+  /** 배달앱·오픈마켓·결제대행사 이름으로 결제된 돈. 홈택스의 신용카드 자료에는 들어 있지 않다. */
+  agency?: boolean;
 }
 const clean = (x: Cell) => String(x ?? "").normalize("NFC").replace(/\s+/g, "");
 const guide = "정산액 대신 매출 날짜와 결제수단별 금액이 있는 부가세 신고 자료를 올려 주세요.";
@@ -26,6 +28,7 @@ export function salesDate(cell: Cell) {
 }
 type Period = NonNullable<ReturnType<typeof salesDate>>;
 const methods = ["card", "cash_receipt", "etc"] as const;
+const agencies = new Set<SalesInfo["source"]>(["배달의민족", "쿠팡이츠", "스마트스토어", "토스페이먼츠"]);
 
 function split(rows: TableRow[], period: Period, sales: SalesInfo, amounts: number[], check?: string) {
   for (const [i, total] of amounts.entries()) {
@@ -34,7 +37,8 @@ function split(rows: TableRow[], period: Period, sales: SalesInfo, amounts: numb
     // 부가가치세법 제29조⑦. 과세라고 명시된 공급대가만 기존 직접 입력과 같은 방식으로 나눈다.
     const vat = known ? Math.round(total / 11) : 0;
     rows.push({date: period.date, merchant: sales.source, direction: "sale", evidence: methods[i]!, supply: total - vat, vat, total,
-      grossConfirmed: true, vatMissing: !sales.tax || undefined, check, hint: "", sales: { ...sales, month: period.month }});
+      grossConfirmed: true, vatMissing: !sales.tax || undefined, check, hint: "",
+      sales: { ...sales, month: period.month, agency: sales.agency ?? (agencies.has(sales.source) && methods[i] !== "cash_receipt") ? true : undefined }});
   }
 }
 
@@ -78,7 +82,7 @@ function baemin(rows: Cell[][], index: number, h: string[], name: string) {
       type === "배민만나서결제현금" ? "만나서 결제한 현금의 현금영수증 발행 여부를 확인해 주세요." : undefined;
     data.push({date: p.date, merchant: source, direction: "sale", hint: "", check, supply, vat, total,
       evidence: type.endsWith("카드") || type === "카드매출" ? "card" : type === "현금매출" ? "cash_receipt" : "etc",
-      sales: { source, month: p.month }});
+      sales: { source, month: p.month, agency: type === "카드매출" || type === "기타매출" || undefined }});
   }
   return result(source, data, issue ?? (data.length ? undefined : guide));
 }
@@ -170,9 +174,10 @@ function homeSales(rows: Cell[][], start: number, h: string[], card: boolean) {
     if (!total && !one && !two && !extra) continue;
     if (card) {
       const type = clean(r[indexes[1]!]);
-      const check = type !== "신용카드자료" || two || extra || total !== one
-        ? "구매전용카드·비과세·판매대행 금액이 섞였는지 확인해 주세요." : undefined;
-      split(data, period, { source, tax: check ? undefined : "taxable" }, [total], check);
+      const agency = type !== "신용카드자료";
+      const check = agency ? "배달앱·오픈마켓·결제대행사 매출이에요. 그곳의 부가세 신고 자료를 올렸다면 이미 들어 있어요. 올리지 않은 곳의 매출이면 확인해 주세요."
+        : two || extra || total !== one ? "구매전용카드·비과세 금액이 섞였는지 확인해 주세요." : undefined;
+      split(data, period, { source, agency: agency || undefined }, [total], check);
     } else {
       const check = extra || one + two !== total || (two !== 0 && Math.sign(two) !== Math.sign(total))
         ? "봉사료와 현금영수증 총금액을 확인해 주세요." : undefined;
@@ -253,9 +258,12 @@ export function salesTable(rows: Cell[][], fileName: string): TableResult | null
   return null;
 }
 
+/** 카드를 쓴 사람이 받는 이용내역의 열. 이름에 "쿠팡"이나 "정산"이 들어가도 정산표가 아니다. */
+export const cardUse = (header: string) => /이용일/.test(header) && /이용가맹점|이용금액/.test(header) && !/정산금액|정산액|정산예정|입금예정/.test(header);
+
 // 안내 시트와 본문의 가맹점 이름은 정산표 판단에 쓰지 않는다.
 export function settlementWarning(label: string, header: string): TableResult | null {
-  if (/세금계산서|계산서목록/.test(label)) return null;
+  if (/세금계산서|계산서목록/.test(label) || cardUse(header)) return null;
   const name = clean(label);
   const net = /정산금액|정산액|정산예정|입금예정/.test(header) || /정산|입금예정/.test(name);
   const vendor = /배달의민족|배민|쿠팡|요기요|스마트스토어|11번가|이니시스|토스페이먼츠/.test(name);
@@ -264,67 +272,102 @@ export function settlementWarning(label: string, header: string): TableResult | 
 }
 
 export const SALES_OVERLAP = "같은 달의 다른 매출 자료에 들어 있을 수 있어요. 따로 판 돈이면 확인해 주세요.";
+export const SALES_INCLUDED = "다른 매출 자료에 이미 들어 있어 한 번만 셈했어요.";
+/** 겹치는 것이 분명해 뺀 줄은 사용자가 할 일이 아니다. */
+export const needsCheck = (row: { check?: string }) => !!row.check && row.check !== SALES_INCLUDED;
 
 const priority: Record<SalesInfo["source"], number> = {
-  "홈택스": 0, "여신금융협회": 1, "매출표": 2, "포스": 3, "토스페이먼츠": 4, "배달의민족": 5, "쿠팡이츠": 5, "스마트스토어": 5,
+  "홈택스": 0, "여신금융협회": 1, "매출표": 2, "포스": 3, "토스페이먼츠": 5, "배달의민족": 5, "쿠팡이츠": 5, "스마트스토어": 5,
 };
 
 export function isSalesReport(sales: SalesInfo) {
   return sales.month || ["배달의민족", "스마트스토어", "쿠팡이츠", "토스페이먼츠", "포스"].includes(sales.source);
 }
 
-/** 월 합계는 같은 달 전체와 대조하고, 건별 자료끼리는 날짜가 같은 경우만 대조한다. */
+const sum = (rows: Entry[]) => rows.reduce((n, row) => n + row.total, 0);
+
+/**
+ * 월 합계는 같은 달 전체와, 건별 자료끼리는 날짜가 같은 것만 대조한다.
+ * 앱에서 결제한 돈(agency)은 홈택스의 신용카드 자료에 없으므로 가게 단말기 매출과 따로 묶는다. 근거는 data/forms/SALES.md.
+ */
 export function reconcileSales(entries: Entry[]) {
-  const byMonth = new Map<string, Entry[]>();
+  const shop = new Map<string, Entry[]>(), agency = new Map<string, Entry[]>();
+  const put = (groups: Map<string, Entry[]>, key: string, e: Entry) => {
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(e);
+  };
   for (const e of entries) {
     if (e.direction !== "sale" || e.check || e.separateSale || e.manual || e.use === "personal") continue;
     // 2.0~2.3의 건별 카드·현금영수증은 출처 정보가 없어도 새 합계표와 대조한다.
     if (!e.sales && (!e.docIds.length || e.evidence === "etc")) continue;
     const kind = e.evidence.startsWith("cash_receipt") ? "cash" : e.evidence;
     if (!["cash", "card", "etc"].includes(kind)) continue;
-    const key = e.date.slice(0, 7) + kind;
-    if (!byMonth.has(key)) byMonth.set(key, []);
-    byMonth.get(key)!.push(e);
+    const month = e.date.slice(0, 7);
+    if (!e.sales?.agency) put(shop, month + kind, e);
+    // 홈택스 대행 자료는 카드와 다른 결제수단을 나눠 주지 않는 경우가 있어 두 묶음 모두와 대조한다.
+    else if (e.sales.source === "홈택스") for (const k of ["card", "etc"]) put(agency, month + k, e);
+    else put(agency, month + kind, e);
   }
-  for (const group of byMonth.values()) {
-    if (group.length < 2) continue;
-    const rank = (e: Entry) => priority[e.sales?.source ?? "매출표"];
-    let first = Infinity, monthly = Infinity;
-    const daily = new Map<string, number>();
-    for (const e of group) {
-      first = Math.min(first, rank(e));
-      if (e.sales?.month) monthly = Math.min(monthly, rank(e));
-      else daily.set(e.date, Math.min(daily.get(e.date) ?? Infinity, rank(e)));
+  for (const [key, group] of shop) reconcile(group, [], key.endsWith("cash"));
+  for (const [key, group] of agency) {
+    // 출처를 모르는 매출표와 포스에는 앱 주문이 섞일 수 있다. 홈택스 등에 밀려 빠진 줄은 기준이 되지 못한다.
+    const mixed = (shop.get(key) ?? []).filter(e => !e.check && ["매출표", "포스"].includes(e.sales?.source ?? "매출표"));
+    reconcile(group, mixed, false);
+  }
+}
+
+function reconcile(group: Entry[], others: Entry[], cash: boolean) {
+  const all = [...group, ...others];
+  if (all.length < 2) return;
+  const source = (e: Entry) => e.sales?.source ?? "매출표";
+  const rank = (e: Entry) => priority[source(e)];
+  let first = Infinity, monthly = Infinity;
+  const daily = new Map<string, number>();
+  for (const e of all) {
+    first = Math.min(first, rank(e));
+    if (e.sales?.month) monthly = Math.min(monthly, rank(e));
+    else daily.set(e.date, Math.min(daily.get(e.date) ?? Infinity, rank(e)));
+  }
+  const months = new Set<string>();
+  const covered = new Map<string, Entry[]>();
+  const periods = new Map<string, Map<string, Entry[]>>();
+  for (const e of group) {
+    const { month, sheet, store, order } = e.sales ?? {};
+    const best = month ? first : Math.min(monthly, daily.get(e.date)!);
+    if (rank(e) > best) {
+      e.check = SALES_OVERLAP;
+      if (!covered.has(source(e))) covered.set(source(e), []);
+      covered.get(source(e))!.push(e);
+      continue;
     }
-    const months = new Set<string>();
-    const periods = new Map<string, Map<string, Entry[]>>();
-    for (const e of group) {
-      const { source, month, sheet, store, order } = e.sales ?? { source: "매출표" };
-      const best = month ? first : Math.min(monthly, daily.get(e.date)!);
-      if (rank(e) > best) {
-        e.check = SALES_OVERLAP;
-        continue;
-      }
-      if (month) months.add(source);
-      // 한 주문의 판매와 환불을 따로 적은 줄은 서로의 복사본이 아니다.
-      if (!e.sales || !isSalesReport(e.sales)) continue;
-      const key = JSON.stringify([source, month ? "" : e.date, store, order, order && Math.sign(e.total)]);
-      if (!periods.has(key)) periods.set(key, new Map());
-      const docs = periods.get(key)!;
-      const file = e.docIds[0] + "/" + (sheet ?? 0);
-      if (!docs.has(file)) docs.set(file, []);
-      docs.get(file)!.push(e);
-    }
-    for (const e of group) {
-      if (e.sales && !e.sales.month && months.has(e.sales.source)) e.check = SALES_OVERLAP;
-    }
-    for (const docs of periods.values()) {
-      if (docs.size < 2) continue;
-      const copies = [...docs.values()];
-      const amounts = new Set(copies.map(rows => rows.reduce((sum, row) => sum + row.total, 0)));
-      // 같은 원본의 복사본은 첫 묶음만 유지한다. 같은 기간에 합계가 다르면 임의로 고르지 않는다.
-      for (const rows of amounts.size === 1 ? copies.slice(1) : copies)
-        for (const e of rows) e.check = SALES_OVERLAP;
-    }
+    if (month) months.add(source(e));
+    // 한 주문의 판매와 환불을 따로 적은 줄은 서로의 복사본이 아니다.
+    if (!e.sales || !isSalesReport(e.sales)) continue;
+    const key = JSON.stringify([source(e), month ? "" : e.date, store, order, order && Math.sign(e.total)]);
+    if (!periods.has(key)) periods.set(key, new Map());
+    const docs = periods.get(key)!;
+    const file = e.docIds[0] + "/" + (sheet ?? 0);
+    if (!docs.has(file)) docs.set(file, []);
+    docs.get(file)!.push(e);
+  }
+  // 기준이 한 달 전체의 합계이고 금액으로도 설명되면 묻지 않는다. 앱이 가게 이름으로 발행한 현금영수증은 홈택스 합계의 일부다.
+  const base = sum(all.filter(e => rank(e) === first && e.sales?.month && !e.check));
+  const inside = cash && first === 0 ? [...covered].filter(([name]) => agencies.has(name as SalesInfo["source"])) : [];
+  const fits = inside.length > 0 && inside.reduce((n, [, rows]) => n + sum(rows), 0) <= base;
+  for (const [name, rows] of covered) {
+    if (base && (sum(rows) === base || (fits && inside.some(([other]) => other === name)))) for (const e of rows) e.check = SALES_INCLUDED;
+  }
+  for (const name of months) {
+    const rows = group.filter(e => source(e) === name && e.sales && (!e.check || e.check === SALES_OVERLAP));
+    const detail = rows.filter(e => !e.sales!.month);
+    const same = sum(detail) === sum(rows.filter(e => e.sales!.month));
+    for (const e of detail) e.check = same ? SALES_INCLUDED : SALES_OVERLAP;
+  }
+  for (const docs of periods.values()) {
+    if (docs.size < 2) continue;
+    const copies = [...docs.values()];
+    // 같은 자료를 두 번 올렸으면 첫 묶음만 센다. 같은 기간의 합계가 다르면 임의로 고르지 않는다.
+    const same = new Set(copies.map(sum)).size === 1;
+    for (const rows of same ? copies.slice(1) : copies) for (const e of rows) e.check = same ? SALES_INCLUDED : SALES_OVERLAP;
   }
 }

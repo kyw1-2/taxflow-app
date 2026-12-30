@@ -18,6 +18,8 @@ import {
   REFUND_CHECK,
   settleManual,
   settlePeriod,
+  needsCheck,
+  SALES_INCLUDED,
 } from "@taxflow/tax-core";
 import { ArchiveError, FILE_BYTES, members } from "./archive";
 import { type ReadResult, ReadError, BusyError, PasswordError, readDocument, sniff } from "./read";
@@ -77,19 +79,22 @@ export function refreshTables(workspace: Workspace) {
   reconcilePersonal(workspace.personal);
   settleManual(workspace.business);
   const update = (docs: IndexedDoc[], rows: (Linked & { check?: string })[]) => {
-    const checks = new Map<string, string[]>();
+    const checks = new Map<string, string[]>(), included = new Map<string, number>();
     for (const row of rows) {
-      if (!row.check) continue;
+      if (row.check === SALES_INCLUDED) for (const id of row.docIds) included.set(id, (included.get(id) ?? 0) + 1);
+      if (!needsCheck(row)) continue;
       for (const id of row.docIds) {
         if (!checks.has(id)) checks.set(id, []);
-        checks.get(id)!.push(row.check);
+        checks.get(id)!.push(row.check!);
       }
     }
     for (const doc of docs) {
       if (!doc.summary) continue;
       const pending = checks.get(doc.id) ?? [];
       doc.status = pending.length || doc.issue ? "check" : "done";
-      doc.message = [doc.summary, doc.issue, pending.length ? `확인 전 ${pending.length}건을 계산에서 제외했어요` : "",
+      const same = included.get(doc.id);
+      doc.message = [doc.summary, doc.issue, same ? `다른 매출 자료와 겹친 ${same}건은 한 번만 셈했어요` : "",
+        pending.length ? `확인 전 ${pending.length}건을 계산에서 제외했어요` : "",
         ...new Set(pending)].filter(Boolean).join(" · ");
     }
   };

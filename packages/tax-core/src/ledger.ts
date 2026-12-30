@@ -1,4 +1,4 @@
-import { isSalesReport, reconcileSales, SALES_OVERLAP } from "./sales";
+import { isSalesReport, reconcileSales, SALES_INCLUDED, SALES_OVERLAP } from "./sales";
 import { ACCOUNTS, classify, isVatExcludedMerchant } from "./accounts";
 import type { Extraction } from "./extract";
 import type { AccountCode, Book, Doc, DocField, Entry, Evidence, Period, Profile, Use } from "./model";
@@ -41,7 +41,17 @@ interface Draft {
 
 const missingSaleVat = "매출 세액이 비어 있어요. 과세 여부와 부가세를 확인해 주세요.";
 
+const overlapping = (check?: string) => check === SALES_OVERLAP || check === SALES_INCLUDED;
+
 function grossSale(book: Book, e: Entry) {
+  // 결제 합계만 적힌 자료는 부가가치세법 제29조⑦에 따라 부가세가 포함된 금액으로 보고 직접 적은 판 돈과 똑같이 나눈다.
+  if (e.direction === "sale" && e.sales && !e.sales.tax && e.sales.source !== "매출표" && e.grossConfirmed && !e.edited) {
+    e.vat = book.profile.taxpayer === "exempt" ? 0 : Math.round(e.total / 11);
+    e.supply = e.total - e.vat;
+    delete e.vatMissing;
+    if (e.check === missingSaleVat) delete e.check;
+    return;
+  }
   const mismatch = "자료의 과세·면세 구분과 사업자 유형을 확인해 주세요.";
   if (e.sales?.tax && !e.edited) {
     if ((e.sales.tax === "exempt") !== (book.profile.taxpayer === "exempt")) e.check ??= mismatch;
@@ -57,7 +67,7 @@ export function changeProfile(book: Book, patch: Partial<Profile>) {
   updateProfile(book, patch);
   if (type === book.profile.taxpayer) return;
   for (const e of book.entries) {
-    if (e.check === SALES_OVERLAP) delete e.check;
+    if (overlapping(e.check)) delete e.check;
     grossSale(book, e);
   }
   reconcileLedger(book);
@@ -157,7 +167,7 @@ function rebuild(entry: Entry) {
 const overflow = "거래 합계가 정확히 계산할 수 있는 범위를 넘었어요. 금액과 단위를 확인해 주세요.";
 
 export function reconcileLedger(book: Book) {
-  for (const row of book.entries) if (row.check === overflow || row.check === SALES_OVERLAP) delete row.check;
+  for (const row of book.entries) if (row.check === overflow || overlapping(row.check)) delete row.check;
   reconcileCards(book.entries);
   reconcileSales(book.entries);
   settleManual(book);
@@ -456,7 +466,7 @@ export function patchEntry(book: Book, id: string, patch: EntryPatch): { entry: 
   const { confirm, ...fields } = patch;
   if (entry.gift && patch.gift === undefined && Object.keys(fields).length) entry.gift.deducted = false;
   if (entry.manual || entry.sales) {
-    if (confirm && (entry.check === OVERLAP || entry.check === SALES_OVERLAP)) entry.separateSale = true;
+    if (confirm && (entry.check === OVERLAP || overlapping(entry.check))) entry.separateSale = true;
     else if (["date","direction","evidence","supply","vat"].some(key => key in fields &&
       fields[key as keyof typeof fields] !== entry[key as keyof Entry])) delete entry.separateSale;
   }

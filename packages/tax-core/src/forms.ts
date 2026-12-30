@@ -2,6 +2,7 @@ import { childCutoff } from "./rates";
 import { ACCOUNTS } from "./accounts";
 import { annualEvidence, annualRange, exemptStatus, simpleVat } from "./annual";
 import { inPeriod, inYear } from "./ledger";
+import { needsCheck } from "./sales";
 import type { Book, Entry } from "./model";
 import { periodLabel, periodRange } from "./model";
 import { type PersonalBook, calculatePersonal, itemStatus, personalQuestions } from "./personal";
@@ -407,7 +408,7 @@ export function businessForms(book: Book): FormView[] {
       if (income.gifts.revenue) form.notes.push(`소득세법 제25조②에 따라 총수입에 재고 소비·지급 가액 ${won(income.gifts.revenue)}을 포함했어요.`);
       form.notes.push(...income.gifts.review.map(reason => `검토 필요: ${reason}`));
     }
-    const pending = book.entries.filter(e => e.check && (e.dateMissing || (annual ? e.date.startsWith(`${year}-`) : e.date >= range.start && e.date <= range.end))).length;
+    const pending = book.entries.filter(e => needsCheck(e) && (e.dateMissing || (annual ? e.date.startsWith(`${year}-`) : e.date >= range.start && e.date <= range.end))).length;
     if (pending) form.missing.unshift({ kind: "review", key: "ocr", label: `원본 확인 전 계산에서 제외한 거래 ${pending}건` });
   }
   return forms;

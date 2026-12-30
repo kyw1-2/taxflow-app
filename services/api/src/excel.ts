@@ -19,6 +19,7 @@ import {
   personalMaterials,
   vatStatus,
   yearPays,
+  needsCheck,
 } from "@taxflow/tax-core";
 import { todayKst, type Workspace } from "./store";
 
@@ -72,7 +73,7 @@ export async function renderExcel(workspace: Workspace): Promise<{ name: string;
     }
     const { start, end } = periodRange(business.period);
     return key === "sales" && (materials.some(m => m.id === key) || skipped.includes(key) ||
-      business.entries.some(e => e.direction === "sale" && e.check && (e.dateMissing || (e.date >= start && e.date <= end))));
+      business.entries.some(e => e.direction === "sale" && needsCheck(e) && (e.dateMissing || (e.date >= start && e.date <= end))));
   };
   const formColumns: [string, number, string?][] = [["서식", 34], ["줄 번호", 9], ["항목", 34], ["금액", 20, MONEY], ["세액·공제액", 20, MONEY], ["대상 기간", 18], ["상태", 24]];
   const exportForms = (forms: FormView[]) => {
@@ -121,8 +122,8 @@ export async function renderExcel(workspace: Workspace): Promise<{ name: string;
     if (row.manual || row.source === "manual") return "직접 입력 · 원본 없음";
     return row.docIds.map(id => names.get(id) ?? "원본 미확인").join(" · ") || "원본 없음";
   };
-  const pending = (rows: (string | number)[][]) => {
-    if (rows.length) sheet(book, "원본 확인 전 제외", [["날짜", 16, DATE], ["종류", 12], ["어디서", 28], ["확인할 금액", 20, MONEY], ["이유", 64], ["원본 파일 이름", 32]], rows);
+  const pending = (rows: (string | number)[][], title = "원본 확인 전 제외") => {
+    if (rows.length) sheet(book, title, [["날짜", 16, DATE], ["종류", 12], ["어디서", 28], ["확인할 금액", 20, MONEY], ["이유", 64], ["원본 파일 이름", 32]], rows);
   };
   if (workspace.mode === "personal") {
     const forms = personalForms(personal);
@@ -162,8 +163,10 @@ export async function renderExcel(workspace: Workspace): Promise<{ name: string;
         ...(vat ? [selected ? half : "다른 반기", selected && sale && taxed ? entry.supply : ""] : []), sale ? (business.profile.taxpayer === "general" ? entry.supply : entry.total) : "",
         kind === "비용" ? costOf(entry, business) : "", ...(vat ? [selected && status.ok ? entry.vat : ""] : [])];
     }));
-  pending(business.entries.filter(e => e.check && (e.dateMissing || e.date.startsWith(year))).map(e =>
-    [e.dateMissing ? "날짜 미상" : e.date, e.direction === "sale" ? "매출" : "매입", e.merchant, e.total, e.check!, sources(e)]));
+  const excluded = business.entries.filter(e => e.check && (e.dateMissing || e.date.startsWith(year)));
+  const line = (e: typeof excluded[number]) => [e.dateMissing ? "날짜 미상" : e.date, e.direction === "sale" ? "매출" : "매입", e.merchant, e.total, e.check!, sources(e)];
+  pending(excluded.filter(needsCheck).map(line));
+  pending(excluded.filter(e => !needsCheck(e)).map(line), "겹쳐서 한 번만 센 매출");
   const { start, end } = periodRange(business.period);
   const gifts = business.entries.filter(e => e.gift?.date.startsWith(year));
   if (gifts.length) sheet(book, "재고 사용·증여", [["발생일", 16, DATE], ["원본 파일 이름", 32], ["시가 근거", 36], ["공급가액", 16, MONEY], ["매출세액", 16, MONEY], ["총수입 산입", 16, MONEY], ["판정", 74], ["출처", 62], ...(vat ? [["부가세 기간", 18]] as [string, number][] : [])],

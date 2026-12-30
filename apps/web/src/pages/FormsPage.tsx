@@ -2,7 +2,7 @@ import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronRight, Copy, Download, FileArchive, FileSpreadsheet, Plus, Printer } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
-import { type FormView, type Missing, businessFilings, businessForms, businessMaterials, materialPeriod, periodLabel, periodRange, personalForms, personalMaterials } from "@taxflow/tax-core";
+import { type FormView, type Missing, businessFilings, businessForms, businessMaterials, materialPeriod, needsCheck, periodLabel, periodRange, personalForms, personalMaterials } from "@taxflow/tax-core";
 import { type Box, useBox } from "../lib/box";
 import { comma, won } from "../lib/format";
 import { Deadline } from "../ui/deadline";
@@ -73,7 +73,7 @@ function showUpload(box: Box, item: Missing) {
   const book = box.business;
   const { start, end } = periodRange(book.period);
   return item.key !== "sales" || (!book.materialSkips?.[materialPeriod(book)]?.includes("sales") &&
-    !book.entries.some(e => e.direction === "sale" && e.check && (e.dateMissing || (e.date >= start && e.date <= end))));
+    !book.entries.some(e => e.direction === "sale" && needsCheck(e) && (e.dateMissing || (e.date >= start && e.date <= end))));
 }
 
 function Remaining({ form, fields, hasReport }: { form: FormView; fields: Missing[]; hasReport: boolean }) {

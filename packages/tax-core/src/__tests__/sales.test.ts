@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { addEntries, addManual, changeProfile, calculateIncome, calculateVat, createBook, entriesFromTable, parseTable, patchEntry, removeDoc, type Cell, type Book } from "../index";
+import { addEntries, addManual, changeProfile, calculateIncome, calculateVat, createBook, entriesFromTable, needsCheck, parseTable, patchEntry, removeDoc, type Cell, type Book } from "../index";
 
 const smart = ["세금신고기준일", "과세매출금액", "면세매출금액", "신용카드 매출전표", "현금영수증", "기타"];
 const eats = ["주문번호", "Store ID", "매출인식 시점", "신용카드(판매)", "현금(판매)", "기타(판매)", "상점부담할인(판매)", "컵보증금(판매)",
@@ -95,16 +95,16 @@ it("여신금융협회 가맹점 승인내역은 매입으로 뒤집히지 않�
   expect(t?.rows[0]).toMatchObject({ direction: "sale", total: 33000, evidence: "card" });
 });
 
-it.each([true, false])("홈택스·배달앱 중복은 같은 달과 수단만 보류하고 삭제하면 복원 (카드 먼저 %s)", first => {
+it.each([true, false])("홈택스 카드와 배달앱은 따로 세고 겹친 현금영수증은 한 번만 세며 삭제하면 복원 (카드 먼저 %s)", first => {
   const b = store();
   const card = () => put(b, [cardHead, cardRow("2026-09", 110000)], "홈택스 카드.xlsx");
   const delivery = () => put(b, [eats, ["가", "A", "2026-09-08", 33000, 11000, 4400, 2000, 0, 0, 0, 0, 0, 0],
     ["나", "A", "2026-08-20", 5500, 0, 0, 0, 0, 0, 0, 0, 0, 0]], "쿠팡이츠.xlsx");
   for (const f of first ? [card, delivery] : [delivery, card]) f();
-  expect(calculateIncome(b).revenue).toBe(130900);
-  expect(b.entries.filter(e => e.check).map(e => e.total)).toEqual([33000]);
+  expect(calculateIncome(b).revenue).toBe(163900);
+  expect(b.entries.filter(e => e.check)).toEqual([]);
   put(b, [cashHead, ["2026-09", 7, 22000, 20000, 2000, 0]], "현금영수증 매출내역.xlsx");
-  expect(calculateIncome(b).revenue).toBe(141900);
+  expect(calculateIncome(b).revenue).toBe(174900);
   removeDoc(b, "홈택스 카드.xlsx");
   expect(calculateIncome(b).revenue).toBe(64900);
   const cash = b.entries.find(e => e.check)!;
@@ -149,7 +149,7 @@ it("배민 현장 현금은 현금영수증 발행을 단정하지 않고 반기
 
 it("건별 매출과 배달 주문은 날짜가 겹칠 때만 보류한다", () => {
   const b = store();
-  put(b, [["거래일자", "매출금액", "승인번호"], ["2026-09-01", 11000, "123456"]], "홈택스 매출내역.csv");
+  put(b, [["거래일자", "매출금액", "승인번호"], ["2026-09-01", 11000, "123456"]], "가맹점 매출내역.csv");
   put(b, [eats, ["가", "A", "2026-09-02", 22000, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     ["나", "A", "2026-09-01", 11000, 0, 0, 0, 0, 0, 0, 0, 0, 0]], "쿠팡이츠.xlsx");
   expect(b.entries.filter(e => e.check).map(e => e.sales?.order)).toEqual(["나"]);
@@ -211,14 +211,17 @@ it("옛 장부의 카드 매출도 새 플랫폼 월 합계와 대조한다", ()
   expect(b.entries[1]?.check).toBeTruthy();
 });
 
-it("간이에서 일반으로 바꾼 뒤 겹치던 원본을 지워도 세액이 비어 있으면 보류한다", () => {
+it("간이에서 일반으로 바꾸면 결제 합계를 직접 적은 매출처럼 나눈다", () => {
   const b = store();
   put(b, [cardHead, cardRow("2026-09", 11000)], "홈택스.xlsx");
   put(b, [eats, ["가", "A", "2026-09-02", 11000, 0, 0, 0, 0, 0, 0, 0, 0, 0]], "주문.xlsx");
   changeProfile(b, { taxpayer: "general" });
   removeDoc(b, "홈택스.xlsx");
-  expect(b.entries[0]?.check).toContain("세액");
-  expect(calculateIncome(b).revenue).toBe(0);
+  expect(b.entries[0]).toMatchObject({ supply: 10000, vat: 1000, total: 11000 });
+  expect(needsCheck(b.entries[0]!)).toBe(false);
+  expect(calculateIncome(b).revenue).toBe(10000);
+  changeProfile(b, { taxpayer: "exempt" });
+  expect(b.entries[0]).toMatchObject({ supply: 11000, vat: 0, total: 11000 });
 });
 
 it("주문번호와 금액이 연월처럼 보여도 매출 날짜로 쓰지 않는다", () => {
@@ -234,4 +237,51 @@ it("두 번 적힌 결제수단이나 매출 날짜를 임의 선택하지 않�
   expect(table?.rows).toEqual([]);
   const home = parseTable([[...cardHead, "매출액계"], [...cardRow("2026-09", 11000), 22000]], "홈택스.xlsx");
   expect(home?.rows).toEqual([]);
+});
+
+const report = (card: number, cash: number, meet = 0) => [["매출구분", "공급가액", "부가세", "합계"], ["카드매출", card, card / 10, card + card / 10],
+  ["현금매출", cash, cash / 10, cash + cash / 10], ...(meet ? [["배민만나서결제 카드", meet, meet / 10, meet + meet / 10]] : [])];
+it.each(["general", "simplified", "exempt"] as const)("앱 결제는 홈택스 신용카드 자료와 겹치지 않고 현금영수증은 이미 들어 있다 (%s)", taxpayer => {
+  const files: [Cell[][], string][] = [[[cardHead, cardRow("2026-09", 330000)], "홈택스 카드.xlsx"],
+    [[cashHead, ["2026-09", 5, 55000, 50000, 5000, 0]], "현금영수증 매출내역.xlsx"],
+    [[eats, ["가", "A", "2026-09-08", 33000, 11000, 4400, 0, 0, 0, 0, 0, 0, 0]], "쿠팡이츠.xlsx"],
+    [report(100000, 20000), "2026-09 배민 부가세 신고내역.xlsx"]];
+  for (const order of [files, [...files].reverse()]) {
+    const b = store(taxpayer);
+    for (const [rows, name] of order) put(b, rows, name);
+    expect(b.entries.filter(needsCheck)).toEqual([]);
+    expect(b.entries.filter(e => e.check).map(e => e.total).sort()).toEqual([11000, 22000]);
+    const total = 330000 + 55000 + 33000 + 4400 + 110000;
+    expect(calculateIncome(b).revenue).toBe(taxpayer === "general" ? total / 11 * 10 : total);
+    // 홈택스 현금영수증을 지우면 앱이 발행한 몫만 다시 센다.
+    removeDoc(b, "현금영수증 매출내역.xlsx");
+    expect(b.entries.filter(e => e.check)).toEqual([]);
+    expect(b.entries.reduce((n, e) => n + e.total, 0)).toBe(total - 55000 + 33000);
+  }
+});
+
+it("가게 단말기일 수 있는 만나서 결제와 홈택스보다 큰 현금영수증은 묻는다", () => {
+  const b = store();
+  put(b, [cardHead, cardRow("2026-09", 330000)], "홈택스 카드.xlsx");
+  put(b, [cashHead, ["2026-09", 5, 11000, 10000, 1000, 0]], "현금영수증 매출내역.xlsx");
+  put(b, report(100000, 20000, 30000), "2026-09 배민 부가세 신고내역.xlsx");
+  expect(b.entries.filter(needsCheck).map(e => e.total)).toEqual([22000, 33000]);
+});
+
+it("홈택스 대행 자료는 앱 자료와 함께 두 번 더하지 않는다", () => {
+  const b = store();
+  put(b, [cardHead, cardRow("2026-09", 330000), [2, "2026-09", "판매(결제)대행 자료", 3, 110000, 110000, 0, 0]], "홈택스 카드.xlsx");
+  put(b, report(100000, 0), "2026-09 배민 부가세 신고내역.xlsx");
+  expect(calculateIncome(b).revenue).toBe(440000);
+  const agency = b.entries.find(needsCheck)!;
+  expect(agency.check).toContain("배달앱");
+  patchEntry(b, agency.id, { confirm: true });
+  expect(calculateIncome(b).revenue).toBe(440000);
+});
+
+it("카드를 쓴 이용내역은 파일 이름에 쿠팡이나 정산이 있어도 지출로 읽는다", () => {
+  for (const name of ["쿠팡 와우카드 결제내역.xlsx", "쿠팡와우카드.xls 정산내역"]) {
+    const table = parseTable([["이용일자", "이용가맹점", "이용금액", "승인번호"], ["2026-09-01", "합성문구", 33000, "112233"]], name);
+    expect(table).toMatchObject({ unsure: false, rows: [{ direction: "purchase", total: 33000 }] });
+  }
 });

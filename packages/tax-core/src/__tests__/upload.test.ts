@@ -191,7 +191,8 @@ it("여러 시트의 월 합계와 일별 상세를 올려도 한 번만 계산�
   sheet("일별", [header, ["2026-09-02", 33000, 0, 33000, 0, 0]]);
   const data = XLSX.write(book, { type: "buffer" });
   const reply = (await formFile("통합자료.xlsx", data)).json();
-  expect(reply.results[0].status).toBe("check");
+  expect(reply.results[0].status).toBe("done");
+  expect(reply.state.business.docs[0].message).toContain("한 번만 셈했어요");
   expect(reply.state.business.entries).toHaveLength(3);
   const { calculateIncome } = await import("../index");
   expect(calculateIncome(reply.state.business).revenue).toBe(40000);

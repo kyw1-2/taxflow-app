@@ -1,4 +1,5 @@
 import { inYear } from "./ledger";
+import { needsCheck, SALES_INCLUDED } from "./sales";
 import { filingDay, type Book, type Entry } from "./model";
 import { cardIssueRule, vatFilingCredit } from "./rates";
 import { eligiblePurchase } from "./tax";
@@ -57,7 +58,7 @@ const slip = (e: Entry) => e.evidence === "card" || e.evidence.startsWith("cash_
 // 제36조의2의 적용기간은 납부의무 면제 판정 연도와 다르다.
 function reference(b: Book, year: number) {
   if (b.profile.openDate >= (year + 1) + "-01-01") return "영수증";
-  const rows = b.entries.filter(e => e.direction === "sale" && e.date.startsWith(year + "-"));
+  const rows = b.entries.filter(e => e.direction === "sale" && e.date.startsWith(year + "-") && e.check !== SALES_INCLUDED);
   if (!rows.length || rows.some(e => e.check)) return "기준 자료 없음";
   const sales = gross(rows);
   const limit = b.profile.industryCode === "701201" || /부동산임대|과세유흥/.test(activity(b)) ? 48_000_000 : year < 2023 ? 80_000_000 : 104_000_000;
@@ -117,7 +118,7 @@ export function simpleVat(book: Book) {
   if (!book.profile.openDate && total >= minMonths * 4_000_000 && total < 48_000_000 && !book.entries.some(e => !e.check && e.date < year + "-01-01"))
     blocked.push("납부 면제를 판단하려면 개업일이 필요해요.");
   const review: string[] = [];
-  if (book.entries.some(e => e.date.startsWith(year + "-") && e.check)) review.push("확인 중인 거래는 합계에서 뺐어요.");
+  if (book.entries.some(e => e.date.startsWith(year + "-") && needsCheck(e))) review.push("확인 중인 거래는 합계에서 뺐어요.");
   if (invoiced.some(e => e.electronic)) notes.push("전자세금계산서 발급 공제는 전송 기한과 공제신고서를 확인한 뒤 (20)에 적어 주세요.");
   const prepaid = book.answers.vatPrepaid ?? 0;
   const notice = book.docs.some(d => d.applied?.key === "vatPrepaid" && !d.applied.half && d.applied.year === year);

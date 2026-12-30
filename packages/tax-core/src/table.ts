@@ -1,4 +1,4 @@
-import { isSalesReport, salesTable, settlementWarning, type SalesInfo } from "./sales";
+import { cardUse, isSalesReport, salesTable, settlementWarning, type SalesInfo } from "./sales";
 import type { Direction, Evidence } from "./model";
 import { formatBizNo, isBizNo, parseDate, parseWon } from "./parse";
 
@@ -148,6 +148,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
   if (/매출|판매내역/.test(label) || /매출일자|매출금액/.test(headerText)) fileDirection = "sale";
   if (/매입|사용내역|이용내역|지출|이용대금명세서|카드청구명세서|카드이용명세서/.test(key(label))) fileDirection = "purchase";
 
+  if (fileDirection === null && cardUse(headerText)) fileDirection = "purchase";
   if (cashSales || merchantSales) fileDirection = "sale";
   const result: TableRow[] = [];
   const headingLines = rows.slice(0, header.index).map(row => row.map(key).join(" "));

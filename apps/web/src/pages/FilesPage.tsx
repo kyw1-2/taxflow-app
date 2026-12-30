@@ -7,6 +7,7 @@ import {
   type DeductCategory, type DeductItem, type Doc, type Entry, type Pay,
   ACCOUNTS, DEDUCT_CATEGORIES, DEDUCT_LABEL, DOC_LABEL, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, itemLabel, itemStatus, vatStatus,
   giftDecision, GIFT_SOURCE, RENTAL_CASE,
+  needsCheck,
 } from "@taxflow/tax-core";
 import { useBox, useUndo } from "../lib/box";
 import { comma, day, monthOf, toNumber, won } from "../lib/format";
@@ -53,7 +54,7 @@ function ZoomImage({ url, name }: { url: string; name: string }) {
 }
 
 type ReviewRow = Entry | Pay | DeductItem;
-const needsReview = (row: ReviewRow) => !!row.check || ("use" in row && row.use === "ask");
+const needsReview = (row: ReviewRow) => needsCheck(row) || ("use" in row && row.use === "ask");
 const manualOnly = (entry: Entry) => entry.manual && !entry.docIds.length;
 const saleOverlap = (entry: Entry) => manualOnly(entry) && entry.direction === "sale" && entry.check?.includes("올린 매출");
 
@@ -74,7 +75,7 @@ function useReviews(rows: ReviewRow[], docs: Doc[]) {
   useEffect(() => {
     if (order && !row) { setOrder(null); toast.success("확인을 모두 마쳤어요"); }
   }, [order, row]);
-  const sheet = !row ? null : "merchant" in row && !row.check
+  const sheet = !row ? null : "merchant" in row && !needsCheck(row)
     ? <EntrySheet key={row.id} entry={row} onClose={close} remaining={ids.length} />
     : <ReviewSheet key={row.id} row={row} docs={docs} onClose={close} remaining={ids.length} />;
   return { start, sheet };
@@ -218,7 +219,7 @@ function EntrySheet({ entry, onClose, remaining }: { entry: Entry; onClose: () =
       <aside><Original docs={book.docs.filter((doc) => entry.docIds.includes(doc.id))} /></aside>
       <div className="review-form">
       <p className="sheet-amount">{won(entry.total)}</p>
-      <p className="note">{entry.reason}</p>
+      <p className="note">{entry.check ?? entry.reason}</p>
       {!sale && (
         <>
           <Segmented label="누가 쓴 돈인가요" value={entry.use === "ask" ? null : entry.use} onChange={(use) => void patch({ use })} options={[{ value: "business", label: "업무용" }, { value: "personal", label: "개인용" }]} />
@@ -409,6 +410,7 @@ const EntryRow = memo(function EntryRow({ entry, year, deductible, choose }: {
       <span className="row-side">
         <b className={sale ? "plus" : undefined}>{sale ? "+" : ""}{won(entry.total)}</b>
         {needsReview(entry) ? <span className="tag warn">{saleOverlap(entry) ? "중복 확인" : entry.check ? "원본 확인" : "용도 확인"}</span>
+          : entry.check ? <span>이미 포함</span>
           : !entry.date.startsWith(`${year}-`) ? <span>다른 연도 · 제외</span>
           : !sale && deductible !== null && <span className={deductible ? "ok" : undefined}>{deductible ? `공제 ${won(entry.vat)}` : "공제 안 됨"}</span>}
       </span>
