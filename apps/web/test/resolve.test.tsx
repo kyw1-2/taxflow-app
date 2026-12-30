@@ -217,3 +217,21 @@ it("개업 전 연도에는 없는 서식으로 보내지 않는다", () => {
   b.period={year:2026,half:1};
   expect(businessForms(b)[0]!.result?.amount).toBe(50_000_000);
 });
+
+it("이미 확인한 급여·기납부액을 다시 확인하라고 하지 않는다",()=>{
+  pay("payslip",3_000_000);
+  pay("freelance",5_000_000);
+  const b=box.personal;
+  expect(calculatePersonal(b).reviewReasons.join()).toContain("연환산");
+  b.answers.gross=40_000_000;
+  b.answers.withheld=1_000_000;
+  const after=calculatePersonal(b);
+  expect(after.withheld).toBe(1_150_000);
+  expect(after.reviewReasons.join()).not.toMatch(/연환산|합산 신고의 기납부/);
+});
+
+it("올해 수입만으로 경비율이 제외되면 직전 연도 답을 다시 요구하지 않는다",()=>{
+  pay("freelance",75_000_000);
+  expect(screen("/forms/income-simple")).not.toContain('href="/settings#bigFreelance"');
+  expect(screen("/forms/income-simple")).toContain('href="/files"');
+});

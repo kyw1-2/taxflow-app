@@ -694,7 +694,12 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const add = (key: "gross" | "tax" | "pension" | "health" | "employment") =>
     Math.round(wages.reduce((acc, pay) => acc + pay[key], 0) * scale);
   const gross = yearly.length ? add("gross") : answers.gross ?? add("gross");
-  if (!yearly.length && months > 0 && months < 12) reviewReasons.add(`급여명세서 ${months}개월분을 연환산했어요. 연간 원천징수영수증과 대조해 주세요.`);
+  if (!yearly.length && months > 0 && months < 12) {
+    if (answers.gross == null) reviewReasons.add(`급여명세서 ${months}개월분을 연환산했어요. 연간 원천징수영수증과 대조해 주세요.`);
+    else if (answers.withheld == null && add("tax")) reviewReasons.add("급여에서 뗀 소득세를 연환산했어요. 실제 낸 금액을 확인해 주세요.");
+    if (answers.gross != null && (add("pension") || add("health") || add("employment")))
+      reviewReasons.add("급여명세서의 보험료는 연환산했어요. 연간 원천징수영수증과 대조해 주세요.");
+  }
   if (yearly.length > 1) reviewReasons.add("근무처별 원천징수영수증에 전 직장 소득이 중복 합산됐는지 확인해 주세요.");
   const free = pays.filter((pay) => pay.kind === "freelance");
   const freelance = free.reduce((acc, pay) => acc + pay.gross, 0);
@@ -706,12 +711,14 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const wageIncome = gross - wageDeduction(gross);
   const simpleOk = answers.bigFreelance !== true && freelance < 75_000_000;
   if (freelance > 0) {
-    if (!simpleOk) reviewReasons.add("단순경비율 대상이 아니어서 경비를 반영하지 않았어요. 장부 또는 기준경비율을 확인해 주세요.");
+    if (!simpleOk) reviewReasons.add(freelance >= 75_000_000
+      ? "해당 연도 수입으로 단순경비율 대상에서 제외했어요. 장부 또는 기준경비율을 확인해 주세요."
+      : "단순경비율 대상이 아니어서 경비를 반영하지 않았어요. 장부 또는 기준경비율을 확인해 주세요.");
     else {
       if (!FREELANCE_CODES.some(({ code }) => code === answers.freelanceCode) || answers.bigFreelance == null) reviewReasons.add("업종과 직전 연도 수입을 확인하기 전까지 단순경비율 적용은 추정이에요.");
       if (year !== RATE_NOTICE.year) reviewReasons.add(`${year}년 귀속 경비율 대신 ${RATE_NOTICE.year}년 경비율로 추정했어요.`);
     }
-    if (gross > 0 && (!yearly.length || yearly.some((pay) => pay.settledTax == null))) reviewReasons.add("합산 신고의 기납부세액은 연말정산한 근로소득 결정세액과 대조해 주세요.");
+    if (gross > 0 && (!yearly.length ? answers.withheld == null : yearly.some((pay) => pay.settledTax == null))) reviewReasons.add("합산 신고의 기납부세액은 연말정산한 근로소득 결정세액과 대조해 주세요.");
   }
   const freelanceExpense = simpleOk ? simpleExpense(freelance, answers.freelanceCode) : 0;
   const freelanceIncome = freelance - freelanceExpense;

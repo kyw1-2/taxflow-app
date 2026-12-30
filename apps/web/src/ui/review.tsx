@@ -23,6 +23,8 @@ function personalTarget(note: string, annualPay: boolean): Target | undefined {
   if (/^단순경비율 대상/.test(note)) return ["/settings#bigFreelance", "직전 연도 수입 확인"];
   if (/^근로소득 전액/.test(note)) return ["/settings#smallCompany", "중소기업 감면 확인"];
   if (/^월세는/.test(note)) return ["/settings#noHouse", "무주택 여부 확인"];
+  if (/^해당 연도 수입으로|^급여명세서의 보험료/.test(note)) return ["/files", "소득 자료 확인"];
+  if (/^급여에서 뗀 소득세/.test(note)) return ["/settings#withheld", "이미 낸 소득세 확인"];
   if (/^급여명세서/.test(note)) return ["/settings#gross", "실제 연봉 입력"];
   if (/^합산 신고/.test(note) && !annualPay) return ["/settings#withheld", "이미 낸 소득세 확인"];
   if (/^근무처별|^합산 신고|체육시설|문화체육 합계|^일반 기부금/.test(note)) return ["/files", "소득·공제 자료 확인"];
