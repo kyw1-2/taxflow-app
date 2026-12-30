@@ -7,8 +7,9 @@ import {
   type DeductCategory, type DeductItem, type Doc, type Entry, type Pay,
   ACCOUNTS, DEDUCT_CATEGORIES, DEDUCT_LABEL, DOC_LABEL, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, itemLabel, itemStatus, unconfirmedCulture, vatStatus,
   giftDecision, GIFT_SOURCE, RENTAL_CASE,
-  isSaleOverlap, needsCheck, SALES_INCLUDED,
+  isSaleOverlap, needsCheck, REFUND_CHECK, SALES_INCLUDED,
 } from "@taxflow/tax-core";
+import { useUpload } from "../lib/upload";
 import { useBox, useUndo } from "../lib/box";
 import { comma, day, monthOf, toNumber, won } from "../lib/format";
 import { homeCashMonths, inHomeCash } from "../lib/sales";
@@ -114,6 +115,7 @@ function ReviewSheet({ row, docs, onClose, remaining }: { row: ReviewRow; docs: 
   const remove = useDelete(onClose);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const { pick, busy: uploading } = useUpload();
   const [supply, setSupply] = useState("supply" in row ? row.supply : 0);
   const [vat, setVat] = useState("vat" in row ? row.vat : 0);
   const name = "merchant" in row ? row.merchant : "payer" in row ? row.payer : row.name;
@@ -154,7 +156,11 @@ function ReviewSheet({ row, docs, onClose, remaining }: { row: ReviewRow; docs: 
         ? `판매대행 ${won(row.total)}은 앱 매출과 겹칠 수 있어요. 같은 매출이면 앱 내역만 남기세요.` : row.check}</p>
       <div className="review-pair">
       <aside><Original docs={docs.filter((doc) => row.docIds.includes(doc.id))} /></aside>
-      <form onSubmit={save} className="review-form" onKeyDown={e => {
+      {"amount" in row && row.check === REFUND_CHECK ? <div className="review-form">
+        <p>{row.date} · {won(row.amount)}</p>
+        <button type="button" className="button" disabled={!!uploading} onClick={() => { onClose(); pick(); }}>원승인 내역 올리기</button>
+        <button type="button" className="button danger" onClick={() => void remove(url, "이 내역을")}>이 내역 지우기</button>
+      </div> : <form onSubmit={save} className="review-form" onKeyDown={e => {
         if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !busy) { e.preventDefault(); e.currentTarget.requestSubmit(); }
       }}>
         {"merchant" in row ? <div className="review-fields">
@@ -187,7 +193,7 @@ function ReviewSheet({ row, docs, onClose, remaining }: { row: ReviewRow; docs: 
         {error && <p role="alert" className="alert">{error}</p>}
         <button type="submit" className="button" disabled={busy} aria-keyshortcuts="Control+Enter Meta+Enter">{overlap ? "따로 판 돈이에요 · 계산에 넣기" : agency ? "대행 합계로 계산하기" : "원본과 대조했어요"}</button>
         <button type="button" className="button danger" disabled={busy} onClick={() => void remove(url, "이 내역을")}>{overlap || agency ? "같은 거래예요 · 이 줄 지우기" : "이 내역 지우기"}</button>
-      </form>
+      </form>}
       </div>
     </Sheet>
   );
