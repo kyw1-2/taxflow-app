@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { inflateRawSync } from "node:zlib";
+import { crc32, inflateRawSync } from "node:zlib";
 import * as XLSX from "xlsx";
 import type { Cell } from "@taxflow/tax-core";
 import { REPO_ROOT } from "./store";
@@ -307,15 +307,29 @@ async function readPdf(buffer: Buffer, passwords: string[]): Promise<ReadResult>
 
 // ZIP 목록의 크기뿐 아니라 실제로 풀리는 바이트 수도 제한한다.
 function checkArchive(data: Buffer) {
-  if (data.readUInt16LE(0) !== 0x4b50) return;
+  if (data.readUInt16LE(0) !== 0x4b50 || data[2] >= 9 || data[3] >= 9) return;
   const limit = 64 * 1024 * 1024;
   const bad = new ReadError("엑셀 압축 크기가 너무 크거나 손상됐어요. 시트를 나눠 다시 저장해 주세요.");
   try {
     const end = data.lastIndexOf(Buffer.from("504b0506", "hex"));
     if (end < 0 || end + 22 + data.readUInt16LE(end + 20) !== data.length) throw bad;
     const count = data.readUInt16LE(end + 10);
-    if (!count || count > 2048) throw bad;
-    let pos = data.readUInt32LE(end + 16);
+    const directory = data.readUInt32LE(end+16);
+    // SheetJS는 디스크별 개수와 로컬 헤더, ZIP64 추가 필드도 사용한다.
+    if (!count || count > 2048 || data.readUInt32LE(end+4) || count !== data.readUInt16LE(end+8) ||
+        directory + data.readUInt32LE(end+12) !== end) throw bad;
+    function extra(at: number, length: number, size: number, packed: number) {
+      const stop = at+length;
+      while (at < stop) {
+        const id = data.readUInt16LE(at), bytes = data.readUInt16LE(at+2);
+        if (at+4+bytes > stop) throw bad;
+        if (id===1 && (bytes<16 || data.readBigUInt64LE(at+4)!==BigInt(size) ||
+            data.readBigUInt64LE(at+12)!==BigInt(packed))) throw bad;
+        at += bytes+4;
+      }
+    }
+    const spans: [number,number][] = [];
+    let pos = directory;
     let total = 0;
     for (let i = 0; i < count; i++) {
       if (data.readUInt32LE(pos) !== 0x02014b50) throw bad;
@@ -327,15 +341,25 @@ function checkArchive(data: Buffer) {
       if (total > limit || data.readUInt32LE(local) !== 0x04034b50 ||
           data.readUInt16LE(local + 8) !== method || data.readUInt32LE(local + 22) > size ||
           data.readUInt32LE(local + 18) > compressed) throw bad;
-      const start = local + 30 + data.readUInt16LE(local + 26) + data.readUInt16LE(local + 28);
-      if (start + compressed > end) throw bad;
-      if (method === 8) {
-        const raw = inflateRawSync(data.subarray(start, start + compressed), { maxOutputLength: size + 1 });
-        if (raw.length !== size) throw bad;
-      } else if (method !== 0 || size !== compressed) throw bad;
+      const flags = data.readUInt16LE(pos+8);
+      const length = data.readUInt16LE(pos+28);
+      const checksum = data.readUInt32LE(pos+16);
+      if (flags & 0x2041 || flags !== data.readUInt16LE(local+6) || length !== data.readUInt16LE(local+26) ||
+          !data.subarray(local+30,local+30+length).equals(data.subarray(pos+46,pos+46+length))) throw bad;
+      if (!(flags & 8) && (data.readUInt32LE(local+14)!==checksum ||
+          data.readUInt32LE(local+18)!==compressed || data.readUInt32LE(local+22)!==size)) throw bad;
+      const start = local + 30 + length + data.readUInt16LE(local+28);
+      if (start + compressed > directory || (method!==8 && method!==0)) throw bad;
+      extra(pos+46+length,data.readUInt16LE(pos+30),size,compressed);
+      extra(local+30+length,data.readUInt16LE(local+28),size,compressed);
+      spans.push([local,start+compressed]);
+      const bytes = data.subarray(start,start+compressed);
+      const raw = method===8 ? inflateRawSync(bytes,{maxOutputLength:size+1}) : bytes;
+      if (raw.length!==size || crc32(raw)!==checksum) throw bad;
       pos += 46 + data.readUInt16LE(pos + 28) + data.readUInt16LE(pos + 30) + data.readUInt16LE(pos + 32);
     }
-    if (pos !== end) throw bad;
+    spans.sort((a,b)=>a[0]-b[0]);
+    if (pos !== end || spans.some(([start],i)=>i>0 && start<spans[i-1]![1])) throw bad;
   } catch { throw bad; }
 }
 
@@ -403,7 +427,9 @@ function readTable(buffer: Buffer, ext: string, passwords: string[]): Cell[][][]
       } catch {
         text = new TextDecoder("euc-kr").decode(buffer); // 카드사 CSV는 아직 CP949가 많다.
       }
-      book = XLSX.read(text.replace(/^\uFEFF/, ""), { type: "string", raw: true });
+      text = text.replace(/^\uFEFF/, "");
+      if (/^PK[\x00-\x08]{2}/.test(text)) throw new ReadError("엑셀 파일은 원래 형식으로 올려 주세요.");
+      book = XLSX.read(text, { type: "string", raw: true });
     } else {
       if (buffer.subarray(0,8).equals(Buffer.from("d0cf11e0a1b11ae1","hex")) &&
           buffer.includes(Buffer.from("EncryptedPackage","utf16le"))) {
