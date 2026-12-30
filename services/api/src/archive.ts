@@ -11,7 +11,7 @@ function filename(bytes: Buffer, flags: number) {
   try { return utf8.decode(bytes).normalize("NFC"); }
   catch {
     if (flags & 0x800) throw invalid();
-    return korean.decode(bytes).normalize("NFC");
+    try { return korean.decode(bytes).normalize("NFC"); } catch { throw invalid(); }
   }
 }
 export interface Member {
