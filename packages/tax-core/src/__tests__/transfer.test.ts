@@ -156,3 +156,24 @@ it("새 버전 폴더를 처음 켜면 가장 최근 장부를 복사하고 예�
   expect(await inheritLedger(root, data)).toBeNull();
   expect(await inheritLedger(path.join(dir, "내 폴더"), path.join(dir, "내 폴더", ".data"))).toBeNull();
 });
+
+it.each(["카드","현금영수증"])("%s 매출과 직접 적은 월 합계는 순서와 무관하게 한 번만 계산", async kind => {
+  await send("POST","/api/mode",{mode:"business"});
+  for (const first of [true,false]) {
+    await send("POST","/api/clear",{mode:"business"});
+    const add = () => write({date:"2025-09-30"});
+    if (first) await add();
+    const {state} = (await sendFile("/api/documents",kind+"매출.csv",
+      table("2025-09-10,거래처,50000,5000,55000,12345678\n2025-09-12,거래처,50000,5000,55000,12345679").replace("카드",kind))).json();
+    if (!first) await add();
+    const manual = (await business()).entries.find(e=>e.manual)!;
+    expect(manual.check).toContain("이미 들어");
+    await send("PATCH","/api/entries/"+manual.id,{merchant:"월 합계"});
+    const b = await business();
+    expect(calculateIncome(b).revenue).toBe(100000);
+    expect(calculateVat(b).lines["3"]?.vat).toBe(10000);
+    expect(calculateVat(b).lines["4"]?.vat).toBe(0);
+    await send("DELETE","/api/documents/"+state.business.docs[0].id);
+    expect(calculateVat(await business()).lines["4"]?.vat).toBe(10000);
+  }
+});
