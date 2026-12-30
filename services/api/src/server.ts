@@ -263,7 +263,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     const action = actionFor(visitor);
     const results: UploadResult[] = [];
     for (const file of files) {
-      if (file.source === "card" && !await looksLikeTable(file)) continue;
+      if (file.source !== "hometax" && !await looksLikeTable(file)) continue;
       const rows = await ingestUpload(visitor, { name: file.name, buffer: file.buffer, password }, mode, action);
       if (rows.some(row => row.reason === "password")) keepLocked(file, mode);
       results.push(...rows);

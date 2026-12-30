@@ -452,7 +452,9 @@ export async function hometax({ page, base, state, today, seed, api, look, downl
   const receive = `${base}/api/hometax/receive`;
   const put = `${base}/api/hometax`;
   const cash = day => `현금영수증 매입내역\n매입일시,가맹점명,공급가액,부가세,매입금액,승인번호\n${year}-08-${day} 10:00:00,합성마트,20000,2000,22000,1002003${day}\n`;
-  const drop = (name, data) => writeFile(path.join(downloads, name), data);
+  const { downloadFixture } = await import("../../../packages/tax-core/src/__tests__/download-fixture.mjs");
+  const drop = (name, data) => downloadFixture(path.join(downloads, name), data,
+    name.startsWith("합성카드") ? "https://www.shinhancard.com/report" : "https://hometax.go.kr/excel");
   const visit = hidden => page.evaluate(hidden => {
     Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
     document.dispatchEvent(new Event("visibilitychange"));

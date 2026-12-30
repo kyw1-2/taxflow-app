@@ -10,3 +10,12 @@
 - [토스플레이스 매출 리포트](https://guide.tossplace.com/operate/sales-report). 실매출을 기준으로 일별 결제수단과 대조한다. 현금영수증 여부나 간편결제의 결제수단이 불분명하면 확인한다.
 - [부가가치세법 제29조 제7항](https://www.law.go.kr/법령/부가가치세법/제29조). 일반과세자의 과세분으로 확인된 공급대가는 직접 입력과 같은 원 단위 처리로 공급가액과 세액을 구분한다. 월별 자료는 기간 정렬용으로 월말에 기록한다.
 - [배민외식업광장 부가세 신고자료 조회](https://ceo.baemin.com/guide/6285)와 [매출구분 예시](https://ceoimg.cdn.baemin.com/ceoimg-ym4g/i/2025/3/4/01jnfbrf2p6z0s302760dv9311.png). 매출구분별 공급가액과 부가세를 합계와 대조한다. 상점 부담 할인은 이미 제외돼 있다. 현장 현금은 현금영수증 발행 여부를 직접 확인한다. 수수료 매입은 세금계산서로 처리한다.
+
+## 자동 수신을 허용한 판매자 사이트
+
+- [배민셀프서비스](https://ceo.baemin.com/guide/6285)에서 연결하는 self.baemin.com
+- [쿠팡이츠 사장님 포털](https://store.coupangeats.com/)의 store.coupangeats.com
+- [스마트스토어센터 도움말](https://help.sell.smartstore.naver.com/faq/content.help?faqId=4904)에서 연결하는 sell.smartstore.naver.com
+- [토스페이먼츠 개발자센터](https://docs.tosspayments.com/resources/glossary/dashboard)에서 연결하는 app.tosspayments.com
+
+토스포스는 [매출 리포트 안내](https://guide.tossplace.com/operate/sales-report)에서 다운로드하는 웹사이트 주소까지 확인되지 않아 직접 올리기를 사용한다.
