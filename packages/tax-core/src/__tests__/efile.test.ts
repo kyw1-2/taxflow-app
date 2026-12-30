@@ -1,0 +1,113 @@
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { calculateVat, createDemoBook, simpleVat, type Book, type Entry } from "@taxflow/tax-core";
+
+// 모두 지어낸 값이다.
+let efile: typeof import("../../../../services/api/src/efile");
+let dir: string;
+const today = "2027-01-20";
+
+function demo(change: (book: Book) => void = () => undefined): Book {
+  const book = createDemoBook("2026-12-30");
+  Object.assign(book.profile, { bizNo: "120-81-47521", industryCode: "552101", phone: "042-000-0000" });
+  Object.assign(book.answers, { consumerFacing: true, vatPrepaid: 0 });
+  for (const entry of book.entries) {
+    if (entry.use === "ask") entry.use = "business";
+    if (entry.evidence === "card" && entry.direction === "purchase") entry.registered = true;
+  }
+  change(book);
+  return book;
+}
+let id = 0;
+const buy = (book: Book, over: Partial<Entry>) => {
+  const like = book.entries.find(entry => entry.direction === "purchase" && entry.use === "business")!;
+  book.entries.push({ ...like, id: `x${id++}`, date: "2026-10-05", supply: 100_000, vat: 10_000, total: 110_000, account: "supplies",
+    evidence: "tax_invoice", electronic: true, merchant: "합성상사", merchantNo: "1208147521", cardNo: undefined, registered: undefined, vatBlocked: undefined, check: undefined, ...over });
+};
+const build = (book: Book) => efile.buildEfile(book, today);
+/** 만든 파일을 국세청 규격대로 다시 읽는다. */
+const read = (file: string): { record: string; fields: Record<string, unknown> }[] => JSON.parse(execFileSync("python3", ["-I", "-B", "-c", `
+import sys, json; sys.path.insert(0, sys.argv[1]); import krvat
+print(json.dumps(krvat.parse(open(sys.argv[2], "rb").read())["records"], default=str))`, path.resolve(__dirname, "../../../../vendor/krvat"), file], { encoding: "utf8" }));
+
+beforeAll(async () => {
+  dir = mkdtempSync(path.join(os.tmpdir(), "taxflow-efile-"));
+  process.env.TAXFLOW_DATA_DIR = dir;
+  efile = await import("../../../../services/api/src/efile");
+  await efile.saveEfileSettings({ ownerIdNo: "900101-1234567", hometaxId: "demo1234", premises: { owned: false, tables: 8, chairs: 24, employees: 1 } });
+});
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+it("신고 파일의 칸이 TaxFlow 계산과 같고, 같은 날 다시 만들면 바꾼다", async () => {
+  const book = demo(), vat = calculateVat(book);
+  const made = await build(book);
+  expect(made).toMatchObject({ filename: "120814752120270120.101", payable: vat.payable });
+  const main = read(made.path).find(row => row.record === "I103200.17")!.fields;
+  expect(Number(main["차감납부할세액"])).toBe(vat.payable);
+  expect(Number(main["과세표준금액"])).toBe(vat.lines["9"]!.supply);
+  expect(statSync(made.path).mode & 0o777).toBe(0o600);
+  const more = await build(demo(next => buy(next, {})));
+  expect(more.path).toBe(made.path);
+  expect(more.payable).toBe(vat.payable - 10_000);
+  expect(readdirSync(path.dirname(made.path))).toEqual([made.filename]);
+  expect(existsSync(path.resolve(__dirname, "../../../../vendor/krvat/krvat/__pycache__"))).toBe(false);
+});
+
+it("등록하지 않은 카드, 종이·면세 계산서, 불공제와 장비를 사실대로 적는다", async () => {
+  const book = demo(next => {
+    next.answers.vehicle = "passenger";
+    buy(next, { evidence: "card", electronic: undefined, cardNo: "9410-1234-5678-9012", merchant: "합성문구" });
+    buy(next, { electronic: false, merchant: "가나다라마바사아자차카타파하거너더러" });
+    buy(next, { evidence: "invoice", vat: 0, total: 100_000 });
+    buy(next, { account: "entertain" });
+    buy(next, { account: "vehicle" });
+    buy(next, { account: "asset", supply: 3_000_000, vat: 300_000, total: 3_300_000 });
+  });
+  const vat = calculateVat(book), text = readFileSync((await build(book)).path).toString("latin1");
+  expect(vat.lines["17"]!.vat).toBe(20_000);
+  // 카드번호가 그대로 남는다. 등록 카드 합계에 섞으면 나오지 않는다.
+  expect(text).toContain("9410123456789012");
+});
+
+it("사실대로 적을 수 없는 자료는 이유를 말하고 멈춘다", async () => {
+  const stops: [RegExp, (book: Book) => void][] = [
+    [/카드번호나 가맹점.*합성문구/, book => buy(book, { evidence: "card", cardNo: "9410-****-****-9012", merchant: "합성문구" })],
+    [/거래처 사업자등록번호.*합성종이/, book => buy(book, { electronic: false, merchant: "합성종이", merchantNo: undefined })],
+    [/까닭을 정하지 못한.*합성의문/, book => buy(book, { vatBlocked: "공제 대상이 아니에요.", merchant: "합성의문" })],
+    [/먼저 채워 주세요: .*업종코드/, book => { book.profile.industryCode = ""; }],
+  ];
+  for (const [message, change] of stops) await expect(build(demo(change))).rejects.toThrow(message);
+  await expect(efile.buildEfile(demo(), "2026-12-30")).rejects.toThrow("1월 1일부터 만들 수 있어요");
+  await expect(efile.buildEfile(demo(), "2027-02-10")).rejects.toThrow("신고 기한");
+  await expect(build(demo(book => { book.profile.taxpayer = "exempt"; }))).rejects.toThrow("면세사업자");
+});
+
+it("간이과세자는 1년치 .102를 만든다", async () => {
+  const book = demo(next => {
+    next.profile.taxpayer = "simplified";
+    next.profile.openDate = "2024-03-02";
+    next.answers.consumerFacing = true;
+    next.entries = next.entries.filter(entry => entry.evidence !== "tax_invoice" && entry.evidence !== "invoice" && entry.date >= "2026-01-01");
+  });
+  const made = await build(book);
+  expect(made.filename).toBe("120814752120270120.102");
+  expect(made.payable).toBe(simpleVat(book).payable);
+});
+
+it("긴 이름은 글자를 깨지 않고 칸 크기에 맞춘다", () => {
+  expect(efile.fit("가나다라마바사 아자", 15)).toBe("가나다라마바사");
+  expect(efile.fit("  A 가 나 ", 6)).toBe("A 가");
+});
+
+it("주민등록번호는 돌려주지 않고, 지우면 파일까지 사라진다", async () => {
+  await build(demo());
+  const view = await efile.efileView(demo());
+  expect(view).toMatchObject({ ownerIdSet: true, hometaxId: "demo1234", askPremises: true, ready: true });
+  expect(JSON.stringify(view)).not.toContain("900101");
+  await efile.forgetEfile();
+  expect(readdirSync(dir)).toEqual([]);
+  await expect(build(demo())).rejects.toThrow("주민등록번호와 홈택스 아이디");
+});

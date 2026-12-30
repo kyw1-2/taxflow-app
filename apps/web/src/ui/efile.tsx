@@ -1,0 +1,114 @@
+import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { Download } from "lucide-react";
+import { toast } from "sonner";
+import { call, useBox } from "../lib/box";
+
+interface Premises { owned: boolean; tables: number; chairs: number; employees: number }
+interface View {
+  ownerIdSet: boolean; hometaxId: string; premises: Premises | null; askPremises: boolean; ready: boolean;
+  /** 지금 만들 수 없는 까닭 */
+  block: string | null;
+  step: "idle" | "login" | "menu" | "attached" | "closed" | "late";
+  made?: { filename: string; notes: string[]; problem: string | null };
+}
+
+const STEP: Record<View["step"], string> = {
+  idle: "",
+  login: "열린 창에서 홈택스에 로그인해 주세요. 로그인하면 파일을 이어서 넣어요.",
+  menu: "파일변환신고 화면을 여는 중이에요. 넘어가지 않으면 열린 창에서 파일변환신고를 눌러 주세요.",
+  attached: "파일을 넣었어요. 열린 창에서 형식검증, 내용검증을 거쳐 제출해야 신고가 끝나요.",
+  closed: "홈택스 창이 닫혔어요. 다시 올리거나 파일을 받아 직접 올릴 수 있어요.",
+  late: "15분 동안 화면을 찾지 못해 멈췄어요. 다시 올리거나 파일을 받아 직접 올릴 수 있어요.",
+};
+const BY_HAND = "받은 파일을 홈택스 → 부가가치세 신고 → 파일변환신고에 올리세요.";
+const messageOf = (error: unknown) => error instanceof Error ? error.message : "처리하지 못했어요.";
+
+/** 부가세 신고 파일을 만들어 홈택스 창에 넣는다. 처음 한 번만 신고 파일에 꼭 필요한 값을 묻는다. */
+export function EfilePanel() {
+  const { box } = useBox();
+  const [view, setView] = useState<View | null>(null);
+  const [busy, setBusy] = useState<"send" | "file" | "forget" | null>(null);
+  const [problem, setProblem] = useState("");
+  const [filled, setFilled] = useState(false);
+  const load = useCallback(() => call<View>("GET", "/api/efile", undefined, box.mode)
+    .then(next => setView(now => ({ ...next, made: now?.made }))).catch(() => undefined), [box.mode]);
+  // 장부가 바뀌면 만들 수 있는지도 다시 본다. 앞서 만든 파일은 옛 숫자라 내려받지 않게 한다.
+  useEffect(() => { setView(now => now && { ...now, made: undefined }); void load(); }, [box.business, load]);
+  const running = view?.step === "login" || view?.step === "menu";
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(() => void load(), 2000);
+    return () => clearInterval(timer);
+  }, [running, load]);
+  if (!view) return null;
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const send = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") !== "file";
+    const form = new FormData(event.currentTarget);
+    const text = (name: string) => String(form.get(name) ?? "").trim();
+    setBusy(send ? "send" : "file");
+    setProblem("");
+    try {
+      const next = await call<View>("POST", "/api/efile", {
+        send,
+        ...(view.ready ? {} : {
+          ...(view.ownerIdSet ? {} : { ownerIdNo: text("ownerIdNo") }), hometaxId: text("hometaxId"),
+          ...(view.askPremises ? { premises: { owned: text("owned") === "own", tables: Number(text("tables")), chairs: Number(text("chairs")), employees: Number(text("employees")) } } : {}),
+        }),
+      }, box.mode);
+      setView(next);
+      if (!send) location.assign(`/api/efile/${next.made!.filename}`);
+    } catch (error) {
+      setProblem(messageOf(error));
+      await load();
+    }
+    setBusy(null);
+  };
+  const forget = async () => {
+    setBusy("forget");
+    try {
+      setView(await call<View>("DELETE", "/api/efile", undefined, box.mode));
+      setProblem("");
+      setFilled(false);
+      toast.success("주민등록번호와 신고 파일을 지웠어요");
+    } catch (error) { setProblem(messageOf(error)); }
+    setBusy(null);
+  };
+  const { made, step, block, ready } = view;
+  const saved = view.ownerIdSet || !!view.hometaxId;
+  return <section className="card efile" aria-label="홈택스에 올리기">
+    <h2>홈택스에 올리기</h2>
+    {block ? <p className="note">{block}</p> : <>
+      <p className="note">신고 숫자를 파일로 만들어 홈택스에 넣어요. 로그인과 제출은 직접 해요.</p>
+      <form onSubmit={event => void submit(event)} onChange={event => setFilled(event.currentTarget.checkValidity())}>
+        {!ready && <>
+          <div className="grid tight pair">
+            {!view.ownerIdSet && <label className="field"><span>대표자 주민등록번호</span>
+              <input name="ownerIdNo" type="password" inputMode="numeric" autoComplete="off" required pattern="\d{6}-?\d{7}" maxLength={14} title="숫자 13자리" /></label>}
+            <label className="field"><span>홈택스 아이디</span>
+              <input name="hometaxId" defaultValue={view.hometaxId} autoComplete="off" autoCapitalize="none" spellCheck={false} required maxLength={20} pattern="[!-~]+" title="영문과 숫자" /></label>
+            {view.askPremises && <>
+              <label className="field"><span>사업장</span><select name="owned" defaultValue="rent"><option value="rent">빌린 곳</option><option value="own">내 소유</option></select></label>
+              {([["tables", "탁자 수"], ["chairs", "의자 수"], ["employees", "종업원 수"]] as const).map(([name, label]) => <label key={name} className="field"><span>{label}</span>
+                <input name={name} inputMode="numeric" autoComplete="off" required pattern="\d{1,5}" title="숫자" /></label>)}
+            </>}
+          </div>
+          <p className="note">신고 파일에 꼭 들어가는 값이에요. 이 컴퓨터에만 저장하고 다음부터 묻지 않아요.</p>
+        </>}
+        <div className="form-actions">
+          <button type="submit" value="send" className="button big" disabled={!!busy || running || (!ready && !filled)}>{busy === "send" ? "파일 만드는 중" : "홈택스에 올리기"}</button>
+          <button type="submit" value="file" className="button big quiet" disabled={!!busy || (!ready && !filled)}><Download size={20} aria-hidden /> 파일만 받기</button>
+        </div>
+      </form>
+    </>}
+    {problem && <p className="alert" role="alert">{problem}</p>}
+    <div role="status">
+      {made?.problem ? <p>{made.problem}</p> : (made || running) && <p>{STEP[step] || BY_HAND}</p>}
+      {made && (made.problem || step === "closed" || step === "late") && <><p className="note">{BY_HAND}</p>
+        <a className="button weak" href={`/api/efile/${made.filename}`}><Download size={18} aria-hidden /> 파일 받기</a></>}
+      {made?.notes.map(note => <p key={note} className="note">{note}</p>)}
+    </div>
+    {saved && <button type="button" className="text-link" disabled={!!busy} onClick={() => void forget()}>저장한 주민등록번호와 파일 지우기</button>}
+  </section>;
+}

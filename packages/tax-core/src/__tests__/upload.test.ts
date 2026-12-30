@@ -199,6 +199,18 @@ it("여러 시트의 월 합계와 일별 상세를 올려도 한 번만 계산�
   expect((await formFile("통합자료.xlsx", data)).json().results[0].status).toBe("same");
 });
 
+it("이름 바이트를 해독할 수 없는 ZIP은 저장 공간이 아니라 ZIP 오류로 알린다", async () => {
+  const {default: JSZip} = await import("jszip");
+  const zip = new JSZip();
+  zip.file("abcd.csv", header+"2025-09-09,테스트,33000,123400");
+  const data = await zip.generateAsync({type:"nodebuffer", compression:"DEFLATE"});
+  const from = Buffer.from("abcd.csv"), broken = Buffer.from([0x61, 0xff, 0x62, 0x63, 0x2e, 0x63, 0x73, 0x76]);
+  for (let at = data.indexOf(from); at >= 0; at = data.indexOf(from, at + 1)) broken.copy(data, at);
+  await mode("business");
+  const {results} = (await formFile("broken-name.zip", data)).json();
+  expect(results).toEqual([{ docId: null, name: "broken-name.zip", status: "failed", message: "ZIP이 손상됐거나 지원하지 않는 형식이에요." }]);
+});
+
 it("정산표가 있는 시트는 제외하고 같은 파일의 정상 매출만 반영", async () => {
   const XLSX = await import("xlsx");
   await mode("business");

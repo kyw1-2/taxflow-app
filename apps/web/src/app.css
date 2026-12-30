@@ -414,6 +414,10 @@ select, .choice-text {
 .form-result b { display: block; font-size: clamp(1rem, 15cqi, 2.25rem); line-height: 1.25; letter-spacing: -0.03em; color: var(--ink); font-variant-numeric: tabular-nums; }
 .form-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .form-actions .button { flex: 1 1 150px; }
+.efile form, .efile [role="status"] { display: grid; gap: 16px; }
+.efile [role="status"]:empty { position: absolute; }
+.efile [role="status"] .button { justify-self: start; }
+.efile .button.quiet:disabled { opacity: 0.55; }
 .form-side > .form-actions .quiet { background: var(--card); }
 .form-actions .only-small { display: none; }
 .card.form-paper { position: sticky; top: 76px; gap: 8px; padding: 12px; }

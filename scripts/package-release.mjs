@@ -88,6 +88,11 @@ cpSync(
 for (const folder of ["forms", "fonts"]) {
   cpSync(path.join(ROOT, "data", folder), path.join(appDir, "data", folder), { recursive: true });
 }
+// 홈택스 파일변환신고(.101/.102) 생성기. 파이썬 3.9 이상으로 돌고 인터넷을 쓰지 않는다.
+cpSync(path.join(ROOT, "vendor", "krvat"), path.join(appDir, "vendor", "krvat"), {
+  recursive: true,
+  filter: (source) => !source.includes(`${path.sep}__pycache__${path.sep}`) && !source.endsWith("__pycache__"),
+});
 
 /** 실행에 필요한 패키지만, 그 안에서도 쓰는 파일만 담는다. */
 const KEEP = {

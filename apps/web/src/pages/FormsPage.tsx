@@ -9,6 +9,7 @@ import { Deadline } from "../ui/deadline";
 import { materialTitle } from "../ui/materials";
 import { IncomeCorrection, ReviewLinks } from "../ui/review";
 import { UploadReportCard } from "../ui/upload";
+import { EfilePanel } from "../ui/efile";
 import { useUpload } from "../lib/upload";
 import { copiedCells, saveCells } from "../lib/copyProgress";
 import { CountButtons, MoneyForm, TextForm } from "../ui/base";
@@ -208,7 +209,7 @@ const routes: Record<string, [string, string]> = {
   deduction: ["편리한 연말정산 → 공제신고서 작성 → 회사에 제출", `${guide}2305&cntntsId=7706`],
 };
 
-function FilingPath({ form }: { form: FormView }) {
+function FilingPath({ form, hasFile }: { form: FormView; hasFile: boolean }) {
   if (form.estimateOnly) return null;
   const route = routes[form.id];
   if (!route) return <p className="note">{form.where}</p>;
@@ -217,7 +218,7 @@ function FilingPath({ form }: { form: FormView }) {
     <a className="text-link" href={route[1]} target="_blank" rel="noreferrer">국세청 안내</a>
   </p>
   <a className="button weak" href="https://hometax.go.kr" target="_blank" rel="noreferrer">홈택스 열기<ExternalLink size={18} aria-hidden /></a>
-  {form.id !== "deduction" && <p className="note">홈택스는 PDF를 신고서로 받지 않아요. 아래 숫자를 복사해 홈택스 칸에 붙여 넣으세요.</p>}</>;
+  {form.id !== "deduction" && <p className="note">{hasFile ? "직접 적으려면 아래 숫자를 복사해 홈택스 칸에 붙여 넣으세요." : "홈택스는 PDF를 신고서로 받지 않아요. 아래 숫자를 복사해 홈택스 칸에 붙여 넣으세요."}</p>}</>;
 }
 
 function Detail({ forms, form, stamp, missing, hasReport }: { forms: FormView[]; form: FormView; stamp: string; missing: Missing[]; hasReport: boolean }) {
@@ -226,6 +227,8 @@ function Detail({ forms, form, stamp, missing, hasReport }: { forms: FormView[];
   const kind = deadlineKind(form.id);
   const pending = form.missing.find(item => item.key === "ocr");
   const profile = missing.filter(item => item.kind === "profile");
+  const { box } = useBox();
+  const hasFile = !box.shared && (form.id === "vat" || form.id === "vat-simple");
   const print = () => {
     const target = frame.current;
     // 휴대폰처럼 미리보기가 없는 화면에서는 PDF를 새 창으로 연다.
@@ -242,8 +245,9 @@ function Detail({ forms, form, stamp, missing, hasReport }: { forms: FormView[];
           {form.result && <p className="form-result">{pending ? "확인 전 자료 제외 · 예상 " : form.estimateOnly ? "예상 " : ""}{form.result.label} <b>{won(form.result.amount)}</b></p>}
           {kind === "exempt-status" && <p>부가세는 없고 종합소득세는 따로 신고해요.</p>}
           <p className="note"><Deadline date={form.due} kind={kind} /></p>
-          <FilingPath form={form} />
+          <FilingPath form={form} hasFile={hasFile} />
         </header>
+        {hasFile && <EfilePanel />}
         {form.estimateOnly && <p className="alert">{form.id === "income-simple" ? `단순경비율을 쓸 수 없어 예상액만 보여 드려요. ${form.where}` : "신고서 작성에 필요한 내용을 아래에서 확인하세요."}</p>}
         <Remaining form={form} fields={missing} hasReport={hasReport} />
         {missing.length > 0 && (

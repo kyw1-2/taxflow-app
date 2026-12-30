@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import JSZip from "jszip";
@@ -1276,4 +1277,87 @@ export async function everyday({ page, base, state, seed, look }) {
   await page.getByText(/맞는 내용이 없어요/).waitFor();
   await page.getByRole("button", { name: "노란우산" }).waitFor();
   await look("everyday-law");
+}
+
+/** 부가세 신고 파일. 진짜 홈택스 대신 이 컴퓨터에 띄운 합성 화면에 넣는다. */
+export async function efile({ page, base, state, seed, look }) {
+  const { createServer } = await import("node:http");
+  const { closeHometax, uploadStep, uploadToHometax } = await import("../../../services/api/src/hometax-bridge.ts");
+  const book = state.business, now = Date.now;
+  // 2기 신고 기간의 하루로 옮긴다.
+  Date.now = () => Date.UTC(book.period.year + 1, 0, 20, 3);
+  const env = { TAXFLOW_CHROME_PATH: process.env.TAXFLOW_CHROME_PATH, TAXFLOW_CHROME_HEADLESS: process.env.TAXFLOW_CHROME_HEADLESS };
+  process.env.TAXFLOW_CHROME_PATH = "/없는/크롬";
+  Object.assign(book.period, { half: 2 });
+  Object.assign(book.profile, { bizNo: "120-81-47521", industryCode: "552101", phone: "042-000-0000" });
+  Object.assign(book.answers, { consumerFacing: true, vatPrepaid: 0 });
+  for (const entry of book.entries) {
+    if (entry.use === "ask") entry.use = "business";
+    if (entry.evidence === "card" && entry.direction === "purchase") entry.registered = true;
+  }
+  await seed();
+  let fake;
+  try {
+    assert.equal((await page.request.get(`${base}/api/forms/constructor.pdf`)).status(), 404);
+    await page.goto(`${base}/forms/vat`);
+    const card = page.getByRole("region", { name: "홈택스에 올리기", exact: true }), send = card.getByRole("button", { name: "홈택스에 올리기" });
+    await card.getByLabel("대표자 주민등록번호").fill("900101-1234567");
+    await look("efile-first", card);
+    assert.ok(await send.isDisabled());
+    await card.getByLabel("홈택스 아이디").fill("demo1234");
+    for (const [label, value] of [["탁자 수", "8"], ["의자 수", "24"], ["종업원 수", "1"]]) await card.getByLabel(label).fill(value);
+    const [download] = await Promise.all([page.waitForEvent("download"), card.getByRole("button", { name: "파일만 받기" }).click()]);
+    assert.match(download.suggestedFilename(), /^\d{18}\.101$/);
+    const file = await download.path();
+    assert.ok((await readFile(file)).length > 1000);
+    // 다음부터는 묻지 않고, 크롬이 없어도 만든 파일은 받을 수 있다.
+    await card.getByLabel("홈택스 아이디").waitFor({ state: "hidden" });
+    await send.click();
+    await card.getByText("크롬이나 엣지를 찾지 못했어요").waitFor();
+    await card.getByRole("link", { name: "파일 받기" }).waitFor();
+    await look("efile-ready", card);
+
+    // 홈 → 로그인 → 신고 화면 → 파일변환신고. 제출은 누르지 않아야 한다.
+    const seen = { signedIn: false, name: "", decoy: false, submitted: false };
+    const html = body => `<!doctype html><meta charset="utf-8"><body>${body}`;
+    fake = createServer((request, response) => {
+      const url = new URL(request.url, "http://localhost");
+      if (url.pathname === "/got") seen.name = url.searchParams.get("name");
+      if (url.pathname === "/decoy") seen.decoy = true;
+      if (url.pathname === "/submit") seen.submitted = true;
+      response.setHeader("Content-Type", "text/html; charset=utf-8");
+      response.end(html(url.pathname === "/frame" ? `<input type="file" hidden onchange="fetch('/got?name=' + this.files[0].name)"><button>형식검증하기</button><button onclick="fetch('/submit')">신고서 제출</button>`
+        : url.pathname === "/vat" ? `로그아웃 <a href="#" onclick="document.getElementById('box').innerHTML='<iframe src=/frame></iframe>'">파일 변환신고(회계프로그램)</a><div id="box"></div>`
+        : `${seen.signedIn ? "로그아웃" : "로그인"}<input type="file" onchange="fetch('/decoy')"><button onclick="fetch('/submit')">제출</button><script>setTimeout(() => location.reload(), 400)</script>`));
+    });
+    await new Promise(resolve => fake.listen(0, "127.0.0.1", resolve));
+    const home = `http://127.0.0.1:${fake.address().port}`;
+    process.env.TAXFLOW_CHROME_PATH = process.env.CHROME_PATH ?? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find(existsSync) ?? "";
+    process.env.TAXFLOW_CHROME_HEADLESS = "1";
+    const until = async done => { for (let i = 0; i < 100 && !done(); i++) await new Promise(resolve => setTimeout(resolve, 100)); assert.ok(done(), `${uploadStep()} ${JSON.stringify(seen)}`); };
+    await uploadToHometax(file, { home, filing: `${home}/vat`, host: "127.0.0.1" }, 200);
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    assert.equal(uploadStep(), "login");
+    seen.signedIn = true;
+    await until(() => seen.name);
+    assert.equal(seen.name, path.basename(file));
+    await until(() => uploadStep() === "attached");
+    assert.deepEqual([seen.decoy, seen.submitted], [false, false]);
+    await page.reload();
+    await closeHometax();
+    assert.equal(uploadStep(), "idle");
+
+    await card.getByRole("button", { name: "저장한 주민등록번호와 파일 지우기" }).click();
+    await card.getByLabel("대표자 주민등록번호").waitFor();
+    Date.now = now;
+    await page.reload();
+    await card.getByText(`1월 1일부터 만들 수 있어요`).waitFor();
+    await look("efile-early", card);
+  } finally {
+    Date.now = now;
+    for (const [key, value] of Object.entries(env)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    await closeHometax();
+    fake?.closeAllConnections();
+    fake?.close();
+  }
 }

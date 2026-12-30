@@ -16,6 +16,7 @@
 | @tesseract.js-data/kor, @tesseract.js-data/eng | Language data for Tesseract | Apache-2.0 (tessdata) / MIT (package) |
 | Cheerio | Law text sync (development only) | MIT |
 | Vite, Vitest, tsx, esbuild, TypeScript, Playwright | Build and test tooling | MIT / Apache-2.0 |
+| krvat (`vendor/krvat`) | Building the HomeTax `.101`/`.102` file-conversion filing text from the NTS 2026-11 file specification | MIT (see `vendor/krvat/LICENSE`) |
 
 ## Official material
 

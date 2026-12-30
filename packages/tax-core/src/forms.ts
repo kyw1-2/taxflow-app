@@ -81,7 +81,7 @@ export function exemptInvoices(book: Book) {
   return totals;
 }
 
-const inScope = (e: Entry, b: Book) => b.profile.taxpayer === "general" ? inPeriod(e, b.period) : inYear(e, b.period.year);
+export const inScope = (e: Entry, b: Book) => b.profile.taxpayer === "general" ? inPeriod(e, b.period) : inYear(e, b.period.year);
 
 /** 거래처별 세금계산서 합계 (별지 제38·39호) */
 export function groupInvoices(book: Book, direction: Entry["direction"], kind: "invoice" | "tax_invoice" = "tax_invoice"): InvoiceSummary {
@@ -201,7 +201,9 @@ function annualForm(book: Book, missing: Missing[]): FormView {
   }
   const v = simpleVat(book);
   const dueTax = v.payable;
-  const row = Number(v.rate) / 5 + 2;
+  // 별지 제44호 (5)~(9): 부가가치율 15·20·25·30%는 (5)~(8), 40%는 (9). 업종명세는 38부터 5줄씩이다.
+  const percent = Number(v.rate);
+  const row = percent === 40 ? 9 : percent / 5 + 2;
   const base = 38 + (row - 5) * 5;
   if (book.answers.vatPrepaid == null || (v.notice && dueTax === null)) missing.push({ kind: "answer", key: "vatPrepaid",
     label: v.exempt && v.notice ? "7월에 실제 납부한 금액" : year + "년 7월 예정부과 또는 예정신고 세액", optional: true });

@@ -35,8 +35,10 @@ import {
 } from "@taxflow/tax-core";
 import { version } from "../package.json";
 import { renderExcel } from "./excel";
+import { EfileError, buildEfile, efileView, forgetEfile, readEfile, saveEfileSettings } from "./efile";
 import { type FormId, FORM_FILES, renderAllForms, renderForm } from "./forms-pdf";
 import { downloadTask, HometaxError, hometaxView, keepLocked, loadHometax, receive, setHometax } from "./hometax";
+import { BridgeError, closeHometax, forgetHometaxWindow, uploadStep, uploadToHometax } from "./hometax-bridge";
 import { getArticle, getCorpusMetadata, legalWords, searchLawCorpus } from "./law-corpus";
 import { getNtsQaMetadata, searchNtsQa } from "./nts-qa";
 import { closeOcr, ocrName } from "./read";
@@ -132,6 +134,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "warn" }, bodyLimit: 1024 * 1024, trustProxy: SHARED ? "127.0.0.1" : false });
   await app.register(fastifyMultipart, { throwFileSizeLimit: false, limits: { fileSize: FILE_BYTES + 1, files: 50, fieldSize: 1024, fields: 4 } });
   app.addHook("onClose", closeOcr);
+  app.addHook("onClose", closeHometax);
   if (!SHARED) await loadHometax();
 
   app.addHook("onRequest", async (request, reply) => {
@@ -281,6 +284,48 @@ export async function buildServer(): Promise<FastifyInstance> {
       if (results.length) reply.header("X-TaxFlow-Undo", action.id);
       return { results, state: results.length ? view(await loadWorkspace(visitor)) : null };
     });
+  });
+
+  /* 부가세 전자신고 파일. 장부로 만들어 내려받거나 홈택스 창에 넣는다. 로그인·검증·제출은 사용자가 한다. */
+  const count = z.number().int().min(0).max(99_999);
+  const efileSchema = z.object({
+    ownerIdNo: z.string().max(20), hometaxId: z.string().trim().min(1).max(20).regex(/^[\x21-\x7e]+$/),
+    premises: z.object({ owned: z.boolean(), tables: count, chairs: count, employees: count }),
+  }).partial();
+  const efile = async <T>(request: FastifyRequest, reply: FastifyReply, work: (book: Workspace["business"]) => Promise<T>): Promise<T> => {
+    ownComputer();
+    const { business, mode } = checkMode(request, await loadWorkspace(visitorOf(request, reply)));
+    if (mode !== "business") throw new UserError("사업자 장부에서만 쓸 수 있어요.", 409);
+    try { return await work(business); } catch (error) {
+      if (error instanceof EfileError || error instanceof BridgeError) throw new UserError(error.message);
+      throw error;
+    }
+  };
+  const efileState = async (book: Workspace["business"]) => ({ ...await efileView(book), step: uploadStep() });
+  app.get("/api/efile", (request, reply) => efile(request, reply, efileState));
+  app.post("/api/efile", (request, reply) => efile(request, reply, async book => {
+    const { send, ...settings } = parse(efileSchema.extend({ send: z.boolean() }), request.body);
+    if (Object.keys(settings).length) await saveEfileSettings(settings);
+    const { filename, path: file, payable, notes } = await buildEfile(book);
+    // 창을 열지 못해도 만든 파일은 받을 수 있어야 한다.
+    const problem = send ? await uploadToHometax(file).then(() => null, (error: unknown) => {
+      if (error instanceof BridgeError) return error.message;
+      throw error;
+    }) : null;
+    return { ...await efileState(book), made: { filename, payable, notes, problem } };
+  }));
+  app.delete("/api/efile", (request, reply) => efile(request, reply, async book => {
+    await forgetHometaxWindow();
+    await forgetEfile();
+    return efileState(book);
+  }));
+  app.get("/api/efile/:name", async (request, reply) => {
+    ownComputer();
+    const { name } = request.params as { name: string };
+    const data = await readEfile(name);
+    if (!data) throw new UserError("신고 파일을 다시 만들어 주세요.", 404);
+    return reply.header("Content-Type", "application/octet-stream").header("Content-Disposition", `attachment; filename="${name}"`)
+      .header("Cache-Control", "no-store").send(data);
   });
 
   app.get("/api/documents/:id/file", async (request, reply) => {
@@ -472,8 +517,10 @@ export async function buildServer(): Promise<FastifyInstance> {
     }));
   /** 지금 보고 있는 쪽(개인 또는 사업자)만 비운다. */
   app.post("/api/clear", (request, reply) =>
-    change(request, reply, (workspace) => {
+    change(request, reply, async (workspace) => {
       const { mode } = parse(modeSchema, request.body);
+      // 장부를 지우면 신고 파일에 쓰려고 적은 주민등록번호도 남기지 않는다.
+      if (mode === "business" && !SHARED) { await forgetHometaxWindow(); await forgetEfile(); }
 
       if (mode === "personal") workspace.personal = createPersonalBook(todayKst());
       else workspace.business = createBook(todayKst());
@@ -556,7 +603,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   });
   app.get("/api/forms/:id", async (request, reply) => {
     const id = idOf(request).replace(/\.pdf$/, "") as FormId;
-    if (!(id in FORM_FILES)) throw new UserError("없는 서식이에요.", 404);
+    if (!Object.hasOwn(FORM_FILES, id)) throw new UserError("없는 서식이에요.", 404);
     const workspace = await loadWorkspace(visitorOf(request, reply));
     const { name, bytes } = await renderForm(id, workspace);
     const download = (request.query as { download?: string }).download === "1";
