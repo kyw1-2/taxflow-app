@@ -450,6 +450,21 @@ export async function materials({ page, base, state, today, seed, api, look }) {
   await bundle.getByText("해당 없음").click();
   await bundle.waitFor({ state: "hidden" });
   assert.doesNotMatch(await list.innerText(), /간소화 PDF/);
+
+  state.mode = "personal";
+  state.personal.answers.job = "freelancer";
+  await seed();
+  await page.reload();
+  await list.locator("#material-freelance").waitFor();
+  assert.doesNotMatch(await list.innerText(), /간소화 PDF/);
+
+  state.mode = "business";
+  state.business.profile.taxpayer = "exempt";
+  state.business.entries = [{ ...state.business.entries[0], direction: "sale", evidence: "invoice", electronic: true, edited: true, use: "business" }];
+  await seed();
+  await page.reload();
+  await list.locator("li.done").getByText("계산서 매출", { exact: true }).waitFor();
+  assert.doesNotMatch(await list.innerText(), /세금계산서 매출/);
 }
 
 const lockedSheet = () => readFile(new URL("../../../packages/tax-core/src/__tests__/fixtures/locked-900131.xlsx", import.meta.url));
