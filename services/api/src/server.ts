@@ -54,7 +54,7 @@ import {
   withWorkspace,
 } from "./store";
 import { ArchiveError, FILE_BYTES, members } from "./archive";
-import { backup, backupLimit, inheritLedger, readBackup } from "./transfer";
+import { backup, backupLimit, bundle, inheritLedger, readBackup } from "./transfer";
 import { type UploadResult, ingestFile, markRemoved, refreshTables } from "./upload";
 
 const WEB_DIST = process.env.TAXFLOW_WEB_DIST
@@ -447,6 +447,24 @@ export async function buildServer(): Promise<FastifyInstance> {
       if (mode === "personal") workspace.personal = createPersonalBook(todayKst());
       else workspace.business = createBook(todayKst());
     }));
+
+  app.get("/api/bundle.zip", async (request, reply) => {
+    const visitor = visitorOf(request, reply);
+    const workspace = await loadWorkspace(visitor);
+    const mode = selectedMode(workspace);
+    const book = workspace[mode];
+    // 기존 ZIP 스트림의 32비트 오프셋 범위를 지킨다.
+    if (book.docs.reduce((n,d)=>n+d.size,0)>3*1024**3) throw new UserError("원본이 너무 많아 한 파일로 묶지 못했어요.",413);
+    const excel = await renderExcel(workspace);
+    const reports = [{name:excel.name,data:excel.buffer}];
+    const forms = await renderAllForms(workspace);
+    if (forms) reports.push({name:forms.name,data:Buffer.from(forms.bytes)});
+    const name = (mode==="personal"?"개인":"사업자")+" 세무 자료 "+todayKst()+".zip";
+    return reply.header("Content-Type","application/zip")
+      .header("Content-Disposition",`attachment; filename="taxflow-bundle.zip"; filename*=UTF-8''${encodeURIComponent(name)}`)
+      .header("Cache-Control","no-store")
+      .send(Readable.from(bundle(visitor,book,reports),{objectMode:false}));
+  });
 
   app.get("/api/backup.zip", async (request, reply) => {
     const visitor = visitorOf(request, reply);

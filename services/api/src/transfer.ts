@@ -74,6 +74,32 @@ export function backup(visitor: string | null, workspace: Workspace, mode: Mode)
   return pack(files());
 }
 
+/** 원본을 분할하지 않는다. 여러 달에 걸친 명세서와 날짜를 알 수 없는 문서는 따로 둔다. */
+export function bundle(visitor: string | null, book: Book | PersonalBook, reports: {name:string;data:Buffer}[]) {
+  const months = new Map<string,Set<string>>();
+  for (const row of "entries" in book ? book.entries : [...book.items,...book.pays]) {
+    if (row.dateMissing || !/^20\d\d-\d\d-\d\d$/.test(row.date)) continue;
+    const month = "source" in row && row.source==="hometax" ? row.date.slice(0,4)+"년 연간" : row.date.slice(0,7);
+    for (const id of row.docIds) {
+      if (!months.has(id)) months.set(id,new Set());
+      months.get(id)!.add(month);
+    }
+  }
+  async function* files() {
+    yield* reports;
+    for (const [index,doc] of book.docs.entries()) {
+      if (book.demo && !doc.size) continue;
+      const dates = months.get(doc.id);
+      const folder = dates ? dates.size===1 ? [...dates][0] : "여러 달" : doc.applied ? doc.applied.year+"년 연간" : "기타";
+      const clean = doc.name.normalize("NFC").replace(/[\\/:*?"<>|\x00-\x1f\u202a-\u202e]/g," ").replace(/[. ]+$/,"");
+      const name = Buffer.byteLength(clean) <= 220 ? clean : [...clean].slice(-50).join("");
+      const data = await readOriginal(visitor,doc.id);
+      yield {name:"원본/"+folder+"/"+String(index+1).padStart(3,"0")+" "+(name||"자료"),data};
+    }
+  }
+  return pack(files());
+}
+
 const key = z.string().regex(/^[\w-]{1,80}$/);
 const amount = z.number().refine(Number.isSafeInteger);
 const materialSkips = z.record(z.string(),z.array(key)).optional();
