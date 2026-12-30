@@ -94,7 +94,8 @@ export async function receive(retryLocked: boolean): Promise<Received[]> {
       const again = retryLocked && locked.includes(id);
       if (!again && (at < since || handled.has(id))) continue;
       if (!again) {
-        const origin = await originOf(file);
+        // 주소가 아닌 표식(about:internet, data:)은 출처를 모르는 것과 같다.
+        const origin = await originOf(file).then(from => /https?:\/\//.test(from) ? from : "");
         if (!origin && Date.now() - info.ctimeMs < SETTLE_MS) continue;
         if (origin ? !FROM_HOMETAX.test(origin) : !NAMED.test(name.normalize("NFC"))) { handled.add(id); continue; }
       }
