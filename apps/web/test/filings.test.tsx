@@ -85,6 +85,21 @@ it.each([
   expect(detail).toContain(`href="/forms/${filing.id}"`);
   expect(detail).toContain(`href="/api/forms/${filing.id}.pdf?download=1"`);
   expect(detail).toContain("합성 업종");
+  expect(detail).toContain(filing.id === "vat-simple" ? "부가가치세 → 정기신고" : "증명·등록·신청");
   expect(detail).not.toContain("숫자를 누르면 복사");
   calendar(detail, filing, title);
+});
+
+it.each([
+  ["vat", "매출·매입 확인"], ["card-slips", "매입세액 → 신용카드"], ["sales-invoices", "매출세액 → 매출처별"],
+  ["purchase-invoices", "매입세액 → 매입처별"], ["income", "지방소득세 신고"], ["ledger", "소득금액계산서"],
+  ["income-simple", "모두채움·단순경비율"], ["deduction", "회사에 제출"],
+] as const)("%s 서식은 해당 경로와 국세청 안내만 한 번 보여 준다", (id, expected) => {
+  business.profile.taxpayer = "general";
+  const form = { ...businessForms(business)[0]!, id, where: "기존 안내" };
+  vi.mocked(businessForms).mockReturnValueOnce([form]);
+  const html = renderToStaticMarkup(<MemoryRouter><FormsPage /></MemoryRouter>);
+  expect(html).toContain(expected);
+  expect(html.match(/href="https:\/\/www.nts.go.kr\//g)).toHaveLength(1);
+  expect(html).not.toContain("기존 안내");
 });

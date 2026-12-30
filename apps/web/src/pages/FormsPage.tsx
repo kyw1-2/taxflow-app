@@ -1,9 +1,9 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Copy, Download, FileSpreadsheet, Printer } from "lucide-react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Check, Copy, Download, FileArchive, FileSpreadsheet, Printer } from "lucide-react";
+import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
-import { type FormView, type Missing, businessFilings, businessForms, personalForms } from "@taxflow/tax-core";
-import { useBox } from "../lib/box";
+import { type FormView, type Missing, businessFilings, businessForms, businessMaterials, materialPeriod, periodLabel, periodRange, personalForms, personalMaterials } from "@taxflow/tax-core";
+import { type Box, useBox } from "../lib/box";
 import { comma, won } from "../lib/format";
 import { Deadline } from "../ui/deadline";
 import { UploadReportCard } from "../ui/upload";
@@ -45,14 +45,12 @@ function MissingProfile({ items }: { items: Missing[] }) {
 }
 
 function MissingItem({ item }: { item: Missing }) {
-  const { act, box } = useBox();
-  const { pick, busy } = useUpload();
-  const navigate = useNavigate();
+  const { act } = useBox();
   if (item.kind === "person") return <li><span>{item.label}</span><TextForm label={item.label} onSave={(value) => act("PATCH", "/api/personal", { person: { [item.key]: value } })} /></li>;
   if (item.kind === "answer") {
     const save = (value: number) => act("PATCH", "/api/answers", { [item.key]: value });
     return (
-      <li>
+      <li className={item.optional ? "optional" : undefined}>
         <span>{item.label}</span>
         {item.key === "children" || item.key === "dependents"
           ? <CountButtons label={item.label} onPick={(value) => void save(value)} />
@@ -60,17 +58,59 @@ function MissingItem({ item }: { item: Missing }) {
       </li>
     );
   }
-  return (
-    <li>
-      {item.kind === "upload" ? <>
-        <span>{item.label}</span>
-        <button type="button" className="button" disabled={!!busy} onClick={pick}>자료 올리기</button>
-      </> : <>
-        {box.mode === "business" && <span>{item.label}</span>}
-        <button type="button" className="button" onClick={() => navigate("/#questions")}>남은 질문에 답하기</button>
-      </>}
-    </li>
-  );
+  return null;
+}
+
+// 확인 중이거나 ‘해당 없음’으로 뺀 자료를 서식에서 다시 요청하지 않는다.
+function showUpload(box: Box, item: Missing) {
+  if (item.kind !== "upload") return false;
+  if (box.mode === "personal") {
+    const book = box.personal;
+    const skipped = book.materialSkips?.[materialPeriod(book)] ?? [];
+    return item.key !== "income" || (!skipped.some(id => id === "wages" || id === "freelance") &&
+      !book.pays.some(p => p.check && (p.dateMissing || p.date.startsWith(`${book.year}-`))));
+  }
+  const book = box.business;
+  const { start, end } = periodRange(book.period);
+  return item.key !== "sales" || (!book.materialSkips?.[materialPeriod(book)]?.includes("sales") &&
+    !book.entries.some(e => e.direction === "sale" && e.check && (e.dateMissing || (e.date >= start && e.date <= end))));
+}
+
+function Remaining({ form, fields, hasReport }: { form: FormView; fields: Missing[]; hasReport: boolean }) {
+  const { box } = useBox();
+  const { pick, busy } = useUpload();
+  const personal = box.mode === "personal";
+  const docs = (personal ? box.personal : box.business).docs.filter(doc => doc.unsure || doc.status === "failed");
+  const reviews = form.missing.filter(item => item.kind === "review");
+  const checks = reviews.filter(item => !personal || item.key === "ocr");
+  const questions = personal && reviews.some(item => item.key === "review");
+  const required = fields.filter(item => !item.optional);
+  const optional = fields.length - required.length;
+  const materials = (personal ? personalMaterials(box.personal, box.today) : businessMaterials(box.business, box.today))
+    .filter(m => m.state !== "done" && !(m.id === "registration" && fields.some(f => f.kind === "profile")));
+  const [first] = materials;
+  const upload = form.missing.find(item => showUpload(box, item));
+  const notes = form.notes.some(note => note.startsWith("검토 필요:"));
+  const jump = (selector: string) => {
+    const target = document.querySelector<HTMLElement>(selector);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "center" });
+  };
+  if (!reviews.length && !fields.length && !first && !upload && !notes && !docs.length && !hasReport) {
+    return <p>{form.estimateOnly ? "아래 예상 계산을 세무사와 확인하세요." : form.id === "deduction" ? "공제신고서를 확인하고 회사에 내세요." : "아래 표와 홈택스 금액을 대조한 뒤 신고하세요."}</p>;
+  }
+  return <section className="remaining" aria-label="신고 전에 남은 일">
+    <h2>신고 전에 남은 일</h2>
+    {hasReport ? <button type="button" className="text-link" onClick={() => jump(".report input, .report:not(:has(input)) button")}>올린 결과 확인</button>
+      : docs.length > 0 && <Link className="text-link" to="/files?show=docs">파일 확인 {docs.length}개</Link>}
+    {checks.length > 0 && <Link className="text-link" to="/files?show=review">{checks.map(item => item.label.replace(/^원본 확인 전 /, "확인 전 ")).join(" · ")}</Link>}
+    {required.length > 0 && <button type="button" className="text-link" onClick={() => jump(".missing li:not(.optional) input, .missing li:not(.optional):not(:has(input)) button")}>필수 빈칸 {required.length}개</button>}
+    {optional > 0 && <button type="button" className="text-link" onClick={() => jump(".missing .optional input, .missing .optional button")}>선택 항목 {optional}개</button>}
+    {questions && <Link className="text-link" to="/#questions">남은 질문에 답하기</Link>}
+    {first && <Link className="text-link" to={`/#material-${first.id}`}>{first.state === "maybe" ? "해당하면" : "빠진 자료"} · {first.title}{materials.length > 1 && ` 외 ${materials.length - 1}개`}</Link>}
+    {(first || upload) && <button type="button" className="button quiet" disabled={!!busy} onClick={pick}>{first ? "자료 올리기" : `${upload?.label} 올리기`}</button>}
+    {notes && <button type="button" className="text-link" onClick={() => jump(".form-side .notes")}>계산 근거 확인</button>}
+  </section>;
 }
 
 function Lines({ form }: { form: FormView }) {
@@ -111,8 +151,14 @@ function Lines({ form }: { form: FormView }) {
       {comma(value)}<Icon size={18} aria-hidden />
     </button>;
   };
-  return <section>
-    <h2>{form.estimateOnly ? "예상 계산 내역" : "신고서에 적을 값"}</h2>
+  const period = box.mode === "personal" ? `${box.personal.year}년` : deadlineKind(form.id) === "vat"
+    ? periodLabel(box.business.period) : `${box.business.period.year}년`;
+  return <section className="form-values">
+    <div className="values-heading">
+      <h2>{form.estimateOnly ? "예상 계산 내역" : "신고서에 적을 값"}</h2>
+      <button type="button" className="text-link" onClick={() => window.print()}>표 인쇄</button>
+    </div>
+    <p className="print-period">{(box.mode === "personal" ? box.personal : box.business).demo && "예시 자료 · "}{period} · 단위: 원</p>
     {cells.length > 0 && <div className="copy-guide">
       <span role="status">{!copied.length ? "숫자를 누르면 복사돼요" : next === undefined ? "모두 복사했어요" : `${copied.length}/${cells.length}칸 복사 · 다음은 ${next % 2 ? tax : "금액"}`}</span>
       {!!copied.length && <button className="text-link" type="button" onClick={() => update([])}>표시 지우기</button>}
@@ -138,12 +184,41 @@ function deadlineKind(id: string) {
   return ["income", "income-simple", "ledger"].includes(id) ? "income" : "vat";
 }
 
-function Detail({ form, stamp }: { form: FormView; stamp: string }) {
+// 국세청 개인신고안내와 홈택스 전자신고 동영상 대본. 금액 버튼 등 화면별 조작은 생략한다.
+const nts = "https://www.nts.go.kr/nts/";
+const video = `${nts}na/ntt/selectNttList.do?mi=`;
+const guide = `${nts}cm/cntnts/cntntsView.do?mi=`;
+const vatGuide = `${video}40323&bbsId=131039&nttSn=1339227`;
+const vatPath = "세금신고 → 부가가치세 → 정기신고";
+const incomePath = "세금신고 → 종합소득세";
+const routes: Record<string, [string, string]> = {
+  vat: [`${vatPath} → 매출·매입 확인 → 제출`, vatGuide],
+  "vat-simple": [`${vatPath} → 매출·공제 확인 → 제출`, `${video}40324&bbsId=50701&nttSn=1339239`],
+  "sales-invoices": ["부가가치세 신고 → 매출세액 → 매출처별 세금계산서 합계표", vatGuide],
+  "purchase-invoices": ["부가가치세 신고 → 매입세액 → 매입처별 세금계산서 합계표", vatGuide],
+  "card-slips": ["부가가치세 신고 → 매입세액 → 신용카드 매출전표 등 수령명세서", vatGuide],
+  "exempt-status": ["증명·등록·신청 → 소득·법인세 관련 신청·신고 → 사업장현황 신고", `${video}2286&bbsId=131040&nttSn=1347996`],
+  income: [`${incomePath} → 정기신고 작성·제출 → 지방소득세 신고`, `${guide}40296&cntntsId=238910`],
+  ledger: ["종합소득세 신고 → 간편장부 수입·경비 명세 → 소득금액계산서", `${guide}2231&cntntsId=7670`],
+  "income-simple": [`${incomePath} → 모두채움·단순경비율 → 정기신고`, `${video}40324&bbsId=50701&nttSn=1329340`],
+  deduction: ["편리한 연말정산 → 공제신고서 작성 → 회사에 제출", `${guide}2305&cntntsId=7706`],
+};
+
+function FilingPath({ form }: { form: FormView }) {
+  if (form.estimateOnly) return null;
+  const route = routes[form.id];
+  if (!route) return <p className="note">{form.where}</p>;
+  return <p className="filing-path">
+    <b>홈택스</b> → {route[0]}{form.id === "deduction" && " (회사에서 간편제출을 쓰는 경우)"}{" "}
+    <a className="text-link" href={route[1]} target="_blank" rel="noreferrer">국세청 안내</a>
+  </p>;
+}
+
+function Detail({ form, stamp, missing }: { form: FormView; stamp: string; missing: Missing[] }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const url = `/api/forms/${form.id}.pdf`;
   const kind = deadlineKind(form.id);
   const pending = form.missing.find(item => item.key === "ocr");
-  const missing = form.missing.filter(item => item !== pending);
   const profile = missing.filter(item => item.kind === "profile");
   const print = () => {
     const target = frame.current;
@@ -159,19 +234,17 @@ function Detail({ form, stamp }: { form: FormView; stamp: string }) {
           <h1>{form.title}</h1>
           {form.result && <p className="form-result">{pending ? "확인 전 자료 제외 · 예상 " : form.estimateOnly ? "예상 " : ""}{form.result.label} <b>{won(form.result.amount)}</b></p>}
           {kind === "exempt-status" && <p>낼 세금 없이 사업장 현황만 신고해요.</p>}
-          <p className="note"><Deadline date={form.due} kind={kind} /> · {form.where}</p>
+          <p className="note"><Deadline date={form.due} kind={kind} /></p>
+          <FilingPath form={form} />
         </header>
-        {form.estimateOnly && <p className="alert">단순경비율을 쓸 수 없어 예상 금액만 보여 드려요.</p>}
-        {pending && <Link className="review-link" to="/files?show=review">{pending.label.replace(/^원본 확인 전 /, "확인 전 ")}<b>확인하기</b></Link>}
-        {form.notes.some(note => note.startsWith("검토 필요:")) && <p className="alert">추정한 금액이 있어요. 신고 전에 계산 근거와 증빙을 확인하세요.</p>}
+        {form.estimateOnly && <p className="alert">단순경비율을 쓸 수 없어 예상 금액만 보여 드려요. {form.where}</p>}
         {!form.estimateOnly && <div className="form-actions">
-          <button type="button" className="button big" onClick={print}><Printer size={20} aria-hidden /> 인쇄</button>
+          <button type="button" className="button big" onClick={print}><Printer size={20} aria-hidden /> 서식 인쇄</button>
           <a className="button big quiet" href={`${url}?download=1`}><Download size={20} aria-hidden /> PDF 받기</a>
           <a className="button big quiet only-small" href={url} target="_blank" rel="noreferrer">서식 보기</a>
         </div>}
         {missing.length > 0 && (
-          <section className="missing">
-            <h2>더 채울 항목 {missing.length}개</h2>
+          <section className="missing" aria-label="신고서 빈칸">
             <ul>
               {profile.length > 0 && <MissingProfile items={profile} />}
               {missing.filter(item => item.kind !== "profile").map(item => <MissingItem key={item.key} item={item} />)}
@@ -179,8 +252,7 @@ function Detail({ form, stamp }: { form: FormView; stamp: string }) {
           </section>
         )}
         {form.lines.length > 0 && <Lines key={stamp} form={form} />}
-        {form.notes.length > 0 && <ul className="notes">{form.notes.map((note) => <li key={note}>{note}</li>)}</ul>}
-        <a className="text-link export" href="/api/export.xlsx"><FileSpreadsheet size={18} aria-hidden /> 장부와 계산을 엑셀로 받기</a>
+        {form.notes.length > 0 && <ul className="notes" tabIndex={-1}>{form.notes.map((note) => <li key={note}>{note}</li>)}</ul>}
       </div>
       {!form.estimateOnly && <figure className="form-paper">
         <iframe ref={frame} key={stamp} src={`${url}?v=${stamp}#toolbar=0&navpanes=0&view=FitH`} title={`${form.title} 공식 서식`} />
@@ -188,6 +260,18 @@ function Detail({ form, stamp }: { form: FormView; stamp: string }) {
       </figure>}
     </div>
   );
+}
+
+function Downloads({ forms }: { forms: FormView[] }) {
+  const pdf = forms.some(item => !item.estimateOnly);
+  return <div className="form-downloads" role="group" aria-label="지금 장부 내려받기">
+    {pdf && <a className="button quiet" href="/api/forms.pdf?download=1"><Download size={20} aria-hidden />신고서 모두 받기 (PDF)</a>}
+    <a className="button quiet" href="/api/export.xlsx"><FileSpreadsheet size={20} aria-hidden />장부·계산 엑셀</a>
+    <a className="button quiet bundle" href="/api/bundle.zip">
+      <FileArchive size={20} aria-hidden />
+      <span>세무사에게 보낼 묶음 (ZIP)<span className="note">엑셀{pdf && " · 신고서 PDF"} · 월별 원본</span></span>
+    </a>
+  </div>;
 }
 
 export function FormsPage() {
@@ -212,17 +296,18 @@ export function FormsPage() {
     seen.current = box;
     setStamp(String(Date.now()));
   }, [box]);
-  if (!form) return <div className="page"><p className="nothing">이 기간에 해당하는 신고서가 없어요. <Link className="text-link" to="/settings">신고 기간 확인</Link></p></div>;
+  if (!form) return <div className="page"><p className="nothing">이 기간에 해당하는 신고서가 없어요. <Link className="text-link" to="/settings">신고 기간 확인</Link></p><Downloads forms={forms} /></div>;
+  const fields = form.missing.filter(item => item.kind !== "review" && item.kind !== "upload");
+  const hasReport = !!report?.results.some(item => item.status === "failed" || item.reason === "password");
   return (
-    <div className="page wide">
-      {report?.results.some(item => item.status === "failed" || item.reason === "password") && <UploadReportCard />}
-      <div className="forms-nav">
-        {forms.length > 1 && <nav className="chips form-tabs" aria-label="신고서 고르기">
-          {forms.map((item) => <Link key={item.id} to={`/forms/${item.id}`} replace className="chip" aria-current={item.id === form.id ? "page" : undefined}>{item.title}</Link>)}
-        </nav>}
-        {forms.some(item => !item.estimateOnly) && <a className="button quiet" href="/api/forms.pdf?download=1"><Download size={19} aria-hidden />모두 받기</a>}
-      </div>
-      <Detail key={form.id} form={form} stamp={stamp} />
+    <div className="page wide filing-page">
+      <Remaining form={form} fields={fields} hasReport={hasReport} />
+      {hasReport && <UploadReportCard />}
+      <Downloads forms={forms} />
+      {forms.length > 1 && <nav className="chips form-tabs" aria-label="신고서 고르기">
+        {forms.map((item) => <Link key={item.id} to={`/forms/${item.id}`} replace className="chip" aria-current={item.id === form.id ? "page" : undefined}>{item.title}</Link>)}
+      </nav>}
+      <Detail key={form.id} form={form} stamp={stamp} missing={fields} />
     </div>
   );
 }

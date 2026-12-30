@@ -5,6 +5,7 @@ import {
   EVIDENCE_LABEL,
   type FormView,
   businessForms,
+  businessMaterials,
   costOf,
   inPeriod,
   periodRange,
@@ -13,25 +14,42 @@ import {
   RENTAL_CASE,
   itemLabel,
   itemStatus,
+  materialPeriod,
   personalForms,
+  personalMaterials,
   vatStatus,
   yearPays,
 } from "@taxflow/tax-core";
-import type { Workspace } from "./store";
+import { todayKst, type Workspace } from "./store";
 
 const HEAD: Partial<ExcelJS.Style> = {
-  font: { bold: true, color: { argb: "FF1B2430" } },
-  fill: { type: "pattern", pattern: "solid", fgColor: { argb: "FFEAF0FF" } },
+  font: { bold: true, size: 12 },
+  alignment: { wrapText: true, vertical: "middle" },
+  border: { bottom: { style: "thin" } },
 };
 const MONEY = "#,##0";
+const DATE = "yyyy-mm-dd";
+
+function excelDate(value: string) {
+  // 날짜를 현지 시각 자정으로 만들면 엑셀 일련번호에서 하루가 밀릴 수 있다.
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? date : value;
+}
 
 function sheet(book: ExcelJS.Workbook, name: string, columns: [string, number, string?][], rows: (string | number)[][]): void {
-  const target = book.addWorksheet(name, { views: [{ state: "frozen", ySplit: 1 }] });
-  target.columns = columns.map(([header, width, format]) => ({ header, width, style: format ? { numFmt: format } : {} }));
+  const target = book.addWorksheet(name, {
+    views: [{ state: "frozen", ySplit: 1 }],
+    pageSetup: { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: "1:1" },
+  });
+  target.columns = columns.map(([header, width, numFmt]) => ({
+    header, width, style: { font: { size: 12 }, alignment: { vertical: "middle", wrapText: !numFmt }, ...(numFmt && { numFmt }) },
+  }));
+  target.getRow(1).height = 38;
   target.getRow(1).eachCell((cell) => Object.assign(cell, { style: HEAD }));
   // XLSX에서 문자열은 수식 객체와 구분된다. 작은따옴표는 화면에 그대로 노출된다.
-  for (const row of rows) target.addRow(row);
-  if (rows.length > 0) target.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: columns.length } };
+  for (const row of rows) target.addRow(row.map((value, i) =>
+    columns[i]?.[2] === DATE && typeof value === "string" && value ? excelDate(value) : value));
+  target.autoFilter = { from: { row: 1, column: 1 }, to: { row: rows.length + 1, column: columns.length } };
 }
 
 export async function renderExcel(workspace: Workspace): Promise<{ name: string; buffer: Buffer }> {
@@ -40,37 +58,85 @@ export async function renderExcel(workspace: Workspace): Promise<{ name: string;
   const { business, personal } = workspace;
   const annual = `${workspace.mode === "personal" ? personal.year : business.period.year}년 연간`;
   const half = `${business.period.year}년 ${business.period.half}기`;
+  const periodOf = (form: FormView) => ["vat", "sales-invoices", "purchase-invoices", "card-slips"].includes(form.id) ? half : annual;
+  const current = workspace.mode === "personal" ? personal : business;
+  const today = todayKst();
+  const materials = workspace.mode === "personal" ? personalMaterials(personal, today) : businessMaterials(business, today);
+  const skipped = current.materialSkips?.[materialPeriod(current)] ?? [];
+  const coveredUpload = (key: string) => {
+    if (workspace.mode === "personal") {
+      const income = (id: string) => id === "wages" || id === "freelance";
+      return key === "income" && (materials.some(m => income(m.id)) || skipped.some(income) ||
+        personal.pays.some(p => p.check && (p.dateMissing || p.date.startsWith(`${personal.year}-`))));
+    }
+    const { start, end } = periodRange(business.period);
+    return key === "sales" && (materials.some(m => m.id === key) || skipped.includes(key) ||
+      business.entries.some(e => e.direction === "sale" && e.check && (e.dateMissing || (e.date >= start && e.date <= end))));
+  };
   const formColumns: [string, number, string?][] = [["서식", 34], ["줄 번호", 9], ["항목", 34], ["금액", 20, MONEY], ["세액·공제액", 20, MONEY], ["대상 기간", 18], ["상태", 24]];
   const exportForms = (forms: FormView[]) => {
+    const checks = new Map<string, string[]>();
+    const add = (kind: string, label: string, period = "", title = "") => {
+      checks.set(`${kind}:${period}:${label}`, [kind, period, title, label]);
+    };
+    for (const form of forms) {
+      for (const item of form.missing) {
+        if (item.kind === "upload") {
+          // 자료 목록에서 ‘해당 없음’과 보류 중인 매출·급여를 이미 구분한다.
+          if (coveredUpload(item.key)) continue;
+          add("빠진 자료", item.label, periodOf(form));
+        } else if (item.kind === "review") {
+          add("확인 필요", item.label, periodOf(form), item.key === "ocr" ? "원본 확인 전 제외" : form.title);
+        } else {
+          add(item.optional ? "선택 항목" : "필수 빈칸", item.label);
+        }
+      }
+      for (const note of form.notes) if (note.startsWith("검토 필요:")) add("계산 검토", note.replace(/^검토 필요:\s*/, ""), periodOf(form));
+    }
+    for (const m of materials) if (m.state !== "done") {
+      add(m.state === "maybe" ? "해당하면 확인" : "빠진 자료", m.title, workspace.mode === "personal" ? annual : half);
+    }
+    for (const doc of current.docs) if (doc.status === "failed" || doc.unsure) {
+      add(doc.status === "failed" ? "읽기 실패" : "매출·매입 확인", doc.name);
+    }
+    sheet(book, "요약", [["구분", 20], ["대상 기간", 18], ["서식·시트", 34], ["내역", 48], ["금액(원)", 20, MONEY], ["기한", 16, DATE]], [
+      [workspace.mode === "personal" ? "개인" : "사업자", annual, current.demo ? "예시 자료" : "", workspace.mode === "personal" ? personal.person.name : business.profile.name],
+      ...forms.map(f => [f.estimateOnly ? "예상 계산 전용" : f.missing.some(m => m.key === "ocr") ? "확인 전 제외" : "신고 요약",
+        periodOf(f), f.title, f.result?.label ?? "", f.result?.amount ?? "", f.due]),
+      ...checks.values(),
+      ...(checks.size ? [] : [["확인 필요", "", "", "남은 항목 없음"]]),
+    ]);
     sheet(book, "신고서에 적을 값", formColumns, forms.flatMap(form => {
-      const period = workspace.mode === "personal" || ["ledger", "income"].includes(form.id) ? annual : half;
+      const period = periodOf(form);
       const status = form.estimateOnly ? "예상 계산 전용" : form.missing.some(m => m.key === "ocr") ? "원본 확인 전 제외" : "";
       return form.lines.map(line => [form.title, line.no, line.label, line.amount ?? line.text ?? "", line.tax ?? "", period, status]);
     }));
     sheet(book, "근거와 검토", [["서식", 34], ["확인 사항", 96]], forms.flatMap(form =>
-      [...form.notes, ...form.missing.map(m => m.label)].map(note => [form.title, note])));
+      [...form.notes, ...form.missing.filter(m => m.kind !== "upload" || !coveredUpload(m.key)).map(m => m.label)].map(note => [form.title, note])));
   };
-  const docs = workspace.mode === "personal" ? workspace.personal.docs : workspace.business.docs;
-  const names = new Map(docs.map(d => [d.id, d.name]));
-  const sources = (ids: string[]) => ids.map(id => names.get(id)).filter(Boolean).join(" · ");
+  const names = new Map(current.docs.map(d => [d.id, d.name]));
+  const sources = (row: { docIds: string[]; manual?: true; source?: string }) => {
+    if (row.manual || row.source === "manual") return "직접 입력 · 원본 없음";
+    return row.docIds.map(id => names.get(id) ?? "원본 미확인").join(" · ") || "원본 없음";
+  };
   const pending = (rows: (string | number)[][]) => {
-    if (rows.length) sheet(book, "원본 확인 전 제외", [["날짜", 15], ["종류", 12], ["어디서", 28], ["확인할 금액", 20, MONEY], ["이유", 64], ["원본", 32]], rows);
+    if (rows.length) sheet(book, "원본 확인 전 제외", [["날짜", 16, DATE], ["종류", 12], ["어디서", 28], ["확인할 금액", 20, MONEY], ["이유", 64], ["원본 파일 이름", 32]], rows);
   };
   if (workspace.mode === "personal") {
     const forms = personalForms(personal);
     exportForms(forms);
     const pays = yearPays(personal);
     const yearly = pays.some(p => p.kind === "yearly");
-    sheet(book, "공제 자료", [["날짜", 12], ["어디서", 28], ["공제 종류", 26], ["금액", 16, MONEY], ["계산에 넣음", 12], ["이유", 48], ["원본", 32]],
+    sheet(book, "공제 자료", [["날짜", 16, DATE], ["어디서", 28], ["공제 종류", 26], ["금액", 16, MONEY], ["계산에 넣음", 12], ["이유", 48], ["원본 파일 이름", 32]],
       personal.items.filter(item => !item.check && !item.dateMissing && item.date.startsWith(`${personal.year}-`)).sort((a, b) => a.date.localeCompare(b.date)).map((item) => {
         const status = itemStatus(item, personal);
-        return [item.date, item.name, item.category === "none" ? DEDUCT_LABEL.none : itemLabel(item), item.amount, status.ok ? "O" : "X", status.why, sources(item.docIds)];
+        return [item.date, item.name, item.category === "none" ? DEDUCT_LABEL.none : itemLabel(item), item.amount, status.ok ? "O" : "X", status.why, sources(item)];
       }));
-    sheet(book, "받은 돈", [["날짜", 12], ["어디서", 28], ["받은 돈", 16, MONEY], ["뗀 소득세", 16, MONEY], ["국민연금", 14, MONEY], ["건강보험", 14, MONEY], ["고용보험", 14, MONEY], ["결정 소득세", 16, MONEY], ["원본", 32], ["급여·수입 반영 기준", 44]],
-      pays.map(pay => [pay.date, pay.payer, pay.gross, pay.tax, pay.pension, pay.health, pay.employment, pay.settledTax ?? "", sources(pay.docIds),
+    sheet(book, "받은 돈", [["날짜", 16, DATE], ["어디서", 28], ["받은 돈", 16, MONEY], ["뗀 소득세", 16, MONEY], ["국민연금", 14, MONEY], ["건강보험", 14, MONEY], ["고용보험", 14, MONEY], ["결정 소득세", 16, MONEY], ["원본 파일 이름", 32], ["급여·수입 반영 기준", 44]],
+      pays.map(pay => [pay.dateMissing ? "날짜 미상" : pay.date, pay.payer, pay.gross, pay.tax, pay.pension, pay.health, pay.employment, pay.settledTax ?? "", sources(pay),
         pay.kind === "freelance" ? "프리랜서 수입" : pay.kind === "yearly" ? "연간 급여" : yearly ? "월급 제외 (연간 급여 사용)" : personal.answers.gross != null ? "월급 제외 (직접 입력한 급여 사용)" : "월급을 1년치로 환산"]));
     pending([...personal.items, ...personal.pays].filter(i => i.check && (i.dateMissing || i.date.startsWith(`${personal.year}-`))).map(i =>
-      [i.dateMissing ? "날짜 미상" : i.date, "gross" in i ? "받은 돈" : "지출", "gross" in i ? i.payer : i.name, "gross" in i ? i.gross : i.amount, i.check!, sources(i.docIds)]));
+      [i.dateMissing ? "날짜 미상" : i.date, "gross" in i ? "받은 돈" : "지출", "gross" in i ? i.payer : i.name, "gross" in i ? i.gross : i.amount, i.check!, sources(i)]));
     const label = forms[0]?.id === "deduction" ? "연말정산" : "종합소득세";
     return { name: `${personal.year}년 ${label} 자료.xlsx`, buffer: Buffer.from(await book.xlsx.writeBuffer()) };
   }
@@ -78,7 +144,7 @@ export async function renderExcel(workspace: Workspace): Promise<{ name: string;
   exportForms(forms);
   const vat = forms.some(f => f.id === "vat");
   const year = `${business.period.year}-`;
-  sheet(book, "장부", [["날짜", 12], ["매출/비용", 14], ["거래처", 28], ["사업자번호", 15], ["증빙", 20], ["분류", 20], ["공급가액", 20, MONEY], ["부가세", 20, MONEY], ["합계", 20, MONEY], ["부가세 공제", 16], ["이유", 48], ["원본", 32], ["부가세 기간", 18], [`${half} 과세·영세 매출`, 30, MONEY], ["연간 매출", 20, MONEY], ["연간 비용 (한도 적용 전)", 28, MONEY], [`${half} 매입세액 공제`, 30, MONEY]],
+  sheet(book, "장부", [["날짜", 16, DATE], ["매출/비용", 14], ["거래처", 28], ["사업자번호", 15], ["증빙", 20], ["분류", 20], ["공급가액", 20, MONEY], ["부가세", 20, MONEY], ["합계", 20, MONEY], ["부가세 공제", 16], ["이유", 48], ["원본 파일 이름", 32], ["부가세 기간", 18], [`${half} 과세·영세 매출`, 30, MONEY], ["연간 매출", 20, MONEY], ["연간 비용 (한도 적용 전)", 28, MONEY], [`${half} 매입세액 공제`, 30, MONEY]],
     business.entries.filter(entry => !entry.check && !entry.dateMissing && entry.date.startsWith(year)).sort((a, b) => a.date.localeCompare(b.date)).map((entry) => {
       const status = vatStatus(entry, business);
       const sale = entry.direction === "sale";
@@ -86,18 +152,18 @@ export async function renderExcel(workspace: Workspace): Promise<{ name: string;
       const kind = sale ? "매출" : entry.use === "personal" ? "개인" : entry.use === "ask" ? "확인 필요" : entry.account === "asset" ? "장비" : "비용";
       const taxed = entry.evidence !== "invoice" && (entry.vat !== 0 || !["card", "cash_receipt", "cash_receipt_personal"].includes(entry.evidence));
       return [entry.date, kind, entry.merchant, entry.merchantNo ?? "", EVIDENCE_LABEL[entry.evidence], ACCOUNTS[entry.account].label, entry.supply, entry.vat, entry.total,
-        !selected || sale ? "" : status.ok ? "O" : "X", selected ? status.why : "", sources(entry.docIds), !vat ? "해당 없음" : selected ? half : "다른 반기",
+        !selected || sale ? "" : status.ok ? "O" : "X", selected ? status.why : "", sources(entry), !vat ? "해당 없음" : selected ? half : "다른 반기",
         selected && sale && taxed ? entry.supply : "", sale ? (business.profile.taxpayer === "general" ? entry.supply : entry.total) : "",
         kind === "비용" ? costOf(entry, business) : "", selected && status.ok ? entry.vat : ""];
     }));
   pending(business.entries.filter(e => e.check && (e.dateMissing || e.date.startsWith(year))).map(e =>
-    [e.dateMissing ? "날짜 미상" : e.date, e.direction === "sale" ? "매출" : "매입", e.merchant, e.total, e.check!, sources(e.docIds)]));
+    [e.dateMissing ? "날짜 미상" : e.date, e.direction === "sale" ? "매출" : "매입", e.merchant, e.total, e.check!, sources(e)]));
   const { start, end } = periodRange(business.period);
   const gifts = business.entries.filter(e => e.gift?.date.startsWith(year));
-  if (gifts.length) sheet(book, "재고 사용·증여", [["발생일", 14], ["원본", 32], ["시가 근거", 36], ["공급가액", 16, MONEY], ["매출세액", 16, MONEY], ["총수입 산입", 16, MONEY], ["판정", 74], ["출처", 62], ["부가세 기간", 18]],
+  if (gifts.length) sheet(book, "재고 사용·증여", [["발생일", 16, DATE], ["원본 파일 이름", 32], ["시가 근거", 36], ["공급가액", 16, MONEY], ["매출세액", 16, MONEY], ["총수입 산입", 16, MONEY], ["판정", 74], ["출처", 62], ["부가세 기간", 18]],
     gifts.map(entry => {
       const decision = giftDecision(business, entry)!;
-      return [entry.gift!.date, sources(entry.docIds), entry.gift!.basis, decision.supply, decision.vat, decision.revenue,
+      return [entry.gift!.date, sources(entry), entry.gift!.basis, decision.supply, decision.vat, decision.revenue,
         `${decision.why} ${decision.incomeReview}`, entry.gift!.kind === "rental" ? `${GIFT_SOURCE.name} · ${RENTAL_CASE.name}` : GIFT_SOURCE.name,
         !vat ? "해당 없음" : entry.gift!.date >= start && entry.gift!.date <= end ? half : "다른 반기"];
     }));

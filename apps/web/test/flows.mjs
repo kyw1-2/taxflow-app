@@ -125,6 +125,36 @@ export async function deductions({ page, base, state, seed, look }) {
   }
 }
 
+export async function remaining({ page, base, state, seed }) {
+  const { createPersonalBook, createDemoBook } = await import("@taxflow/tax-core");
+  state.mode = "personal";
+  state.personal = createPersonalBook("2026-02-01");
+  state.personal.answers.job = "freelancer";
+  await seed();
+  await page.goto(`${base}/forms`);
+  await page.getByRole("link", { name: "남은 질문에 답하기" }).click();
+  await page.locator("#questions").waitFor();
+  state.mode = "business";
+  const book = state.business = createDemoBook("2025-12-31");
+  book.entries = book.entries.filter(row => row.use !== "ask");
+  book.answers.vatPrepaid = 0;
+  book.docs[0].status = "failed";
+  await seed();
+  await page.goto(`${base}/forms/vat`);
+  await page.getByRole("link", { name: "파일 확인 1개" }).click();
+  await page.locator(".docs").waitFor();
+  book.docs[0].status = "done";
+  await seed();
+  await page.goto(`${base}/forms/vat`);
+  await page.getByRole("button", { name: "계산 근거 확인" }).click();
+  await page.locator(".form-side .notes:focus").waitFor();
+  book.answers.consumerFacing = false;
+  await seed();
+  await page.reload();
+  await page.getByText(/홈택스 금액을 대조/).waitFor();
+  assert.equal(await page.locator(".remaining").count(), 0);
+}
+
 export async function profile({ page, base, state, seed, look }) {
   Object.assign(state.business.profile, { name: "", owner: "", address: "", bizNo: "" });
   await seed();
@@ -135,6 +165,8 @@ export async function profile({ page, base, state, seed, look }) {
   await page.goto(`${base}/forms/vat`);
   const number = page.getByLabel("사업자등록번호", { exact: true });
   const name = page.getByLabel("상호", { exact: true });
+  await page.getByRole("button", { name: "필수 빈칸 4개" }).click();
+  assert.ok(await number.evaluate(input => document.activeElement === input));
   await name.fill("합성 가게 ");
   await number.fill("123");
   await page.getByLabel("대표자 이름").fill("합성인");
@@ -147,6 +179,100 @@ export async function profile({ page, base, state, seed, look }) {
   await name.waitFor({ state: "hidden" });
   assert.deepEqual(patches, [{ name: "합성 가게", owner: "합성인", bizNo: "123" }, { name: "합성 가게", owner: "합성인" }]);
   assert.equal(await page.locator(".profile-fields input").count(), 2);
+}
+
+export async function excel({ page, base, state, seed }) {
+  const { default: ExcelJS } = await import("exceljs");
+  const { business, personal } = state;
+  const date = `${business.period.year}-01-03`;
+  const entry = { ...business.entries[0], date, docIds: [], manual: true, merchant: "직접 적은 합성 거래" };
+  business.entries = [entry, { ...entry, id: "file", manual: undefined, docIds: [business.docs[0].id] },
+    { ...entry, id: "pending", check: "날짜 확인", dateMissing: true }];
+  business.docs[0].name = "=합성자료.csv";
+  personal.items.push({ id: "manual", date: `${personal.year}-12-31`, docIds: [], source: "manual", name: "합성 공제",
+    category: "glasses", amount: 10000, pay: null, reason: "" });
+  for (const mode of ["business", "personal"]) {
+    state.mode = mode;
+    await seed();
+    const file = await page.request.get(`${base}/api/export.xlsx`);
+    assert.ok(file.ok());
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await file.body());
+    const summary = wb.worksheets[0];
+    assert.equal(summary.name, "요약");
+    assert.equal(summary.getCell("A2").text, mode === "business" ? "사업자" : "개인");
+    assert.ok(summary.getCell("F3").value instanceof Date);
+    for (const sheet of wb.worksheets) {
+      assert.equal(sheet.views[0].state, "frozen");
+      assert.equal(sheet.views[0].ySplit, 1);
+      assert.equal(sheet.autoFilter, `A1:${sheet.getCell(sheet.rowCount, sheet.columnCount).address}`);
+      assert.equal(sheet.pageSetup.fitToPage, true);
+      assert.equal(sheet.pageSetup.fitToWidth, 1);
+      assert.equal(sheet.pageSetup.fitToHeight, 0);
+      assert.equal(sheet.pageSetup.printTitlesRow, "1:1");
+    }
+    if (mode === "business") {
+      const ledger = wb.getWorksheet("장부");
+      assert.equal(ledger.getCell("A2").value.toISOString().slice(0, 10), date);
+      assert.equal(ledger.getCell("I2").value, entry.total);
+      assert.match(ledger.getCell("L2").text, /직접 입력.*원본 없음/);
+      assert.equal(ledger.getCell("L3").value, "=합성자료.csv");
+      assert.match(JSON.stringify(summary.getSheetValues()), /원본 확인 전 제외/);
+      assert.equal(wb.getWorksheet("원본 확인 전 제외").getCell("A2").text, "날짜 미상");
+      assert.equal(wb.getWorksheet("공제 자료"), undefined);
+    } else {
+      assert.equal(wb.getWorksheet("장부"), undefined);
+      assert.ok(wb.getWorksheet("받은 돈").getCell("A2").value instanceof Date);
+      const items = wb.getWorksheet("공제 자료");
+      assert.match(items.lastRow.getCell(7).text, /직접 입력.*원본 없음/);
+      assert.equal(items.lastRow.getCell(4).value, 10000);
+    }
+  }
+}
+
+export async function downloads({ page, base, state, seed, look }) {
+  // 묶음은 화면의 GET 계약만 검사한다. 실제 ZIP 구성은 서버 시험 대상이다.
+  await page.route(`${base}/api/bundle.zip`, route => {
+    assert.equal(route.request().method(), "GET");
+    return route.fulfill({ contentType: "application/zip", headers: { "Content-Disposition": "attachment; filename=test.zip" }, body: "fixture" });
+  });
+  for (const mode of ["business", "personal"]) {
+    state.mode = mode;
+    await seed();
+    await page.goto(`${base}/forms`);
+    const group = page.getByRole("group", { name: "지금 장부 내려받기" });
+    await group.waitFor();
+    assert.deepEqual(await group.locator("a").evaluateAll(links => links.map(a => a.getAttribute("href"))),
+      ["/api/forms.pdf?download=1", "/api/export.xlsx", "/api/bundle.zip"]);
+    await look(`downloads-${mode}`, group);
+    const [bundle] = await Promise.all([page.waitForEvent("download"), group.getByRole("link", { name: /세무사에게 보낼 묶음/ }).click()]);
+    assert.equal(bundle.suggestedFilename(), "test.zip");
+    const [excel] = await Promise.all([page.waitForEvent("download"), group.getByRole("link", { name: /장부·계산 엑셀/ }).click()]);
+    assert.match(excel.suggestedFilename(), /\.xlsx$/);
+  }
+}
+
+export async function printValues({ page, base, state, seed }) {
+  const { PDFDocument } = await import("pdf-lib");
+  await page.addInitScript(() => { window.print = () => { window.printedTable = true; }; });
+  for (const mode of ["business", "personal"]) {
+    state.mode = mode;
+    await seed();
+    await page.emulateMedia({ media: "screen", colorScheme: "dark" });
+    await page.goto(`${base}/forms`);
+    await page.getByRole("button", { name: "표 인쇄" }).click();
+    assert.ok(await page.evaluate(() => window.printedTable));
+    const numbers = await page.locator(".lines .copy").allTextContents();
+    assert.ok(numbers.length);
+    await page.emulateMedia({ media: "print" });
+    assert.equal(await page.locator(".top:visible, .form-paper:visible, .missing:visible, a:visible, svg:visible, .copy-guide:visible").count(), 0);
+    assert.deepEqual(await page.locator(".lines .copy:visible").allTextContents(), numbers);
+    assert.equal(await page.locator(".lines thead").evaluate(el => getComputedStyle(el).display), "table-header-group");
+    assert.equal(await page.locator(".lines tbody tr").first().evaluate(el => getComputedStyle(el).breakInside), "avoid");
+    await page.locator(".print-period").filter({ hasText: /예시 자료/ }).waitFor();
+    const pdf = await PDFDocument.load(await page.pdf({ format: "A4", margin: { top: "12mm", bottom: "12mm", left: "12mm", right: "12mm" } }));
+    assert.equal(pdf.getPageCount(), 1);
+  }
 }
 
 export async function copyForms({ page, base, seed, look }) {
@@ -274,6 +400,9 @@ export async function materials({ page, base, state, today, seed, api, look }) {
   state.business.entries = state.business.entries.filter(e => !e.date.startsWith(`${year}-09`));
   state.personal = createPersonalBook(today);
   await seed();
+  await page.goto(`${base}/forms/vat`);
+  await page.getByRole("link", { name: /9월 카드 이용내역/ }).click();
+  await page.locator("#material-card-9[open]").waitFor();
   await page.goto(base);
   const list = page.getByRole("region", { name: "신고 자료" });
   assert.equal(await list.locator("summary").first().textContent(), "사업자등록증");

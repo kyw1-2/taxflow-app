@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { ArrowRight } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { calculatePersonal, daysUntil, incomeDue, personalQuestions, personalSavings } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { dday, personalYears, won } from "../lib/format";
@@ -14,6 +14,7 @@ import { ReviewNotice, UploadButton, UploadHero, UploadReportCard } from "../ui/
 
 export function PersonalHome() {
   const { box, act } = useBox();
+  const { hash } = useLocation();
   const { personal: book, today } = box;
   const { result, questions, savings } = useMemo(() => ({
     result: calculatePersonal(book), questions: personalQuestions(book), savings: personalSavings(book, today),
@@ -23,7 +24,8 @@ export function PersonalHome() {
     {personalYears(today, book.year).map(year => <option key={year} value={year}>{year}년</option>)}
   </select>;
 
-  if (book.docs.length === 0 && !book.items.length && !result.ready) {
+  // 신고서에서 질문으로 바로 왔다면 급여 자료가 없어도 가족 등 남은 질문을 열어 둔다.
+  if (hash !== "#questions" && book.docs.length === 0 && !book.items.length && !result.ready) {
     return (
       <div className="page empty">
         <UploadReportCard />
