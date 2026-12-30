@@ -115,3 +115,64 @@ it("API 개인·사업자 왕복 후 각각의 답변과 세액 유지", async (
   expect(p.answers).toEqual(personal.answers);
   expect(calculatePersonal(p).refund).toBe(calculatePersonal(personal).refund);
 });
+
+// ReportLab으로 생성한 합성 문서. 테스트용 암호는 010203.
+const lockedPdf = Buffer.from("JVBERi0xLjMKJZOMi54gUmVwb3J0TGFiIEdlbmVyYXRlZCBQREYgZG9jdW1lbnQgKG9wZW5zb3VyY2UpCjEgMCBvYmoKPDwKL0YxIDIgMCBSCj4+CmVuZG9iagoyIDAgb2JqCjw8Ci9CYXNlRm9udCAvSGVsdmV0aWNhIC9FbmNvZGluZyAvV2luQW5zaUVuY29kaW5nIC9OYW1lIC9GMSAvU3VidHlwZSAvVHlwZTEgL1R5cGUgL0ZvbnQKPj4KZW5kb2JqCjMgMCBvYmoKPDwKL0NvbnRlbnRzIDggMCBSIC9NZWRpYUJveCBbIDAgMCA1OTUuMjc1NiA4NDEuODg5OCBdIC9QYXJlbnQgNyAwIFIgL1Jlc291cmNlcyA8PAovRm9udCAxIDAgUiAvUHJvY1NldCBbIC9QREYgL1RleHQgL0ltYWdlQiAvSW1hZ2VDIC9JbWFnZUkgXQo+PiAvUm90YXRlIDAgL1RyYW5zIDw8Cgo+PiAKICAvVHlwZSAvUGFnZQo+PgplbmRvYmoKNCAwIG9iago8PAovUGFnZU1vZGUgL1VzZU5vbmUgL1BhZ2VzIDcgMCBSIC9UeXBlIC9DYXRhbG9nCj4+CmVuZG9iago1IDAgb2JqCjw8Ci9BdXRob3IgKFwyMjBcMzUxfklcMzc3XDMxMit+eikgL0NyZWF0aW9uRGF0ZSAoXDI2NVwyNzUjXDAyN1wyNjZcMjI3dDo5ITRcMjQ3P1wyMzFcMzc0Q3BUXDMzNFwzMDJzXDMxNUYpIC9DcmVhdG9yIChcMjIwXDM1MX5JXDM3N1wzMTIrfnopIC9LZXl3b3JkcyAoKSAvTW9kRGF0ZSAoXDI2NVwyNzUjXDAyN1wyNjZcMjI3dDo5ITRcMjQ3P1wyMzFcMzc0Q3BUXDMzNFwzMDJzXDMxNUYpIC9Qcm9kdWNlciAoXDI0M1wzNDJhSFwzNjRcMzIzXDAxMGprMFRcMzIzSVwyMTFcMjAwXDAzMjlcMDI2XDIxNVwyMjc6XDMzNUxcMzQwXDMxMFwyMjdcMDAzXDI1MlwwMTYzXDMwN3JcMjEyXDI2N1wyMjBcMDIxKSAKICAvU3ViamVjdCAoXDIwNFwzNTFiV1wzNDNcMzA0LW1gdWApIC9UaXRsZSAoXDIwNFwzNTFlTlwzNjJcMzEzIW8pIC9UcmFwcGVkIC9GYWxzZQo+PgplbmRvYmoKNiAwIG9iago8PAovRmlsdGVyIC9TdGFuZGFyZCAvTyA8MEY4RTc3QzZFMDAxQjI5OTQ2QTBGMUY5MzlFNTMzQzVDQjRBNUUyRDAzMDMyMEMyMEU3OUI2NjY5Njg3N0NENz4gL1AgLTQgL1IgMiAvVSA8NjVFNDFBQkVEQzhBNzNGMTc1RkY2OTU1NTExMTFDQjZEMjJBNUM3MEU3RUMwNTE3QkY3N0M1RTBBQzk0ODNEMz4gL1YgMQo+PgplbmRvYmoKNyAwIG9iago8PAovQ291bnQgMSAvS2lkcyBbIDMgMCBSIF0gL1R5cGUgL1BhZ2VzCj4+CmVuZG9iago4IDAgb2JqCjw8Ci9GaWx0ZXIgWyAvQVNDSUk4NURlY29kZSAvRmxhdGVEZWNvZGUgXSAvTGVuZ3RoIDEyNgo+PgpzdHJlYW0K+HfxXLpywb4Mi/Yp3gHHplaWW8QmoeG3LeUE5TT/QzzljgPenyPgd6fbOy00yTSnD4mDIA64CZE3dcluFQxwn4/YVk57l6OaibyRGHb1F1bl403n6ic2pK905BKEa/f9S/+2hgbGXci1JXi/bE0dtbxroBQAv4KV9AcJ8cdWZW5kc3RyZWFtCmVuZG9iagp4cmVmCjAgOQowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwNjEgMDAwMDAgbiAKMDAwMDAwMDA5MiAwMDAwMCBuIAowMDAwMDAwMTk5IDAwMDAwIG4gCjAwMDAwMDA0MDIgMDAwMDAgbiAKMDAwMDAwMDQ3MCAwMDAwMCBuIAowMDAwMDAwOTE1IDAwMDAwIG4gCjAwMDAwMDExMTAgMDAwMDAgbiAKMDAwMDAwMTE2OSAwMDAwMCBuIAp0cmFpbGVyCjw8Ci9FbmNyeXB0IDYgMCBSCi9JRCAKWzwxYzE3ODE5OGZiZGZhNTFiMjU5OTVkODlkNDEwMjA0Mz48MWMxNzgxOThmYmRmYTUxYjI1OTk1ZDg5ZDQxMDIwNDM+XQolIFJlcG9ydExhYiBnZW5lcmF0ZWQgUERGIGRvY3VtZW50IC0tIGRpZ2VzdCAob3BlbnNvdXJjZSkKCi9JbmZvIDUgMCBSCi9Sb290IDQgMCBSCi9TaXplIDkKPj4Kc3RhcnR4cmVmCjEzODUKJSVFT0YK","base64");
+function formFile(name: string, data: Buffer, password = "", url = "/api/documents") {
+  const field = password ? '--testboundary\r\nContent-Disposition: form-data; name="password"\r\n\r\n'+password+'\r\n' : "";
+  return app.inject({ method:"POST", url, headers:{"content-type":"multipart/form-data; boundary=testboundary"},
+    payload: Buffer.concat([Buffer.from(field+'--testboundary\r\nContent-Disposition: form-data; name="file"; filename="'+name+'"\r\nContent-Type: application/octet-stream\r\n\r\n'),data,Buffer.from("\r\n--testboundary--\r\n")]) });
+}
+
+it("잠긴 PDF 재시도·장부별 생일·암호 없는 미리보기", async () => {
+  await mode("business");
+  await app.inject({method:"PATCH",url:"/api/profile",payload:{birth:"2001-02-03"}});
+  await mode("personal");
+  const send = async (pw = "") => (await formFile("test.pdf",lockedPdf,pw)).json().results[0];
+  expect(await send()).toMatchObject({reason:"password",docId:null});
+  expect(await send("wrong-test")).toMatchObject({reason:"password",message:"암호가 맞지 않아요"});
+  const unlocked = await send("010203");
+  expect(unlocked.docId).toBeTruthy();
+  const {readFile} = await import("node:fs/promises");
+  const state = await readFile(path.join(dir,"workspace.json"),"utf8");
+  expect(state.includes("wrong-test") || state.includes('"password"')).toBe(false);
+  const view = await app.inject("/api/documents/"+unlocked.docId+"/file");
+  expect(view.statusCode).toBe(200);
+  const {PDFDocument} = await import("pdf-lib");
+  expect((await PDFDocument.load(view.rawPayload)).isEncrypted).toBe(false);
+  await mode("business");
+  expect((await send()).docId).toBeTruthy();
+}, 25000);
+
+it("ZIP의 CP949 이름·숨은 항목·경로 탈출·과대 압축을 파일별로 처리", async () => {
+  const {default: JSZip} = await import("jszip");
+  const zip = new JSZip();
+  const options = { createFolders:false };
+  zip.file("folder/test.csv",header+"2025-09-09,테스트,33000,123400",options);
+  zip.file("folder/.hidden","skip",options);
+  zip.file("__MACOSX/x.csv","skip",options);
+  zip.file("../escape.csv","deny",options);
+  zip.file("big.csv",Buffer.alloc(2*1024*1024),options);
+  zip.file("next.csv",header+"2025-09-10,테스트,55000,123402",options);
+  const data = await zip.generateAsync({type:"nodebuffer",compression:"DEFLATE",encodeFileName:
+    name => Buffer.from(name.replace("test.csv","\xc4\xab\xb5\xe5.csv"),"latin1")});
+  await mode("business");
+  const {results,state} = (await formFile("bundle.zip",data)).json();
+  expect(results.map((r: any) => r.name)).toEqual(["카드.csv","escape.csv","big.csv","next.csv"]);
+  expect(results.map((r: any) => r.status)).toEqual(["done","failed","failed","done"]);
+  expect(state.business.entries.filter((r: any) => r.merchant === "테스트")).toHaveLength(2);
+});
+
+it("가족 답변 일괄 저장과 연도별 자료 건너뛰기·되돌리기", async () => {
+  await mode("personal");
+  const set = (year: number) => app.inject({method:"PATCH",url:"/api/personal",payload:{
+    year, answers:{job:"both",spouse:false,parents:0,married:false}
+  }});
+  expect((await set(2025)).json().personal.answers).toMatchObject({parents:0,spouse:false,married:false});
+  const skip = () => app.inject({method:"POST",url:"/api/materials/freelance/skip"});
+  expect((await skip()).json().personal.materialSkips).toEqual({"2025":["freelance"]});
+  expect((await app.inject({method:"POST",url:"/api/undo"})).json().personal.materialSkips).toBeUndefined();
+  await skip();
+  await set(2024);
+  expect((await skip()).json().personal.materialSkips).toEqual({"2025":["freelance"],"2024":["freelance"]});
+});

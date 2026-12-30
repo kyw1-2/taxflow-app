@@ -1,5 +1,5 @@
-import { execFile, fork } from "node:child_process";
-import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { execFile, fork, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { readFile, stat, copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -11,8 +11,9 @@ import { REPO_ROOT } from "./store";
 
 /** 화면에 그대로 보여줄 수 있는 실패 이유 */
 export class ReadError extends Error {}
+export class PasswordError extends ReadError {}
 
-export type ReadResult = { kind: "pages"; pages: string[][] } | { kind: "table"; sheets: Cell[][][] };
+export type ReadResult = { kind: "pages"; pages: string[][]; preview?: Buffer } | { kind: "table"; sheets: Cell[][][] };
 
 export const IMAGE_EXT = ["jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "bmp", "tif", "tiff"];
 const TABLE_EXT = ["xls", "xlsx", "xlsm", "csv", "tsv", "txt"];
@@ -66,12 +67,54 @@ function run(a){
     pages.push(read($.VNImageRequestHandler.alloc.initWithDataOptions(img.TIFFRepresentation,none)))}
   return JSON.stringify(pages)}`;
 
+// 같은 보관함의 사진을 연달아 읽을 때 Vision 초기화도 한 번만 한다.
+let vision: ChildProcessWithoutNullStreams | undefined;
+const visionLoop = VISION + String.raw`
+const input=$.NSFileHandle.fileHandleWithStandardInput, output=$.NSFileHandle.fileHandleWithStandardOutput;
+let pending='';
+for (;;) {
+  const data=input.availableData;
+  if (!data.length) break;
+  pending+=ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data,4));
+  if (!pending.endsWith('\n')) continue;
+  let result;
+  try { result=run(JSON.parse(pending)); } catch(e) { result='null'; }
+  output.writeData($(result+'\n').dataUsingEncoding(4));
+  pending='';
+}`;
+function visionImage(file: string, ext: string): Promise<string> {
+  if (!vision) {
+    vision = spawn("/usr/bin/osascript", ["-l","JavaScript","-e",visionLoop]);
+    vision.stderr.resume();
+    vision.stdin.on("error", () => vision?.kill("SIGKILL"));
+  }
+  const proc = vision;
+  return new Promise((resolve, reject) => {
+    let output = "";
+    const timer = setTimeout(() => proc.kill("SIGKILL"), 80_000);
+    function cleanup() {
+      clearTimeout(timer);
+      proc.stdout.off("data", receive);
+      proc.off("exit", failed).off("error", failed);
+    }
+    function failed() { cleanup(); reject(new Error("vision")); }
+    function receive(chunk: string) {
+      output += chunk;
+      if (output.length > 12 * 1024 * 1024) { proc.kill("SIGKILL"); return; }
+      if (output.endsWith("\n")) { cleanup(); resolve(output); }
+    }
+    proc.once("exit", failed).once("error", failed);
+    proc.stdout.setEncoding("utf8").on("data", receive);
+    proc.stdin.write(JSON.stringify([file,ext]) + "\n");
+  });
+}
+
 async function readWithVision(buffer: Buffer, ext: string): Promise<string[][]> {
   const dir = await mkdtemp(path.join(os.tmpdir(), "taxflow-"));
   try {
     const file = path.join(dir, `in.${ext}`);
     await writeFile(file, buffer, { mode: 0o600 });
-    const output = await new Promise<string>((resolve, reject) => {
+    const output = ext !== "pdf" ? await visionImage(file, ext) : await new Promise<string>((resolve, reject) => {
       execFile(
         "/usr/bin/osascript",
         ["-l", "JavaScript", "-e", VISION, file, ext],
@@ -92,6 +135,7 @@ let worker: Promise<TesseractWorker> | null = null;
 let turn: Promise<unknown> = Promise.resolve();
 
 export async function closeOcr() {
+  await Promise.all([...readers.values()].map(dispose));
   if (!worker) return;
   const ready = await worker.catch(() => null);
   worker = null;
@@ -148,7 +192,57 @@ export const joinHangul = (line: string) =>
 /** 어떤 PDF는 띄어쓰기를 제어문자나 너비 없는 글자로 담는다. */
 const clean = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u00a0\u200b\ufeff]+/g, " ").replace(/ {2,}/g, " ");
 
-async function readPdf(buffer: Buffer): Promise<string[][]> {
+/** 암호는 표준입력으로만 전달한다. 원본과 별개로 페이지 내용만 복사한다. */
+async function macPreview(buffer: Buffer, password: string) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "preview-"));
+  try {
+    const file = path.join(dir,"encrypted.pdf");
+    const output = path.join(dir,"preview.pdf");
+    await writeFile(file, buffer, {mode:0o600});
+    const code = `
+ObjC.import('PDFKit'); ObjC.import('Foundation');
+function run(a){
+  const doc=$.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(a[0]));
+  const pw=$.NSString.alloc.initWithDataEncoding($.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile,4);
+  if(!doc.unlockWithPassword(pw))throw Error('locked');
+  const copy=$.PDFDocument.alloc.init;
+  for(let i=0;i<doc.pageCount;i++)copy.insertPageAtIndex(doc.pageAtIndex(i),i);
+  if(!copy.writeToFile(a[1]))throw Error('output');
+}`;
+    await new Promise<void>((resolve,reject) => {
+      const job = execFile("/usr/bin/osascript", ["-l","JavaScript","-e",code,file,output],
+        {timeout: 20000, killSignal:"SIGKILL"}, error => error ? reject(error) : resolve());
+      job.stdin?.on("error",reject).end(password);
+    });
+    if ((await stat(output)).size > 25*1024*1024) throw new ReadError(tooLarge);
+    return await readFile(output);
+  } finally { await rm(dir, {force:true,recursive:true}); }
+}
+
+async function pdfPreview(document: import("pdfjs-dist").PDFDocumentProxy) {
+  const { PDFDocument } = await import("pdf-lib");
+  const pdf = await PDFDocument.create();
+  const factory = document.canvasFactory as {
+    create(w:number,h:number): { canvas: { toBuffer(mime:string, quality:number):Buffer } };
+    destroy(target: object): void;
+  };
+  let size = 0;
+  for (let n=1;n<=document.numPages;n++) {
+    const page = await document.getPage(n);
+    const viewport = page.getViewport({scale:1.5});
+    const target = factory.create(Math.ceil(viewport.width), Math.ceil(viewport.height));
+    try {
+      await page.render({ canvas: target.canvas, viewport } as unknown as Parameters<typeof page.render>[0]).promise;
+      const jpeg = target.canvas.toBuffer("image/jpeg",90);
+      size += jpeg.length;
+      if (size > 24*1024*1024) throw new ReadError(tooLarge);
+      pdf.addPage([viewport.width,viewport.height]).drawImage(await pdf.embedJpg(jpeg),{ width: viewport.width,height: viewport.height });
+    } finally { factory.destroy(target); page.cleanup(); }
+  }
+  return Buffer.from(await pdf.save());
+}
+
+async function readPdf(buffer: Buffer, passwords: string[]): Promise<ReadResult> {
   const root = path.dirname(require.resolve("pdfjs-dist/package.json"));
   const pdfjs = (await import(pathToFileURL(path.join(root, "legacy/build/pdf.mjs")).href)) as typeof import("pdfjs-dist");
   const task = pdfjs.getDocument({
@@ -159,12 +253,19 @@ async function readPdf(buffer: Buffer): Promise<string[][]> {
     verbosity: 0,
     maxImageSize: 32_000_000,
   });
-  const document = await task.promise.catch((error: Error) => {
-    throw new ReadError(
-      error.name === "PasswordException"
-        ? "암호가 걸린 PDF예요. 홈택스에서 '암호 없이' 받거나 암호를 푼 뒤 올려 주세요."
-        : "PDF를 열지 못했어요. 파일이 깨졌는지 확인해 주세요.",
-    );
+  let password: string | undefined;
+  let next = 0;
+  task.onPassword = (give: (value: string | Error) => void) => {
+    password = passwords[next++];
+    give(password ?? new PasswordError("암호가 필요해요."));
+  };
+  let preview: Buffer | undefined;
+  const document = await task.promise.catch(async (error: Error) => {
+    await task.destroy().catch(() => undefined);
+    if (error instanceof PasswordError || error.name === "PasswordException" || next > passwords.length) {
+      throw new PasswordError("암호가 필요해요.");
+    }
+    throw new ReadError("PDF를 열지 못했어요. 파일이 깨졌는지 확인해 주세요.");
   });
   const pages: string[][] = [];
   try {
@@ -184,16 +285,20 @@ async function readPdf(buffer: Buffer): Promise<string[][]> {
         ),
       );
     }
+    if (password) {
+      preview = await (process.platform === "darwin" ? macPreview(buffer,password) : pdfPreview(document))
+        .catch(() => undefined);
+    }
   } finally { await task.destroy(); }
   const letters = pages.flat().join("").replace(/\s/g, "").length;
   // 짧아도 명확한 금액과 표제가 있는 전표는 스캔 PDF가 아니다.
   const readable = letters >= 20 || /(?:합계|결제금액|지급합계|총급여)[^0-9]{0,6}[0-9]/.test(pages.flat().join("").replace(/\s/g, ""));
   const hasBlank = pages.some((lines) => !lines.length);
-  if (readable && !hasBlank) return pages;
+  if (readable && !hasBlank) return { kind:"pages", pages, preview };
   if (isMac) {
     if (pages.length > 30) throw new ReadError("스캔 PDF는 30쪽씩 나눠 올려 주세요.");
-    const scans = await readWithVision(buffer, "pdf");
-    return pages.map((lines, i) => readable && lines.length ? lines : scans[i] ?? []);
+    const scans = await readWithVision(preview ?? buffer, "pdf");
+    return { kind:"pages", pages: pages.map((lines, i) => readable && lines.length ? lines : scans[i] ?? []), preview };
   }
   if (readable && hasBlank) throw new ReadError("글자를 읽지 못한 쪽이 있어요. 빈 쪽은 빼고 스캔한 쪽은 JPG·PNG로 따로 올려 주세요.");
   throw new ReadError("글자가 없는 스캔 PDF예요. 쪽을 사진(JPG·PNG)으로 올려 주세요.");
@@ -286,7 +391,7 @@ function checkImage(b: Buffer, ext: string) {
   }
 }
 
-function readTable(buffer: Buffer, ext: string): Cell[][][] {
+function readTable(buffer: Buffer, ext: string, passwords: string[]): Cell[][][] {
   try {
     if (buffer.length >= 4) checkArchive(buffer);
     let book: XLSX.WorkBook;
@@ -299,7 +404,23 @@ function readTable(buffer: Buffer, ext: string): Cell[][][] {
       }
       book = XLSX.read(text.replace(/^\uFEFF/, ""), { type: "string", raw: true });
     } else {
-      book = XLSX.read(buffer, { type: "buffer", cellDates: false, cellNF: true, dense: true });
+      const options = { type: "buffer", cellDates: false, cellNF: true, dense: true } as const;
+      try {
+        book = XLSX.read(buffer,options);
+      } catch (error) {
+        if (!/password/i.test(String(error))) throw error;
+        // 이 판의 SheetJS는 구형 XLS XOR만 지원한다. 암호화 OOXML은 별도 안내한다.
+        if (buffer.includes(Buffer.from("EncryptedPackage","utf16le"))) {
+          throw new ReadError("이 엑셀은 암호를 풀고 다시 저장해서 올려 주세요.");
+        }
+        let opened: XLSX.WorkBook | undefined;
+        for (const password of passwords) {
+          try { opened = XLSX.read(buffer,{...options,password}); break; }
+          catch (e) { if (!/password/i.test(String(e))) throw e; }
+        }
+        if (!opened) throw new PasswordError("암호가 필요해요.");
+        book = opened;
+      }
     }
     let cells = 0;
     for (const name of book.SheetNames) {
@@ -348,17 +469,17 @@ export function sniff(buffer: Buffer, name: string): string {
   return path.extname(name).slice(1).toLowerCase();
 }
 
-async function decode(buffer: Buffer, name: string): Promise<ReadResult> {
+async function decode(buffer: Buffer, name: string, passwords: string[]): Promise<ReadResult> {
   const ext = sniff(buffer, name);
   if (buffer.length === 0) throw new ReadError("빈 파일이에요.");
-  if (ext === "pdf") return { kind: "pages", pages: await readPdf(buffer) };
+  if (ext === "pdf") return readPdf(buffer,passwords);
   if (IMAGE_EXT.includes(ext)) {
     checkImage(buffer,ext);
     if (isMac) return { kind: "pages", pages: await readWithVision(buffer, ext) };
     if (ext === "heic" || ext === "heif") throw new ReadError("아이폰 HEIC 사진은 이 서버에서 못 읽어요. JPG로 바꿔 올려 주세요.");
     return { kind: "pages", pages: await readWithTesseract(buffer) };
   }
-  if (TABLE_EXT.includes(ext)) return { kind: "table", sheets: readTable(buffer, ext) };
+  if (TABLE_EXT.includes(ext)) return { kind: "table", sheets: readTable(buffer, ext, passwords) };
   if (ext === "hwp" || ext === "hwpx") throw new ReadError("한글 파일은 PDF로 저장해서 올려 주세요.");
   throw new ReadError("사진, PDF, 엑셀, CSV만 읽을 수 있어요.");
 }
@@ -366,23 +487,25 @@ async function decode(buffer: Buffer, name: string): Promise<ReadResult> {
 export const ocrName = isMac ? "macOS Vision" : "Tesseract";
 
 // 동기식 엑셀 파서나 OCR이 멈춰도 API 이벤트 루프와 다른 방문자의 작업은 계속된다.
-type ReaderReply = { result: ReadResult } | { error: string };
+type ReaderReply = { result: ReadResult } | { error: string; locked?: boolean };
 const tooLarge = "파일이 너무 크거나 복잡해요. 나눠서 올려 주세요.";
 if (process.env.TAXFLOW_READER === "1" && process.send) {
-  process.once("message", async ({ buffer, name }: { buffer: Buffer; name: string }) => {
+  process.on("disconnect", () => process.exit(0));
+  process.on("message", async ({ buffer, name, passwords }: { buffer: Buffer; name: string; passwords: string[] }) => {
     let reply: ReaderReply;
     try {
-      const result = await decode(buffer, name);
-      if (Buffer.byteLength(JSON.stringify(result)) > 16 * 1024 * 1024) throw new ReadError(tooLarge);
+      const result = await decode(buffer, name, passwords);
+      if (Buffer.byteLength(JSON.stringify(result.kind === "pages" ? result.pages : result)) > 16 * 1024 * 1024) throw new ReadError(tooLarge);
       reply = { result };
     } catch (error) {
-      reply = { error: error instanceof ReadError ? error.message : "파일을 열지 못했어요. 원본을 확인해 주세요." };
+      reply = { locked: error instanceof PasswordError, error: error instanceof ReadError ? error.message : "파일을 열지 못했어요. 원본을 확인해 주세요." };
     }
-    process.send!(reply, () => process.exit(0));
+    buffer.fill(0);
+    process.send!(reply);
   });
 }
 
-interface ReaderOptions { timeoutMs?: number; owner?: string | null }
+interface ReaderOptions { passwords?: string[]; timeoutMs?: number; owner?: string | null }
 const active = new Set<string>();
 const waiting: { owner: string; run: () => void }[] = [];
 function schedule() {
@@ -405,43 +528,93 @@ export async function readDocument(buffer: Buffer, name: string, options: Reader
     waiting.push({ owner, run });
     schedule();
   });
-  let temp: string | undefined;
   try {
     const ext = sniff(buffer, name);
-    const table = TABLE_EXT.includes(ext);
-    if (!table) temp = await mkdtemp(path.join(os.tmpdir(),"taxflow-reader-"));
-    // 개발용 TS와 단일 파일로 묶은 데스크톱 서버 모두 같은 읽기 코드를 실행한다.
-    const entry = typeof __filename === "string" && __filename.endsWith(".cjs")
-      ? __filename : fileURLToPath(import.meta.url);
+    const reader = await acquire(owner);
+    const child = reader.child;
+    clearTimeout(reader.timer);
+    child.ref();
+    child.channel?.ref();
     return await new Promise<ReadResult>((resolve, reject) => {
-      const child = fork(entry, [], {
-        serialization: "advanced", silent: true,
-        execArgv: ["--max-old-space-size=256", ...(entry.endsWith(".ts") ? ["--import", "tsx"] : [])],
-        env: {
-          PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
-          TMPDIR: temp ?? os.tmpdir(), TEMP: temp, TMP: temp,
-          TAXFLOW_ROOT: REPO_ROOT, TAXFLOW_OCR: process.env.TAXFLOW_OCR,
-          TAXFLOW_NO_AUTOSTART: "1", TAXFLOW_READER: "1",
-        },
-      });
-      child.stdout?.resume();
-      child.stderr?.resume();
       const timer = setTimeout(() => finish({ error: "읽는 시간이 너무 길어요. 나눠서 올려 주세요." }),
-        options.timeoutMs ?? (table ? 15_000 : 90_000));
+        options.timeoutMs ?? (TABLE_EXT.includes(ext) ? 15_000 : 90_000));
+      let settled = false;
+      const failed = () => finish({ error: tooLarge });
       function finish(reply: ReaderReply) {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
-        if (child.exitCode === null && !child.killed) child.kill("SIGKILL");
-        if ("error" in reply) reject(new ReadError(reply.error));
-        else resolve(reply.result);
+        child.off("message", finish).off("exit", failed).off("error", failed);
+        if ("error" in reply) {
+          void dispose(reader);
+          reject(reply.locked ? new PasswordError(reply.error) : new ReadError(reply.error));
+          return;
+        }
+        if (++reader.jobs >= 24) void dispose(reader);
+        else {
+          reader.timer = setTimeout(() => void dispose(reader), 12_000).unref();
+          child.channel?.unref();
+          child.unref();
+        }
+        resolve(reply.result);
       }
-      child.once("message", finish);
-      child.once("error", () => finish({ error: "파일 읽기를 시작하지 못했어요." }));
-      child.once("exit", () => finish({ error: tooLarge }));
-      child.send({ buffer, name }, error => { if (error) finish({ error: tooLarge }); });
+      child.once("message", finish).once("exit", failed).once("error", failed);
+      child.send({ buffer, name, passwords: options.passwords ?? [] }, error => { if (error) failed(); });
     });
   } finally {
-    if (temp) await rm(temp,{ force: true, recursive: true, maxRetries: 2 }).catch(() => undefined);
     active.delete(owner);
     schedule();
+  }
+}
+
+// 프로세스는 한 보관함에서만 재사용한다. 방문자가 바뀌면 유휴 프로세스 자체를 폐기한다.
+interface Reader {
+  owner: string;
+  child: ReturnType<typeof fork>;
+  dir: string;
+  jobs: number;
+  timer?: NodeJS.Timeout;
+}
+const readers = new Map<string, Reader>();
+async function dispose(reader: Reader) {
+  if (readers.get(reader.owner) !== reader) return;
+  readers.delete(reader.owner);
+  clearTimeout(reader.timer);
+  if (reader.child.exitCode === null && reader.child.signalCode === null && !reader.child.killed) {
+    if (reader.child.pid && process.platform !== "win32") {
+      try { process.kill(-reader.child.pid, "SIGKILL"); } catch { reader.child.kill("SIGKILL"); }
+    } else reader.child.kill("SIGKILL");
+  }
+  await rm(reader.dir, { recursive: true, force: true, maxRetries: 2 }).catch(() => undefined);
+}
+
+async function acquire(owner: string): Promise<Reader> {
+  const cached = readers.get(owner);
+  if (cached?.child.connected) return cached;
+  if (cached) await dispose(cached);
+  for (const reader of readers.values()) {
+    if (!active.has(reader.owner) && readers.size + [...active].filter(id => !readers.has(id)).length > 2) await dispose(reader);
+  }
+  const dir = await mkdtemp(path.join(os.tmpdir(), "taxflow-reader-"));
+  try {
+    const entry = typeof __filename === "string" && __filename.endsWith(".cjs")
+      ? __filename : fileURLToPath(import.meta.url);
+    const child = fork(entry, [], {
+      detached: process.platform !== "win32", serialization: "advanced", stdio: ["ignore","ignore","ignore","ipc"],
+      execArgv: ["--max-old-space-size=256", ...(entry.endsWith(".ts") ? ["--import","tsx"] : [])],
+      env: {
+        PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
+        TMPDIR: dir, TEMP: dir, TMP: dir,
+        TAXFLOW_ROOT: REPO_ROOT, TAXFLOW_OCR: process.env.TAXFLOW_OCR,
+        TAXFLOW_NO_AUTOSTART: "1", TAXFLOW_READER: "1",
+      },
+    });
+    const reader: Reader = { child, owner, dir, jobs: 0 };
+    readers.set(owner, reader);
+    child.once("exit", () => void dispose(reader));
+    return reader;
+  } catch {
+    await rm(dir, { force: true, recursive: true });
+    throw new ReadError("파일 읽기를 시작하지 못했어요.");
   }
 }

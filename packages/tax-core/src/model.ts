@@ -118,6 +118,7 @@ export interface DocField {
 }
 
 export interface Doc {
+  previewId?: string;
   id: string;
   name: string;
   ext: string;
@@ -182,6 +183,7 @@ export interface LearnedRule {
 }
 
 export interface Book {
+  materialSkips?: Record<string, string[]>;
   version: 2;
   demo: boolean;
   period: Period;

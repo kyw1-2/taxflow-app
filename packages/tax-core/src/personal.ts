@@ -23,6 +23,7 @@ import { daysUntil } from "./tax";
 
 /** 개인(직장인·프리랜서) 장부. 사업자 장부와 저장 파일부터 다르다. */
 export interface PersonalBook {
+  materialSkips?: Record<string, string[]>;
   version: 2;
   demo: boolean;
   year: number;
@@ -36,6 +37,7 @@ export interface PersonalBook {
 }
 
 export interface Person {
+  birth?: string;
   name: string;
   company: string;
   companyNo: string;

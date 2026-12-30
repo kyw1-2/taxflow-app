@@ -11,6 +11,7 @@ import {
   EXPENSE_ACCOUNTS,
   type DeductCategory,
   type Evidence,
+  businessMaterials, personalMaterials, materialPeriod,
   changeAnswers,
   periodRange,
   createBook,
@@ -50,6 +51,7 @@ import {
   todayKst,
   withWorkspace,
 } from "./store";
+import { ArchiveError, FILE_BYTES, members } from "./archive";
 import { type UploadResult, ingestFile, markRemoved, refreshTables } from "./upload";
 
 const WEB_DIST = process.env.TAXFLOW_WEB_DIST
@@ -89,7 +91,7 @@ const profileSchema = z.object({
 const periodSchema = z.object({ year: z.number().int().min(2020).max(2035), half: z.union([z.literal(1), z.literal(2)]) });
 const personalSchema = z.object({
   year: z.number().int().min(2020).max(2035),
-  person: z.object({ name: text, company: text, companyNo: text, mobile: text, address: text }).partial(),
+  person: z.object({ birth: text, name: text, company: text, companyNo: text, mobile: text, address: text }).partial(),
   answers: z.object({
     selfFiling: z.boolean(), job: z.enum(["employee", "freelancer", "both"]).nullable(), gross: money.nullable(), withheld: money.nullable(), spouse: z.boolean().nullable(),
     olderChildren: count.nullable(), youngerChildren: count.nullable(), newborn: count.nullable(), parents: count.nullable(), seniors: count.nullable(),
@@ -209,7 +211,13 @@ export async function buildServer(): Promise<FastifyInstance> {
     const results: UploadResult[] = [];
     // 한 요청은 한 번에 한 파일만 읽어 다른 방문자의 처리 공간을 남긴다.
     try {
-      for await (const part of request.files()) {
+      let password: string | undefined;
+      let zipped = false;
+      for await (const part of request.parts({ limits: { fieldSize: 1024, fields: 4, fileSize: FILE_BYTES + 1, files: 50 } })) {
+        if (part.type === "field") {
+          if (part.fieldname === "password" && typeof part.value === "string" && !part.valueTruncated) password = part.value;
+          continue;
+        }
         const name = part.filename;
         const buffer = await part.toBuffer();
         if (part.file.truncated || buffer.length > 25 * 1024 * 1024) {
@@ -217,9 +225,27 @@ export async function buildServer(): Promise<FastifyInstance> {
           continue;
         }
         try {
-          results.push(await ingestFile(visitor, { name, buffer }, mode));
+          if (zipped || (/\.zip$/i.test(name) && results.length)) {
+            results.push({ docId:null, name, status:"failed", message:"ZIP은 한 번에 하나씩 올려 주세요." });
+          } else if (/\.zip$/i.test(name)) {
+            zipped = true;
+            for (const member of members(buffer)) {
+              const inner = member.name.split("/").at(-1)!.slice(0,160);
+              try {
+                if (/\.zip$/i.test(inner)) throw new ArchiveError("안쪽 ZIP은 따로 올려 주세요.");
+                results.push(await ingestFile(visitor, { name: inner, buffer: await member.read(), password }, mode));
+              } catch (error) {
+                results.push({ docId:null, name:inner, status:"failed", message:
+                  error instanceof ArchiveError || error instanceof CapacityError ? error.message : "파일을 읽지 못했어요." });
+              }
+            }
+          } else results.push(await ingestFile(visitor, { name, buffer, password }, mode));
         } catch (error) {
-          if (!(error instanceof CapacityError)) request.log.error(error);
+          if (error instanceof ArchiveError) {
+            results.push({ docId:null, name, status:"failed", message:error.message });
+            continue;
+          }
+          if (!(error instanceof CapacityError)) request.log.error("upload failed");
           results.push({ docId: null, name, status: "failed", message: error instanceof CapacityError ? error.message : "파일을 저장하지 못했어요. 저장 공간을 확인해 주세요." });
         }
       }
@@ -237,7 +263,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     const workspace = await loadWorkspace(visitor);
     const doc = [...workspace.business.docs, ...workspace.personal.docs].find((item) => item.id === idOf(request));
     if (!doc) throw new UserError("원본을 찾지 못했어요.", 404);
-    const buffer = await readOriginal(visitor, doc.id).catch(() => null);
+    const buffer = await readOriginal(visitor, doc.previewId ?? doc.id).catch(() => null);
     if (!buffer) throw new UserError("예시 자료에는 원본이 없어요.", 404);
     const inline: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", bmp: "image/bmp", heic: "image/heic", pdf: "application/pdf" };
     const type = inline[doc.ext];
@@ -246,7 +272,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       .header("Content-Disposition", `${type ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(doc.name)}`)
       .header("X-Frame-Options", "SAMEORIGIN")
       .header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'")
-      .header("Cache-Control", "private, max-age=3600")
+      .header("Cache-Control", "no-store")
       .send(buffer);
   });
   app.delete("/api/documents/:id", (request, reply) =>
@@ -370,6 +396,16 @@ export async function buildServer(): Promise<FastifyInstance> {
     remove(request, reply, ({ personal }) => {
       markRemoved(personal.docs, personal.items, idOf(request));
       personal.items = personal.items.filter((item) => item.id !== idOf(request));
+    }));
+
+  app.post("/api/materials/:id/skip", (request, reply) =>
+    remove(request, reply, (workspace) => {
+      const book = bookOf(workspace);
+      const list = "period" in book ? businessMaterials(book, todayKst()) : personalMaterials(book, todayKst());
+      const id = idOf(request);
+      if (!list.some(m => m.id === id && m.skippable)) throw new UserError("자료 목록이 바뀌었어요.", 409);
+      book.materialSkips ??= {};
+      (book.materialSkips[materialPeriod(book)] ??= []).push(id);
     }));
 
   app.post("/api/undo", (request, reply) =>
