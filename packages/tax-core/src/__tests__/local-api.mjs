@@ -14,13 +14,13 @@ if (process.env.TAXFLOW_LOCAL_FIXTURE === "1" && process.send) {
   process.send({url});
 }
 
-export async function localApi({shared=false, initial, env={}}={}) {
+export async function localApi({shared=false, initial}={}) {
   const dir = await mkdtemp(path.join(process.cwd(),".http-test-"));
   if (initial) await writeFile(path.join(dir,"workspace.json"),JSON.stringify(initial));
   const child = fork(fileURLToPath(import.meta.url),[],{
     execArgv:["--import","tsx"], stdio:["ignore","ignore","inherit","ipc"],
     env:{PATH:process.env.PATH, TMPDIR:dir, TEMP:dir, TMP:dir, TAXFLOW_DATA_DIR:dir, TAXFLOW_WEB_DIST:path.join(dir,"empty"),
-      TAXFLOW_SHARED:shared?"1":"0", TAXFLOW_NO_AUTOSTART:"1", TAXFLOW_LOCAL_FIXTURE:"1", LOG_LEVEL:"silent", ...env}
+      TAXFLOW_SHARED:shared?"1":"0", TAXFLOW_NO_AUTOSTART:"1", TAXFLOW_LOCAL_FIXTURE:"1", LOG_LEVEL:"silent"}
   });
   const stop = async () => {
     if (child.connected) child.disconnect();
