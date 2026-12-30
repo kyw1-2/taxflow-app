@@ -20,13 +20,14 @@ export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }
 
-export async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
+export async function call<T>(method: string, url: string, body?: unknown, mode?: Mode | null): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(url, {
-      method,
-      ...(body instanceof FormData ? { body } : body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
-    });
+    const headers = new Headers();
+    if (mode) headers.set("X-TaxFlow-Mode", mode);
+    const json = body !== undefined && !(body instanceof FormData);
+    if (json) headers.set("Content-Type", "application/json");
+    response = await fetch(url, { method, headers, body: body instanceof FormData ? body : JSON.stringify(body) });
   } catch {
     throw new ConnectionError("연결이 끊겼어요. 연결 상태를 확인한 뒤 다시 시도해 주세요.");
   }
@@ -79,8 +80,10 @@ export function BoxProvider({ children }: { children: ReactNode }) {
   const act = useCallback<BoxContext["act"]>(async (method, url, body, done) => {
     try {
       const shown = latest.current!;
-      if (["/api/mode", "/api/clear", "/api/demo", "/api/restore"].includes(url)) await reading.current;
+      if (["/api/mode", "/api/clear", "/api/demo", "/api/restore", "/api/undo"].includes(url)) await reading.current;
       await enqueue(async (current, update) => {
+        // 이전 토스트를 누른 뒤 새 파일이 먼저 저장되면 서버의 되돌리기 대상도 바뀐다.
+        if (url === "/api/undo" && shown !== current) throw new Error("그 뒤에 바뀐 내용이 있어 되돌리지 못했어요.");
         const period = current.business.period;
         if (current.mode !== shown.mode && url !== "/api/mode") throw new Error("장부가 바뀌어 저장하지 않았어요.");
         const changed = period.year !== shown.business.period.year || period.half !== shown.business.period.half;
@@ -91,7 +94,7 @@ export function BoxProvider({ children }: { children: ReactNode }) {
           throw new Error("예시 대신 올린 자료가 있어 지우지 않았어요.");
         }
         const payload = url === "/api/period" ? { ...period, ...body as Partial<typeof period> } : body;
-        update(await call<Box>(method, url, payload));
+        update(await call<Box>(method, url, payload, url === "/api/mode" ? null : current.mode));
       });
       if (done) toast.success(done);
       return true;

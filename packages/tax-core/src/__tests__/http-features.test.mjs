@@ -180,3 +180,16 @@ it("HTTP 장부 선택 전 사업자 보관함을 임의로 바꾸거나 내려�
     expect(await (await first("state")).json()).toEqual(state);
   } finally { await empty.stop(); }
 },10000);
+
+it("다른 탭에서 장부 전환 뒤 뒤늦게 온 자료와 답변은 새 장부에 넣지 않는다",async()=>{
+  await mode("business");
+  const before=await mode("personal");
+  for(const [route,body,method] of [["documents",form("자료.csv",csv(11000)),"POST"],["hometax/receive",undefined,"POST"],
+      ["profile",JSON.stringify({name:"옛화면"}),"PATCH"]]){
+    const result=await fetch(server.url+"/api/"+route,{method,body,headers:{
+      "X-TaxFlow-Mode":"business",...(typeof body==="string"?{"content-type":"application/json"}:{})
+    }});
+    expect.soft(result.status).toBe(409);
+  }
+  expect(await json("state")).toEqual(before);
+});

@@ -1035,3 +1035,73 @@ export async function connected({ page, base, api, post, upload, locked, look })
   await post("/api/demo", { mode: "business" });
   await page.setViewportSize({ width: 1280, height: 860 });
 }
+
+export async function queue({page, base, seed, api}) {
+  await seed();
+  await api("/api/clear", {mode:"business"});
+  const backup = await (await page.request.get(base+"/api/backup.zip")).body();
+  const input = page.getByTestId("file-input");
+  const button = name => page.getByRole("button", { name, exact:true });
+  const pw = page.getByLabel("파일 암호");
+  const locked = { name:"잠금.xlsx", mimeType:"application/octet-stream", buffer:await lockedSheet() };
+  const csv = { name:"이용내역.csv", mimeType:"text/csv", buffer:Buffer.from("카드이용내역\n이용일,가맹점,이용금액\n2025-09-07,합성문구,11000") };
+  await page.goto(base+"/files");
+  await input.setInputFiles(locked);
+  await pw.waitFor();
+  await button("개인").click();
+  await page.getByText("금액 직접 적기").waitFor();
+  assert.equal(await pw.count(),0);
+  await button("사업자").click();
+  await button("거래 직접 적기").waitFor();
+  assert.equal(await pw.count(),1,"장부를 오가도 원래 장부의 잠금 파일을 유지");
+  await input.setInputFiles(csv);
+  await page.locator(".report .good").waitFor();
+  assert.equal(await pw.count(),1,"다음 파일을 올려도 암호 대기를 유지");
+  const held = Promise.withResolvers(), release = Promise.withResolvers();
+  await page.route("**/api/documents",async route => {
+    held.resolve();
+    await release.promise;
+    await route.continue();
+  },{times:1});
+  await pw.fill("900131");
+  await pw.press("Enter");
+  await held.promise;
+  await page.getByRole("link",{name:"설정",exact:true}).click();
+  await button("개인").click();
+  release.resolve();
+  await page.getByRole("heading",{name:"개인 설정"}).waitFor();
+  const before = await api("/api/state");
+  assert.equal(before.business.docs.length,2);
+  await page.getByLabel("장부 백업 파일").setInputFiles({name:"backup.zip",mimeType:"application/zip",buffer:backup});
+  await button("되돌리기").click();
+  await page.getByRole("heading",{name:"개인 설정"}).waitFor();
+  assert.deepEqual(await api("/api/state"),before);
+}
+
+export async function queueUndo({page, base, seed, api}) {
+  await seed();
+  await api("/api/clear",{mode:"business"});
+  await page.goto(base+"/settings");
+  const backup = await (await page.request.get(base+"/api/backup.zip")).body();
+  await api("/api/entries",{direction:"sale",date:"2025-01-01",total:11000,evidence:"etc"});
+  await page.getByLabel("장부 백업 파일").setInputFiles({name:"backup.zip",mimeType:"application/zip",buffer:backup});
+  const undo = page.getByRole("button",{name:"되돌리기",exact:true});
+  await undo.waitFor();
+  const held = Promise.withResolvers(), release = Promise.withResolvers();
+  let wrong=0;
+  page.on("request",r=>{ if(r.url().endsWith("/api/undo"))wrong++; });
+  await page.route("**/api/documents",async route=>{
+    const response=await route.fetch();
+    held.resolve();
+    await release.promise;
+    await route.fulfill({response});
+  },{times:1});
+  await page.getByTestId("file-input").setInputFiles({name:"카드.csv",mimeType:"text/csv",
+    buffer:Buffer.from("카드이용내역\n이용일,가맹점,이용금액\n2025-09-07,합성문구,11000")});
+  await held.promise;
+  await undo.click();
+  release.resolve();
+  await page.getByText(/되돌렸어요|그 뒤에 바뀐 내용/).first().waitFor();
+  assert.equal(wrong,0,"이전 되돌리기가 새 업로드를 취소하면 안 된다");
+  assert.equal((await api("/api/state")).business.docs.length,1);
+}

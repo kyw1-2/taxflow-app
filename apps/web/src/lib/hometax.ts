@@ -42,7 +42,7 @@ export function useHometax(gainOf: (before: Box, after: Box) => number) {
 
   const receive = useCallback(async (before: Box, password?: string) => {
     const book = before.mode!;
-    const { results, state } = await call<Delivery>("POST", "/api/hometax/receive", password ? { password } : undefined);
+    const { results, state } = await call<Delivery>("POST", "/api/hometax/receive", password ? { password } : undefined, book);
     if (!state || !results.length) return;
     await enqueue(async (current, publish) => {
       // 폴더를 보는 사이 저장했다면 늦게 온 장부로 덮지 않는다.

@@ -185,10 +185,17 @@ export async function buildServer(): Promise<FastifyInstance> {
       },UNDO_MS).unref());
     }};
   };
+  // 탭마다 보던 장부가 다를 수 있다. 이전 클라이언트는 기존 요청 모양도 그대로 허용한다.
+  const checkMode = (request: FastifyRequest, workspace: Workspace) => {
+    const shown = request.headers["x-taxflow-mode"];
+    if (shown && shown !== workspace.mode) throw new UserError("다른 탭에서 장부가 바뀌었어요. 새로고침해 주세요.", 409);
+    return workspace;
+  };
   type Work = (workspace: Workspace, before: Workspace["before"]) => Promise<void> | void;
   const change = (request: FastifyRequest, reply: FastifyReply, work: Work, remember = false) => {
     const visitor = visitorOf(request, reply);
     return withWorkspace(visitor, async (workspace, before) => {
+      checkMode(request, workspace);
       await work(workspace, before);
       refreshTables(workspace);
       return view(workspace);
@@ -210,7 +217,7 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   app.post("/api/documents", async (request, reply) => {
     const visitor = visitorOf(request, reply);
-    const mode = selectedMode(await loadWorkspace(visitor));
+    const mode = selectedMode(checkMode(request, await loadWorkspace(visitor)));
     const action = actionFor(visitor);
     const results: UploadResult[] = [];
     // 한 요청은 한 번에 한 파일만 읽어 다른 방문자의 처리 공간을 남긴다.
@@ -257,7 +264,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     ownComputer();
     const visitor = visitorOf(request, reply);
     const { password } = parse(z.object({ password: z.string().max(100).optional() }), request.body ?? {});
-    const { mode } = await loadWorkspace(visitor);
+    const { mode } = checkMode(request, await loadWorkspace(visitor));
     if (!mode) return { results: [], state: null };
     return downloadTask(async () => {
       const action = actionFor(visitor);
