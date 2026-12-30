@@ -166,3 +166,17 @@ it("HTTP 복원은 파일 하나의 전송이 모두 끝난 뒤에만 적용",as
   expect((await call("restore",form("backup.zip",data))).status).toBe(200);
   expect(await undo()).toEqual(before);
 },10000);
+
+it("HTTP 장부 선택 전 사업자 보관함을 임의로 바꾸거나 내려받지 않는다", async()=>{
+  const empty=await localApi();
+  try {
+    const first=empty.client();
+    const state=await (await first("state")).json();
+    expect(state.mode).toBeNull();
+    expect.soft((await first("materials/registration/skip",undefined,"POST")).status).toBe(409);
+    const backup=await first("backup.zip");
+    await backup.arrayBuffer();
+    expect.soft(backup.status).toBe(409);
+    expect(await (await first("state")).json()).toEqual(state);
+  } finally { await empty.stop(); }
+},10000);

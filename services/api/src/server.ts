@@ -119,7 +119,10 @@ const parse = <T>(schema: z.ZodType<T>, body: unknown): T => {
   if (!result.success) throw new UserError("입력한 값을 확인해 주세요.");
   return result.data;
 };
-const bookOf = (workspace: Workspace) => (workspace.mode === "personal" ? workspace.personal : workspace.business);
+function selectedMode({mode}: Workspace) {
+  if (!mode) throw new UserError("먼저 개인인지 사업자인지 골라 주세요.",409);
+  return mode;
+}
 const clean = <T extends object>(value: T) =>
   Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as Partial<T>;
 
@@ -203,8 +206,7 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   app.post("/api/documents", async (request, reply) => {
     const visitor = visitorOf(request, reply);
-    const {mode} = await loadWorkspace(visitor);
-    if (!mode) throw new UserError("먼저 개인인지 사업자인지 골라 주세요.");
+    const mode = selectedMode(await loadWorkspace(visitor));
     const action = actionFor(visitor);
     const results: UploadResult[] = [];
     // 한 요청은 한 번에 한 파일만 읽어 다른 방문자의 처리 공간을 남긴다.
@@ -410,7 +412,7 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   app.post("/api/materials/:id/skip", (request, reply) =>
     undoable(request, reply, (workspace) => {
-      const book = bookOf(workspace);
+      const book = workspace[selectedMode(workspace)];
       const list = "period" in book ? businessMaterials(book, todayKst()) : personalMaterials(book, todayKst());
       const id = idOf(request);
       if (!list.some(m => m.id === id && m.skippable)) throw new UserError("자료 목록이 바뀌었어요.", 409);
@@ -447,7 +449,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   app.get("/api/backup.zip", async (request, reply) => {
     const visitor = visitorOf(request, reply);
     const workspace = await loadWorkspace(visitor);
-    const mode = workspace.mode ?? "business";
+    const mode = selectedMode(workspace);
     if (workspace[mode].docs.reduce((sum, doc) => sum + doc.size, 0) > backupLimit(visitor) * 0.9) {
       throw new UserError("원본이 너무 커서 한 파일로 묶지 못했어요. .data 폴더를 통째로 복사해 주세요.", 413);
     }
