@@ -1,4 +1,4 @@
-import { salesTable, type SalesInfo } from "./sales";
+import { isSalesReport, salesTable, type SalesInfo } from "./sales";
 import type { Direction, Evidence } from "./model";
 import { formatBizNo, isBizNo, parseDate, parseWon } from "./parse";
 
@@ -323,7 +323,7 @@ export function reconcileCards(rows: CardRecord[]) {
   const refunds: CardRecord[] = [];
   for (const row of rows) {
     if (row.check === REFUND_CHECK) delete row.check;
-    if (row.check || row.evidence !== "card" || row.sales?.month || row.sales && ["배달의민족","스마트스토어","쿠팡이츠","토스페이먼츠","포스"].includes(row.sales.source)) continue;
+    if (row.check || row.evidence !== "card" || row.sales && isSalesReport(row.sales)) continue;
     if (row.total < 0) { refunds.push(row); continue; }
     remaining.set(row, row.total);
     const keys = row.approvalNo ? ["a/" + approvalKey(row.approvalNo)] : [];

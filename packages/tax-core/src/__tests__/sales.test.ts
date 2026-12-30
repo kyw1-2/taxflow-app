@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { addEntries, calculateIncome, calculateVat, createBook, entriesFromTable, parseTable, patchEntry, removeDoc, type Cell, type Book } from "../index";
+import { addEntries, addManual, calculateIncome, calculateVat, createBook, entriesFromTable, parseTable, patchEntry, removeDoc, type Cell, type Book } from "../index";
 
 const smart = ["세금신고기준일","과세매출금액","면세매출금액","신용카드 매출전표","현금영수증","기타"];
 const eats = ["주문번호","Store ID","매출인식 시점","신용카드(판매)","현금(판매)","기타(판매)","상점부담할인(판매)","컵보증금(판매)",
@@ -145,4 +145,37 @@ it("배민 현장 현금은 현금영수증 발행을 단정하지 않고 반기
   const r=["배민만나서결제 현금",10000,1000,11000];
   expect(parseTable([h,r],"배민 2026년 9월.xlsx")?.rows[0]?.check).toContain("현금영수증");
   expect(parseTable([h,r],"배민 2026년 상반기.xlsx")?.rows).toEqual([]);
+});
+
+it("건별 매출과 배달 주문은 날짜가 겹칠 때만 보류한다",()=>{
+  const b=store();
+  put(b,[["거래일자","매출금액","승인번호"],["2026-09-01",11000,"123456"]],"홈택스 매출내역.csv");
+  put(b,[eats,["가","A","2026-09-02",22000,0,0,0,0,0,0,0,0,0],
+    ["나","A","2026-09-01",11000,0,0,0,0,0,0,0,0,0]],"쿠팡이츠.xlsx");
+  expect(b.entries.filter(e=>e.check).map(e=>e.sales?.order)).toEqual(["나"]);
+  expect(calculateIncome(b).revenue).toBe(33000);
+});
+
+it("같은 주문을 두 시트에서 읽어도 중복은 보류하고 다른 매장의 같은 번호는 보존한다",()=>{
+  const b=store();
+  const rows=["A","A","B"].map(id=>["가",id,"2026-09-02",11000,0,0,0,0,0,0,0,0,0]);
+  const entries=rows.flatMap((row,sheet)=>{
+    const table=parseTable([eats,row],"쿠팡이츠.xlsx")!;
+    table.rows[0]!.sales!.sheet=sheet;
+    return entriesFromTable(b,table.rows,"한문서");
+  });
+  addEntries(b,entries);
+  expect(calculateIncome(b).revenue).toBe(22000);
+  expect(b.entries.filter(e=>e.check)).toHaveLength(1);
+});
+
+it.each([true,false])("기타매출과 같은 금액을 직접 적으면 보류하고 삭제하면 복원 (직접 먼저 %s)",first=>{
+  const b=store();
+  const manual=()=>addManual(b,{direction:"sale",date:"2026-09-05",merchant:"",total:11000,evidence:"etc"});
+  if(first)manual();
+  put(b,[smart,["2026-09",22000,0,11000,0,11000]],"월별.xlsx");
+  if(!first)manual();
+  expect(calculateIncome(b).revenue).toBe(22000);
+  removeDoc(b,"월별.xlsx");
+  expect(calculateIncome(b).revenue).toBe(11000);
 });

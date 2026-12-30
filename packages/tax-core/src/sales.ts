@@ -7,6 +7,7 @@ export interface SalesInfo {
   month?: boolean;
   sheet?: number;
   order?: string;
+  store?: string;
   tax?: "taxable" | "exempt";
 }
 const clean = (x: Cell) => String(x ?? "").normalize("NFC").replace(/\s+/g,"");
@@ -201,6 +202,7 @@ export function salesTable(rows:Cell[][],fileName:string): TableResult | null {
     const columns=layout.map(s=>h.indexOf(s));
     const day=h.findIndex(s=>dates.test(s));
     const order=h.indexOf("주문번호");
+    const store=h.indexOf("StoreID");
     const data:TableRow[]=[];
     let invalid=false;
     for (let j=i+1;j<rows.length;j++) {
@@ -217,7 +219,7 @@ export function salesTable(rows:Cell[][],fileName:string): TableResult | null {
       const [a,b,c,d,e,f]=values as [number,number,number,number,number,number];
       if (layout===eats) {
         const amounts=[a-Math.abs(d),b-Math.abs(e),c-Math.abs(f)];
-        split(data,period,{source,order:clean(r[order])||undefined},amounts,
+        split(data,period,{source,order:clean(r[order])||undefined,store:clean(r[store])||undefined},amounts,
           a<0 || b<0 || c<0 ? "판매와 환불의 부호를 확인해 주세요." : undefined);
       } else if (layout===smart) {
         const check=a+b!==c+d+e?"과세·면세 합계와 결제수단 합계가 달라요.":a && b?"과세와 면세를 결제수단별로 나눠 확인해 주세요.":undefined;
@@ -242,7 +244,11 @@ const priority:Record<SalesInfo["source"],number> = {
   "홈택스":0, "여신금융협회":1, "매출표":2, "포스":3, "토스페이먼츠":4, "배달의민족":5, "쿠팡이츠":5, "스마트스토어":5,
 };
 
-/** 월별 자료와 상세 파일의 포함 관계만 판단한다. 같은 일을 여러 번 주문한 것은 합치지 않는다. */
+export function isSalesReport(sales:SalesInfo) {
+  return sales.month || ["배달의민족","스마트스토어","쿠팡이츠","토스페이먼츠","포스"].includes(sales.source);
+}
+
+/** 월 합계는 같은 달 전체와 대조하고, 건별 자료끼리는 날짜가 같은 경우만 대조한다. */
 export function reconcileSales(entries:Entry[]) {
   const byMonth=new Map<string,Entry[]>();
   for (const e of entries) {
@@ -256,22 +262,26 @@ export function reconcileSales(entries:Entry[]) {
   for (const group of byMonth.values()) {
     if (group.length<2) continue;
     const rank=(e:Entry)=>priority[e.sales!.source];
-    const first=group.reduce((n,e)=>Math.min(n,rank(e)),Infinity);
-    const months=new Map<string,Entry[]>();
+    let first=Infinity, monthly=Infinity;
+    const daily=new Map<string,number>();
+    for (const e of group) {
+      first=Math.min(first,rank(e));
+      if (e.sales!.month) monthly=Math.min(monthly,rank(e));
+      else daily.set(e.date,Math.min(daily.get(e.date)??Infinity,rank(e)));
+    }
+    const months=new Set<string>();
     const periods=new Map<string,Map<string,Entry[]>>();
     for (const e of group) {
-      const {source,month,sheet}=e.sales!;
-      if (rank(e)>first) {
+      const {source,month,sheet,store,order}=e.sales!;
+      const best=month ? first : Math.min(monthly,daily.get(e.date)!);
+      if (rank(e)>best) {
         e.check=SALES_OVERLAP;
         continue;
       }
-      if (month) {
-        if (!months.has(source)) months.set(source,[]);
-        months.get(source)!.push(e);
-      }
-      // 서로 다른 일별 장표의 같은 날짜만 대조한다. 건별 주문은 승인번호 등으로 대조한다.
-      if (!month && !["스마트스토어","포스","토스페이먼츠"].includes(source)) continue;
-      const key=source+(month?"":e.date);
+      if (month) months.add(source);
+      // 한 주문의 판매와 환불을 따로 적은 줄은 서로의 복사본이 아니다.
+      if (!isSalesReport(e.sales!)) continue;
+      const key=JSON.stringify([source,month?"":e.date,store,order,order && Math.sign(e.total)]);
       if (!periods.has(key)) periods.set(key,new Map());
       const docs=periods.get(key)!;
       const file=e.docIds[0]+"/"+(sheet??0);

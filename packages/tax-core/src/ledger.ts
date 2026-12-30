@@ -1,4 +1,4 @@
-import { reconcileSales, SALES_OVERLAP } from "./sales";
+import { isSalesReport, reconcileSales, SALES_OVERLAP } from "./sales";
 import { ACCOUNTS, classify, isVatExcludedMerchant } from "./accounts";
 import type { Extraction } from "./extract";
 import type { AccountCode, Book, Doc, DocField, Entry, Evidence, Period, Profile, Use } from "./model";
@@ -57,7 +57,6 @@ export function changeProfile(book: Book, patch: Partial<Profile>) {
   updateProfile(book, patch);
   if (type === book.profile.taxpayer) return;
   for (const e of book.entries) grossSale(book, e);
-  settleManual(book);
   reconcileLedger(book);
 }
 
@@ -92,8 +91,8 @@ export function isSame(a: Entry, b: Entry): boolean {
   if (a.direction === "sale" && (a.manual || b.manual)) return false;
   if (a.direction==="sale" && a.sales && b.sales) {
     if (a.evidence!==b.evidence || a.sales.source!==b.sales.source || a.sales.month || b.sales.month) return false;
-    if (a.sales.order || b.sales.order) return a.sales.order===b.sales.order;
-    if (["배달의민족","스마트스토어","쿠팡이츠","토스페이먼츠","포스"].includes(a.sales.source)) return false;
+    if (a.sales.order || b.sales.order) return a.sales.order===b.sales.order && a.sales.store===b.sales.store;
+    if (isSalesReport(a.sales)) return false;
   }
   if (!sameCard(a.cardNo, b.cardNo)) return false;
   if (a.approvalNo && b.approvalNo) {
@@ -154,6 +153,7 @@ export function reconcileLedger(book: Book) {
   for (const row of book.entries) if (row.check === overflow || row.check === SALES_OVERLAP) delete row.check;
   reconcileCards(book.entries);
   reconcileSales(book.entries);
+  settleManual(book);
   // 입력 순서에 따라 마지막 한 줄만 빠지지 않도록 같은 해·방향·부호의 거래를 함께 대조한다.
   const sums = new Map<string, number>();
   const group = (row: Entry) => row.date.slice(0,4) + row.direction + Math.sign(row.total);
@@ -229,7 +229,6 @@ export function addManual(book: Book, { merchant, ...draft }: ManualDraft): Entr
   if (sale) added.reason = "직접 적은 판 돈이에요.";
   else if (added.evidence === "etc") added.reason = "증빙이 없어 장부에만 남겨요.";
   book.entries.push(added);
-  settleManual(book);
   reconcileLedger(book);
   return added;
 }
@@ -242,7 +241,7 @@ export function settleManual(book: Book) {
   const sums = new Map<string, number>();
   const daily = new Set<string>();
   for (const e of book.entries) {
-    const kind = slip(e);
+    const kind = slip(e) ?? (e.sales && e.evidence==="etc" ? "etc" : null);
     if (!kind || !e.docIds.length || e.direction !== "sale" || e.check) continue;
     daily.add(e.date + "/" + e.total);
     for (const date of [e.date,e.date.slice(0,7)]) {
@@ -254,7 +253,7 @@ export function settleManual(book: Book) {
     if (slip(e)) return sums.has(month+slip(e));
     if (!["etc","simple_receipt"].includes(e.evidence)) return false;
     return daily.has(e.date+"/"+e.total) || [e.date,month].some(date =>
-      ["","card","cash"].some(kind => sums.get(date+kind) === e.total));
+      ["","card","cash","etc"].some(kind => sums.get(date+kind) === e.total));
   };
   for (const row of rows) {
     if (!row.amountEdited && !row.sources) {
