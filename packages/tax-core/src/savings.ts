@@ -96,7 +96,7 @@ export function buildQuestions(book: Book): Question[] {
       kind: "answer",
       answerKey: "vehicle",
       title: "주유·정비한 차는 어떤 차인가요?",
-      detail: book.profile.taxpayer==="simplified" ? "차 종류에 따라 매입 공제가 달라져요." : "경차·화물차·9인승 이상이면 부가세를 돌려받아요.",
+      detail: book.profile.taxpayer === "simplified" ? "차 종류에 따라 매입 공제가 달라져요." : "경차·화물차·9인승 이상이면 부가세를 돌려받아요.",
       count: vehicles.length,
       amount: vehicles.reduce((acc, entry) => acc + entry.total, 0),
       options: [
@@ -106,10 +106,10 @@ export function buildQuestions(book: Book): Question[] {
     });
   }
   const industry = sector(book);
-  if (book.profile.taxpayer==="simplified" && !industry.rate && !industry.mixed) {
-    questions.unshift({ id:"answer:simpleIndustry",kind:"answer",answerKey:"simpleIndustry",
-      title:"어떤 일을 하세요?",detail:"등록증의 업태와 종목에 맞게 골라 주세요.",count:1,amount:0,
-      options:Object.entries(industries).map(([value,label])=>({value,label})) });
+  if (book.profile.taxpayer === "simplified" && !industry.rate && !industry.mixed) {
+    questions.unshift({ id: "answer:simpleIndustry", kind: "answer", answerKey: "simpleIndustry",
+      title: "어떤 일을 하세요?", detail: "등록증의 업태와 종목에 맞게 골라 주세요.", count: 1, amount: 0,
+      options: Object.entries(industries).map(([value, label]) => ({ value, label })) });
   } else if (needsConsumerAnswer(book)) {
     questions.unshift({
       id: "answer:consumerFacing",
@@ -151,10 +151,10 @@ export function buildSavings(book: Book, today: string): Saving[] {
   const answerGain = (patch: Partial<Answers>) =>
     income.finalTax - calculateIncome({ ...book, answers: { ...answers, ...patch } }).finalTax;
   const general = profile.taxpayer === "general";
-  const simple = profile.taxpayer==="simplified" ? simpleVat(book) : null;
-  const vatChange = (changed:Book) => {
+  const simple = profile.taxpayer === "simplified" ? simpleVat(book) : null;
+  const vatChange = (changed: Book) => {
     if (general) return calculateVat(changed).payable - vat.payable;
-    if (simple?.payable==null) return 0;
+    if (simple?.payable == null) return 0;
     return (simpleVat(changed).payable ?? simple.payable) - simple.payable;
   };
   // 매입세액을 돌려받으면 필요경비도 바뀐다. 홈에 표시한 반기 부가세와 연간 소득세를 함께 비교한다.

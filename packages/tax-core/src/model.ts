@@ -289,18 +289,18 @@ export function filingDay(date: string): string {
   return d.toISOString().slice(0, 10);
 }
 
-export function vatKey(type: Profile["taxpayer"], {year,half}: Period) {
-  return year+"-"+(type==="general" ? half : type);
+export function vatKey(type: Profile["taxpayer"], { year, half }: Period) {
+  return year + "-" + (type === "general" ? half : type);
 }
 
 export function updateProfile(book: Book, patch: Partial<Profile>) {
   const previous = book.profile.taxpayer;
   if (patch.taxpayer && previous !== patch.taxpayer) {
     book.pastVat ??= {};
-    book.pastVat[vatKey(previous,book.period)] = book.answers.vatPrepaid;
-    book.answers.vatPrepaid = book.pastVat[vatKey(patch.taxpayer,book.period)] ?? null;
+    book.pastVat[vatKey(previous, book.period)] = book.answers.vatPrepaid;
+    book.answers.vatPrepaid = book.pastVat[vatKey(patch.taxpayer, book.period)] ?? null;
   }
-  Object.assign(book.profile,patch);
+  Object.assign(book.profile, patch);
 }
 
 export function selectPeriod(book: Book, next: Period, automatic = false) {
@@ -309,13 +309,13 @@ export function selectPeriod(book: Book, next: Period, automatic = false) {
   if (year === next.year && half === next.half) return;
   book.pastVat ??= {};
   const type = book.profile.taxpayer;
-  book.pastVat[vatKey(type,book.period)] = book.answers.vatPrepaid;
+  book.pastVat[vatKey(type, book.period)] = book.answers.vatPrepaid;
   if (year !== next.year) {
     book.pastAnswers ??= {};
     book.pastAnswers[year] = book.answers;
     book.answers = { ...EMPTY_ANSWERS, ...book.pastAnswers[next.year] };
   }
-  book.answers.vatPrepaid = book.pastVat[vatKey(type,next)] ?? null;
+  book.answers.vatPrepaid = book.pastVat[vatKey(type, next)] ?? null;
   book.period = next;
 }
 

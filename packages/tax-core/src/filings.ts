@@ -34,11 +34,11 @@ export function businessFilings(book: Book): Filing[] {
       due: vatDue(period), amount: vat.payable, form: "vat", note: null, review: vat.review });
   } else if (profile.taxpayer === "simplified") {
     const vat = simpleVat(book);
-    list.push({id:"vat-simple",title:"간이과세자 부가세",...annualRange(book),amount:vat.payable,form:"vat-simple",
-      note:vat.payable!==null && vat.exempt ? "납부의무 면제 · 신고는 필요해요." : null,review:vat.review});
+    list.push({ id: "vat-simple", title: "간이과세자 부가세", ...annualRange(book), amount: vat.payable, form: "vat-simple",
+      note: vat.payable !== null && vat.exempt ? "납부의무 면제 · 신고는 필요해요." : null, review: vat.review });
   } else {
-    list.push({id:"exempt-status",title:"사업장현황신고",...annualRange(book),amount:null,form:"exempt-status",
-      note:"부가세 없이 수입금액을 신고해요.",review:exemptStatus(book).review});
+    list.push({ id: "exempt-status", title: "사업장현황신고", ...annualRange(book), amount: null, form: "exempt-status",
+      note: "부가세 없이 수입금액을 신고해요.", review: exemptStatus(book).review });
   }
   list.push({ id: "income", title: "종합소득세", start: `${income.year}-01-01`, end: `${income.year}-12-31`, due: incomeDue(income.year),
     amount: book.entries.some(entry => inYear(entry, income.year)) ? income.payable : null, form: "income", note: null, review: [] });

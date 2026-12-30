@@ -13,13 +13,13 @@ export const industries = {
 type Rate = keyof typeof industries;
 
 // 국세청 업종별 간편장부 작성 사례와 통신판매·공유숙박 안내에 명시된 코드만 사용한다.
-const industryCodes: Record<string,Rate> = {
-  "525101":"15","525102":"15","552101":"15","522071":"15","222102":"20",
-  "551002":"25","551007":"25","452106":"30","453000":"30","602310":"30",
-  "922202":"30","924903":"30","701201":"40",
+const industryCodes: Record<string, Rate> = {
+  "525101": "15", "525102": "15", "552101": "15", "522071": "15", "222102": "20",
+  "551002": "25", "551007": "25", "452106": "30", "453000": "30", "602310": "30",
+  "922202": "30", "924903": "30", "701201": "40",
 };
 function activity(b: Book) {
-  return [b.profile.bizType,b.profile.bizItem].join("/").replace(/[\sㆍ·,]/g,"");
+  return [b.profile.bizType, b.profile.bizItem].join("/").replace(/[\sㆍ·,]/g, "");
 }
 
 // 단순 '서비스'나 코드 앞자리만으로는 업종을 확정할 수 없다.
@@ -27,16 +27,16 @@ export function sector(b: Book) {
   const text = activity(b);
   const rates = new Set<Rate>();
   const code = industryCodes[b.profile.industryCode];
-  if (Object.hasOwn(industryCodes,b.profile.industryCode) && code) rates.add(code);
+  if (Object.hasOwn(industryCodes, b.profile.industryCode) && code) rates.add(code);
   if (/소매(?!중개)|재생용?재료수집|음식점|한식점|커피전문점|카페|제과점|음식업/.test(text)) rates.add("15");
   const parcel = /소화물전문운송/;
   const photo = /인물사진|행사용?영상촬영/;
   if (/제조|농업|임업|어업|농림어업/.test(text) || parcel.test(text)) rates.add("20");
   if (/숙박|여관업|민박업|호텔업/.test(text)) rates.add("25");
   if (/건설|정보통신|미용업|세탁업|그밖의서비스|기타서비스/.test(text) ||
-      (!parcel.test(text) && /운수|창고업|화물운송/.test(text)) || photo.test(text)) rates.add("30");
+    (!parcel.test(text) && /운수|창고업|화물운송/.test(text)) || photo.test(text)) rates.add("30");
   if (/금융및?보험관련|보험관련서비스|사업시설관리|사업지원|임대서비스|부동산관련|부동산임대/.test(text) ||
-      (!photo.test(text) && /전문과학|기술서비스업/.test(text))) rates.add("40");
+    (!photo.test(text) && /전문과학|기술서비스업/.test(text))) rates.add("40");
   const mixed = rates.size > 1;
   return { mixed, rate: mixed ? undefined : [...rates][0] ?? b.answers.simpleIndustry };
 }
@@ -46,131 +46,131 @@ export function annualRange(book: Book) {
   const start = year + "-01-01";
   const open = book.profile.openDate;
   return { start: open > start ? open : start, end: year + "-12-31",
-    due: filingDay(String(year+1) + (book.profile.taxpayer === "exempt" ? "-02-10" : "-01-25")) };
+    due: filingDay(String(year + 1) + (book.profile.taxpayer === "exempt" ? "-02-10" : "-01-25")) };
 }
 
-export const gross = (rows: Entry[]) => rows.reduce((n,e)=>n+e.total,0);
-const months = (b: Book, year: number) => b.profile.openDate?.startsWith(year+"-") ? 13-Number(b.profile.openDate.slice(5,7)) : 12;
-const perThousand = (n: number, rate: number) => Number(BigInt(n)*BigInt(rate)/1000n);
+export const gross = (rows: Entry[]) => rows.reduce((n, e) => n + e.total, 0);
+const months = (b: Book, year: number) => b.profile.openDate?.startsWith(year + "-") ? 13 - Number(b.profile.openDate.slice(5, 7)) : 12;
+const perThousand = (n: number, rate: number) => Number(BigInt(n) * BigInt(rate) / 1000n);
 const slip = (e: Entry) => e.evidence === "card" || e.evidence.startsWith("cash_receipt");
 
 // 제36조의2의 적용기간은 납부의무 면제 판정 연도와 다르다.
 function reference(b: Book, year: number) {
-  if (b.profile.openDate >= (year+1)+"-01-01") return "영수증";
-  const rows=b.entries.filter(e=>e.direction==="sale" && e.date.startsWith(year+"-"));
-  if (!rows.length || rows.some(e=>e.check)) return "기준 자료 없음";
-  const sales=gross(rows);
-  const limit=b.profile.industryCode==="701201" || /부동산임대|과세유흥/.test(activity(b)) ? 48_000_000 : year < 2023 ? 80_000_000 : 104_000_000;
-  if (sales >= limit * months(b,year)/12) return "과세유형 전환 확인";
-  return sales >= 4_000_000*months(b,year) ? "세금계산서 원칙" : "영수증";
+  if (b.profile.openDate >= (year + 1) + "-01-01") return "영수증";
+  const rows = b.entries.filter(e => e.direction === "sale" && e.date.startsWith(year + "-"));
+  if (!rows.length || rows.some(e => e.check)) return "기준 자료 없음";
+  const sales = gross(rows);
+  const limit = b.profile.industryCode === "701201" || /부동산임대|과세유흥/.test(activity(b)) ? 48_000_000 : year < 2023 ? 80_000_000 : 104_000_000;
+  if (sales >= limit * months(b, year) / 12) return "과세유형 전환 확인";
+  return sales >= 4_000_000 * months(b, year) ? "세금계산서 원칙" : "영수증";
 }
 
 function issueRules(book: Book) {
-  const year=book.period.year;
-  const retail=["525101","525102","552101","522071","551002","551007"].includes(book.profile.industryCode) || /소매(?!중개)|음식|한식점|카페|커피전문점|숙박|미용업|세탁업/.test(activity(book));
-  const consumer=book.answers.consumerFacing ?? (retail ? true : null);
-  return { consumer, halves: [reference(book,year-2), reference(book,year-1)] };
+  const year = book.period.year;
+  const retail = ["525101", "525102", "552101", "522071", "551002", "551007"].includes(book.profile.industryCode) || /소매(?!중개)|음식|한식점|카페|커피전문점|숙박|미용업|세탁업/.test(activity(book));
+  const consumer = book.answers.consumerFacing ?? (retail ? true : null);
+  return { consumer, halves: [reference(book, year - 2), reference(book, year - 1)] };
 }
 
 export function needsConsumerAnswer(book: Book) {
-  if (book.answers.consumerFacing !== null || book.profile.taxpayer==="exempt") return false;
-  const {consumer,halves}=issueRules(book);
-  return book.entries.some(e=>inYear(e,book.period.year) && e.direction==="sale" &&
-    (book.profile.taxpayer==="general" ? e.evidence==="card" || e.evidence==="cash_receipt"
-      : slip(e) && consumer===null && halves[Number(e.date.slice(5,7))>6?1:0]!=="영수증"));
+  if (book.answers.consumerFacing !== null || book.profile.taxpayer === "exempt") return false;
+  const { consumer, halves } = issueRules(book);
+  return book.entries.some(e => inYear(e, book.period.year) && e.direction === "sale" &&
+    (book.profile.taxpayer === "general" ? e.evidence === "card" || e.evidence === "cash_receipt"
+      : slip(e) && consumer === null && halves[Number(e.date.slice(5, 7)) > 6 ? 1 : 0] !== "영수증"));
 }
 
 export function annualReview(book: Book) {
-  const {start,end}=annualRange(book);
-  const review:string[]=[];
-  const types = new Set(book.docs.filter(d=>d.type==="business_registration" && d.status==="done")
-    .flatMap(d=>d.fields.filter(f=>f.label==="과세 유형").map(f=>f.value)));
-  if (types.size>1 || book.answers.taxpayerChanged) review.push("과세 유형이 바뀐 날과 전환 전후 신고기간을 확인해 주세요.");
-  if (start>end || book.entries.some(e=>inYear(e,book.period.year) && e.direction==="sale" && e.date<start))
+  const { start, end } = annualRange(book);
+  const review: string[] = [];
+  const types = new Set(book.docs.filter(d => d.type === "business_registration" && d.status === "done")
+    .flatMap(d => d.fields.filter(f => f.label === "과세 유형").map(f => f.value)));
+  if (types.size > 1 || book.answers.taxpayerChanged) review.push("과세 유형이 바뀐 날과 전환 전후 신고기간을 확인해 주세요.");
+  if (start > end || book.entries.some(e => inYear(e, book.period.year) && e.direction === "sale" && e.date < start))
     review.push("개업일과 매출 날짜를 확인해 주세요.");
-  if (book.entries.some(e=>e.gift?.date.startsWith(book.period.year+"-"))) review.push("재고 사용·증여 내역을 별도로 확인해 주세요.");
+  if (book.entries.some(e => e.gift?.date.startsWith(book.period.year + "-"))) review.push("재고 사용·증여 내역을 별도로 확인해 주세요.");
   return review;
 }
 
 export function simpleVat(book: Book) {
-  const {year}=book.period;
-  const {rate,mixed}=sector(book);
-  const {end,due}=annualRange(book);
-  const {consumer,halves}=issueRules(book);
-  const notes=[`상반기 ${halves[0]}, 하반기 ${halves[1]} (소비자 상대 업종 등 예외 확인).`];
-  const blocked=annualReview(book);
+  const { year } = book.period;
+  const { rate, mixed } = sector(book);
+  const { end, due } = annualRange(book);
+  const { consumer, halves } = issueRules(book);
+  const notes = [`상반기 ${halves[0]}, 하반기 ${halves[1]} (소비자 상대 업종 등 예외 확인).`];
+  const blocked = annualReview(book);
   if (mixed) blocked.push("업종마다 부가가치율이 달라요. 매출을 업종별로 나눠 주세요.");
   else if (!rate) blocked.push("등록증의 업종을 골라 주세요.");
-  if (year<2022 || halves.includes("과세유형 전환 확인")) blocked.push("해당 연도의 간이과세 적용 기간과 전환일을 확인해 주세요.");
-  const rows=book.entries.filter(e=>inYear(e,year));
-  const sales=rows.filter(e=>e.direction==="sale");
-  const invoiced=sales.filter(e=>e.evidence==="tax_invoice");
-  const slips=sales.filter(slip);
-  const total=gross(sales);
-  const purchases=gross(rows.filter(e=>eligiblePurchase(e,book).ok));
-  if (sales.some(e=>e.evidence==="invoice") || invoiced.some(e=>!e.vat || e.vatMissing))
+  if (year < 2022 || halves.includes("과세유형 전환 확인")) blocked.push("해당 연도의 간이과세 적용 기간과 전환일을 확인해 주세요.");
+  const rows = book.entries.filter(e => inYear(e, year));
+  const sales = rows.filter(e => e.direction === "sale");
+  const invoiced = sales.filter(e => e.evidence === "tax_invoice");
+  const slips = sales.filter(slip);
+  const total = gross(sales);
+  const purchases = gross(rows.filter(e => eligiblePurchase(e, book).ok));
+  if (sales.some(e => e.evidence === "invoice") || invoiced.some(e => !e.vat || e.vatMissing))
     blocked.push("면세·영세율 매출과 공통매입을 나눠 확인해 주세요.");
-  if (!Number.isSafeInteger(total) || !Number.isSafeInteger(purchases) || total<0 || purchases<0)
+  if (!Number.isSafeInteger(total) || !Number.isSafeInteger(purchases) || total < 0 || purchases < 0)
     blocked.push("취소 내역과 거래 합계를 확인해 주세요.");
   // 확인된 첫 매출일보다 늦게 개업할 수는 없다. 최단 영업기간으로도 면제면 날짜를 추정할 필요가 없다.
-  const minMonths = sales.reduce((n,e)=>Math.max(n,13-Number(e.date.slice(5,7))),1);
-  if (!book.profile.openDate && total>=minMonths*4_000_000 && total<48_000_000 && !book.entries.some(e=>!e.check && e.date<year+"-01-01"))
+  const minMonths = sales.reduce((n, e) => Math.max(n, 13 - Number(e.date.slice(5, 7))), 1);
+  if (!book.profile.openDate && total >= minMonths * 4_000_000 && total < 48_000_000 && !book.entries.some(e => !e.check && e.date < year + "-01-01"))
     blocked.push("납부 면제를 판단하려면 개업일이 필요해요.");
-  const review:string[]=[];
-  if (book.entries.some(e=>e.date.startsWith(year+"-") && e.check)) review.push("확인 중인 거래는 합계에서 뺐어요.");
-  if (invoiced.some(e=>e.electronic)) notes.push("전자세금계산서 발급 공제는 전송 기한과 공제신고서를 확인한 뒤 (20)에 적어 주세요.");
-  const prepaid=book.answers.vatPrepaid ?? 0;
-  const notice = book.docs.some(d=>d.applied?.key==="vatPrepaid" && !d.applied.half && d.applied.year===year);
-  if (invoiced.some(e=>e.date<=year+"-06-30")) {
-    notes.push("상반기 세금계산서를 발급했다면 "+filingDay(year+"-07-25")+"까지 예정신고하고 (26)에 신고세액만 넣으세요.");
-    if (book.answers.vatPrepaid==null || notice)
+  const review: string[] = [];
+  if (book.entries.some(e => e.date.startsWith(year + "-") && e.check)) review.push("확인 중인 거래는 합계에서 뺐어요.");
+  if (invoiced.some(e => e.electronic)) notes.push("전자세금계산서 발급 공제는 전송 기한과 공제신고서를 확인한 뒤 (20)에 적어 주세요.");
+  const prepaid = book.answers.vatPrepaid ?? 0;
+  const notice = book.docs.some(d => d.applied?.key === "vatPrepaid" && !d.applied.half && d.applied.year === year);
+  if (invoiced.some(e => e.date <= year + "-06-30")) {
+    notes.push("상반기 세금계산서를 발급했다면 " + filingDay(year + "-07-25") + "까지 예정신고하고 (26)에 신고세액만 넣으세요.");
+    if (book.answers.vatPrepaid == null || notice)
       blocked.push("상반기 세금계산서가 있어요. 고지액 대신 예정신고 세액을 확인해 주세요.");
   }
-  const issued=gross(slips.filter(e=>consumer || halves[Number(e.date.slice(5,7))>6?1:0]==="영수증"));
+  const issued = gross(slips.filter(e => consumer || halves[Number(e.date.slice(5, 7)) > 6 ? 1 : 0] === "영수증"));
   if (needsConsumerAnswer(book) && !blocked.length) blocked.push("카드·현금영수증 발행 공제 대상인지 골라 주세요.");
-  const filingDate=book.vatFilingDates?.[year+"-simplified"] ?? due;
-  if (filingDate<=end || filingDate>due) blocked.push("정기 확정신고 기간을 확인해 주세요.");
-  const exempt=total<4_000_000*months(book,year);
+  const filingDate = book.vatFilingDates?.[year + "-simplified"] ?? due;
+  if (filingDate <= end || filingDate > due) blocked.push("정기 확정신고 기간을 확인해 주세요.");
+  const exempt = total < 4_000_000 * months(book, year);
   if (exempt && notice) blocked.push("납부 면제예요. 고지서만으로 환급액을 알 수 없어 실제 납부액 확인이 필요해요.");
-  const output=blocked.length ? 0 : perThousand(total,Number(rate));
-  const purchaseCredit=blocked.length ? 0 : perThousand(purchases,5);
-  const filingCredit=book.answers.selfFiling===false ? 0 : Math.min(vatFilingCredit(year,filingDate), Math.max(0,output-purchaseCredit));
+  const output = blocked.length ? 0 : perThousand(total, Number(rate));
+  const purchaseCredit = blocked.length ? 0 : perThousand(purchases, 5);
+  const filingCredit = book.answers.selfFiling === false ? 0 : Math.min(vatFilingCredit(year, filingDate), Math.max(0, output - purchaseCredit));
   const rule = cardIssueRule(year);
-  const issueCredit=Math.min(Math.max(0,output-purchaseCredit-filingCredit),rule.cap,
-    perThousand(Math.max(0,issued),Math.round(rule.rate*1000)));
-  const credits=Math.min(output,purchaseCredit+filingCredit+issueCredit);
-  const payable=blocked.length ? null : (exempt ? 0 : output-credits)-prepaid;
-  if (payable!==null && exempt) notes.push("납부의무가 면제돼도 신고해야 해요. 이미 낸 세금은 실제 납부액을 확인하세요.");
-  return { rate,total,notice,invoice:gross(invoiced),slips:gross(slips),issued,output,purchases,purchaseCredit,filingCredit,
-    issueCredit,credits,prepaid,exempt,payable,notes,review:[...blocked,...review] };
+  const issueCredit = Math.min(Math.max(0, output - purchaseCredit - filingCredit), rule.cap,
+    perThousand(Math.max(0, issued), Math.round(rule.rate * 1000)));
+  const credits = Math.min(output, purchaseCredit + filingCredit + issueCredit);
+  const payable = blocked.length ? null : (exempt ? 0 : output - credits) - prepaid;
+  if (payable !== null && exempt) notes.push("납부의무가 면제돼도 신고해야 해요. 이미 낸 세금은 실제 납부액을 확인하세요.");
+  return { rate, total, notice, invoice: gross(invoiced), slips: gross(slips), issued, output, purchases, purchaseCredit, filingCredit,
+    issueCredit, credits, prepaid, exempt, payable, notes, review: [...blocked, ...review] };
 }
 
 /** 제19호 뒷면 작성방법 3. 같은 매출의 카드와 계산서는 계산서에 한 번만 적는다. */
 export function annualEvidence(e: Entry, book: Book) {
   if (book.profile.taxpayer !== "exempt" || e.edited) return e.evidence;
-  const invoice = e.sources?.find(s=>s.evidence==="invoice" || s.evidence==="tax_invoice");
+  const invoice = e.sources?.find(s => s.evidence === "invoice" || s.evidence === "tax_invoice");
   return invoice?.evidence ?? e.evidence;
 }
 
 export function exemptStatus(book: Book) {
-  const rows = book.entries.filter(e=>inYear(e,book.period.year));
-  const sales = rows.filter(e=>e.direction==="sale");
-  const buys = rows.filter(e=>e.direction==="purchase" && e.use==="business");
-  const amount = (kind: Entry["evidence"]) => gross(sales.filter(e=>annualEvidence(e,book)===kind));
+  const rows = book.entries.filter(e => inYear(e, book.period.year));
+  const sales = rows.filter(e => e.direction === "sale");
+  const buys = rows.filter(e => e.direction === "purchase" && e.use === "business");
+  const amount = (kind: Entry["evidence"]) => gross(sales.filter(e => annualEvidence(e, book) === kind));
   const invoice = amount("invoice");
   const card = amount("card");
-  const cash = amount("cash_receipt")+amount("cash_receipt_personal");
+  const cash = amount("cash_receipt") + amount("cash_receipt_personal");
   const total = gross(sales);
-  const eligible = buys.filter(e=>["invoice","tax_invoice","card","cash_receipt","cash_receipt_personal"].includes(annualEvidence(e,book)));
-  const received = (kind: Entry["evidence"], electronic:boolean) =>
-    gross(eligible.filter(e=>annualEvidence(e,book)===kind && e.electronic===electronic));
+  const eligible = buys.filter(e => ["invoice", "tax_invoice", "card", "cash_receipt", "cash_receipt_personal"].includes(annualEvidence(e, book)));
+  const received = (kind: Entry["evidence"], electronic: boolean) =>
+    gross(eligible.filter(e => annualEvidence(e, book) === kind && e.electronic === electronic));
   const blocked = annualReview(book);
-  if (sales.some(e=>annualEvidence(e,book)==="tax_invoice")) blocked.push("세금계산서 매출이 있어요. 과세 유형과 겸업 여부를 확인해 주세요.");
+  if (sales.some(e => annualEvidence(e, book) === "tax_invoice")) blocked.push("세금계산서 매출이 있어요. 과세 유형과 겸업 여부를 확인해 주세요.");
   const review = [...blocked];
-  if (rows.some(e=>annualEvidence(e,book).endsWith("invoice") && e.electronic===undefined))
+  if (rows.some(e => annualEvidence(e, book).endsWith("invoice") && e.electronic === undefined))
     review.push("계산서의 전자·종이 구분이 없어요. 합계와 세부 내역을 대조해 주세요.");
-  return { hold:blocked.length>0,total,invoice,card,cash,other:total-invoice-card-cash,proof:gross(eligible),
-    paper:received("invoice",false), electronic:received("invoice",true),
-    taxPaper:received("tax_invoice",false), taxElectronic:received("tax_invoice",true),
-    slips:gross(eligible.filter(e=>!annualEvidence(e,book).endsWith("invoice"))), review };
+  return { hold: blocked.length > 0, total, invoice, card, cash, other: total - invoice - card - cash, proof: gross(eligible),
+    paper: received("invoice", false), electronic: received("invoice", true),
+    taxPaper: received("tax_invoice", false), taxElectronic: received("tax_invoice", true),
+    slips: gross(eligible.filter(e => !annualEvidence(e, book).endsWith("invoice"))), review };
 }

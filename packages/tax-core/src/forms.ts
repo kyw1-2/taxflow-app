@@ -80,17 +80,17 @@ export function exemptInvoices(book: Book) {
   return totals;
 }
 
-const inScope = (e: Entry, b: Book) => b.profile.taxpayer === "general" ? inPeriod(e,b.period) : inYear(e,b.period.year);
+const inScope = (e: Entry, b: Book) => b.profile.taxpayer === "general" ? inPeriod(e, b.period) : inYear(e, b.period.year);
 
 /** 거래처별 세금계산서 합계 (별지 제38·39호) */
 export function groupInvoices(book: Book, direction: Entry["direction"], kind: "invoice" | "tax_invoice" = "tax_invoice"): InvoiceSummary {
   const collect = (electronic: boolean | undefined): InvoiceParty[] => {
     const map = new Map<string, InvoiceParty>();
     for (const entry of book.entries) {
-      if (entry.direction !== direction || annualEvidence(entry,book) !== kind || !inScope(entry,book)) continue;
+      if (entry.direction !== direction || annualEvidence(entry, book) !== kind || !inScope(entry, book)) continue;
       if (entry.use === "personal") continue;
-      const general = book.profile.taxpayer==="general";
-      if (!general && entry.use==="ask") continue;
+      const general = book.profile.taxpayer === "general";
+      if (!general && entry.use === "ask") continue;
       if ((general ? entry.electronic !== false : entry.electronic) !== electronic) continue;
       const key = entry.merchantNo || entry.merchant;
       const party = map.get(key) ?? { no: entry.merchantNo ?? "", name: entry.merchant, count: 0, supply: 0, vat: 0 };
@@ -101,7 +101,7 @@ export function groupInvoices(book: Book, direction: Entry["direction"], kind: "
     }
     return [...map.values()].sort((a, b) => b.supply - a.supply);
   };
-  return { electronic: collect(true), paper: collect(false), ...(book.profile.taxpayer==="general" ? {} : {unknown:collect(undefined)}) };
+  return { electronic: collect(true), paper: collect(false), ...(book.profile.taxpayer === "general" ? {} : { unknown: collect(undefined) }) };
 }
 
 export interface SlipSum {
@@ -182,17 +182,17 @@ function annualForm(book: Book, missing: Missing[]): FormView {
       where: "홈택스 사업장현황신고", due, missing, estimateOnly: hold,
       result: hold ? null : { label: "수입금액", amount: s.total },
       lines: hold ? [] : keep([
-        {no:"①",label:"수입금액",amount:s.total,strong:true},
-        {no:"②",label:"계산서 발급분",amount:s.invoice},
-        {no:"②",label:"신용카드",amount:s.card},
-        {no:"②",label:"현금영수증",amount:s.cash},
-        {no:"②",label:"기타 매출",amount:s.other},
-        {no:"③",label:"매입 전자계산서",amount:s.electronic},
-        {no:"③",label:"그 외 매입 계산서",amount:s.paper},
-        {no:"③",label:"매입 전자세금계산서",amount:s.taxElectronic},
-        {no:"③",label:"그 외 매입 세금계산서",amount:s.taxPaper},
-        {no:"③",label:"카드·현금영수증 매입",amount:s.slips},
-        {no:"③",label:"적격증명 수취 합계",amount:s.proof,strong:true},
+        { no: "①", label: "수입금액", amount: s.total, strong: true },
+        { no: "②", label: "계산서 발급분", amount: s.invoice },
+        { no: "②", label: "신용카드", amount: s.card },
+        { no: "②", label: "현금영수증", amount: s.cash },
+        { no: "②", label: "기타 매출", amount: s.other },
+        { no: "③", label: "매입 전자계산서", amount: s.electronic },
+        { no: "③", label: "그 외 매입 계산서", amount: s.paper },
+        { no: "③", label: "매입 전자세금계산서", amount: s.taxElectronic },
+        { no: "③", label: "그 외 매입 세금계산서", amount: s.taxPaper },
+        { no: "③", label: "카드·현금영수증 매입", amount: s.slips },
+        { no: "③", label: "적격증명 수취 합계", amount: s.proof, strong: true },
       ]),
       notes: [...s.review, "주민등록번호·공동사업 여부는 직접 확인해 주세요. 업종별 검토표의 시설·종업원·기본경비는 자료가 없으면 비워 둬요.",
         "공동사업자는 뒷면 분배 내역도 작성하세요. 여러 업종이면 수입을 나눠 적으세요."],
@@ -200,31 +200,31 @@ function annualForm(book: Book, missing: Missing[]): FormView {
   }
   const v = simpleVat(book);
   const dueTax = v.payable;
-  const row = Number(v.rate)/5+2;
-  const base = 38+(row-5)*5;
-  if (book.answers.vatPrepaid == null || (v.notice && dueTax===null)) missing.push({kind:"answer",key:"vatPrepaid",
-    label: v.exempt && v.notice ? "7월에 실제 납부한 금액" : year+"년 7월 예정부과 또는 예정신고 세액",optional:true});
-  if (!book.profile.openDate) missing.push({kind:"profile",key:"openDate",label:"개업일"});
-  if (!book.profile.industryCode) missing.push({kind:"profile",key:"industryCode",label:"업종코드"});
+  const row = Number(v.rate) / 5 + 2;
+  const base = 38 + (row - 5) * 5;
+  if (book.answers.vatPrepaid == null || (v.notice && dueTax === null)) missing.push({ kind: "answer", key: "vatPrepaid",
+    label: v.exempt && v.notice ? "7월에 실제 납부한 금액" : year + "년 7월 예정부과 또는 예정신고 세액", optional: true });
+  if (!book.profile.openDate) missing.push({ kind: "profile", key: "openDate", label: "개업일" });
+  if (!book.profile.industryCode) missing.push({ kind: "profile", key: "industryCode", label: "업종코드" });
   return {
-    id:"vat-simple",title:"간이과세자 부가가치세 신고서",official:"부가가치세법 시행규칙 별지 제44호서식",
-    where:"홈택스 부가가치세 정기신고", due,missing,estimateOnly:dueTax===null,
-    result:dueTax===null ? null : {label:dueTax<0?"돌려받을 부가세":v.exempt?"납부의무 면제":"낼 부가세",amount:Math.abs(dueTax)},
-    lines:dueTax===null ? [] : keep([
-      {no:String(row),label:"공급대가 × "+v.rate+"% × 10%",amount:v.total,tax:v.output},
-      {no:"13",label:"과세표준과 매출세액",amount:v.total,tax:v.output,strong:true},
-      {no:"15",label:"매입 세금계산서·전표 수취 공제",amount:v.purchases,tax:v.purchaseCredit},
-      {no:"19",label:"전자신고 공제",tax:v.filingCredit},
-      {no:"22",label:"카드·현금영수증 발행 공제",amount:v.issued,tax:v.issueCredit},
-      {no:"24",label:"공제 합계",tax:v.credits,strong:true},
-      {no:"26",label:"예정부과 또는 예정신고",tax:v.prepaid},
-      {no:"29",label:v.exempt?"납부의무 면제 적용 후":"차감 납부할 세액",tax:dueTax,strong:true},
-      {no:String(base),label:"세금계산서 발급",amount:v.invoice},
-      {no:String(base+2),label:"카드·현금영수증 발행",amount:v.slips},
-      {no:String(base+3),label:"기타 매출",amount:v.total-v.invoice-v.slips},
-      {no:String(base+4),label:"업종별 합계",amount:v.total},
+    id: "vat-simple", title: "간이과세자 부가가치세 신고서", official: "부가가치세법 시행규칙 별지 제44호서식",
+    where: "홈택스 부가가치세 정기신고", due, missing, estimateOnly: dueTax === null,
+    result: dueTax === null ? null : { label: dueTax < 0 ? "돌려받을 부가세" : v.exempt ? "납부의무 면제" : "낼 부가세", amount: Math.abs(dueTax) },
+    lines: dueTax === null ? [] : keep([
+      { no: String(row), label: "공급대가 × " + v.rate + "% × 10%", amount: v.total, tax: v.output },
+      { no: "13", label: "과세표준과 매출세액", amount: v.total, tax: v.output, strong: true },
+      { no: "15", label: "매입 세금계산서·전표 수취 공제", amount: v.purchases, tax: v.purchaseCredit },
+      { no: "19", label: "전자신고 공제", tax: v.filingCredit },
+      { no: "22", label: "카드·현금영수증 발행 공제", amount: v.issued, tax: v.issueCredit },
+      { no: "24", label: "공제 합계", tax: v.credits, strong: true },
+      { no: "26", label: "예정부과 또는 예정신고", tax: v.prepaid },
+      { no: "29", label: v.exempt ? "납부의무 면제 적용 후" : "차감 납부할 세액", tax: dueTax, strong: true },
+      { no: String(base), label: "세금계산서 발급", amount: v.invoice },
+      { no: String(base + 2), label: "카드·현금영수증 발행", amount: v.slips },
+      { no: String(base + 3), label: "기타 매출", amount: v.total - v.invoice - v.slips },
+      { no: String(base + 4), label: "업종별 합계", amount: v.total },
     ]),
-    notes:[...v.review,...v.notes,"개업·휴폐업·과세 유형 전환이 있다면 신고기간을 확인하세요. 음식·숙박·서비스업 등은 별도 명세서가 필요할 수 있어요."],
+    notes: [...v.review, ...v.notes, "개업·휴폐업·과세 유형 전환이 있다면 신고기간을 확인하세요. 음식·숙박·서비스업 등은 별도 명세서가 필요할 수 있어요."],
   };
 }
 
@@ -246,8 +246,8 @@ export function businessForms(book: Book): FormView[] {
   const annual = profile.taxpayer !== "general";
   const range = annual ? annualRange(book) : periodRange(book.period);
   if (annual && range.start <= range.end) {
-    const need = profile.taxpayer === "exempt" && !sales ? [{key:"sales",label:"매출 자료(카드 매출, 계산서)",kind:"upload" as const}] : noSales;
-    forms.push(annualForm(book,[...identity,...need,...review]));
+    const need = profile.taxpayer === "exempt" && !sales ? [{ key: "sales", label: "매출 자료(카드 매출, 계산서)", kind: "upload" as const }] : noSales;
+    forms.push(annualForm(book, [...identity, ...need, ...review]));
   }
   if (profile.taxpayer === "general" && (!profile.openDate || profile.openDate <= range.end)) {
     const exempt = exemptInvoices(book);
@@ -311,29 +311,29 @@ export function businessForms(book: Book): FormView[] {
       });
     }
     for (const [direction, id, title, official] of [
-      ["sale","exempt-sales","매출처별 계산서합계표","소득세법 시행규칙 별지 제29호서식(1)"],
-      ["purchase","exempt-purchases","매입처별 계산서합계표","소득세법 시행규칙 별지 제29호서식(2)"],
+      ["sale", "exempt-sales", "매출처별 계산서합계표", "소득세법 시행규칙 별지 제29호서식(1)"],
+      ["purchase", "exempt-purchases", "매입처별 계산서합계표", "소득세법 시행규칙 별지 제29호서식(2)"],
       ["sale", "sales-invoices", "매출처별 세금계산서합계표", "부가가치세법 시행규칙 별지 제38호서식(1)"],
       ["purchase", "purchase-invoices", "매입처별 세금계산서합계표", "부가가치세법 시행규칙 별지 제39호서식(1)"],
     ] as const) {
-      const plain = id==="exempt-sales" || id==="exempt-purchases";
-      if (plain && profile.taxpayer!=="exempt" || id==="sales-invoices" && profile.taxpayer==="exempt") continue;
-      const { electronic, paper, unknown=[] } = groupInvoices(book, direction, plain?"invoice":"tax_invoice");
-      const total = [...electronic, ...paper,...unknown];
+      const plain = id === "exempt-sales" || id === "exempt-purchases";
+      if (plain && profile.taxpayer !== "exempt" || id === "sales-invoices" && profile.taxpayer === "exempt") continue;
+      const { electronic, paper, unknown = [] } = groupInvoices(book, direction, plain ? "invoice" : "tax_invoice");
+      const total = [...electronic, ...paper, ...unknown];
       if (!total.length) continue;
       forms.push({
         id, title, official,
-        where: profile.taxpayer==="exempt"?"사업장현황신고서와 함께 제출":"부가가치세 신고서와 함께 제출",
+        where: profile.taxpayer === "exempt" ? "사업장현황신고서와 함께 제출" : "부가가치세 신고서와 함께 제출",
         due: range.due,
         result: { label: "공급가액 합계", amount: total.reduce((acc, party) => acc + party.supply, 0) },
         lines: [
-          ...unknown.map(party=>({no:"미확인",label:party.name+" "+party.count+"장",amount:party.supply,tax:party.vat})),
+          ...unknown.map(party => ({ no: "미확인", label: party.name + " " + party.count + "장", amount: party.supply, tax: party.vat })),
           ...electronic.map(party => ({ no: "전자", label: `${party.name} ${party.count}장`, amount: party.supply, tax: party.vat })),
           ...paper.map((party, index) => ({ no: String(index + 1), label: `${party.name} ${party.count}장`, amount: party.supply, tax: party.vat })),
           { no: "계", label: `거래처 ${total.length}곳`, amount: total.reduce((acc, party) => acc + party.supply, 0), tax: total.reduce((acc, party) => acc + party.vat, 0), strong: true },
         ],
         missing: identity,
-        notes: unknown.length ? ["전자·종이 구분을 확인해 주세요. 미확인분은 합계에만 넣었어요."] : electronic.length ? [annual?"전자분은 다음 해 1월 11일까지 국세청에 전송됐는지 확인하세요.":"전자세금계산서는 합계만 적으면 돼요."] : [],
+        notes: unknown.length ? ["전자·종이 구분을 확인해 주세요. 미확인분은 합계에만 넣었어요."] : electronic.length ? [annual ? "전자분은 다음 해 1월 11일까지 국세청에 전송됐는지 확인하세요." : "전자세금계산서는 합계만 적으면 돼요."] : [],
       });
     }
   }
@@ -358,8 +358,8 @@ export function businessForms(book: Book): FormView[] {
       { no: "18", label: "인정된 비용", amount: income.expenseTotal },
       { no: "22", label: "남은 돈(소득금액)", amount: balance, strong: true },
     ]),
-    missing: [...identity, ...yearReview, ...(profile.taxpayer==="simplified" && book.answers.simpleVatPaid==null
-      ? [{kind:"answer" as const,key:"simpleVatPaid",label:year+"년에 실제 낸 부가세 중 장부에 없는 금액",optional:true}] : [])],
+    missing: [...identity, ...yearReview, ...(profile.taxpayer === "simplified" && book.answers.simpleVatPaid == null
+      ? [{ kind: "answer" as const, key: "simpleVatPaid", label: year + "년에 실제 낸 부가세 중 장부에 없는 금액", optional: true }] : [])],
     notes: income.assets ? [`장비 ${won(income.assets)}은 감가상각비를 직접 계산해 넣어야 해요.`] : [],
   });
 
