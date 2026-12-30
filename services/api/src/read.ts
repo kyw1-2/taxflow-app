@@ -405,18 +405,21 @@ function readTable(buffer: Buffer, ext: string, passwords: string[]): Cell[][][]
       }
       book = XLSX.read(text.replace(/^\uFEFF/, ""), { type: "string", raw: true });
     } else {
+      if (buffer.subarray(0,8).equals(Buffer.from("d0cf11e0a1b11ae1","hex")) &&
+          buffer.includes(Buffer.from("EncryptedPackage","utf16le"))) {
+        const plain = unlockWorkbook(buffer,passwords);
+        if (!plain) throw new PasswordError("암호가 필요해요.");
+        try {
+          if (plain.readUInt32LE(0) !== 0x04034b50) throw new ReadError("엑셀을 열지 못했어요. 파일이 깨졌는지 확인해 주세요.");
+          return readTable(plain,"xlsx",[]);
+        } finally { plain.fill(0); }
+      }
       const options = { type: "buffer", cellDates: false, cellNF: true, dense: true } as const;
       try {
         book = XLSX.read(buffer,options);
       } catch (error) {
         if (!/password/i.test(String(error))) throw error;
-        // SheetJS가 풀 수 있는 것은 구형 XLS XOR뿐이다. 암호를 건 xlsx는 먼저 풀어서 다시 검사하고 읽는다.
-        if (buffer.includes(Buffer.from("EncryptedPackage","utf16le"))) {
-          const plain = unlockWorkbook(buffer,passwords);
-          if (!plain) throw new PasswordError("암호가 필요해요.");
-          if (plain.readUInt32LE(0) !== 0x04034b50) throw new ReadError("엑셀을 열지 못했어요. 파일이 깨졌는지 확인해 주세요.");
-          return readTable(plain,"xlsx",[]);
-        }
+        // 구형 XLS만 SheetJS 암호 처리 경로를 사용한다.
         let opened: XLSX.WorkBook | undefined;
         for (const password of passwords) {
           try { opened = XLSX.read(buffer,{...options,password}); break; }
