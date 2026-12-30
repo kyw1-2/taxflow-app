@@ -72,7 +72,8 @@ function showUpload(box: Box, item: Missing) {
       !book.pays.some(p => p.check && (p.dateMissing || p.date.startsWith(`${book.year}-`))));
   }
   const book = box.business;
-  const { start, end } = periodRange(book.period);
+  const { start, end } = book.profile.taxpayer === "general" ? periodRange(book.period)
+    : { start: `${book.period.year}-01-01`, end: `${book.period.year}-12-31` };
   return item.key !== "sales" || (!book.materialSkips?.[materialPeriod(book)]?.includes("sales") &&
     !book.entries.some(e => e.direction === "sale" && needsCheck(e) && (e.dateMissing || (e.date >= start && e.date <= end))));
 }
