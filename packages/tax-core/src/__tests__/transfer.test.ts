@@ -155,10 +155,12 @@ it("새 버전 폴더를 처음 켜면 가장 최근 장부를 복사하고 예�
   // 앞서 복사하다 멈춘 흔적
   await mkdir(`${data}.part`, { recursive: true });
   await writeFile(path.join(`${data}.part`, "workspace.json"), "{");
+  await writeFile(path.join(old, "hometax.json"), '{"key":"synthetic-key"}');
   expect(await inheritLedger(root, data)).toBe("taxflow-2.2.0");
+  expect(await readFile(path.join(data, "hometax.json"), "utf8")).toContain("synthetic-key");
   expect(await readFile(path.join(data, "originals", "one"), "utf8")).toBe("최근에 쓴 것");
   expect((await readdir(root)).sort()).toEqual([".data"]);
-  expect((await readdir(old)).sort()).toEqual(["originals", "workspace.json"]);
+  expect((await readdir(old)).sort()).toEqual(["hometax.json", "originals", "workspace.json"]);
   expect(await inheritLedger(root, data)).toBeNull();
   expect(await inheritLedger(path.join(dir, "내 폴더"), path.join(dir, "내 폴더", ".data"))).toBeNull();
 });
