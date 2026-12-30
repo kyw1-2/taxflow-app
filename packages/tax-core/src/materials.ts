@@ -32,24 +32,34 @@ function item(id: string, title: string, why: string, how: string, state: Materi
 }
 
 // 국세청 홈택스 이용 안내 nttSn=1509, 1347979. 바뀔 수 있는 상위 메뉴는 생략한다.
-const cardHow = "홈택스 → 사업용신용카드 → 매입세액 공제금액 조회에서 엑셀로 받으세요.";
-export function businessMaterials(book: Book, today: string): Material[] {
+// 받을 자료 목록과 신고서에서 같은 기간·개업일·신고 여부를 사용한다.
+export function businessMaterialScope(book: Book, today: string) {
   const { start, end } = book.profile.taxpayer === "general" ? periodRange(book.period) :
     { start: book.period.year + "-01-01", end: book.period.year + "-12-31" };
   const filed = book.vatFilingDates?.[materialPeriod(book)];
   const from = book.profile.openDate > start ? book.profile.openDate : start;
-  if (from > today || from > end || (filed && filed <= today)) return [];
+  if (from > today || from > end || (filed && filed <= today)) return null;
   // 확인 중인 자료는 다시 요구하지 않고, 준비 완료로도 표시하지 않는다.
   const rows = book.entries.filter(e => e.date >= from && e.date <= end && e.date <= today && e.use !== "personal");
+  const justOpened = !rows.length && book.profile.openDate?.slice(0,7) === today.slice(0,7);
+  return { from, end, rows, justOpened };
+}
+
+export function businessMaterials(book: Book, today: string): Material[] {
+  const scope = businessMaterialScope(book,today);
+  if (!scope) return [];
+  const { from, end, rows, justOpened } = scope;
+  const cardHow = book.profile.taxpayer === "exempt" ? "카드사에서 업무에 쓴 카드 이용내역을 엑셀로 받으세요."
+    : "홈택스 → 사업용신용카드 → 매입세액 공제금액 조회에서 엑셀로 받으세요.";
   const list = [item("registration","사업자등록증","사업자 정보가 비어 있어요.","등록증을 사진으로 찍어 올리세요.",
     profileReady(book.profile) || book.docs.some(d=>d.type==="business_registration" && d.status==="done") ? "done" : "missing")];
-  if (!rows.length && book.profile.openDate?.slice(0,7) === today.slice(0,7)) return visible(book,list);
+  if (justOpened) return visible(book,list);
   const sales = rows.filter(e=>e.direction==="sale");
   const buys = rows.filter(e=>e.direction==="purchase");
   if (!sales.length || sales.some(e=>!e.check)) {
     const bill = book.profile.taxpayer==="exempt" ? "계산서" : "세금계산서";
     list.push(item("sales","판 돈 자료","이 기간에 판 돈이 있으면 올려 주세요.",
-      "카드 매출 내역이나 발급한 현금영수증·"+bill+"를 올리세요.",sales.length ? "done" : "maybe"));
+      `카드 매출이나 발급한 현금영수증·${bill} 중 있는 것만 올리세요. 앱 결제는 앱에서 따로 받으세요.`,sales.length ? "done" : "maybe"));
   }
 
   // 실제로 쓴 카드의 앞뒤 달만 비교한다. 마지막 거래 뒤의 달은 폐업·휴업과 구별할 수 없다.
@@ -64,7 +74,7 @@ export function businessMaterials(book: Book, today: string): Material[] {
     const months = byCard.get(key) ?? new Set<number>();
     byCard.set(key,months.add(month));
   }
-  for (let m=Number(start.slice(5,7))+1; m<Number(end.slice(5,7)); m++) {
+  for (let m=Number(from.slice(5,7))+1; m<Number(end.slice(5,7)); m++) {
     if (!seen.has(m) && [...byCard.values()].some(months=>months.size>=3 && months.has(m-1) && months.has(m+1))) {
       list.push(item("card-"+m,m+"월 카드 이용내역","앞뒤 달에만 내역이 있어요. 이달에도 썼다면 올려 주세요.",cardHow,"maybe"));
     }

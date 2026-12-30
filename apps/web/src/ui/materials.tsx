@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { CheckCircle2, Circle } from "lucide-react";
-import { annualEvidence, businessMaterials, materialPeriod, periodRange, personalMaterials, yearPays, type Material } from "@taxflow/tax-core";
+import { annualEvidence, businessMaterials, businessMaterialScope, materialPeriod, personalMaterials, yearPays, type Material } from "@taxflow/tax-core";
 import { type Box, useBox, useUndo } from "../lib/box";
 import { day } from "../lib/format";
 import { useUpload } from "../lib/upload";
@@ -25,27 +25,38 @@ function wanted({ mode, business, personal, today }: Box, todo: Material[]): { p
     return { period: `${personal.year}년`, list: show ? [{ title: "연말정산 간소화 PDF", done }] : [] };
   }
   const { period, profile } = business;
-  const { start, end } = profile.taxpayer === "general" ? periodRange(period)
-    : { start: `${period.year}-01-01`, end: `${period.year}-12-31` };
-  const from = profile.openDate > start ? profile.openDate : start;
-  const filed = business.vatFilingDates?.[materialPeriod(business)];
-  if (from > end || from > today || (filed && filed <= today)) return { period: "", list: [] };
-  const rows = business.entries.filter(e => !e.check && e.use !== "personal" && e.date >= from && e.date <= end && e.date <= today);
-  const has = (direction: "sale" | "purchase", evidence: "cash_receipt" | "tax_invoice" | "invoice") =>
-    rows.some(e => e.direction === direction && annualEvidence(e, business) === evidence && (evidence === "cash_receipt" || e.electronic));
-  const card = (registered: boolean) => rows.some(e => e.direction === "purchase" && e.evidence === "card" && !!e.registered === registered);
+  const scope = businessMaterialScope(business,today);
+  if (!scope || scope.justOpened) return { period: "", list: [] };
+  const { from, end, rows } = scope;
   const skipped = business.materialSkips?.[materialPeriod(business)] ?? [];
   const list: Wanted[] = [];
+  const buys = rows.filter(e => e.direction === "purchase" && !e.check);
+  const card = (registered: boolean) => buys.some(e => e.evidence === "card" && !!e.registered === registered);
   if (!skipped.includes("purchases")) list.push(
     { title: "사업용 신용카드", done: card(true) && !todo.some(m => m.id.startsWith("card-")) },
     { title: "카드사 이용내역", done: card(false), hint: "등록 안 한 카드" },
-    { title: "현금영수증 매입", done: has("purchase", "cash_receipt") },
-    { title: "세금계산서 매입", done: has("purchase", "tax_invoice") });
-  if (!skipped.includes("sales")) list.push(
-    { title: "카드 매출", done: rows.some(e => e.direction === "sale" && e.evidence === "card"), hint: "배달앱은 따로" },
-    { title: "현금영수증 매출", done: has("sale", "cash_receipt") },
-    profile.taxpayer === "exempt" ? { title: "계산서 매출", done: has("sale", "invoice") }
-      : { title: "세금계산서 매출", done: has("sale", "tax_invoice") });
+    { title: "현금영수증 매입", done: buys.some(e => annualEvidence(e,business) === "cash_receipt") },
+    { title: "세금계산서 매입", done: buys.some(e => annualEvidence(e,business) === "tax_invoice" && e.electronic) });
+  if (!skipped.includes("sales")) {
+    const sales = rows.filter(e => e.direction === "sale");
+    const invoice = profile.taxpayer === "exempt" ? "invoice" : "tax_invoice";
+    // 계산서만 발급하거나 확인 중이면 카드·현금영수증을 재촉하지 않는다.
+    // 앱 카드나 만나서 결제만으로 가게 단말기 자료까지 받았다고 하지 않는다.
+    const received = sales.filter(e => !e.check);
+    const storeCard = (e: typeof sales[number]) => annualEvidence(e,business) === "card" && !e.sales?.agency && e.sales?.source !== "배달의민족";
+    const receipt = (e: typeof sales[number]) => annualEvidence(e,business).startsWith("cash_receipt");
+    const terminal = received.some(storeCard);
+    const cash = received.some(receipt);
+    const billed = received.some(e => annualEvidence(e,business) === invoice);
+    const app = received.some(e => e.sales?.agency && e.sales.source !== "홈택스");
+    const suggest = !sales.length || received.some(e => !annualEvidence(e,business).endsWith("invoice"));
+    if (terminal || (suggest && !sales.some(storeCard))) list.push({ title: "카드 매출", done: terminal, hint: "배달앱은 따로" });
+    if (cash || (suggest && !sales.some(receipt))) list.push({ title: "현금영수증 매출", done: cash });
+    if (billed || (!sales.length && profile.taxpayer !== "simplified")) {
+      list.push({ title: invoice === "invoice" ? "계산서 매출" : "세금계산서 매출", done: billed });
+    }
+    if (app) list.push({ title: "앱 결제 매출", done: true });
+  }
   return { period: `${period.year}년 ${day(from)}~${day(end)}`, list };
 }
 
@@ -84,7 +95,7 @@ export function Materials({ standalone = false }: { standalone?: boolean }) {
   }
   return <section className={standalone ? "card materials" : "materials"} aria-label="신고 자료">
     <h2>받을 자료</h2>
-    {receive && <div className="wanted"><p className="note">{receive.period}</p>
+    {receive?.period && <div className="wanted"><p className="note">{receive.period}{box.mode === "business" && receive.list.some(m => !m.done) && " · 해당하는 것만 받으세요"}</p>
       {!!receive.list.length && <WantedList list={receive.list} />}</div>}
     {todo.map(m => <details key={m.id} className="more" id={`material-${m.id}`} open={hash === `#material-${m.id}`}>
       <summary>{materialTitle(m)}{m.state === "maybe" && <span className="tag warn">해당하면</span>}</summary>

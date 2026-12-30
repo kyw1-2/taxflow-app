@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { businessMaterials, personalMaterials, createBook, createPersonalBook, type Entry } from "../index";
+import { businessMaterialScope, businessMaterials, personalMaterials, createBook, createPersonalBook, type Entry } from "../index";
 const today = "2026-12-10";
 it("앞뒤 내역이 뚜렷한 카드 공백만 제안하고 개업 전·미래·신고분 제외", () => {
   const b = createBook(today);
@@ -26,6 +26,22 @@ it("직업과 귀속연도에 맞는 지급 자료만 안내", () => {
 });
 
 const todo = (items: ReturnType<typeof businessMaterials>) => items.filter(m=>m.state!=="done").map(m=>m.id);
+it.each(["general","simplified","exempt"] as const)("카드 매출 안내도 개업일·반기·신고 여부를 따른다 — %s",taxpayer => {
+  const b = createBook(today);
+  Object.assign(b.profile,{ taxpayer, openDate:"2026-04-01" });
+  const list = businessMaterials(b,today);
+  const sales = list.find(m=>m.id==="sales")!;
+  expect(sales.state).toBe("maybe");
+  expect(sales.how).toContain("앱 결제는 앱에서 따로");
+  if (taxpayer === "exempt") {
+    expect(sales.how).not.toContain("세금계산서");
+    expect(list.find(m=>m.id==="purchases")?.how).not.toContain("매입세액 공제");
+  }
+  b.entries = ["03-01","05-02","09-01","12-31"].map(date => ({date:"2026-"+date,direction:"sale",evidence:"card"} as Entry));
+  expect(businessMaterialScope(b,today)?.rows.length).toBe(taxpayer === "general" ? 1 : 2);
+  b.vatFilingDates = { [taxpayer === "general" ? "2026-2" : `2026-${taxpayer}`]:"2027-01-13" };
+  expect(businessMaterialScope(b,"2027-01-14")).toBeNull();
+});
 it.each([
   ["막 개업","2026-12-08",[],[]],
   ["개업 전","2026-12-25",[],[]],

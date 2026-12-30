@@ -431,6 +431,8 @@ export async function sales({ page, base, state, today, seed, api, look }) {
     await report.getByText(/홈택스 현금영수증과 겹친/).waitFor();
     await report.getByRole("link", { name: "원본 확인하기" }).waitFor();
     assert.equal(calculateIncome((await api("/api/state")).business).revenue, general ? 484000 : 532400);
+    const done = page.locator(".wanted li.done");
+    for (const label of ["카드 매출","현금영수증 매출","앱 결제 매출"]) await done.getByText(label,{exact:true}).waitFor();
     if (!general) await look("sales-home", report);
     await tab("자료").click();
     const included = page.locator(".rows button").filter({ hasText: "홈택스에 이미 포함" });
@@ -516,11 +518,31 @@ export async function materials({ page, base, state, today, seed, api, look }) {
 
   state.mode = "business";
   state.business.profile.taxpayer = "exempt";
-  state.business.entries = [{ ...state.business.entries[0], direction: "sale", evidence: "invoice", electronic: true, edited: true, use: "business" }];
+  state.business.entries = [{ ...state.business.entries[0], date: `${year}-09-03`, direction: "sale", evidence: "invoice", electronic: true, edited: true, use: "business" }];
   await seed();
   await page.reload();
   await list.locator("li.done").getByText("계산서 매출", { exact: true }).waitFor();
+  assert.doesNotMatch(await list.innerText(), /세금계산서 매출|카드 매출|현금영수증 매출/);
+  for (const taxpayer of ["general", "simplified"]) {
+    state.business.profile.taxpayer = taxpayer;
+    state.business.entries[0].evidence = "tax_invoice";
+    await seed();
+    await page.reload();
+    await list.locator("li.done").getByText("세금계산서 매출", {exact:true}).waitFor();
+    assert.doesNotMatch(await list.innerText(), /카드 매출|현금영수증 매출/);
+  }
+  state.business.demo = false;
+  state.business.docs = [];
+  state.business.entries = [];
+  await seed();
+  await page.reload();
+  await list.getByText("배달앱은 따로").waitFor();
   assert.doesNotMatch(await list.innerText(), /세금계산서 매출/);
+  const file = `매출구분,공급가액,부가세,합계\n카드매출,10000,1000,11000`;
+  await page.getByTestId("file-input").setInputFiles({ name: `${year}-09 배민.csv`, mimeType:"text/csv", buffer:Buffer.from(file) });
+  await list.locator("li.done").getByText("앱 결제 매출").waitFor();
+  assert.equal(await list.locator("li.done").getByText("카드 매출").count(),0);
+  await list.getByText("배달앱은 따로").waitFor();
 }
 
 const lockedSheet = () => readFile(new URL("../../../packages/tax-core/src/__tests__/fixtures/locked-900131.xlsx", import.meta.url));
