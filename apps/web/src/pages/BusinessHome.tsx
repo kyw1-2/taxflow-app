@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { ChevronRight } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, needsCheck } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { about, comma, day } from "../lib/format";
@@ -34,6 +34,7 @@ export function BusinessHome() {
 
 function Home({ onWrite }: { onWrite: () => void }) {
   const { box, act } = useBox();
+  const { hash } = useLocation();
   const { business: book, today } = box;
   const view = useMemo(() => ({
     filings: businessFilings(book), vat: book.profile.taxpayer === "general" ? calculateVat(book) : null,
@@ -41,7 +42,7 @@ function Home({ onWrite }: { onWrite: () => void }) {
     savings: buildSavings(book, today).filter((saving) => saving.state !== "done" && saving.id !== "review").slice(0, 3),
   }), [book, today]);
 
-  if (!book.docs.length && !book.entries.length) {
+  if (hash !== "#questions" && !book.docs.length && !book.entries.length) {
     return (
       <div className="page empty">
         <UploadReportCard />
@@ -56,6 +57,16 @@ function Home({ onWrite }: { onWrite: () => void }) {
 
   const { filings, vat, income, questions, savings } = view;
   const [first, ...rest] = filings;
+  // 개업 전 연도에는 연간 서식이 없다. 다른 서식으로 조용히 넘어가지 않는다.
+  if (!vat && first.start > first.end) return <div className="page">
+    <UploadReportCard />
+    <section className="card">
+      <p><PeriodPicker /> 개업 전 연도예요.</p>
+      <Link className="button quiet" to="/settings#period">신고 연도 변경</Link>
+      <Link className="text-link" to="/settings#openDate">개업일 확인</Link>
+    </section>
+    <HomeUploads><CashButton onClick={onWrite} /></HomeUploads>
+  </div>;
   const checks = [...new Set([...filings.flatMap(f => f.review), ...income.gifts.review])];
   const { end, due, amount } = first;
   const start = book.profile.openDate > first.start && book.profile.openDate <= end ? book.profile.openDate : first.start;

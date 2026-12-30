@@ -196,3 +196,24 @@ it.each(["wage_statement","freelance_statement"] as const)("%s 읽지 못한 금
   report={results:[{...doc,docId:"d",name:"합성"}],retry:[],locked:[]};
   expect(screen()).toContain(type==="wage_statement" ? 'href="/settings#gross"' : "사업소득 원천징수영수증을 올려");
 });
+
+it("아직 거래가 없는 간이 신고서에서도 업종 질문으로 이동한다", () => {
+  const b=box.business;
+  b.profile.taxpayer="simplified";
+  expect(screen("/forms/vat-simple")).toContain('href="/#questions"');
+  expect(screen("/#questions")).toContain('id="questions"');
+  changeAnswers(b,{simpleIndustry:"15"});
+  expect(firstTax()).toBe(0);
+});
+
+it("개업 전 연도에는 없는 서식으로 보내지 않는다", () => {
+  const b=box.business;
+  b.profile.taxpayer="exempt";
+  b.profile.openDate="2026-03-01";
+  b.period={year:2025,half:2};
+  sale({date:"2026-04-01",vat:0,total:50_000_000});
+  expect(screen()).not.toContain('href="/forms/exempt-status"');
+  expect(screen()).toContain('href="/settings#period"');
+  b.period={year:2026,half:1};
+  expect(businessForms(b)[0]!.result?.amount).toBe(50_000_000);
+});
