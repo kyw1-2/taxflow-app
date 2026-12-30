@@ -123,6 +123,8 @@ function ReviewSheet({ row, docs, onClose, remaining }: { row: ReviewRow; docs: 
     event.preventDefault();
     if (busy) return;
     const form = new FormData(event.currentTarget);
+    // 서로 다른 결정세액을 읽은 경우 빈칸과 실제 0원을 구분한다.
+    if (form.get("settledTax") === "") form.delete("settledTax");
     const body = Object.fromEntries(form.entries());
     const values = Object.fromEntries(Object.entries(body).map(([key, value]) =>
       [key, ["date", "direction", "merchant"].includes(key) ? value : Number(String(value).replaceAll(",", ""))]));
@@ -170,7 +172,12 @@ function ReviewSheet({ row, docs, onClose, remaining }: { row: ReviewRow; docs: 
         </> : "gross" in row ? <>
           {number("gross", "세전 금액", row.gross)}
           {number("tax", "이미 낸 소득세 · 지방소득세 제외", row.tax, undefined, "기납부 소득세")}
-          {row.settledTax !== undefined && number("settledTax", "연말정산 결정세액 · 소득세", row.settledTax)}
+          {row.settledTax !== undefined ? number("settledTax", "연말정산 결정세액 · 소득세", row.settledTax)
+            : row.details?.some(d => d.settledTax !== undefined) && <label className="field">
+              <span>연말정산 결정세액 · 소득세 (원)</span>
+              <input name="settledTax" inputMode="numeric" pattern="[0-9]+" placeholder="원본에서 확인" />
+              <small>비우면 합산 신고 때 원천징수액으로 추정해요.</small>
+            </label>}
           {number("pension", "국민연금", row.pension)}
           {number("health", "건강보험", row.health)}
           {number("employment", "고용보험", row.employment)}
