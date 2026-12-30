@@ -122,6 +122,17 @@ it("이미 합친 매출은 한 번만 신고하고 미확인 거래는 막는�
   await expect(build(book)).rejects.toThrow(/확인/);
 });
 
+it.each(["general", "simplified"] as const)("%s 무실적도 주업종 01 한 줄, 전자신고 공제 없음", async taxpayer => {
+  const book = demo(next => { next.profile.taxpayer = taxpayer; next.entries = []; });
+  const rows = read((await build(book)).path);
+  const income = rows.filter(r => r.record === "VAT.15");
+  expect(income).toHaveLength(1);
+  expect(income[0]!.fields).toMatchObject({ 수입금액종류구분코드: "01", 업종코드: "552101" });
+  expect(Number(income[0]!.fields["수입금액"])).toBe(0);
+  expect(rows.some(r => r.record === "VAT.14" || r.record === "I104400.14")).toBe(false);
+  expect((await efile.efileView(book)).askPremises).toBe(false);
+});
+
 it("긴 이름은 글자를 깨지 않고 칸 크기에 맞춘다", () => {
   expect(efile.fit("가나다라마바사 아자", 15)).toBe("가나다라마바사");
   expect(efile.fit("  A 가 나 ", 6)).toBe("A 가");

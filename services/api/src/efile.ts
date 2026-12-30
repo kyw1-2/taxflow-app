@@ -65,6 +65,10 @@ export async function forgetEfile() {
 export const needsPremises = (code: string) => (code >= "551000" && code <= "553999") || (code >= "930100" && code <= "930902")
   || (code >= "930908" && code <= "930912") || code === "930917" || code === "930919";
 
+// 국세청 파일설명서 II.1.4, 사업장현황명세서. 매출이 없어도 주업종 01은 쓰되 명세서는 붙이지 않는다.
+const hasSales = (book: Book) => book.profile.taxpayer === "general"
+  ? calculateVat(book).lines["9"]!.supply !== 0 : simpleVat(book).total !== 0;
+
 const names = (entries: { merchant: string }[]) => {
   const list = [...new Set(entries.map(entry => entry.merchant))];
   return list.slice(0, 3).join(", ") + (list.length > 3 ? ` 외 ${list.length - 3}곳` : "");
@@ -87,7 +91,7 @@ export function efileBlock(book: Book, today = todayKst()): string | null {
   const key = `${book.period.year}-${general ? book.period.half : "simplified"}`;
   const due = [form.due, book.vatFilingDates?.[key] ?? ""].sort().at(-1)!;
   if (today > due) return `신고 기한(${day(due)})이 지났어요. 기한후신고는 가산세를 계산해야 해서 홈택스에서 직접 해 주세요.`;
-  const blanks = form.missing.filter(item => !item.optional).map(item => item.label);
+  const blanks = form.missing.filter(item => !item.optional && item.key !== "sales").map(item => item.label);
   if (!isBizNo(digits(profile.bizNo))) blanks.push("사업자등록번호 10자리");
   if (!/^\d{6}$/.test(digits(profile.industryCode))) blanks.push("업종코드 6자리");
   if (!/^\d{7,14}$/.test(digits(profile.phone) || digits(profile.mobile))) blanks.push("전화번호");
@@ -177,7 +181,7 @@ export function efileInput(book: Book, settings: Settings, today: string) {
   const cards = cardPurchases(book);
   // 부가가치세법 제5조②. 간이의 annualRange는 이미 개업일부터 시작한다.
   const opened = profile.openDate >= start && profile.openDate <= end ? { start: profile.openDate } : {};
-  const base = { taxpayer, written_on: today, ...(needsPremises(code) && settings.premises ? { premises: settings.premises } : {}) };
+  const base = { taxpayer, written_on: today, ...(needsPremises(code) && settings.premises && hasSales(book) ? { premises: settings.premises } : {}) };
   const tables = { ...some("tax_invoices", Object.keys(buyInvoices), () => buyInvoices) };
 
   if (!general) {
@@ -297,11 +301,12 @@ async function runKrvat(payload: object): Promise<Reply> {
 
 export async function efileView(book: Book) {
   const settings = await readSettings();
-  const ask = needsPremises(digits(book.profile.industryCode));
+  const zeroSales = !hasSales(book);
+  const ask = !zeroSales && needsPremises(digits(book.profile.industryCode));
   return {
     ownerIdSet: digits(settings.ownerIdNo).length === 13, hometaxId: settings.hometaxId ?? "", premises: settings.premises ?? null, askPremises: ask,
     ready: digits(settings.ownerIdNo).length === 13 && !!settings.hometaxId && (!ask || !!settings.premises),
-    block: efileBlock(book),
+    block: efileBlock(book), zeroSales,
   };
 }
 

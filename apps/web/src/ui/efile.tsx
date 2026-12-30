@@ -7,7 +7,7 @@ interface Premises { owned: boolean; tables: number; chairs: number; employees: 
 interface View {
   ownerIdSet: boolean; hometaxId: string; premises: Premises | null; askPremises: boolean; ready: boolean;
   /** 지금 만들 수 없는 까닭 */
-  block: string | null;
+  block: string | null; zeroSales: boolean;
   step: "idle" | "login" | "menu" | "attached" | "closed" | "late";
   made?: { filename: string; notes: string[]; problem: string | null };
 }
@@ -81,6 +81,7 @@ export function EfilePanel() {
     <h2>홈택스에 올리기</h2>
     {block ? <p className="note">{block}</p> : <>
       <p className="note">신고 숫자를 파일로 만들어 홈택스에 넣어요. 로그인과 제출은 직접 해요.</p>
+      {view.zeroSales && <p role="status">이 기간 매출은 0원이에요. 빠진 매출이 있다면 먼저 자료를 올려 주세요.</p>}
       <form onSubmit={event => void submit(event)} onChange={event => setFilled(event.currentTarget.checkValidity())}>
         {!ready && <>
           <div className="grid tight pair">
@@ -97,7 +98,7 @@ export function EfilePanel() {
           <p className="note">신고 파일에 꼭 들어가는 값이에요. 이 컴퓨터에만 저장하고 다음부터 묻지 않아요.</p>
         </>}
         <div className="form-actions">
-          <button type="submit" value="send" className="button big" disabled={!!busy || running || (!ready && !filled)}>{busy === "send" ? "파일 만드는 중" : "홈택스에 올리기"}</button>
+          <button type="submit" value="send" className="button big" disabled={!!busy || running || (!ready && !filled)}>{busy === "send" ? "파일 만드는 중" : view.zeroSales ? "매출 0원으로 홈택스에 올리기" : "홈택스에 올리기"}</button>
           <button type="submit" value="file" className="button big quiet" disabled={!!busy || (!ready && !filled)}><Download size={20} aria-hidden /> 파일만 받기</button>
         </div>
       </form>
