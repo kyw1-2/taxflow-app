@@ -162,7 +162,7 @@ function rebuild(entry: Entry) {
   entry.originalApprovalNo = sources.find(s => s.originalApprovalNo)?.originalApprovalNo;
   entry.cardNo = sources.find(s => s.cardNo)?.cardNo;
   entry.registered = sources.find(s => s.registered !== undefined)?.registered;
-  entry.electronic = sources.find(s => s.electronic !== undefined)?.electronic;
+  if (!entry.electronicEdited) entry.electronic = sources.find(s => s.electronic !== undefined)?.electronic;
   entry.vatBlocked = sources.find(s => s.vatBlocked)?.vatBlocked;
   if (first.evidence) entry.evidence = first.evidence;
   if (entry.sources!.length === 1) delete entry.sources;
@@ -477,6 +477,7 @@ export interface EntryPatch {
   confirm?: boolean;
   direction?: Entry["direction"];
   evidence?: Evidence;
+  electronic?: boolean | null;
   gift?: Entry["gift"];
 }
 
@@ -484,7 +485,13 @@ export interface EntryPatch {
 export function patchEntry(book: Book, id: string, patch: EntryPatch): { entry: Entry; also: number } | null {
   const entry = book.entries.find((item) => item.id === id);
   if (!entry) return null;
-  const { confirm, ...fields } = patch;
+  const { confirm, electronic, ...fields } = patch;
+  if (electronic !== undefined) {
+    entry.electronic = electronic ?? undefined;
+    entry.electronicEdited = true;
+    // 발급 방법만 고쳐도 금액·재고 공제의 근거가 사라지지 않게 한다.
+    if (!confirm && !Object.keys(fields).length) return { entry, also: 0 };
+  }
   if (entry.gift && patch.gift === undefined && Object.keys(fields).length) entry.gift.deducted = false;
   if (entry.manual || entry.sales || entry.direction === "sale") {
     const changed = ["date","direction","evidence","supply","vat"].some(key => key in fields &&

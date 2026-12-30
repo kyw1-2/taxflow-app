@@ -235,6 +235,8 @@ function EntrySheet({ entry, onClose, remaining }: { entry: Entry; onClose: () =
   const otherYear = !entry.date.startsWith(`${book.period.year}-`);
   const patch = (body: object) => act("PATCH", `/api/entries/${entry.id}`, body);
   const sale = entry.direction === "sale";
+  const invoice = entry.evidence === "invoice" || entry.evidence === "tax_invoice";
+  const medium = invoice && entry.electronic !== undefined ? entry.electronic ? ":electronic" : ":paper" : "";
   return (
     <Sheet title={entry.merchant} onClose={onClose} remaining={remaining} focus={remaining ? ".segmented button" : undefined}>
       <div className="review-pair">
@@ -266,8 +268,17 @@ function EntrySheet({ entry, onClose, remaining }: { entry: Entry; onClose: () =
         <Field label="부가세" money value={comma(entry.vat)} onSave={(value) => patch({ vat: toNumber(value) })} />
         <label className="field">
           <span>증빙</span>
-          <select value={entry.evidence} onChange={(event) => void patch({ evidence: event.target.value })}>
-            {Object.entries(EVIDENCE_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          <select value={entry.evidence + medium} onChange={(event) => {
+            const [evidence, kind] = event.target.value.split(":");
+            void patch({ ...(entry.evidence !== evidence && { evidence }), electronic: kind ? kind === "electronic" : null });
+          }}>
+            {Object.entries(EVIDENCE_LABEL).flatMap(([value, label]) => [
+              <option key={value} value={value}>{label}</option>,
+              ...(value.endsWith("invoice") ? [
+                <option key={value+":electronic"} value={value+":electronic"}>{label} · 전자</option>,
+                <option key={value+":paper"} value={value+":paper"}>{label} · 종이</option>,
+              ] : []),
+            ])}
           </select>
         </label>
         <Segmented label="판 돈인가요, 쓴 돈인가요" value={entry.direction} onChange={(direction) => void patch({ direction })} options={[{ value: "purchase", label: "쓴 돈" }, { value: "sale", label: "판 돈" }]} />

@@ -13,7 +13,7 @@ function businessTarget(note: string, changed: boolean): Target | undefined {
   if (/^해당 연도의 간이과세/.test(note)) return ["/settings#taxpayer", "과세 유형 확인"];
   if (/^확인 중인 거래/.test(note)) return ["/files?show=review", "확인할 거래 보기"];
   if (/^세금계산서 매출|^면세·영세율|^세액이 0원|^발행공제 보류: 카드/.test(note)) return ["/files?show=sale", "매출 확인"];
-  if (/^취소 내역|^계산서의 전자|^발행공제|^재고 사용| · /.test(note)) return ["/files", "거래·증빙 확인"];
+  if (/^취소 내역|^계산서의 전자|^전자·종이|^발행공제|^재고 사용| · /.test(note)) return ["/files", "거래·증빙 확인"];
 }
 
 function personalTarget(note: string, annualPay: boolean): Target | undefined {

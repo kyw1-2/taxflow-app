@@ -25,3 +25,26 @@ export async function payConflict({page, base, state, seed, api}) {
   assert.equal(after.pays[0].check,undefined);
   assert.equal(calculatePersonal(after).withheld,840_000);
 }
+
+export async function invoiceType({page,base,state,seed,api}) {
+  const { createBook, exemptStatus, groupInvoices } = await import("@taxflow/tax-core");
+  const b=state.business=createBook("2026-11-03");
+  b.profile.taxpayer="exempt";
+  b.entries.push({id:"i", docIds:[], date:"2026-02-03", merchant:"합성계산서", use:"business", direction:"purchase",
+    supply:200_000, vat:0, total:200_000, account:"goods", reason:"", evidence:"invoice"});
+  await seed();
+  await page.goto(base+"/forms/exempt-status");
+  await page.getByRole("link",{name:"거래·증빙 확인"}).first().click();
+  await page.getByText("합성계산서",{exact:true}).first().click();
+  const sheet=page.getByRole("dialog");
+  await sheet.locator("details").last().locator("summary").click();
+  const evidence=sheet.getByRole("combobox",{name:/증빙/});
+  assert.equal(await evidence.locator('option[value="invoice:paper"]').count(),1);
+  const saved=page.waitForResponse(r=>r.url()===base+"/api/entries/i");
+  await evidence.selectOption("invoice:paper");
+  assert.ok((await saved).ok());
+  const after=(await api("/api/state")).business;
+  assert.equal(exemptStatus(after).paper,200_000);
+  assert.equal(exemptStatus(after).review.length,0);
+  assert.equal(groupInvoices(after,"purchase","invoice").paper[0].supply,200_000);
+}
