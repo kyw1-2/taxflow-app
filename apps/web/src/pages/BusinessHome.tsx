@@ -109,7 +109,7 @@ function Home({ onWrite }: { onWrite: () => void }) {
           <div><dt>판 돈에 붙은 부가세</dt><dd>{comma(vat.outputVat)}원</dd></div>
           {vat.gifts.count > 0 && <div><dt>그중 재고 사용·증여 매출세액</dt><dd>{comma(vat.gifts.vat)}원</dd></div>}
           <div><dt>쓴 돈에서 공제되는 부가세</dt><dd>{comma(vat.inputVat)}원</dd></div>
-          <div><dt>전자신고 공제 <Link className="text-link" to="/settings">{day(vat.filingDate)} 신고 기준</Link></dt><dd>{comma(vat.lines["19"]!.vat)}원</dd></div>
+          <div><dt>전자신고 공제 <Link className="text-link" to="/settings">{day(vat.filingDate)} 신고 기준</Link></dt><dd>{comma(vat.lines["57"]!.vat)}원</dd></div>
           <div><dt>카드 매출 공제</dt><dd>{comma(vat.lines["20"]!.vat)}원</dd></div>
           <div><dt>미리 낸 부가세 (예정고지)</dt><dd>{comma(vat.lines["24"]!.vat)}원</dd></div>
         </dl>}
