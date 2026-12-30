@@ -84,6 +84,10 @@ export async function taxpayer({ page, base, state, seed, api, look }) {
     if (value === "exempt") await look("exempt-settings", type);
   }
   assert.equal(await prepaid.inputValue(), "54,321");
+  const vehicle = page.getByRole("combobox", { name: "업무에 쓰는 차", exact: true });
+  await vehicle.selectOption("deductible");
+  await page.locator(".choice-text").filter({ hasText: "9인승 이상" }).waitFor({ state: "attached" });
+  await look("vehicle", vehicle);
 }
 
 export async function deductions({ page, base, state, seed, look }) {
@@ -155,6 +159,12 @@ export async function remaining({ page, base, state, seed }) {
   await page.reload();
   await page.getByText(/홈택스 금액을 대조/).waitFor();
   assert.equal(await page.locator(".remaining").count(), 0);
+  const last = await page.locator(".form-tabs a").last().getAttribute("href");
+  await page.goto(base + last);
+  await page.waitForFunction(() => {
+    const rect = document.querySelector('.form-tabs [aria-current="page"]')?.getBoundingClientRect();
+    return rect && rect.left >= 0 && rect.right <= innerWidth;
+  });
 }
 
 export async function profile({ page, base, state, seed, look }) {

@@ -74,14 +74,13 @@ export function Segmented<T extends string>({ label, value, options, onChange }:
 }
 
 /** 금액을 적고 Enter나 버튼으로 저장한다. */
-export function MoneyForm({ label, value, button = "저장", onSave, none, autoFocus }: {
+export function MoneyForm({ label, value, button = "저장", onSave, none }: {
   label: string;
   value?: number | null;
   button?: string;
   onSave: (value: number) => unknown;
   /** 없으면 0으로 답하는 버튼 */
   none?: string;
-  autoFocus?: boolean;
 }) {
   const [text, setText] = useState(value ? comma(value) : "");
   const submit = (event: FormEvent) => {
@@ -92,7 +91,7 @@ export function MoneyForm({ label, value, button = "저장", onSave, none, autoF
     <form className="inline-form" onSubmit={submit}>
       <span className="money-input">
         <input
-          aria-label={label} inputMode="numeric" autoComplete="off" placeholder="0" value={text} autoFocus={autoFocus}
+          aria-label={label} inputMode="numeric" autoComplete="off" placeholder="0" value={text}
           onChange={(event) => setText(event.target.value.replace(/\D/g, "") ? comma(toNumber(event.target.value)) : "")}
         />
         <span aria-hidden>원</span>
@@ -103,21 +102,21 @@ export function MoneyForm({ label, value, button = "저장", onSave, none, autoF
   );
 }
 
-export function TextForm({ label, value = "", placeholder, onSave }: { label: string; value?: string; placeholder?: string; onSave: (value: string) => unknown }) {
-  const [text, setText] = useState(value);
+export function TextForm({ label, onSave }: { label: string; onSave: (value: string) => unknown }) {
+  const [text, setText] = useState("");
   return (
     <form className="inline-form" onSubmit={(event) => { event.preventDefault(); if (text.trim()) void onSave(text.trim()); }}>
-      <input aria-label={label} placeholder={placeholder} value={text} onChange={(event) => setText(event.target.value)} />
+      <input aria-label={label} value={text} onChange={(event) => setText(event.target.value)} />
       <button className="button" type="submit" disabled={!text.trim()}>저장</button>
     </form>
   );
 }
 
-const COUNTS = [0, 1, 2, 3, 4, 5];
-export function CountButtons({ label, value, max = 4, onPick }: { label: string; value?: number | null; max?: number; onPick: (value: number) => void }) {
+const COUNTS = [0, 1, 2, 3, 4];
+export function CountButtons({ label, value, onPick }: { label: string; value?: number | null; onPick: (value: number) => void }) {
   return (
     <div className="counts" role="group" aria-label={label}>
-      {COUNTS.filter((count) => count <= max).map((count) => (
+      {COUNTS.map((count) => (
         <button key={count} type="button" className="button choice" aria-pressed={value === count} onClick={() => onPick(count)}>
           {count === 0 ? "없어요" : `${count}명`}
         </button>

@@ -244,7 +244,7 @@ svg { flex: none; }
 .money-input:focus-within, .search:focus-within, .inline-form > input:focus, .field input:focus, .field select:focus { box-shadow: inset 0 0 0 2px var(--accent-ink); outline: none; }
 ::placeholder { color: var(--sub); opacity: 1; }
 .search svg { color: var(--sub); }
-select {
+select, .choice-text {
   appearance: none; background-repeat: no-repeat; background-position: right 12px center; background-size: 18px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238b95a1' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 }
@@ -477,6 +477,7 @@ select {
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: 20px 16px; align-items: end; }
 .grid.tight { grid-template-columns: repeat(auto-fit, minmax(min(10.5rem, 100%), 1fr)); }
 .grid.tight :is(.wide, .field:has(small)) { grid-column: 1 / -1; }
+.choice-text { display: none; }
 .danger-ask { display: grid; gap: 10px; padding: 18px; border-radius: 20px; background: var(--bad-wash); }
 .danger-ask .quiet { background: var(--card); }
 .card > .button:not(.wide), .card > .text-link { justify-self: start; }
@@ -523,9 +524,11 @@ select {
   .form-actions:has(.only-small) svg { display: none; }
   .grid:not(.tight) { gap: 10px; }
   .grid.tight { grid-template-columns: repeat(auto-fill, minmax(min(9.5rem, 100%), 1fr)); gap: 16px 10px; }
-  .grid:not(.tight) .field:has(select) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
-  .grid:not(.tight) .field:has(select) > span { flex: 1 1 8rem; }
-  .grid:not(.tight) .field select { width: auto; min-width: 104px; max-width: 100%; margin-left: auto; }
+  @container (width >= 16rem) {
+    .grid:not(.tight) .field:has(select) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+    .grid:not(.tight) .field:has(select) > span { flex: 1 1 8rem; }
+    .grid:not(.tight) .field select { width: auto; min-width: 104px; max-width: 100%; margin-left: auto; }
+  }
   .rows li > button { gap: 12px; }
   .choices:has(> :nth-child(3):last-child) { grid-template-columns: 1fr; }
   .field select { padding-inline: 12px 26px; background-position-x: right 8px; }
@@ -565,6 +568,10 @@ select {
   .toast [data-content] { flex: 1 1 6rem; }
 }
 @container (width < 16rem) {
+  /* 선택과 초점은 기본 select에 두고 긴 선택값만 여러 줄로 표시한다. */
+  .field:has(.choice-text) select { grid-area: 2 / 1; }
+  .field > .choice-text { grid-area: 2 / 1; display: flex; align-items: center; position: relative; pointer-events: none; color: var(--ink); background-color: var(--wash); border-radius: 14px; padding: 4px 32px 4px 12px; }
+  .field select:focus + .choice-text { box-shadow: inset 0 0 0 2px var(--accent-ink); }
   .entry-kind { grid-template-columns: 1fr; }
   .family .field { display: grid; justify-content: stretch; padding: 10px; }
   .family .field select { justify-self: end; }

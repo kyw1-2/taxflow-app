@@ -44,7 +44,6 @@ function wanted({ mode, business, personal, today }: Box, todo: Material[]): { p
 
 function WantedList({ list }: { list: Wanted[] }) {
   const left = list.filter(item => !item.done);
-  if (list.length > 1 && !left.length) return <p className="wanted-all"><CheckCircle2 size={20} aria-hidden />{list.length}가지를 모두 받았어요</p>;
   return <ul>{[...left, ...list.filter(item => item.done)].map(({ title, done, hint }) => <li key={title} className={done ? "done" : undefined}>
     {done ? <CheckCircle2 size={20} role="img" aria-label="받음" /> : <Circle size={20} aria-hidden />}
     <span>{title}{hint && !done && <small>{hint}</small>}</span>
@@ -66,6 +65,9 @@ export function Materials({ standalone = false }: { standalone?: boolean }) {
     setSaving(false);
   };
   if (!todo.length && !receive?.list.length) return null;
+  if (!todo.length && receive && receive.list.length > 1 && receive.list.every(item => item.done)) {
+    return <p className="wanted-all"><CheckCircle2 size={20} aria-hidden />{receive.period} · 자료 {receive.list.length}가지 받음</p>;
+  }
   return <section className={standalone ? "card materials" : "materials"} aria-label="신고 자료">
     <h2>받을 자료</h2>
     {receive && <div className="wanted"><p className="note">{receive.period}</p>
