@@ -48,3 +48,22 @@ export async function invoiceType({page,base,state,seed,api}) {
   assert.equal(exemptStatus(after).review.length,0);
   assert.equal(groupInvoices(after,"purchase","invoice").paper[0].supply,200_000);
 }
+
+export async function partialTable({page, base, state, seed, api}) {
+  const { createBook, calculateIncome } = await import("@taxflow/tax-core");
+  state.business=createBook("2026-12-30");
+  await seed();
+  await page.goto(base);
+  const upload = text => page.getByTestId("file-input").setInputFiles({name:"홈택스 매출.csv",mimeType:"text/csv",
+    buffer:Buffer.from("승인년월,자료구분,매출액계,신용카드 결제,구매전용카드 결제,비과세금액\n2026-09,신용카드 자료,330000,330000,0,0\n"+text)});
+  await upload("2026-10,신용카드 자료,,110000,0,0");
+  const report=page.locator(".report");
+  await report.getByText(/금액이 비어/).waitFor();
+  assert.equal(calculateIncome((await api("/api/state")).business).revenue,300_000);
+  assert.equal(await report.locator('a[href="/files?show=review"]').count(),0,"확인할 행이 없으면 원본 목록으로");
+  await report.locator('a[href="/files?show=docs"]').click();
+  await page.locator(".docs").getByText(/금액이 비어/).waitFor();
+  const done=page.waitForResponse("**/api/documents");
+  await upload("2026-10,신용카드 자료,110000,110000,0,0");
+  assert.equal(calculateIncome((await (await done).json()).state.business).revenue,400_000);
+}

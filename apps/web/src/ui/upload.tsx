@@ -87,6 +87,9 @@ export function UploadReportCard() {
     if (names) names.push(item.name);
     else review.set(message, [item.name]);
   }
+  const checkIds = new Set(results.filter(item => item.status === "check").map(item => item.docId));
+  const pending = (box.mode === "personal" ? [...box.personal.pays, ...box.personal.items] : rows)
+    .some(row => needsCheck(row) && row.docIds.some(id => checkIds.has(id)));
   const good = results.filter((item) => item.status === "done");
   const same = results.filter((item) => item.status === "same").length;
   return (
@@ -112,7 +115,7 @@ export function UploadReportCard() {
           <CircleAlert size={22} aria-hidden /><span><strong>{names.join(", ")}</strong>{message}</span>
         </p>
       ))}
-      {review.size > 0 && <Link className="text-link" to="/files?show=review" onClick={dismiss}>원본 확인하기</Link>}
+      {review.size > 0 && <Link className="text-link" to={pending ? "/files?show=review" : "/files?show=docs"} onClick={dismiss}>{pending ? "원본 확인하기" : "파일 확인하기"}</Link>}
       {same > 0 && <p className="report-line"><Files size={22} aria-hidden /><span>이미 올린 파일 {same}개는 다시 넣지 않았어요</span></p>}
       {bad.map((item, index) => (
         <p className="report-line bad" key={`${item.name}-${index}`}>
