@@ -8,7 +8,7 @@ import { createDemoBook, createDemoPersonal } from "@taxflow/tax-core";
 import * as flows from "./flows.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
-const tests = ["family", "reviews", "lockedFiles", "materials", "cash", "copyForms", "profile", "home", "transfer"];
+const tests = ["family", "reviews", "lockedFiles", "lockedZip", "materials", "cash", "copyForms", "profile", "home", "transfer"];
 const temp = mkdtempSync(path.join(root, ".browser-"));
 const outDir = path.join(temp, "dist");
 let browser, server;

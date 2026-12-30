@@ -171,10 +171,41 @@ export async function materials({ page, base, state, today, seed, api, look }) {
   assert.equal(await list.getByText("사업자등록증").count(), 0);
 }
 
+const lockedSheet = () => readFile(new URL("../../../packages/tax-core/src/__tests__/fixtures/locked-900131.xlsx", import.meta.url));
+
+export async function lockedZip({ page, base, seed, api, look }) {
+  await seed();
+  await api("/api/clear", { mode: "business" });
+  const zip = new JSZip()
+    .file("카드매출.csv", "카드매출내역\n승인일,가맹점,공급가액,부가세,합계,승인번호\n2025-09-11,손님,50000,5000,55000,12345678\n")
+    .file("세금계산서.csv", "작성일자,승인번호,공급자사업자등록번호,상호,공급받는자사업자등록번호,상호,합계금액,공급가액,세액,품목명\n2025-09-03,20250903-1,120-81-47521,합성상사,123-45-67890,합성가게,110000,100000,10000,원두")
+    .file("내역/잠금.xlsx", await lockedSheet());
+  await page.goto(`${base}/files`);
+  await page.getByTestId("file-input").setInputFiles({ name: "자료.zip", mimeType: "application/zip", buffer: await zip.generateAsync({ type: "nodebuffer" }) });
+  const report = page.locator(".report");
+  await report.getByText("잠금.xlsx").waitFor();
+  for (const password of ["111111", "222222", "900131"]) {
+    await report.getByLabel("파일 암호").fill(password);
+    const response = page.waitForResponse("**/api/documents");
+    await report.getByRole("button", { name: "모두 다시 읽기" }).click();
+    const { results } = await (await response).json();
+    assert.deepEqual(results.slice(0, 2).map(r => r.status), ["same", "same"]);
+    await report.getByText(password === "900131" ? "2개를 읽어서 넣었어요" : "암호가 맞지 않아요").waitFor();
+    await report.getByText("세금계산서.csv").waitFor();
+    assert.equal(await report.getByText(/이미 올린 파일/).count(), 0);
+  }
+  await look("locked-zip", report);
+  await report.getByRole("link", { name: "원본 확인하기" }).click();
+  await page.locator(".rows").getByText("합성상사").waitFor();
+  const { business } = await api("/api/state");
+  assert.equal(business.docs.length, 3);
+  assert.equal(business.entries.length, 3);
+}
+
 export async function lockedFiles({ page, base, seed, api, look }) {
   await seed();
   await api("/api/clear", { mode: "business" });
-  const locked = await readFile(new URL("../../../packages/tax-core/src/__tests__/fixtures/locked-900131.xlsx", import.meta.url));
+  const locked = await lockedSheet();
   const table = name => `카드이용내역\n이용일,가맹점,이용금액,공급가액,부가세\n2025-09-10,${name},11000,10000,1000\n`;
   const zip = new JSZip().file("one.csv", table("가게하나")).file("two.csv", table("가게둘"));
   const sent = [];
