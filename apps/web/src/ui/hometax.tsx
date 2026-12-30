@@ -1,50 +1,17 @@
-import { CheckCircle2, Circle, ExternalLink } from "lucide-react";
-import { businessMaterials, periodRange, personalMaterials } from "@taxflow/tax-core";
+import type { ReactNode } from "react";
+import { ExternalLink } from "lucide-react";
 import { useBox } from "../lib/box";
-import { day } from "../lib/format";
 import { useUpload } from "../lib/upload";
+import { Materials } from "./materials";
+import { UploadButton } from "./upload";
 
-interface Wanted { title: string; done: boolean; hint?: string }
-
-/** 이 기간에 받을 자료. 받은 것은 채운 동그라미로 보인다. */
-function useWanted(): { period: string; list: Wanted[] } {
-  const { box: { today, mode, business, personal } } = useBox();
-  if (mode === "personal") {
-    const bundle = personalMaterials(personal, today).find(m => m.id === "bundle");
-    const items = personal.items.filter(i => i.source === "hometax" && i.date.startsWith(`${personal.year}-`));
-    // 직업을 아직 답하지 않았어도 실제로 들어온 간소화 자료는 표시한다.
-    const done = bundle ? bundle.state === "done" : !!items.length && items.every(i => !i.check);
-    return { period: `${personal.year}년`, list: [{ title: "연말정산 간소화 PDF", done }] };
-  }
-  const { period, profile } = business;
-  const { start, end } = profile.taxpayer === "general" ? periodRange(period)
-    : { start: `${period.year}-01-01`, end: `${period.year}-12-31` };
-  const from = profile.openDate > start && profile.openDate <= end ? profile.openDate : start;
-  const rows = business.entries.filter(e => !e.check && e.use !== "personal" && e.date >= from && e.date <= end && e.date <= today);
-  const has = (direction: "sale" | "purchase", evidence: "cash_receipt" | "tax_invoice") =>
-    rows.some(e => e.direction === direction && e.evidence === evidence && (evidence !== "tax_invoice" || e.electronic));
-  const card = (registered: boolean) => rows.some(e => e.direction === "purchase" && e.evidence === "card" && !!e.registered === registered);
-  const gaps = businessMaterials(business, today).filter(m => m.id.startsWith("card-")).map(m => `${m.id.slice(5)}월`);
-  return { period: `${period.year}년 ${day(from)}~${day(end)}`, list: [
-    { title: "사업용 신용카드", done: card(true) && !gaps.length, hint: gaps.length ? `${gaps.join("·")} 확인` : undefined },
-    { title: "카드사 이용내역", done: card(false), hint: "등록 안 한 카드" },
-    { title: "현금영수증 매입", done: has("purchase", "cash_receipt") },
-    { title: "현금영수증 매출", done: has("sale", "cash_receipt") },
-    { title: "세금계산서 매입", done: has("purchase", "tax_invoice") },
-    { title: "세금계산서 매출", done: has("sale", "tax_invoice") },
-  ] };
-}
-
-function WantedList() {
-  const { period, list } = useWanted();
-  if (list.length > 1 && list.every(item => item.done)) return <p className="wanted-all"><CheckCircle2 size={20} aria-hidden />{period} 자료 {list.length}가지를 모두 받았어요</p>;
-  return <div className="wanted">
-    <p className="note">{period}에 받을 자료</p>
-    <ul>{list.map(({ title, done, hint }) => <li key={title} className={done ? "done" : undefined}>
-      {done ? <CheckCircle2 size={20} role="img" aria-label="받음" /> : <Circle size={20} aria-hidden />}
-      <span>{title}{hint && !done && <small>{hint}</small>}</span>
-    </li>)}</ul>
-  </div>;
+export function HomeUploads({ empty = false, children }: { empty?: boolean; children?: ReactNode }) {
+  const { hometax } = useUpload();
+  if (empty && !hometax && !children) return <Materials standalone />;
+  return <section className="card">
+    <div className="file-actions">{!empty && <UploadButton />}<HometaxButton />{children}</div>
+    <HometaxPanel list />
+  </section>;
 }
 
 export function HometaxFolder({ settings = false }: { settings?: boolean }) {
@@ -84,10 +51,10 @@ export function HometaxButton() {
 export function HometaxPanel({ list = false }: { list?: boolean }) {
   const { box } = useBox();
   const { hometax } = useUpload();
-  if (!hometax) return null;
+  if (!hometax) return list ? <Materials /> : null;
   const { on, busy, configure, problem } = hometax;
   const file = box.mode === "personal" ? "홈택스 PDF나 카드사 엑셀을" : "홈택스나 카드사에서 엑셀로";
-  return <section className={on && !problem ? "hometax on" : "hometax"} aria-label="홈택스 자료">
+  return <section className="block" aria-label="홈택스 자료">
     {on && !problem ? <div className="hometax-state">
       <p role="status"><strong>{file} 내려받으면 바로 들어와요.</strong> <span>파일은 이 컴퓨터 밖으로 나가지 않아요.</span></p>
       <button type="button" className="button quiet" disabled={busy} onClick={() => void configure(false)}>끄기</button>
@@ -95,6 +62,6 @@ export function HometaxPanel({ list = false }: { list?: boolean }) {
       {file} 내려받으면 바로 들어와요.{/Mac/.test(navigator.platform) && " 처음 한 번은 다운로드 폴더 접근을 허용해 주세요."}
     </p>}
     <HometaxFolder />
-    {list && <WantedList />}
+    {list && <Materials />}
   </section>;
 }

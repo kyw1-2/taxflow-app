@@ -72,7 +72,7 @@ export function UploadReportCard() {
   const good = results.filter((item) => item.status === "done");
   const same = results.filter((item) => item.status === "same").length;
   return (
-    <section className="card report" aria-live="polite" ref={card}>
+    <section className="card report" aria-live="polite" tabIndex={-1} ref={card}>
       <button type="button" className="icon-button" onClick={dismiss} aria-label="결과 닫기"><X size={20} /></button>
       <Password rows={locked} busy={!!busy} retry={password => void send(report.locked, password)} />
       {hometax?.on && <Password rows={downloaded} busy={hometax.busy} retry={password => void hometax.unlock(password)} />}

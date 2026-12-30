@@ -17,7 +17,8 @@ const today = "2026-12-30";
 const parent = realpathSync(path.join(web, "node_modules"));
 const dir = mkdtempSync(path.join(parent, ".journeys-"));
 const dist = path.join(dir, "web");
-Object.assign(process.env, { TAXFLOW_ROOT: root, TAXFLOW_SHARED: "0", TAXFLOW_NO_AUTOSTART: "1", TAXFLOW_DATA_DIR: path.join(dir, "books"), TAXFLOW_WEB_DIST: dist });
+Object.assign(process.env, { TAXFLOW_ROOT: root, TAXFLOW_SHARED: "0", TAXFLOW_NO_AUTOSTART: "1",
+  TAXFLOW_DATA_DIR: path.join(dir, "books"), TAXFLOW_DOWNLOADS: path.join(dir, "downloads"), TAXFLOW_WEB_DIST: dist });
 let api, browser;
 try {
   await build({ root: web, configFile: false, envDir: false, logLevel: "error", build: { outDir: dist, target: "es2022" },

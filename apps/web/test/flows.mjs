@@ -133,8 +133,9 @@ export async function remaining({ page, base, state, seed }) {
   state.personal.answers.job = "freelancer";
   await seed();
   await page.goto(`${base}/forms`);
-  await page.getByRole("link", { name: "남은 질문에 답하기" }).click();
-  await page.locator("#questions").waitFor();
+  assert.equal(await page.locator(".form-tabs").count(), 0);
+  await page.getByRole("link", { name: "남은 질문에 답하기" }).press("Enter");
+  await page.locator("#question-title:focus").waitFor();
   state.mode = "business";
   const book = state.business = createDemoBook("2025-12-31");
   book.entries = book.entries.filter(row => row.use !== "ask");
@@ -142,12 +143,12 @@ export async function remaining({ page, base, state, seed }) {
   book.docs[0].status = "failed";
   await seed();
   await page.goto(`${base}/forms/vat`);
-  await page.getByRole("link", { name: "파일 확인 1개" }).click();
-  await page.locator(".docs").waitFor();
+  await page.getByRole("link", { name: "파일 확인 1개" }).press("Enter");
+  await page.locator(".docs button:focus").waitFor();
   book.docs[0].status = "done";
   await seed();
   await page.goto(`${base}/forms/vat`);
-  await page.getByRole("button", { name: "계산 근거 확인" }).click();
+  await page.getByRole("button", { name: "계산 근거 확인" }).press("Space");
   await page.locator(".form-side .notes:focus").waitFor();
   book.answers.consumerFacing = false;
   await seed();
@@ -232,11 +233,6 @@ export async function excel({ page, base, state, seed }) {
 }
 
 export async function downloads({ page, base, state, seed, look }) {
-  // 묶음은 화면의 GET 계약만 검사한다. 실제 ZIP 구성은 서버 시험 대상이다.
-  await page.route(`${base}/api/bundle.zip`, route => {
-    assert.equal(route.request().method(), "GET");
-    return route.fulfill({ contentType: "application/zip", headers: { "Content-Disposition": "attachment; filename=test.zip" }, body: "fixture" });
-  });
   for (const mode of ["business", "personal"]) {
     state.mode = mode;
     await seed();
@@ -247,7 +243,10 @@ export async function downloads({ page, base, state, seed, look }) {
       ["/api/forms.pdf?download=1", "/api/export.xlsx", "/api/bundle.zip"]);
     await look(`downloads-${mode}`, group);
     const [bundle] = await Promise.all([page.waitForEvent("download"), group.getByRole("link", { name: /세무사용 묶음/ }).click()]);
-    assert.equal(bundle.suggestedFilename(), "test.zip");
+    assert.match(bundle.suggestedFilename(), /\.zip$/);
+    const zip = await JSZip.loadAsync(await readFile(await bundle.path()));
+    assert.equal(zip.file(/\.xlsx$/).length, 1);
+    assert.equal(zip.file(/신고서 모두\.pdf$/).length, 1);
     const [excel] = await Promise.all([page.waitForEvent("download"), group.getByRole("link", { name: /장부·계산 엑셀/ }).click()]);
     assert.match(excel.suggestedFilename(), /\.xlsx$/);
   }
@@ -311,7 +310,7 @@ export async function cash({ page, base, state, today, seed, api, look }) {
   page.on("request", req => {
     if (req.url() === `${base}/api/entries`) sent.push(req.postDataJSON());
   });
-  await page.goto(`${base}/files`);
+  await page.goto(base);
   await page.getByText("거래 직접 적기").click();
   const amount = page.locator("[name=total]:focus");
   await amount.fill("18000");
@@ -326,6 +325,7 @@ export async function cash({ page, base, state, today, seed, api, look }) {
   await page.getByText(/총 2건/).waitFor();
   assert.equal(sent[1].merchant, "합성상사");
   await page.keyboard.press("Escape");
+  await page.getByRole("link", { name: "자료", exact: true }).click();
   await page.locator(".rows").getByText("현금 매출").click();
   const sheet = page.getByRole("dialog");
   assert.equal(await sheet.locator("aside:visible").count(), 0);
@@ -402,8 +402,8 @@ export async function materials({ page, base, state, today, seed, api, look }) {
   state.personal = createPersonalBook(today);
   await seed();
   await page.goto(`${base}/forms/vat`);
-  await page.getByRole("link", { name: /9월 카드 이용내역/ }).click();
-  await page.locator("#material-card-9[open]").waitFor();
+  await page.getByRole("link", { name: /9월 카드 이용내역/ }).press("Enter");
+  await page.locator("#material-card-9[open] summary:focus").waitFor();
   await page.goto(base);
   const list = page.getByRole("region", { name: "신고 자료" });
   assert.equal(await list.locator("summary").first().textContent(), "사업자등록증");
@@ -419,17 +419,27 @@ export async function materials({ page, base, state, today, seed, api, look }) {
   assert.deepEqual((await api("/api/state")).business.materialSkips[`${year}-2`], ["card-9"]);
   await page.getByRole("button", { name: "되돌리기" }).click();
   await gap.waitFor();
-  assert.equal(await list.locator("li").first().isVisible(), false);
+  assert.equal(await page.locator(".backing li").first().isVisible(), false);
   await page.getByText("준비한 자료 3개").click();
   await page.getByText(/✓ 사업용 카드 내역/).waitFor();
   await api("/api/mode", { mode: "personal" });
   await page.reload();
   const employee = page.getByRole("button", { name: "회사에 다녀요" });
   await employee.waitFor();
-  assert.equal(await list.count(), 0);
+  assert.equal(await list.locator("details").count(), 0);
   await employee.click();
   await list.getByText(state.personal.year === year ? "근로소득 원천징수영수증" : "급여명세서").waitFor();
   assert.equal(await list.getByText("사업자등록증").count(), 0);
+  if (state.personal.year !== year) {
+    await page.getByLabel("소득 연도").selectOption(String(year));
+    await employee.click();
+  }
+  const bundle = list.locator("#material-bundle");
+  await bundle.locator("summary").click();
+  assert.equal(await list.getByText("연말정산 간소화 PDF", { exact: false }).count(), 1);
+  await bundle.getByText("해당 없음").click();
+  await bundle.waitFor({ state: "hidden" });
+  assert.doesNotMatch(await list.innerText(), /간소화 PDF/);
 }
 
 const lockedSheet = () => readFile(new URL("../../../packages/tax-core/src/__tests__/fixtures/locked-900131.xlsx", import.meta.url));
@@ -794,7 +804,7 @@ export function access() {
     if (!rect.width || !rect.height) continue;
     const label = el.className || el.tagName;
     if (el.matches("button,a,input,select,summary")) {
-      if (rect.width < 44 || rect.height < 44) issues.add(`${label} 44px 미만`);
+      if (rect.width < 44 || rect.height < 44) issues.add(`${label} ${rect.width}×${rect.height} 44px 미만`);
       if (!el.getAttribute("aria-label") && !el.textContent.trim() && !el.labels?.length && !el.querySelector("img[alt]")) issues.add(`${label} 이름 없음`);
     }
     if (![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) && !el.matches("input,select")) continue;

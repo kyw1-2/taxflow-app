@@ -44,7 +44,7 @@ export function FamilyCard({ close }: { close?: () => void }) {
   };
   return <div className="question-main">
     <div className="family-head">
-      <h2 id={close ? undefined : "question-title"}>가족 공제</h2>
+      <h2 id={close ? undefined : "question-title"} tabIndex={-1}>가족 공제</h2>
       <button type="button" className="button quiet" disabled={busy} onClick={() => void save(true)}>해당 없음</button>
     </div>
     <fieldset className="family" disabled={busy}>

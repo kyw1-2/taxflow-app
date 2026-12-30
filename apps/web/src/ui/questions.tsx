@@ -34,7 +34,7 @@ export function Questions({ asks, title }: { asks: (Ask | { id: string; card: Re
     <section className="card question" id="questions" aria-labelledby="question-title">
       <p className="question-count"><span className="badge">{title} {asks.length}</span></p>
       {"card" in ask ? ask.card : <div key={ask.id} className="question-main">
-        <h2 id="question-title">{ask.title}</h2>
+        <h2 id="question-title" tabIndex={-1}>{ask.title}</h2>
         <p>{ask.detail}</p>
         <fieldset disabled={busy}>
           {ask.type === "choice" && (

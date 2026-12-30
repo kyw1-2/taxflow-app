@@ -161,7 +161,6 @@ svg { flex: none; }
 .upload-hero .progress { color: var(--accent); }
 @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
 .empty-help { color: var(--sub); text-align: center; }
-.hometax { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
 .hometax-state { display: flex; align-items: center; gap: 12px; padding: 14px 14px 14px 18px; border-radius: var(--r-m); background: var(--accent-wash); }
 .hometax-state p { flex: 1; min-width: 0; }
 .hometax-state strong { color: var(--accent-ink); }
@@ -286,7 +285,7 @@ select {
 /* 자료 */
 .file-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .file-actions .upload-bar { flex: 2 1 200px; width: auto; }
-.file-actions .button { flex: 1 0 auto; min-height: 56px; border-radius: var(--r-m); }
+.file-actions > .button { flex: 1 1 auto; min-height: 56px; border-radius: var(--r-m); }
 .file-actions:has(.button) .upload-bar span:not(.progress) { display: none; }
 .entry-kind { display: grid; grid-template-columns: 2fr 3fr; gap: 10px; }
 .filters { display: grid; gap: 12px; }
@@ -519,7 +518,7 @@ select {
   .hero h1 { font-size: 2.25rem; }
   .upload-bar span:not(.progress) { display: none; }
   .file-actions .upload-bar { flex-basis: 100%; }
-  .file-actions .button { padding: 0 12px; }
+  .file-actions > .button { padding: 0 12px; }
   .button.big { width: 100%; }
   .form-downloads .button { flex: 1 1 auto; padding: 0 8px; }
   .form-downloads svg { display: none; }
@@ -539,7 +538,7 @@ select {
   .sheet-body { padding: 0 20px calc(20px + env(safe-area-inset-bottom)); }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, ::before, ::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+  *, ::before, ::after { animation: none !important; transition: none !important; }
 }
 @media (max-width: 22rem) {
   .logo span { display: none; }

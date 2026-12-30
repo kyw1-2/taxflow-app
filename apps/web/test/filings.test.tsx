@@ -50,7 +50,8 @@ it("간이과세자 홈은 첫 신고의 기간·금액·안내와 다음 신고
 it("신고만 하는 경우와 0원, 소득세 자료가 없는 경우를 구별한다", () => {
   const html = home("exempt", exempt, income);
   expect(html).toContain("사업장현황신고");
-  expect(html).toContain("낼 세금 없음 · 신고만 해요");
+  expect(html).toContain("부가세 없이 수입만 신고해요");
+  expect(home("simplified", { ...simple, amount: null, note: null })).toContain("부가세 계산에 확인이 필요해요");
   expect(html).not.toContain("예상 납부액");
   expect(home("simplified", { ...simple, amount: 0 })).toContain("<b>0</b>원");
   expect(home("simplified", { ...income, amount: null })).toContain("거래 자료를 올려 주세요");
