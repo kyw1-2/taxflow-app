@@ -39,6 +39,12 @@ try {
         await page.evaluate(() => document.fonts.ready);
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0, label);
+        assert.ok(await page.evaluate(() => {
+          const sheet = document.querySelector("dialog.sheet[open]");
+          if (!sheet) return true;
+          const rect = document.activeElement.getBoundingClientRect();
+          return sheet.scrollWidth <= sheet.clientWidth && rect.bottom <= innerHeight && rect.top >= 0;
+        }), `${label} ${width}px 대조 창과 초점`);
         assert.deepEqual(await page.evaluate(flows.access), []);
         if (process.env.LOOK) {
           await target?.evaluate(el => el.scrollIntoView({ block: "center" }));

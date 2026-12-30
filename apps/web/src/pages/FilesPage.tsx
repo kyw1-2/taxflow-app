@@ -120,6 +120,9 @@ function ReviewSheet({ row, docs, onClose, remaining }: { row: ReviewRow; docs: 
     <label className="field"><span>{label} (원){term && <small> {term}</small>}</span>
       <WonInput name={key} value={value} signed={!!change} zero={!["gross", "amount", "supply"].includes(key)} onValue={change} />
     </label>;
+  const date = <label className="field"><span>{"gross" in row ? "소득 귀속일" : "거래일"}</span>
+    <input type="date" name="date" defaultValue={row.dateMissing ? "" : row.date} required />
+  </label>;
   return (
     <Sheet title={name || "원본 확인"} onClose={onClose} remaining={remaining} focus={`[name="${suspect(row)}"]`}>
       <p className="alert"><CircleAlert size={20} aria-hidden />{row.check}</p>
@@ -128,13 +131,15 @@ function ReviewSheet({ row, docs, onClose, remaining }: { row: ReviewRow; docs: 
       <form onSubmit={save} className="review-form" onKeyDown={e => {
         if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !busy) { e.preventDefault(); e.currentTarget.requestSubmit(); }
       }}>
-        <label className="field"><span>{"gross" in row ? "소득 귀속일" : "거래일"}</span><input type="date" name="date" defaultValue={row.dateMissing ? "" : row.date} required /></label>
-        {"merchant" in row ? <>
+        {"merchant" in row ? <div className="review-fields">
+          {date}
           <label className="field"><span>거래처</span><input name="merchant" defaultValue={row.merchant} required /></label>
+        </div> : date}
+        {"merchant" in row ? <>
           <label className="field"><span>거래 구분</span>
             <select name="direction" defaultValue={row.direction}><option value="purchase">매입 · 쓴 돈</option><option value="sale">매출 · 판 돈</option></select>
           </label>
-          <div className="amounts">
+          <div className="review-fields">
             {number("supply", "부가세 뺀 금액", row.supply, setSupply, "공급가액 등")}
             {number("vat", "부가세", row.vat, setVat)}
           </div>

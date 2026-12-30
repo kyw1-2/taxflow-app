@@ -285,16 +285,17 @@ svg { flex: none; }
 .sheet-head strong { color: var(--accent-ink); }
 .review-pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .review-pair aside:empty { display: none; }
-.review-pair .original > button img { max-height: 28dvh; }
-.review-pair .original iframe { height: 32dvh; }
+.review-pair .original > button img { height: 22dvh; }
+.review-pair .original iframe { height: 24dvh; }
 .review-pair .review-form { gap: 12px; }
 .review-form input, .review-form select { scroll-margin-block: 88px; }
-.review-pair .amounts { display: grid; grid-template-columns: repeat(auto-fit, minmax(142px, 1fr)); gap: 12px; align-items: end; }
+.review-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(158px, 1fr)); gap: 12px; align-items: end; }
+.review-fields input { padding-inline: 10px; }
 @media (min-width: 900px) {
   .sheet:has(.review-pair aside:not(:empty)) { width: min(1080px, 100vw); }
   .review-pair:has(aside:not(:empty)) { grid-template-columns: minmax(0, 1fr) minmax(360px, 42%); gap: 24px; }
   .review-pair aside { position: sticky; top: 76px; align-self: start; max-height: calc(100dvh - 96px); overflow: auto; }
-  .review-pair .original > button img { max-height: calc(100dvh - 148px); }
+  .review-pair .original > button img { height: auto; max-height: calc(100dvh - 148px); }
   .review-pair .original iframe { height: calc(100dvh - 148px); }
 }
 .read div { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--line); }
