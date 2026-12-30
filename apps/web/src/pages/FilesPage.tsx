@@ -5,7 +5,7 @@ import clsx from "clsx";
 import { toast } from "sonner";
 import {
   type DeductCategory, type DeductItem, type Doc, type Entry, type Pay,
-  ACCOUNTS, DEDUCT_CATEGORIES, DEDUCT_LABEL, DOC_LABEL, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, itemLabel, itemStatus, vatStatus,
+  ACCOUNTS, DEDUCT_CATEGORIES, DEDUCT_LABEL, DOC_LABEL, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, itemLabel, itemStatus, unconfirmedCulture, vatStatus,
   giftDecision, GIFT_SOURCE, RENTAL_CASE,
   isSaleOverlap, needsCheck, SALES_INCLUDED,
 } from "@taxflow/tax-core";
@@ -498,7 +498,7 @@ function ItemSheet({ item, onClose }: { item: DeductItem; onClose: () => void })
           {DEDUCT_CATEGORIES.map((category) => <option key={category} value={category}>{DEDUCT_LABEL[category]}</option>)}
         </select>
       </label>
-      <Segmented label="무엇으로 냈나요" value={item.pay} onChange={(pay) => void patch({ pay })} options={[{ value: "card", label: "신용카드" }, { value: "debit", label: "체크카드" }, { value: "cash", label: "현금영수증" }]} />
+      <Segmented label="무엇으로 냈나요" value={unconfirmedCulture(item) ? null : item.pay} onChange={(pay) => void patch({ pay })} options={[{ value: "card", label: "신용카드" }, { value: "debit", label: "체크카드" }, { value: "cash", label: "현금영수증" }]} />
       <Field label="금액" money value={comma(item.amount)} onSave={(value) => patch({ amount: toNumber(value) })} />
       <Field label="날짜" type="date" value={item.date} onSave={(date) => patch({ date })} />
       <Original docs={book.docs.filter((doc) => item.docIds.includes(doc.id))} />

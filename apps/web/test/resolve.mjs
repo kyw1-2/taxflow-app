@@ -67,3 +67,24 @@ export async function partialTable({page, base, state, seed, api}) {
   await upload("2026-10,신용카드 자료,110000,110000,0,0");
   assert.equal(calculateIncome((await (await done).json()).state.business).revenue,400_000);
 }
+
+export async function culturePayment({page,base,state,seed,api}) {
+  const b=state.personal=createPersonalBook("2026-12-30");
+  state.mode="personal";
+  b.answers.gross=80_000_000;
+  b.items=[
+    {id:"c",docIds:[],source:"hometax",date:"2026-12-31",amount:1_000_000,pay:"card",category:"culture",reason:"",name:"합성문화비"},
+    {id:"u",docIds:[],source:"hometax",date:"2026-12-31",amount:20_000_000,pay:"card",category:"usage",reason:"",name:"합성일반"}
+  ];
+  const before=calculatePersonal(b);
+  assert.match(before.reviewReasons.join(),/문화체육 합계/);
+  await seed();
+  await page.goto(base+"/files");
+  await page.getByText("합성문화비",{exact:true}).click();
+  const response=page.waitForResponse("**/api/items/c");
+  await page.getByRole("button",{name:"체크카드",exact:true}).click();
+  await response;
+  const after=calculatePersonal((await api("/api/state")).personal);
+  assert.ok(after.refund>before.refund);
+  assert.doesNotMatch(after.reviewReasons.join(),/문화체육 합계/);
+}

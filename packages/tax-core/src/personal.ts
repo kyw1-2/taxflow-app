@@ -116,6 +116,7 @@ export type PayMethod = "card" | "debit" | "cash";
 export interface DeductItem {
   bundleAmounts?: { docId: string; amount: number }[];
   amountEdited?: boolean;
+  payConfirmed?: boolean;
   id: string;
   docIds: string[];
   /** 상호로만 추정한 체육시설. 지정 사업자·시설이용분 확인 전에는 일반 결제로 분류한다. */
@@ -608,6 +609,10 @@ export function countCardPayment(item: DeductItem, book: PersonalBook): boolean 
     other.category === "usage" && other.pay === item.pay && other.date.startsWith(String(book.year)));
 }
 
+// 간소화 문화체육 합계의 기본값인 신용카드와 사용자가 고른 결제수단을 구분한다.
+export const unconfirmedCulture = (item: DeductItem) => item.category === "culture" &&
+  (!item.pay || (item.source === "hometax" && item.pay === "card" && !item.payConfirmed));
+
 /** 이 항목을 계산에 넣는지. 간소화 자료와 겹치는 영수증은 자동으로 뺀다. */
 export function itemStatus(item: DeductItem, book: PersonalBook): { ok: boolean; why: string } {
   if (item.check) return { ok: false, why: item.check };
@@ -725,7 +730,7 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
     sums[item.category] = (sums[item.category] ?? 0) + item.amount;
     if (item.category === "culture" && gross > 70_000_000) {
       // 고소득자는 문화체육 우대 없이 원래 결제수단의 공제율로 계산한다.
-      if (!item.pay || item.source === "hometax") reviewReasons.add("문화체육 합계의 결제수단을 확인할 수 없어 일반 신용카드로 추정했어요.");
+      if (unconfirmedCulture(item)) reviewReasons.add("문화체육 합계의 결제수단을 확인할 수 없어 일반 신용카드로 추정했어요.");
       usage[item.pay ?? "card"] += item.amount;
     } else if (item.category === "market" || item.category === "transit" || item.category === "culture") usage[item.category] += item.amount;
     else if (item.pay && countCardPayment(item, book)) usage[item.pay] += item.amount;
