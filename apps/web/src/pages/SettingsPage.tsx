@@ -7,6 +7,7 @@ import { useUpload } from "../lib/upload";
 import { comma, personalYears, toNumber } from "../lib/format";
 import { Field } from "../ui/base";
 import { HometaxFolder } from "../ui/hometax";
+import { EfileSettingsCard } from "../ui/efile";
 import { UploadReportCard } from "../ui/upload";
 
 const PROFILE: { key: keyof Profile; label: string; type?: "date" | "email" | "tel"; hint?: string; wide?: true }[] = [
@@ -196,6 +197,7 @@ export function SettingsPage() {
       <header className="page-head"><h1>{personal ? "개인" : "사업자"} 설정</h1></header>
       {personal ? <PersonalSettings key={revision} /> : <BusinessSettings key={revision} />}
       <HometaxFolder settings />
+      {!personal && <EfileSettingsCard />}
       <Transfer onRestore={() => { setArmed(false); setRevision(n => n + 1); }} />
       <section className="card">
         <h2>더 보기</h2>

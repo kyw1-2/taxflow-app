@@ -9,6 +9,7 @@ import { Deadline } from "../ui/deadline";
 import { materialTitle } from "../ui/materials";
 import { IncomeCorrection, ReviewLinks } from "../ui/review";
 import { UploadReportCard } from "../ui/upload";
+import { EfilePanel } from "../ui/efile";
 import { useUpload } from "../lib/upload";
 import { copiedCells, saveCells } from "../lib/copyProgress";
 import { CountButtons, MoneyForm, TextForm } from "../ui/base";
@@ -244,6 +245,7 @@ function Detail({ forms, form, stamp, missing, hasReport }: { forms: FormView[];
           <p className="note"><Deadline date={form.due} kind={kind} /></p>
           <FilingPath form={form} />
         </header>
+        {!form.estimateOnly && <EfilePanel formId={form.id} />}
         {form.estimateOnly && <p className="alert">{form.id === "income-simple" ? `단순경비율을 쓸 수 없어 예상액만 보여 드려요. ${form.where}` : "신고서 작성에 필요한 내용을 아래에서 확인하세요."}</p>}
         <Remaining form={form} fields={missing} hasReport={hasReport} />
         {missing.length > 0 && (

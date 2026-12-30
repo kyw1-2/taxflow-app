@@ -35,8 +35,10 @@ import {
 } from "@taxflow/tax-core";
 import { version } from "../package.json";
 import { renderExcel } from "./excel";
+import { EFILE_DIR, EfileError, buildEfile, efilePublicSettings, saveEfileSettings } from "./efile";
 import { type FormId, FORM_FILES, renderAllForms, renderForm } from "./forms-pdf";
 import { downloadTask, HometaxError, hometaxView, keepLocked, loadHometax, receive, setHometax } from "./hometax";
+import { BridgeError, hometaxBridgeStatus, openHometax, uploadEfileToHometax } from "./hometax-bridge";
 import { getArticle, getCorpusMetadata, legalWords, searchLawCorpus } from "./law-corpus";
 import { getNtsQaMetadata, searchNtsQa } from "./nts-qa";
 import { closeOcr, ocrName } from "./read";
@@ -281,6 +283,76 @@ export async function buildServer(): Promise<FastifyInstance> {
       if (results.length) reply.header("X-TaxFlow-Undo", action.id);
       return { results, state: results.length ? view(await loadWorkspace(visitor)) : null };
     });
+  });
+
+  /* ── 홈택스 파일변환신고 자동 첨부 ─────────────────────────────────────────
+     TaxFlow 장부 → 국세청 전자신고 파일(.101/.102) → 로그인된 전용 Chrome의
+     파일변환신고 화면에 첨부. 로그인·검증·최종 제출은 사람이 한다. */
+  const efile = async <T>(work: () => Promise<T>): Promise<T> => {
+    try { return await work(); } catch (error) {
+      if (error instanceof EfileError || error instanceof BridgeError) throw new UserError(error.message, 400);
+      throw error;
+    }
+  };
+  app.get("/api/hometax/efile/settings", async () => { ownComputer(); return efilePublicSettings(); });
+  app.put("/api/hometax/efile/settings", async (request) => {
+    ownComputer();
+    const body = parse(z.object({
+      ownerIdNo: z.string().max(20).optional(),
+      hometaxId: z.string().max(80).optional(),
+      simplifiedPreliminaryFiled: z.boolean().optional(),
+      premises: z.object({
+        owned: z.boolean(), tables: z.number().int().min(0).max(1_000_000), chairs: z.number().int().min(0).max(1_000_000),
+        employees: z.number().int().min(0).max(1_000_000), floor_area_m2: z.number().int().min(0).max(1_000_000).optional(),
+      }).optional(),
+    }).partial(), request.body ?? {});
+    return efile(() => saveEfileSettings(body as Record<string, unknown>));
+  });
+  app.post("/api/hometax/efile", async (request, reply) => {
+    ownComputer();
+    const visitor = visitorOf(request, reply);
+    const { business } = await loadWorkspace(visitor);
+    return efile(async () => {
+      const made = await buildEfile(business);
+      return { filename: made.filename, bytes: made.bytes, summary: made.summary, issues: made.issues, createdAt: made.createdAt };
+    });
+  });
+  app.get("/api/hometax/efile/:name", async (request, reply) => {
+    ownComputer();
+    const name = (request.params as { name: string }).name;
+    if (!/^\d{18}\.\d{3}$/.test(name)) throw new UserError("없는 전자신고 파일이에요.", 404);
+    const data = await readFile(path.join(EFILE_DIR, name)).catch(() => null);
+    if (!data) throw new UserError("전자신고 파일을 찾지 못했어요.", 404);
+    return reply
+      .header("Content-Type", "application/octet-stream")
+      .header("Content-Disposition", `attachment; filename="${name}"`)
+      .header("Cache-Control", "no-store")
+      .send(data);
+  });
+  app.post("/api/hometax/efile/upload", async (request, reply) => {
+    ownComputer();
+    const visitor = visitorOf(request, reply);
+    const { business } = await loadWorkspace(visitor);
+    return efile(async () => {
+      const made = await buildEfile(business);
+      const file = { filename: made.filename, bytes: made.bytes, summary: made.summary, issues: made.issues };
+      try {
+        const upload = await uploadEfileToHometax(made.path, business.profile.taxpayer === "general" ? "vat" : "vat-simple");
+        return { ok: upload.ok, file, upload };
+      } catch (error) {
+        if (error instanceof BridgeError) return { ok: false, file, upload: { ok: false, attached: false, message: error.message, needsLogin: false } };
+        throw error;
+      }
+    });
+  });
+  app.post("/api/hometax/efile/open", async () => efile(async () => {
+    ownComputer();
+    const opened = await openHometax();
+    return { ...(await hometaxBridgeStatus()), ...opened };
+  }));
+  app.get("/api/hometax/efile/status", async () => {
+    ownComputer();
+    return hometaxBridgeStatus();
   });
 
   app.get("/api/documents/:id/file", async (request, reply) => {
