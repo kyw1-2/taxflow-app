@@ -69,3 +69,65 @@ it("HTTP 자료 건너뛰기 두 번과 다른 장부 복원 뒤 원래 상태 �
   expect((await call("restore",form("cut.zip",zip.slice(0,-15)))).status).toBe(400);
   expect(await undo()).toEqual(personal);
 });
+
+it("HTTP ZIP 재전송과 암호 재시도 뒤 한 요청 단위로 되돌림",async()=>{
+  await mode("business");
+  const before=await json("clear",{mode:"business"});
+  const zip=new JSZip();
+  zip.file("folder/a.csv",csv(11000));
+  zip.file("folder/b.csv",csv(22000));
+  zip.file(".hidden","ignore");
+  const raw=await zip.generateAsync({type:"nodebuffer"});
+  const post=()=>json("documents",form("bundle.zip",raw));
+  const first=await post();
+  expect(first.results).toHaveLength(2);
+  expect(first.state.business.entries).toHaveLength(2);
+  expect((await post()).results.map(r=>r.status)).toEqual(["same","same"]);
+  const file=await locked();
+  const send=async (pw,late)=>json("documents",form("test.xlsx",file,pw,late));
+  expect((await send("900131",true)).results[0].reason).toBe("password");
+  expect((await send("wrong-sample")).results[0]).toMatchObject({reason:"password",message:"암호가 맞지 않아요"});
+  expect(await undo()).toEqual(before);
+  const ok=await send("900131");
+  expect(ok.state.business.docs).toHaveLength(1);
+  expect((await send("900131")).results[0].status).toBe("same");
+  expect(await undo()).toEqual(before);
+  expect((await call("documents/"+ok.results[0].docId+"/file")).status).toBe(404);
+},20000);
+
+it("HTTP 암호 대기 중 예시가 사라지지 않고 성공한 뒤 되돌리면 예시 복구",async()=>{
+  await mode("personal");
+  const demo=await json("demo",{mode:"personal"});
+  const file=await locked();
+  const reply=await json("documents",form("sample.xlsx",file));
+  expect(reply.results[0].reason).toBe("password");
+  expect.soft(reply.state).toEqual(demo);
+  const imported=await json("documents",form("one.csv",csv(33000)));
+  expect(imported.state.personal.demo).toBe(false);
+  expect(await undo()).toEqual(demo);
+},10000);
+
+async function cut(route) {
+  const req=request(server.url+"/api/"+route,{method:"POST",headers:{
+    "content-type":"multipart/form-data; boundary=part","content-length":90000
+  }});
+  req.on("error",()=>{});
+  req.write('--part\r\nContent-Disposition: form-data; name="file"; filename="half.zip"\r\n\r\npartial');
+  await once(req,"socket");
+  await delay(80);
+  req.destroy();
+  await delay(100);
+}
+it("HTTP 업로드와 복원을 전송 도중 끊어도 장부·되돌리기·다음 복원 유지",async()=>{
+  await mode("business");
+  const before=await json("clear",{mode:"business"});
+  const zip=await (await call("backup.zip")).arrayBuffer();
+  const skipped=await json("materials/registration/skip",undefined,"POST");
+  for(const route of ["documents","restore"]) {
+    await cut(route);
+    expect(await json("state")).toEqual(skipped);
+  }
+  expect.soft((await call("undo",undefined,"POST")).status).toBe(200);
+  expect((await call("restore",form("backup.zip",zip))).status).toBe(200);
+  expect(await json("state")).toEqual(before);
+},10000);

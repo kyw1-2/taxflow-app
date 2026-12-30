@@ -5,6 +5,7 @@ import {
   type CardRecord,
   type DeductItem,
   type TableRow,
+  createBook, createPersonalBook,
   classifyPersonal,
   reconcileCards,
   addEntries,
@@ -19,7 +20,7 @@ import {
   settlePeriod,
 } from "@taxflow/tax-core";
 import { type ReadResult, ReadError, BusyError, PasswordError, readDocument, sniff } from "./read";
-import { type Mode, type Workspace, saveOriginal, todayKst, withWorkspace } from "./store";
+import { type Mode, type Workspace, type UndoAction, loadWorkspace, saveOriginal, todayKst, withWorkspace } from "./store";
 
 export interface UploadFile {
   password?: string;
@@ -175,12 +176,17 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
 }
 
 /** 파일을 읽는 일(느림)은 동시에, 장부에 넣는 일(빠름)은 한 줄로 한다. */
-export async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode): Promise<UploadResult> {
+export async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode, action: UndoAction): Promise<UploadResult> {
   const name = file.name.normalize("NFC").replace(/[\\/\u0000-\u001f]/g, " ").slice(0, 160) || "이름 없는 파일";
   const sha256 = createHash("sha256").update(file.buffer).digest("hex");
   const bookOf = (workspace: Workspace) => (mode === "personal" ? workspace.personal : workspace.business);
   const passwords = new Set<string>();
-  const known = await withWorkspace(visitor, (workspace) => {
+  const current = await loadWorkspace(visitor);
+  const changed = {docId:null,name,status:"failed" as const,message:"장부가 바뀌어 저장하지 않았어요. 원래 장부에 다시 올려 주세요."};
+  if (current.mode !== mode) return changed;
+  const demo = current[mode].demo;
+  const known = ((workspace: Workspace) => {
+    if (demo) return null;
     const { docs } = bookOf(workspace);
     const birth = (mode === "business" ? workspace.business.profile.birth : workspace.personal.person.birth)?.replace(/\D/g,"");
     if (birth?.length === 8) passwords.add(birth.slice(2)).add(birth);
@@ -191,7 +197,7 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
     const prior: IndexedDoc | undefined = docs.find(doc => doc.sha256 === sha256 && doc.status !== "failed");
     if (prior) return prior;
     return docs.length >= (visitor ? MAX_SHARED_DOCS : MAX_DOCS) ? "full" as const : null;
-  });
+  })(current);
   if (known === "full") return { docId: null, name, status: "failed", message: "올릴 수 있는 파일 수를 넘었어요." };
   if (known && !known.removed?.length) return { docId: known.id, name, status: "same", message: "이미 올린 파일이에요." };
 
@@ -207,10 +213,15 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
     problem = error instanceof ReadError ? error.message : "파일을 읽는 중에 문제가 생겼어요. 다시 올려 주세요.";
   }
   const saved = await withWorkspace(visitor, async (workspace) => {
+    if (workspace.mode !== mode || (workspace[mode].demo && !demo)) return "changed" as const;
+    // 읽기에 성공하기 전에 예시나 직전 작업의 복원본을 지우지 않는다.
+    if (workspace[mode].demo) {
+      if (!read) return {id:null,...failure(problem)};
+      if (mode === "business") workspace.business = createBook(todayKst());
+      else workspace.personal = createPersonalBook(todayKst());
+    }
     const book = bookOf(workspace);
     const prior: IndexedDoc | undefined = book.docs.find(doc => doc.sha256 === sha256 && doc.status !== "failed");
-    // 예시를 보다가 내 자료를 올리면 예시는 치운다.
-    if (book.demo || workspace.mode !== mode) return "changed" as const;
     if (prior) {
       if (!prior.removed?.length || !prior.rowIds) return null;
       if (!read) return { id: prior.id, ...failure(problem) };
@@ -257,8 +268,8 @@ export async function ingestFile(visitor: string | null, file: UploadFile, mode:
       await saveOriginal(visitor, doc.previewId, read.preview);
     }
     return doc;
-  });
+  }, action);
   if (saved === null) return { docId: null, name, status: "same", message: "이미 올린 파일이에요." };
-  if (saved === "changed") return { docId: null, name, status: "failed", message: "장부가 바뀌어 저장하지 않았어요. 원래 장부에 다시 올려 주세요." };
+  if (saved === "changed") return changed;
   return { docId: saved.id, name, status: saved.status, message: saved.message };
 }

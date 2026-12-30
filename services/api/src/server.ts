@@ -203,14 +203,9 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   app.post("/api/documents", async (request, reply) => {
     const visitor = visitorOf(request, reply);
-    const mode = await withWorkspace(visitor, (workspace) => {
-      if (!workspace.mode) throw new UserError("먼저 개인인지 사업자인지 골라 주세요.");
-      if (bookOf(workspace).demo) {
-        if (workspace.mode === "personal") workspace.personal = createPersonalBook(todayKst());
-        else workspace.business = createBook(todayKst());
-      }
-      return workspace.mode;
-    });
+    const {mode} = await loadWorkspace(visitor);
+    if (!mode) throw new UserError("먼저 개인인지 사업자인지 골라 주세요.");
+    const action = actionFor(visitor);
     const results: UploadResult[] = [];
     // 한 요청은 한 번에 한 파일만 읽어 다른 방문자의 처리 공간을 남긴다.
     try {
@@ -223,7 +218,7 @@ export async function buildServer(): Promise<FastifyInstance> {
         }
         const name = part.filename;
         const buffer = await part.toBuffer();
-        if (part.file.truncated || buffer.length > 25 * 1024 * 1024) {
+        if (part.file.truncated || buffer.length > FILE_BYTES) {
           results.push({ docId: null, name, status: "failed", message: "파일 하나는 25MB까지 올릴 수 있어요." });
           continue;
         }
@@ -236,13 +231,13 @@ export async function buildServer(): Promise<FastifyInstance> {
               const inner = member.name.split("/").at(-1)!.slice(0,160);
               try {
                 if (/\.zip$/i.test(inner)) throw new ArchiveError("안쪽 ZIP은 따로 올려 주세요.");
-                results.push(await ingestFile(visitor, { name: inner, buffer: await member.read(), password }, mode));
+                results.push(await ingestFile(visitor, { name: inner, buffer: await member.read(), password }, mode, action));
               } catch (error) {
                 results.push({ docId:null, name:inner, status:"failed", message:
                   error instanceof ArchiveError || error instanceof CapacityError ? error.message : "파일을 읽지 못했어요." });
               }
             }
-          } else results.push(await ingestFile(visitor, { name, buffer, password }, mode));
+          } else results.push(await ingestFile(visitor, { name, buffer, password }, mode, action));
         } catch (error) {
           if (error instanceof ArchiveError) {
             results.push({ docId:null, name, status:"failed", message:error.message });
