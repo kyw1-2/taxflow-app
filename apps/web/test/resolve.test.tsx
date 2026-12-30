@@ -1,18 +1,19 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
-import { calculatePersonal, personalForms, selectPersonalYear, type Pay, businessFilings, changeAnswers, changeProfile, businessForms, calculateIncome, createBook, createPersonalBook, patchEntry, materialPeriod, type Entry } from "@taxflow/tax-core";
+import { ingestPersonal, calculatePersonal, personalForms, selectPersonalYear, type Pay, businessFilings, changeAnswers, changeProfile, businessForms, calculateIncome, createBook, createPersonalBook, patchEntry, materialPeriod, type Entry } from "@taxflow/tax-core";
 import { FormsPage } from "../src/pages/FormsPage";
 import { BusinessHome } from "../src/pages/BusinessHome";
 import { SettingsPage } from "../src/pages/SettingsPage";
 import { PersonalHome } from "../src/pages/PersonalHome";
 
 const today = "2026-12-30";
+let report: object | null;
 const make = () => ({ today, business: createBook(today), personal: createPersonalBook(today), mode: "business" as "business" | "personal" });
 let box = make();
-beforeEach(() => { box = make(); });
+beforeEach(() => { box = make(); report = null; });
 vi.mock("../src/lib/box", () => ({ useBox: () => ({ box }), useUndo: () => {} }));
-vi.mock("../src/lib/upload", () => ({ useUpload: () => ({ busy: 0 }) }));
+vi.mock("../src/lib/upload", () => ({ useUpload: () => ({ busy: 0, report }) }));
 
 function screen(path = "/") {
   return renderToStaticMarkup(<MemoryRouter initialEntries={[path]}><Routes>
@@ -167,4 +168,31 @@ it("프리랜서가 급여도 있으면 직업 답을 다시 선택할 수 있�
   expect(screen("/settings")).toContain('id="job"');
   box.personal.answers.job="both";
   expect(screen()).toContain("세전 연봉");
+});
+
+it.each(["general","simplified"] as const)("%s 고지서 거절 문구에서 납부액을 적을 수 있다", taxpayer=>{
+  const b=box.business;
+  b.profile.taxpayer=taxpayer;
+  b.profile.bizType="소매업";
+  sale({date:"2026-09-10"});
+  const doc={id:"d",name:"합성",type:"vat_notice",status:"failed",message:"귀속연도나 과세기간을 대조하지 못했어요. 원본 확인 후 해당 기간 설정에 직접 적어 주세요.",
+    fields:[], entryCount:0, duplicateCount:0, uploadedAt:"",sha256:"",size:100,ext:"pdf"} as const;
+  b.docs.push({...doc, fields:[]});
+  report = {results:[{docId:doc.id, name:doc.name, status:doc.status, message:doc.message}], retry:[], locked:[]};
+  expect(screen()).toContain('href="/settings#vatPrepaid"');
+  expect(screen("/settings")).toContain('id="vatPrepaid"');
+  const before=firstTax()!;
+  changeAnswers(b,{vatPrepaid:120_000});
+  expect(firstTax()).toBe(before-120_000);
+});
+
+it.each(["wage_statement","freelance_statement"] as const)("%s 읽지 못한 금액은 실제 가능한 방법으로 안내한다",type=>{
+  box.mode="personal";
+  const {doc} = ingestPersonal(box.personal,{type, merchant:"합성", evidence:"etc", date:today,supply:0,vat:0,total:0,hint:"",
+    pay:{payer:"합성",gross:0,tax:0,health:0,pension:0,employment:0}},"d",today);
+  expect(doc.status).toBe("failed");
+  expect(doc.message).not.toContain("아래에서 직접");
+  box.personal.docs.push({...doc,id:"d",name:"합성",uploadedAt:"",sha256:"",size:100,ext:"pdf"});
+  report={results:[{...doc,docId:"d",name:"합성"}],retry:[],locked:[]};
+  expect(screen()).toContain(type==="wage_statement" ? 'href="/settings#gross"' : "사업소득 원천징수영수증을 올려");
 });

@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { isSaleOverlap, needsCheck, SALES_INCLUDED } from "@taxflow/tax-core";
 import { homeCashMonths, inHomeCash } from "../lib/sales";
+import { FileCorrection } from "./review";
 import { won } from "../lib/format";
 import { useBox } from "../lib/box";
 import { type UploadResult, useUpload } from "../lib/upload";
@@ -120,7 +121,7 @@ export function UploadReportCard() {
       {bad.map((item, index) => (
         <p className="report-line bad" key={`${item.name}-${index}`}>
           <CircleAlert size={22} aria-hidden />
-          <span><strong>{item.name}</strong>{item.message}</span>
+          <span><strong>{item.name}</strong>{item.message} <FileCorrection doc={box[box.mode!].docs.find(d => d.id === item.docId)} /></span>
         </p>
       ))}
       {report.retry.length > 0 && <button type="button" className="button quiet" onClick={() => void send(report.retry)}>실패한 {report.retry.length}개 다시 올리기</button>}

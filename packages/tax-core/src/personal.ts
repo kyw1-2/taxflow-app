@@ -448,7 +448,9 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
   }
 
   if (found.pay) {
-    if (found.pay.gross <= 0) return failDoc(found.type, `${label}인데 금액을 읽지 못했어요. 아래에서 직접 적어 주세요.`);
+    if (found.pay.gross <= 0) return failDoc(found.type, found.type === "freelance_statement"
+      ? "3.3% 수입을 읽지 못했어요. 금액이 보이는 사업소득 원천징수영수증을 올려 주세요."
+      : "급여를 읽지 못했어요. 연간 총급여와 소득세를 확인해 주세요.");
     const kind = found.type === "freelance_statement" ? "freelance" : found.type === "wage_statement" ? "yearly" : "payslip";
     const date = found.date ?? `${book.year}-12-31`;
     const check = found.check ?? (found.date ? undefined : "귀속일을 읽지 못했어요. 날짜와 금액을 확인해 주세요.");

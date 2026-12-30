@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import type { Doc } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 
 type Target = [string, string];
@@ -25,6 +26,26 @@ function personalTarget(note: string, annualPay: boolean): Target | undefined {
   if (/^급여명세서/.test(note)) return ["/settings#gross", "실제 연봉 입력"];
   if (/^합산 신고/.test(note) && !annualPay) return ["/settings#withheld", "이미 낸 소득세 확인"];
   if (/^근무처별|^합산 신고|체육시설|문화체육 합계|^일반 기부금/.test(note)) return ["/files", "소득·공제 자료 확인"];
+}
+
+const correction: Partial<Record<Doc["type"], string>> = {
+  vat_notice: "vatPrepaid", income_notice: "incomePrepaid", yellow_umbrella: "yellowUmbrella",
+  pension_statement: "nationalPension", pension_savings: "pensionSavings", health_statement: "healthInsurance",
+};
+
+export function FileCorrection({ doc }: { doc?: Doc }) {
+  const { box } = useBox();
+  if (doc?.status !== "failed") return null;
+  if (box.mode === "personal") {
+    if (!["payroll", "wage_statement"].includes(doc.type)) return null;
+    const annual = box.personal.pays.some(p => p.kind === "yearly" && !p.check && p.date.startsWith(box.personal.year + "-"));
+    return annual ? <Link className="text-link" to="/files">급여 자료 확인</Link>
+      : <Link className="text-link" to="/settings#gross">연간 총급여 입력</Link>;
+  }
+  if (doc.message.includes("신고 연도")) return <Link className="text-link" to="/settings#period">신고 연도 변경</Link>;
+  const key = correction[doc.type];
+  if (!key || (key === "vatPrepaid" && box.business.profile.taxpayer === "exempt")) return null;
+  return <Link className="text-link" to={"/settings#" + key}>납부액 확인</Link>;
 }
 
 export function IncomeCorrection() {

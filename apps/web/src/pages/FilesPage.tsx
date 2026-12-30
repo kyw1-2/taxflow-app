@@ -15,6 +15,7 @@ import { homeCashMonths, inHomeCash } from "../lib/sales";
 import { Field, MoneyForm, Segmented, Sheet, WonInput } from "../ui/base";
 import { HometaxButton, HometaxPanel } from "../ui/hometax";
 import { ACCOUNT_LOOK, deductLook, fileLook, PAY_LOOK, PERSONAL_USE, Tile } from "../ui/tile";
+import { FileCorrection } from "../ui/review";
 import { UploadButton, UploadReportCard } from "../ui/upload";
 
 const PREVIEW = new Set(["jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "pdf"]);
@@ -614,7 +615,7 @@ function DocSheet({ doc, onClose }: { doc: Doc; onClose: () => void }) {
   return (
     <Sheet title={doc.name} onClose={onClose}>
       <p className="note">처음 읽은 값이에요. 수정한 값은 정리된 내역에서 확인하세요.</p>
-      <p className={clsx("vat-line", doc.status === "done" && "ok")}>{doc.message}</p>
+      <p className={clsx("vat-line", doc.status === "done" && "ok")}>{doc.message} <FileCorrection doc={doc} /></p>
       {doc.fields.length > 0 && <dl className="read">{doc.fields.map((field) => <div key={field.label}><dt>{field.label}</dt><dd>{field.value}</dd></div>)}</dl>}
       <Original docs={[doc]} />
       <button type="button" className="button danger" onClick={() => void remove(`/api/documents/${doc.id}`, "파일과 읽은 내용을")}><Trash2 size={18} aria-hidden /> 파일과 읽은 내용 지우기</button>

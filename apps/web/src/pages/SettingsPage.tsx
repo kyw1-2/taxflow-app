@@ -61,7 +61,7 @@ function BusinessSettings() {
       <section className="card">
         <h2>신고할 기간</h2>
         <div className="grid tight">
-          <Choice label="연도" value={String(period.year)} options={years.map((year) => [String(year), `${year}년`])} onChange={(year) => void act("PATCH", "/api/period", { year: Number(year) })} />
+          <Choice id="period" label="연도" value={String(period.year)} options={years.map((year) => [String(year), `${year}년`])} onChange={(year) => void act("PATCH", "/api/period", { year: Number(year) })} />
           {general && <Choice label="부가세 기간" value={String(period.half)} options={[["1", "상반기 (1~6월)"], ["2", "하반기 (7~12월)"]]} onChange={(half) => void act("PATCH", "/api/period", { half: Number(half) })} />}
           <Choice id="taxpayer" label="과세유형" value={profile.taxpayer} options={[["general", "일반과세자"], ["simplified", "간이과세자"], ["exempt", "면세사업자"]]} onChange={(taxpayer) => void act("PATCH", "/api/profile", { taxpayer })} />
         </div>
@@ -82,7 +82,7 @@ function BusinessSettings() {
         <div className="grid" key={periodLabel(period)}>
           <Count label="부양가족 수(나 빼고)" value={answers.dependents} onChange={(dependents) => answer({ dependents })} />
           <Count label={`${childCutoff(period.year)}년까지 태어난 기본공제 대상 자녀`} value={answers.children} onChange={(children) => answer({ children })} />
-          {MONEY.filter(({ key }) => general || key !== "vatPrepaid").map(({ key, label }) => <Field key={key} label={label} money value={answers[key] === null ? "" : comma(answers[key] as number)} onSave={(value) => act("PATCH", "/api/answers", { [key]: toNumber(value) })} />)}
+          {MONEY.filter(({ key }) => general || key !== "vatPrepaid").map(({ key, label }) => <Field key={key} id={key} label={label} money value={answers[key] === null ? "" : comma(answers[key] as number)} onSave={(value) => act("PATCH", "/api/answers", { [key]: toNumber(value) })} />)}
           <Choice label="직접 전자신고 예정" value={String(answers.selfFiling !== false)} options={YES} onChange={(value) => answer({ selfFiling: value === "true" })} />
           {profile.taxpayer !== "exempt" && <Choice id="consumerFacing" label="카드 공제 대상 업종·직전 연도 공급가액 10억원 이하" value={answers.consumerFacing === null ? null : String(answers.consumerFacing)} options={YES} onChange={(value) => answer({ consumerFacing: value === "true" })} />}
           {profile.taxpayer !== "exempt" && <Choice id="vehicle" wide label="업무에 쓰는 차" value={answers.vehicle} options={[["passenger", "일반 승용차"], ["deductible", "경차·화물차·9인승 이상"]]} onChange={(vehicle) => answer({ vehicle: vehicle as Answers["vehicle"] })} />}
@@ -90,7 +90,7 @@ function BusinessSettings() {
             <Choice wide label="직접 고른 업종" value={answers.simpleIndustry} options={Object.entries(industries)}
               onChange={value => answer({ simpleIndustry: value as Answers["simpleIndustry"] })} />}
           {!general && answers.taxpayerChanged && <Choice id="taxpayerChanged" label={`${period.year}년 중 과세유형 변경`} value="true" options={YES} onChange={value => answer({ taxpayerChanged: value === "true" })} />}
-          {simple && answers.vatPrepaid != null && <Field label="7월 예정부과 또는 예정신고 세액" money value={comma(answers.vatPrepaid)}
+          {simple && <Field id="vatPrepaid" label="7월 예정부과 또는 예정신고 세액" money value={answers.vatPrepaid == null ? "" : comma(answers.vatPrepaid)}
             onSave={value => act("PATCH", "/api/answers", { vatPrepaid: toNumber(value) })} />}
           {simple && answers.simpleVatPaid != null && <Field label="실제 낸 부가세 중 장부에 없는 금액" money value={comma(answers.simpleVatPaid)}
             onSave={value => act("PATCH", "/api/answers", { simpleVatPaid: toNumber(value) })} />}
