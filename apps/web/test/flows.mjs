@@ -232,11 +232,6 @@ export async function excel({ page, base, state, seed }) {
 }
 
 export async function downloads({ page, base, state, seed, look }) {
-  // 묶음은 화면의 GET 계약만 검사한다. 실제 ZIP 구성은 서버 시험 대상이다.
-  await page.route(`${base}/api/bundle.zip`, route => {
-    assert.equal(route.request().method(), "GET");
-    return route.fulfill({ contentType: "application/zip", headers: { "Content-Disposition": "attachment; filename=test.zip" }, body: "fixture" });
-  });
   for (const mode of ["business", "personal"]) {
     state.mode = mode;
     await seed();
@@ -247,7 +242,10 @@ export async function downloads({ page, base, state, seed, look }) {
       ["/api/forms.pdf?download=1", "/api/export.xlsx", "/api/bundle.zip"]);
     await look(`downloads-${mode}`, group);
     const [bundle] = await Promise.all([page.waitForEvent("download"), group.getByRole("link", { name: /세무사용 묶음/ }).click()]);
-    assert.equal(bundle.suggestedFilename(), "test.zip");
+    assert.match(bundle.suggestedFilename(), /\.zip$/);
+    const zip = await JSZip.loadAsync(await readFile(await bundle.path()));
+    assert.equal(zip.file(/\.xlsx$/).length, 1);
+    assert.equal(zip.file(/신고서 모두\.pdf$/).length, 1);
     const [excel] = await Promise.all([page.waitForEvent("download"), group.getByRole("link", { name: /장부·계산 엑셀/ }).click()]);
     assert.match(excel.suggestedFilename(), /\.xlsx$/);
   }
