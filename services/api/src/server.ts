@@ -303,7 +303,10 @@ export async function buildServer(): Promise<FastifyInstance> {
   };
   const efileState = async (book: Workspace["business"]) => ({ ...await efileView(book), step: uploadStep() });
   app.get("/api/efile", (request, reply) => efile(request, reply, efileState));
-  app.post("/api/efile", (request, reply) => efile(request, reply, async book => {
+  // 같은 날의 파일명은 같다. 다른 탭의 요청도 창에서 선택 중인 파일을 바꾸지 못하게 한다.
+  app.post("/api/efile", (request, reply) => downloadTask(() => efile(request, reply, async book => {
+    if (["login", "menu", "attached"].includes(uploadStep()))
+      throw new UserError("앞서 연 홈택스 창이 있어요. 다시 만들려면 그 창을 닫아 주세요.", 409);
     const { send, ...settings } = parse(efileSchema.extend({ send: z.boolean() }), request.body);
     if (Object.keys(settings).length) await saveEfileSettings(settings);
     const { filename, path: file, payable, notes } = await buildEfile(book);
@@ -313,12 +316,12 @@ export async function buildServer(): Promise<FastifyInstance> {
       throw error;
     }) : null;
     return { ...await efileState(book), made: { filename, payable, notes, problem } };
-  }));
-  app.delete("/api/efile", (request, reply) => efile(request, reply, async book => {
+  })));
+  app.delete("/api/efile", (request, reply) => downloadTask(() => efile(request, reply, async book => {
     await forgetHometaxWindow();
     await forgetEfile();
     return efileState(book);
-  }));
+  })));
   app.get("/api/efile/:name", (request, reply) => efile(request, reply, async book => {
     const { name } = request.params as { name: string };
     const data = name.slice(0, 10) === book.profile.bizNo.replace(/\D/g, "") ? await readEfile(name) : null;

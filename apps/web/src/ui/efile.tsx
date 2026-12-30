@@ -34,7 +34,7 @@ export function EfilePanel() {
     .then(next => setView(now => ({ ...next, made: now?.made }))).catch(() => undefined), [box.mode]);
   // 장부가 바뀌면 만들 수 있는지도 다시 본다. 앞서 만든 파일은 옛 숫자라 내려받지 않게 한다.
   useEffect(() => { setView(now => now && { ...now, made: undefined }); void load(); }, [box.business, load]);
-  const running = view?.step === "login" || view?.step === "menu";
+  const running = view?.step === "login" || view?.step === "menu" || view?.step === "attached";
   useEffect(() => {
     if (!running) return;
     const timer = setInterval(() => void load(), 2000);
@@ -99,7 +99,8 @@ export function EfilePanel() {
         </>}
         <div className="form-actions">
           <button type="submit" value="send" className="button big" disabled={!!busy || running || (!ready && !filled)}>{busy === "send" ? "파일 만드는 중" : view.zeroSales ? "매출 0원으로 홈택스에 올리기" : "홈택스에 올리기"}</button>
-          <button type="submit" value="file" className="button big quiet" disabled={!!busy || (!ready && !filled)}><Download size={20} aria-hidden /> 파일만 받기</button>
+          {running && made ? <a className="button big quiet" href={`/api/efile/${made.filename}`}><Download size={20} aria-hidden /> 파일만 받기</a>
+            : <button type="submit" value="file" className="button big quiet" disabled={!!busy || running || (!ready && !filled)}><Download size={20} aria-hidden /> 파일만 받기</button>}
         </div>
       </form>
     </>}
@@ -108,6 +109,7 @@ export function EfilePanel() {
       {made?.problem ? <p>{made.problem}</p> : (made || running) && <p>{STEP[step] || BY_HAND}</p>}
       {made && (made.problem || step === "closed" || step === "late") && <><p className="note">{BY_HAND}</p>
         <a className="button weak" href={`/api/efile/${made.filename}`}><Download size={18} aria-hidden /> 파일 받기</a></>}
+      {running && <p className="note">파일을 새로 만들려면 먼저 홈택스 전용 창을 닫아 주세요.</p>}
       {made?.notes.map(note => <p key={note} className="note">{note}</p>)}
     </div>
     {saved && <button type="button" className="text-link" disabled={!!busy} onClick={() => void forget()}>저장한 주민등록번호와 파일 지우기</button>}

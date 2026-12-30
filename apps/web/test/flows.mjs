@@ -1338,6 +1338,8 @@ export async function efile({ page, base, state, seed, look }) {
     await uploadToHometax(file, { home, filing: `${home}/vat`, host: "127.0.0.1" }, 200);
     await new Promise(resolve => setTimeout(resolve, 1000));
     assert.equal(uploadStep(), "login");
+    const retry = await page.request.post(`${base}/api/efile`, { data: { send: false } });
+    assert.equal(retry.status(), 409, "로그인을 기다리는 원본은 덮어쓰지 않는다");
     seen.signedIn = true;
     await until(() => seen.name);
     assert.equal(seen.name, path.basename(file));
