@@ -3,7 +3,7 @@ import type { Entry } from "./model";
 import type { Cell, TableResult, TableRow } from "./table";
 
 export interface SalesInfo {
-  source: "쿠팡이츠" | "스마트스토어" | "토스페이먼츠" | "포스" | "홈택스" | "여신금융협회" | "매출표";
+  source: "배달의민족" | "쿠팡이츠" | "스마트스토어" | "토스페이먼츠" | "포스" | "홈택스" | "여신금융협회" | "매출표";
   month?: boolean;
   sheet?: number;
   order?: string;
@@ -37,13 +37,45 @@ function split(rows:TableRow[], period:Period, sales:SalesInfo, amounts:number[]
   }
 }
 
-function toss(rows:Cell[][], index:number, h:string[], name:string) {
-  const source="토스페이먼츠";
+function periodOfReport(rows:Cell[][],index:number,name:string) {
   const before=rows.slice(0,index).map(r=>r.map(clean).join(" ")).filter(s=>s.includes("조회기간"));
   const periodText=(before.length?before.join(" "):name).normalize("NFC");
   const months=new Set(Array.from(periodText.matchAll(/(?<!\d)(20\d\d)\s*(?:년|[./-])?\s*(0?[1-9]|1[012])월?(?!\d)/g),
     m=>m[1]+"-"+m[2]!.padStart(2,"0")));
-  const period=months.size===1 && !/반기|분기|[~〜]/.test(periodText) ? salesDate([...months][0]) : null;
+  return months.size===1 && !/반기|분기|[~〜]|20\d{6}|20\d\d[./-]\d{1,2}[./-]\d/.test(periodText) ? salesDate([...months][0]) : null;
+}
+
+// 배민 셀프서비스의 결제수단별 매출 합계는 사장님 부담 할인이 이미 빠진 금액이다.
+function baemin(rows:Cell[][],index:number,h:string[],name:string) {
+  const source="배달의민족";
+  const month=periodOfReport(rows,index,name);
+  const day=h.findIndex(c=>dates.test(c));
+  const data:TableRow[]=[];
+  const types=["기타매출","카드매출","현금매출","배민만나서결제카드","배민만나서결제현금"];
+  let issue:string|undefined;
+  for (const r of rows.slice(index+1)) {
+    const type=clean(r[h.indexOf("매출구분")]);
+    if (!type || /계$/.test(type)) continue;
+    const value=(title:string)=>parseWon(r[h.indexOf(title)]);
+    const supply=value("공급가액"), vat=value("부가세"), total=value("합계");
+    const p=day<0?month:salesDate(r[day]);
+    if (!p || !types.includes(type) || supply===null || vat===null || total===null) {
+      if (total!==null || types.includes(type)) issue="배민 부가세 신고내역을 한 달씩 받아 연도와 월이 보이게 올려 주세요.";
+      continue;
+    }
+    if (!total && !supply && !vat) continue;
+    const check=supply+vat!==total ? "공급가액·부가세와 합계를 확인해 주세요." :
+      type==="배민만나서결제현금" ? "만나서 결제한 현금의 현금영수증 발행 여부를 확인해 주세요." : undefined;
+    data.push({date:p.date,merchant:source,direction:"sale",hint:"",check,supply,vat,total,
+      evidence:type.endsWith("카드") || type==="카드매출"?"card":type==="현금매출"?"cash_receipt":"etc",
+      sales:{source,month:p.month}});
+  }
+  return result(source,data,issue ?? (data.length?undefined:guide));
+}
+
+function toss(rows:Cell[][], index:number, h:string[], name:string) {
+  const source="토스페이먼츠";
+  const period=periodOfReport(rows,index,name);
   const cols=h.flatMap((s,i)=> {
     const p=salesDate(s);
     return p?.month ? [{i,p}] : [];
@@ -140,6 +172,9 @@ export function salesTable(rows:Cell[][],fileName:string): TableResult | null {
   let settlement=false;
   for (let i=0;i<rows.length;i++) {
     const raw=rows[i]!.map(clean);
+    if (["매출구분","공급가액","부가세","합계"].every(s=>raw.includes(s)) &&
+        (/배민|배달의민족/.test(clean(fileName)) || rows.slice(i+1,i+12).some(r=>r.some(x=>clean(x).startsWith("배민만나서결제")))))
+      return baemin(rows,i,raw,fileName);
     if (cardFields.every(s=>raw.includes(s))) return homeSales(rows,i,raw,true);
     if (cashFields.every(s=>raw.includes(s)) && /현금영수증.*매출|매출.*현금영수증/.test(
       clean(fileName)+rows.slice(0,i).map(r=>r.map(clean).join("")).join(""))) return homeSales(rows,i,raw,false);
@@ -204,7 +239,7 @@ export function salesTable(rows:Cell[][],fileName:string): TableResult | null {
 export const SALES_OVERLAP = "같은 달의 다른 매출 자료에 들어 있을 수 있어요. 따로 판 돈이면 확인해 주세요.";
 
 const priority:Record<SalesInfo["source"],number> = {
-  "홈택스":0, "여신금융협회":1, "매출표":2, "포스":3, "토스페이먼츠":4, "쿠팡이츠":5, "스마트스토어":5,
+  "홈택스":0, "여신금융협회":1, "매출표":2, "포스":3, "토스페이먼츠":4, "배달의민족":5, "쿠팡이츠":5, "스마트스토어":5,
 };
 
 /** 월별 자료와 상세 파일의 포함 관계만 판단한다. 같은 일을 여러 번 주문한 것은 합치지 않는다. */

@@ -93,7 +93,7 @@ export function isSame(a: Entry, b: Entry): boolean {
   if (a.direction==="sale" && a.sales && b.sales) {
     if (a.evidence!==b.evidence || a.sales.source!==b.sales.source || a.sales.month || b.sales.month) return false;
     if (a.sales.order || b.sales.order) return a.sales.order===b.sales.order;
-    if (["스마트스토어","쿠팡이츠","토스페이먼츠","포스"].includes(a.sales.source)) return false;
+    if (["배달의민족","스마트스토어","쿠팡이츠","토스페이먼츠","포스"].includes(a.sales.source)) return false;
   }
   if (!sameCard(a.cardNo, b.cardNo)) return false;
   if (a.approvalNo && b.approvalNo) {

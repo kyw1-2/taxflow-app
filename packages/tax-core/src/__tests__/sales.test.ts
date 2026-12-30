@@ -127,3 +127,22 @@ it("업체가 다른 승인과 취소는 짝이 되지 않는다",()=>{
   put(b,[["거래일자","매출금액","거래구분","승인번호"],["2026-09-02",11000,"취소","123456"]],"다른 가맹점 매출내역.csv");
   expect(b.entries[1]?.check).toBeTruthy();
 });
+
+it("배민 신고 매출과 매입 세금계산서는 주문금액과 수수료로 따로 계산",()=>{
+  const b=store("general");
+  put(b,[["매출구분","공급가액","부가세","합계"],["기타매출",9200,920,10120],["카드매출",800000,80000,880000],
+    ["현금매출",100000,10000,110000],["배민만나서결제 카드",10000,1000,11000],["합계",919200,91920,1011120]],"2026-09 배민 부가세 신고내역.xlsx");
+  expect(b.entries.map(e=>e.evidence)).toEqual(["etc","card","cash_receipt","card"]);
+  expect(calculateIncome(b).revenue).toBe(919200);
+  expect(calculateVat(b).lines["3"]!.supply).toBe(910000);
+  expect(calculateVat(b).lines["4"]!.supply).toBe(9200);
+  put(b,[["작성일자","상호","공급가액","세액","합계금액","품목명"],["2026-09-30","합성배달",20000,2000,22000,"수수료"]],"배민 매입 세금계산서.xlsx");
+  expect(calculateIncome(b).expenseTotal).toBe(20000);
+});
+
+it("배민 현장 현금은 현금영수증 발행을 단정하지 않고 반기 합계를 한 달에 넣지 않는다",()=>{
+  const h=["매출구분","공급가액","부가세","합계"];
+  const r=["배민만나서결제 현금",10000,1000,11000];
+  expect(parseTable([h,r],"배민 2026년 9월.xlsx")?.rows[0]?.check).toContain("현금영수증");
+  expect(parseTable([h,r],"배민 2026년 상반기.xlsx")?.rows).toEqual([]);
+});
