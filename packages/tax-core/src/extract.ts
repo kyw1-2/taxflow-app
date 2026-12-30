@@ -43,6 +43,8 @@ export interface PayInfo {
   gross: number;
   tax: number;
   settledTax?: number;
+  /** 근로소득 원천징수영수증의 근무기간 마지막 날. 이직한 해에 지금 회사를 가린다. */
+  until?: string;
   pension: number;
   health: number;
   employment: number;
@@ -633,6 +635,8 @@ export function extractDocument(pages: string[][]): Extraction {
       const statementMonth = type === "freelance_statement" ? text.match(/(?:^|\n)\s*(20\d{2})\s+(0?[1-9]|1[012])\s+\d/) : null;
       const period = lines.find((line) => /근무기간|귀속기간|지급일|귀속일/.test(compact(line)));
       const day = period ? findDates(period)[0] : undefined;
+      // 주(현) 근무지 칸이 맨 앞이고 그 뒤에 종(전) 근무지 기간이 이어진다.
+      if (type === "wage_statement") pay.until = findDates(lines.find((line) => /근무기간/.test(compact(line))) ?? "")[1];
       const date = type === "payroll" && month
         ? (day?.startsWith(`${month[1]}-${month[2]!.padStart(2, "0")}`) ? day : `${month[1]}-${month[2]!.padStart(2, "0")}-01`)
         : statementMonth ? `${statementMonth[1]}-${statementMonth[2]!.padStart(2, "0")}-01`

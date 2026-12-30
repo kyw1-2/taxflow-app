@@ -164,3 +164,21 @@ describe("문자 인식과 검토", () => {
     expect(table.rows.every((row) => row.check)).toBe(true);
   });
 });
+
+it("이직한 해에는 올린 순서와 상관없이 나중까지 다닌 회사를 공제신고서에 적는다", () => {
+  const slip = (company: string, from: string, to: string, gross: string) => ["2026년 귀속 근로소득 원천징수영수증", `법인명(상호) ${company}`,
+    `근무기간 ${from} ~ ${to}`, `총급여 ${gross}`, "결정세액 100,000 10,000", "기납부세액 200,000 20,000"];
+  const past = slip("합성첫회사", "2026.01.01", "2026.06.30", "24,000,000"), now = slip("합성둘회사", "2026.07.01", "2026.12.31", "16,000,000");
+  for (const files of [[past, now], [now, past]]) {
+    const book = createPersonalBook("2026-12-30");
+    book.year = 2026;
+    files.forEach((lines, i) => read(book, lines, `f${i}`));
+    expect(book.pays).toHaveLength(2);
+    expect(book.person.company).toBe("합성둘회사");
+  }
+  const typed = createPersonalBook("2026-12-30");
+  typed.year = 2026;
+  typed.person.company = "직접 적은 회사";
+  read(typed, past, "a"); read(typed, now, "b");
+  expect(typed.person.company).toBe("직접 적은 회사");
+});

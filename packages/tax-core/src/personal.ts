@@ -77,6 +77,8 @@ export interface Pay {
   manualFields?: PayField[];
   /** 직장 연말정산이 끝난 뒤의 결정 소득세. 5월 합산 신고에 사용한다. */
   settledTax?: number;
+  /** 근무기간 마지막 날 */
+  until?: string;
   check?: string;
   dateMissing?: boolean;
   id: string;
@@ -440,7 +442,11 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
     }
     const pay: Pay = { id: nextId("p"), docIds: [docId], kind, date, check, dateMissing: !found.date || undefined, ...found.pay };
     book.pays.push(pay);
-    if (!check && kind !== "freelance" && date.startsWith(String(book.year)) && !book.person.company && !book.person.companyNo) {
+    // 이직한 해에는 나중까지 다닌 회사에 공제신고서를 낸다. 직접 적은 회사 이름은 바꾸지 않는다.
+    const end = (p: Pay) => p.kind === "yearly" ? p.until : p.date;
+    const shown = yearPays(book).filter(p => p !== pay && !p.check && p.kind !== "freelance" && p.payer && p.payer === book.person.company);
+    const moved = !!end(pay) && shown.length > 0 && shown.every(p => !!end(p) && end(p)! < end(pay)!);
+    if (!check && kind !== "freelance" && date.startsWith(String(book.year)) && ((!book.person.company && !book.person.companyNo) || (moved && pay.payer))) {
       Object.assign(book.person, { company: pay.payer, companyNo: pay.payerNo ?? "" });
     }
     const current = yearPays(book);
