@@ -62,7 +62,7 @@ export async function forgetEfile() {
 }
 
 /** 국세청 설명서 2427줄: 음식·숙박과 일부 서비스업은 사업장현황명세서를 함께 낸다. */
-export const needsPremises = (code: string) => (code >= "551000" && code <= "553999") || (code >= "930100" && code <= "930902")
+export const needsPremises = (code: string) => (code >= "551000" && code <= "551999") || (code >= "552100" && code <= "553999") || (code >= "930100" && code <= "930902")
   || (code >= "930908" && code <= "930912") || code === "930917" || code === "930919";
 
 // 국세청 파일설명서 II.1.4, 사업장현황명세서. 매출이 없어도 주업종 01은 쓰되 명세서는 붙이지 않는다.

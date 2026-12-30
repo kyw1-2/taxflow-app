@@ -73,7 +73,7 @@ def luhn_ok(no):
 
 def needs_premises(codes):
     def one(c):
-        return "551000" <= c <= "553999" or "930100" <= c <= "930902" or "930908" <= c <= "930912" or c in ("930917", "930919")
+        return "551000" <= c <= "551999" or is_food(c) or "930100" <= c <= "930902" or "930908" <= c <= "930912" or c in ("930917", "930919")
     return any(one(c) for c in codes)
 
 

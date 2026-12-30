@@ -284,6 +284,14 @@ it("주소·전화번호는 첨부 명세에서 요구할 때만 막는다", asy
   expect(efile.efileBlock(book, today)).toMatch(/전화번호/);
 });
 
+it("사업장현황명세서 업종은 숙박과 음식업 사이 코드를 제외한다", async () => {
+  const book = demo(next => { next.profile.industryCode = "552099"; });
+  expect((await efile.efileView(book)).askPremises).toBe(false);
+  expect(read((await build(book)).path).some(r => r.record === "I104400.14")).toBe(false);
+  expect(["551000", "551999", "552000", "552099", "552100", "553999"].map(efile.needsPremises))
+    .toEqual([true, true, false, false, true, true]);
+});
+
 it("긴 이름은 글자를 깨지 않고 칸 크기에 맞춘다", () => {
   expect(efile.fit("가나다라마바사 아자", 15)).toBe("가나다라마바사");
   expect(efile.fit("  A 가 나 ", 6)).toBe("A 가");
