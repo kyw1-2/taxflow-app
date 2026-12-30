@@ -73,6 +73,7 @@ it("직접 적은 현금 매출은 부가세 신고서 (4)와 총수입에 한 �
 });
 
 it("직접 적은 지출과 같은 영수증을 올리면 하나로 합치고, 지우면 적은 값으로 돌아온다", async () => {
+  await send("POST", "/api/mode", { mode: "business" });
   await send("POST", "/api/clear", { mode: "business" });
   const manual = await write({ direction: "purchase", date: "2025-10-02", merchant: "한빛문구", total: 33_000 });
   const { state } = (await sendFile("/api/documents", "카드이용내역.csv", "카드이용내역\n이용일,가맹점,이용금액,공급가액,부가세\n2025-10-02,한빛문구,33000,30000,3000\n")).json();
@@ -176,4 +177,12 @@ it.each(["카드","현금영수증"])("%s 매출과 직접 적은 월 합계는 
     await send("DELETE","/api/documents/"+state.business.docs[0].id);
     expect(calculateVat(await business()).lines["4"]?.vat).toBe(10000);
   }
+});
+it("증빙 없는 지출은 비용에서 제외", async () => {
+  await send("POST","/api/mode",{mode:"business"});
+  await send("POST","/api/clear",{mode:"business"});
+  const cost = await write({direction:"purchase",merchant:"문구점"});
+  await send("PATCH","/api/entries/"+cost.id,{use:"business",account:"supplies"});
+  expect(calculateIncome(await business()).expenseTotal).toBe(0);
+  expect((await business()).entries[0]?.id).toBe(cost.id);
 });

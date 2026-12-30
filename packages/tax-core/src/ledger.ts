@@ -192,6 +192,7 @@ export function addManual(book: Book, { merchant, ...draft }: ManualDraft): Entr
   }, "");
   const added: Entry = { ...entry, docIds: [], manual: true };
   if (sale) added.reason = "직접 적은 판 돈이에요.";
+  else if (added.evidence === "etc") added.reason = "증빙이 없어 장부에만 남겨요.";
   book.entries.push(added);
   settleManual(book);
   reconcileLedger(book);

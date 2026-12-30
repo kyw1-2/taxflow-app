@@ -236,7 +236,8 @@ const isDirectCost = (entry: Entry) => entry.direction === "purchase" && entry.u
 
 /** 비용으로 들어가는 금액. 돌려받는 부가세는 비용이 아니다 (소득세법 제33조 제1항 제9호). */
 export const costOf = (entry: Entry, book: Pick<Book, "answers" | "profile">) =>
-  vatStatus(entry, book).ok ? entry.supply : entry.total;
+  entry.manual && !entry.docIds.length && entry.direction === "purchase" && entry.evidence === "etc" ? 0 :
+    vatStatus(entry, book).ok ? entry.supply : entry.total;
 
 /** 중소기업 기업업무추진비 기본한도 연 3,600만원 + 수입금액 0.3% (소득세법 제35조) */
 const entertainCap = (revenue: number, months: number) =>
