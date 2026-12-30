@@ -10,7 +10,7 @@ import { HometaxFolder } from "../ui/hometax";
 import { UploadReportCard } from "../ui/upload";
 
 const PROFILE: { key: keyof Profile; label: string; type?: "date" | "email" | "tel"; hint?: string; wide?: true }[] = [
-  { key: "name", label: "상호" }, { key: "owner", label: "대표자 이름" }, { key: "bizNo", label: "사업자등록번호" }, { key: "birth", label: "생년월일", type: "date" },
+  { key: "name", label: "상호" }, { key: "owner", label: "대표자 이름" }, { key: "bizNo", label: "사업자등록번호", wide: true }, { key: "birth", label: "생년월일", type: "date" },
   { key: "openDate", label: "개업일", type: "date" }, { key: "address", label: "사업장 주소", wide: true }, { key: "bizType", label: "업태" }, { key: "bizItem", label: "종목" },
   { key: "industryCode", label: "업종코드", hint: "홈택스에서 '기준·단순경비율' 검색으로 찾을 수 있어요." }, { key: "phone", label: "사업장 전화", type: "tel" }, { key: "mobile", label: "휴대전화", type: "tel" }, { key: "email", label: "이메일", type: "email", wide: true },
 ];
@@ -18,20 +18,13 @@ const MONEY: { key: keyof Answers; label: string }[] = [
   { key: "vatPrepaid", label: "미리 낸 부가세 (예정고지)" }, { key: "incomePrepaid", label: "미리 낸 소득세 (중간예납)" }, { key: "nationalPension", label: "국민연금" }, { key: "healthInsurance", label: "건강보험료" },
   { key: "yellowUmbrella", label: "노란우산" }, { key: "pensionSavings", label: "연금저축" }, { key: "retirementPension", label: "IRP" },
 ];
-const COUNT = Array.from({ length: 21 }, (_, n) => n);
+const COUNT: [string, string][] = Array.from({ length: 21 }, (_, n) => [String(n), `${n}명`]);
 
 function Count({ label, value, onChange }: { label: string; value: number | null; onChange: (value: number) => void }) {
-  return (
-    <label className="field">
-      <span>{label}</span>
-      <select value={value ?? ""} onChange={(event) => onChange(Number(event.target.value))}>
-        {value === null && <option value="" disabled>고르세요</option>}
-        {COUNT.map((count) => <option key={count} value={count}>{count}명</option>)}
-      </select>
-    </label>
-  );
+  return <Choice label={label} value={value === null ? null : String(value)} options={COUNT} onChange={v => onChange(Number(v))} />;
 }
 function Choice({ label, value, options, onChange }: { label: string; value: string | null; options: [string, string][]; onChange: (value: string) => void }) {
+  const selected = options.find(([key]) => key === value)?.[1];
   return (
     <label className="field">
       <span>{label}</span>
@@ -39,6 +32,7 @@ function Choice({ label, value, options, onChange }: { label: string; value: str
         {value === null && <option value="" disabled>고르세요</option>}
         {options.map(([key, text]) => <option key={key} value={key}>{text}</option>)}
       </select>
+      {selected && <span className="choice-text" aria-hidden>{selected}</span>}
     </label>
   );
 }
@@ -66,12 +60,12 @@ function BusinessSettings() {
           {general && <Choice label="부가세 기간" value={String(period.half)} options={[["1", "상반기 (1~6월)"], ["2", "하반기 (7~12월)"]]} onChange={(half) => void act("PATCH", "/api/period", { half: Number(half) })} />}
           <Choice label="과세유형" value={profile.taxpayer} options={[["general", "일반과세자"], ["simplified", "간이과세자"], ["exempt", "면세사업자"]]} onChange={(taxpayer) => void act("PATCH", "/api/profile", { taxpayer })} />
           {general && <Field key={periodLabel(period)} label="부가세 확정 전자신고일" type="date" value={filingDate ?? ""}
-            hint="비우면 정기 기한으로 계산해요. 기한 뒤 날짜는 연장 승인을 받은 경우만 적으세요. 기한후·수정신고는 제외해요."
+            hint="비우면 정기 신고 기한을 써요. 기한이 지났다면 연장 승인을 받은 경우만 적으세요. 기한후·수정신고는 제외해요."
             onSave={(date) => act("PATCH", "/api/vat-filing-date", { ...period, date })} />}
         </div>
         {general && filingDate && <button type="button" className="text-link" onClick={() => void act("PATCH", "/api/vat-filing-date", { ...period, date: null })}>정기 기한 기준으로 되돌리기</button>}
         <p role="status">{FILING_GUIDE[profile.taxpayer]}</p>
-        <p className="note">과세유형은 ‘사업자등록증’ 제목 바로 아래 괄호 안에 있어요. 등록증을 올리면 과세유형과 사업자 정보가 자동으로 채워져요.</p>
+        <p className="note">과세유형은 사업자등록증 제목 바로 아래 괄호 안에 있어요. 등록증을 올리면 사업자 정보도 함께 채워요.</p>
         <button type="button" className="button quiet" disabled={!!busy} onClick={pick}>{progress || "사업자등록증 올리기"}</button>
         <UploadReportCard />
       </section>
@@ -131,7 +125,7 @@ function PersonalSettings() {
           <Choice label={`${year}년에 태어나거나 입양한 아이`} value={answers.newborn === null ? null : String(answers.newborn)} options={[["0", "없음"], ["1", "첫째"], ["2", "둘째"], ["3", "셋째 이상"]]} onChange={(value) => answer({ newborn: Number(value) })} />
           {count("parents", "소득이 적은 60세 이상 부모님")}{count("seniors", "그중 70세 이상")}{count("disabled", "가족 중 장애인")}
           {year >= 2024 && year <= 2026 && flag("married", `${year}년 혼인신고 · 생애 첫 혼인공제`)}{flag("noHouse", "집 없는 세대의 세대주")}
-          <Choice label="중소기업 취업" value={answers.smallCompany} options={[["youth", "34세 이하에 입사"], ["other", "60세↑·장애·경력단절"], ["no", "아니요"]]} onChange={(value) => answer({ smallCompany: value as PersonalAnswers["smallCompany"] })} />
+          <Choice label="중소기업 취업" value={answers.smallCompany} options={[["youth", "34세 이하에 입사"], ["other", "60세 이상·장애인·경력단절"], ["no", "아니요"]]} onChange={(value) => answer({ smallCompany: value as PersonalAnswers["smallCompany"] })} />
           {freelance && <Choice label="하는 일" value={answers.freelanceCode} options={FREELANCE_CODES.map((item) => [item.code, item.label])} onChange={(freelanceCode) => answer({ freelanceCode })} />}
           {freelance && flag("bigFreelance", `${year - 1}년 3.3% 수입이 3,600만원 이상`)}
         </div>
@@ -159,7 +153,7 @@ function Transfer({ onRestore }: { onRestore: () => void }) {
   };
   return <section className="card" aria-label="장부 옮기기">
     <h2>장부 옮기기</h2>
-    <p className="note">{box.mode === "personal" ? "개인" : "사업자"} 장부와 원본을 ZIP으로 받아요. 백업을 넣으면 파일에 든 장부만 바뀌어요.</p>
+    <p className="note">{box.mode === "personal" ? "개인" : "사업자"} 장부와 원본을 ZIP으로 받아요. 복원하면 백업에 든 장부만 바뀌어요.</p>
     <div className="form-actions">
       <a className="button quiet" href="/api/backup.zip" download><Download size={18} aria-hidden />백업 받기</a>
       <button type="button" className="button quiet" disabled={restoring || !!busy} onClick={() => file.current?.click()}>

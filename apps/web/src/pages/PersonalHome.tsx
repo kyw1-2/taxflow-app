@@ -57,6 +57,8 @@ export function PersonalHome() {
   const done = savings.filter((saving) => saving.state === "done");
   const may = result.filing === "income_tax";
   const back = result.refund >= 0;
+  const multipleJobs = yearPays(book).filter(p => p.kind === "yearly").length > 1;
+  const mixed = result.freelance > 0 && result.gross > 0;
   const pending = [...book.pays, ...book.items].some(row => row.check && (row.dateMissing || row.date.startsWith(`${book.year}-`)));
   const family = questions.find(q => q.group === "family");
   const asks = questions.filter(q => !q.group || q === family).map(q => q === family
@@ -72,14 +74,18 @@ export function PersonalHome() {
             <h1><small>{pending && "확인 전 자료 제외 · "}{back ? "예상 환급액" : "예상 추가 납부액"}</small><b><Rolling value={Math.abs(result.refund)} /></b>원</h1>
             <ReviewNotice />
             <p className="hero-due">
-              {may ? <><Left date={incomeDue(result.year)} today={today} /><Deadline date={incomeDue(result.year)} kind="income" /> 신고</> : `${result.year + 1}년 1~2월 회사 연말정산 기준`}
+              {may ? <><Left date={incomeDue(result.year)} today={today} /><Deadline date={incomeDue(result.year)} kind="income" /></> : `${result.year + 1}년 1~2월 회사 연말정산 기준`}
               {" · "}지방소득세 별도
             </p>
             {result.payMonths < 12 && <p className="hero-note">급여 {result.payMonths}개월치를 1년으로 환산했어요. <Link className="text-link" to="/settings">실제 연봉 입력</Link></p>}
             {result.freelance > 0 && (!result.simpleOk || result.year !== 2025 || !book.answers.freelanceCode || book.answers.bigFreelance === null) &&
               <p className="hero-note">{result.simpleOk ? "2025년 단순경비율로 추정했어요. 업종과 적용 요건을 확인해 주세요." : "단순경비율 대상이 아니어서 사업 경비를 반영하지 않았어요. 장부 확인이 필요해요."}</p>}
-            {yearPays(book).filter(p => p.kind === "yearly").length > 1 && <p className="hero-note">전 직장 급여를 두 번 더하지 않았는지 확인하세요. <Link className="text-link" to="/files">급여 자료 확인</Link>{" "}<Link className="text-link" to="/settings">회사 이름 확인</Link></p>}
-            {result.freelance > 0 && result.gross > 0 && <p className="hero-note">급여에서 이미 낸 세금은 연말정산 결정세액을 써요. 없으면 원천징수액으로 추정해요. <Link className="text-link" to="/files">급여 자료 확인</Link></p>}
+            {(multipleJobs || mixed) && <p className="hero-note">
+              {multipleJobs && "전 직장 급여를 두 번 더하지 않았는지 확인하세요. "}
+              {mixed && "급여에서 이미 낸 세금은 연말정산 결정세액을 써요. 없으면 원천징수액으로 추정해요. "}
+              <Link className="text-link" to="/files">급여 자료 확인</Link>{" "}
+              {multipleJobs && <Link className="text-link" to="/settings">회사 이름 확인</Link>}
+            </p>}
             <details className="breakdown">
               <summary>소득세 계산 내역</summary>
               <dl className="facts">

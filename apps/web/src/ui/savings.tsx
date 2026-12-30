@@ -10,6 +10,11 @@ import { CountButtons, MoneyForm, Sheet } from "./base";
 
 interface Article { law: string; article: string; heading: string; text: string; effective: string; url: string }
 
+export function articleTitle(law: string, article: string, heading = "") {
+  const title = heading.startsWith(article) ? heading : `${article} ${heading}`.trim();
+  return `${law} ${title}`;
+}
+
 export function ArticleSheet({ law, article, onClose }: { law: string; article: string; onClose: () => void }) {
   const [found, setFound] = useState<Article | null>(null);
   const [problem, setProblem] = useState("");
@@ -17,11 +22,10 @@ export function ArticleSheet({ law, article, onClose }: { law: string; article: 
     call<Article>("GET", `/api/article?${new URLSearchParams({ law, article })}`).then(setFound, (error: Error) => setProblem(error.message));
   }, [law, article]);
   return (
-    <Sheet title={`${law} ${article}`} onClose={onClose}>
+    <Sheet title={articleTitle(law, article, found?.heading)} onClose={onClose}>
       {problem && <p className="note">{problem}</p>}
       {found && (
         <article className="law-text">
-          <h3>{found.heading}</h3>
           <p>{found.text}</p>
           <p className="note">{found.effective}</p>
           <a className="button quiet" href={found.url} target="_blank" rel="noreferrer">국가법령정보센터에서 보기 <ExternalLink size={16} aria-hidden /></a>

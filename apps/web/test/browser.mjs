@@ -40,22 +40,27 @@ try {
     };
     const look = async (label, target) => {
       await page.addStyleTag({ content: '* { transition: none !important }' });
-      for (const [width, colorScheme] of [[1280, "light"], [1280, "dark"], [390, "dark"], [390, "light"]]) {
+      for (const scale of [200, 100]) for (const width of [1280, 320, 390]) for (const colorScheme of ["dark", "light"]) {
         await page.setViewportSize({ width, height: 844 });
         await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+        await page.evaluate(scale => {
+          document.documentElement.style.fontSize = `${scale}%`;
+          document.querySelector("dialog.sheet :focus")?.scrollIntoView({ block: "nearest" });
+        }, scale);
         await page.evaluate(() => document.fonts.ready);
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0, label);
+        const view = `${label}-${width}-${colorScheme}-${scale}`;
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0, view);
         assert.ok(await page.evaluate(() => {
           const sheet = document.querySelector("dialog.sheet[open]");
           if (!sheet) return true;
           const rect = document.activeElement.getBoundingClientRect();
           return sheet.scrollWidth <= sheet.clientWidth && rect.bottom <= innerHeight && rect.top >= 0;
-        }), `${label} ${width}px 대조 창과 초점`);
+        }), `${view} 대조 창과 초점`);
         assert.deepEqual(await page.evaluate(flows.access), []);
         if (process.env.LOOK) {
           await target?.evaluate(el => el.scrollIntoView({ block: "center" }));
-          await page.screenshot({ path: path.join(root, "node_modules/.shots", `${label}-${width}-${colorScheme}.png`) });
+          await page.screenshot({ path: path.join(root, "node_modules/.shots", `${view}.png`) });
         }
       }
     };

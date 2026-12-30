@@ -154,8 +154,8 @@ function ReviewSheet({ row, docs, onClose, remaining }: { row: ReviewRow; docs: 
           <p className="review-total">합계 <strong>{won(supply + vat)}</strong></p>
         </> : "gross" in row ? <>
           {number("gross", "세전 금액", row.gross)}
-          {number("tax", "이미 낸 소득세 · 지방세 제외", row.tax, undefined, "기납부 소득세")}
-          {row.settledTax !== undefined && number("settledTax", "결정 소득세", row.settledTax)}
+          {number("tax", "이미 낸 소득세 · 지방소득세 제외", row.tax, undefined, "기납부 소득세")}
+          {row.settledTax !== undefined && number("settledTax", "연말정산 결정세액 · 소득세", row.settledTax)}
           {number("pension", "국민연금", row.pension)}
           {number("health", "건강보험", row.health)}
           {number("employment", "고용보험", row.employment)}
@@ -460,8 +460,8 @@ function PaySheet({ pay, onClose }: { pay: Pay; onClose: () => void }) {
       <Field label="소득 귀속일" type="date" value={pay.date} onSave={(date) => act("PATCH", `/api/pays/${pay.id}`, { date })} />
       {money("gross", pay.kind === "freelance" ? "세전 금액" : "세전 총급여")}
       {money("tax", "이미 낸 소득세 · 지방소득세 제외")}
-      {pay.kind === "yearly" && <Field label="연말정산 결정 소득세" money value={pay.settledTax === undefined ? "" : comma(pay.settledTax)}
-        hint="3.3% 소득과 합산할 때 사용해요. 미입력 시 뗀 소득세로 추정해요."
+      {pay.kind === "yearly" && <Field label="연말정산 결정세액 · 소득세" money value={pay.settledTax === undefined ? "" : comma(pay.settledTax)}
+        hint="3.3% 소득과 합산할 때 써요. 비어 있으면 급여에서 뗀 소득세로 추정해요."
         onSave={(value) => act("PATCH", `/api/pays/${pay.id}`, { settledTax: toNumber(value) })} />}
       {pay.kind !== "freelance" && <>{money("pension", "국민연금")}{money("health", "건강보험(장기요양 포함)")}{money("employment", "고용보험")}</>}
       <Original docs={box.personal.docs.filter((doc) => pay.docIds.includes(doc.id))} />

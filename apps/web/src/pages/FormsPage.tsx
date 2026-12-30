@@ -289,6 +289,12 @@ export function FormsPage() {
     return main && main !== list[0] ? [main, ...list.filter(item => item !== main)] : list;
   }, [box]);
   const form = forms.find((item) => item.id === id) ?? forms[0];
+  const activeTab = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    const tab = activeTab.current;
+    const strip = tab?.parentElement;
+    if (tab && strip && strip.scrollWidth > strip.clientWidth) tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [form?.id, forms.length]);
   // 값이 바뀔 때만 미리보기를 다시 그린다.
   const [stamp, setStamp] = useState("0");
   const seen = useRef(box);
@@ -305,7 +311,7 @@ export function FormsPage() {
       {hasReport && <UploadReportCard />}
       <div className="form-bar">
       {forms.length > 1 && <nav className="chips form-tabs" aria-label="신고서 고르기">
-        {forms.map((item) => <Link key={item.id} to={`/forms/${item.id}`} replace className="chip" aria-current={item.id === form.id ? "page" : undefined}>{item.title}</Link>)}
+        {forms.map((item) => <Link key={item.id} to={`/forms/${item.id}`} replace className="chip" ref={item.id === form.id ? activeTab : null} aria-current={item.id === form.id ? "page" : undefined}>{item.title}</Link>)}
       </nav>}
       <Downloads forms={forms} />
       </div>

@@ -45,7 +45,7 @@ function Password({ rows, retry, busy }: { rows: UploadResult[]; retry: (passwor
       <input type="password" aria-label="파일 암호" placeholder="파일 암호" autoComplete="off" required />
       <button className="button" type="submit" disabled={busy}>모두 다시 읽기</button>
     </form>
-    <p className="note">보통 생년월일 6자리예요. 사업자 자료는 사업자번호 10자리인 곳도 있어요.</p>
+    <p className="note">보통 생년월일 6자리나 사업자등록번호 10자리예요.</p>
   </div>;
 }
 
@@ -92,7 +92,7 @@ export function UploadReportCard() {
         </p>
       ))}
       {review.size > 0 && <Link className="text-link" to="/files?show=review" onClick={dismiss}>원본 확인하기</Link>}
-      {same > 0 && <p className="report-line"><Files size={22} aria-hidden /><span>이미 올린 파일 {same}개는 한 번만 셈했어요</span></p>}
+      {same > 0 && <p className="report-line"><Files size={22} aria-hidden /><span>이미 올린 파일 {same}개는 다시 넣지 않았어요</span></p>}
       {bad.map((item, index) => (
         <p className="report-line bad" key={`${item.name}-${index}`}>
           <CircleAlert size={22} aria-hidden />

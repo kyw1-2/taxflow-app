@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { CheckCircle2, Circle } from "lucide-react";
-import { businessMaterials, materialPeriod, periodRange, personalMaterials, type Material } from "@taxflow/tax-core";
+import { annualEvidence, businessMaterials, materialPeriod, periodRange, personalMaterials, yearPays, type Material } from "@taxflow/tax-core";
 import { type Box, useBox, useUndo } from "../lib/box";
 import { day } from "../lib/format";
 import { useUpload } from "../lib/upload";
@@ -17,17 +17,22 @@ function wanted({ mode, business, personal, today }: Box, todo: Material[]): { p
     const items = personal.items.filter(i => i.source === "hometax" && i.date.startsWith(`${personal.year}-`));
     const done = !!items.length && items.every(i => !i.check);
     const skipped = personal.materialSkips?.[materialPeriod(personal)]?.includes("bundle");
-    // 빠진 간소화 PDF는 아래에서 받는 방법과 ‘해당 없음’을 함께 보여 준다.
-    const show = !skipped && !todo.some(m => m.id === "bundle") && (done || !items.length);
+    const { job, gross } = personal.answers;
+    const pays = yearPays(personal);
+    const onlyFreelance = !gross && (job === "freelancer" || (!job && pays.length > 0)) && pays.every(p => p.kind === "freelance");
+    // 받은 자료는 표시하되, 급여 없이 3.3% 소득만 있으면 연말정산 자료를 요청하지 않는다.
+    const show = !skipped && !todo.some(m => m.id === "bundle") && (done || (!items.length && !onlyFreelance));
     return { period: `${personal.year}년`, list: show ? [{ title: "연말정산 간소화 PDF", done }] : [] };
   }
   const { period, profile } = business;
   const { start, end } = profile.taxpayer === "general" ? periodRange(period)
     : { start: `${period.year}-01-01`, end: `${period.year}-12-31` };
-  const from = profile.openDate > start && profile.openDate <= end ? profile.openDate : start;
+  const from = profile.openDate > start ? profile.openDate : start;
+  const filed = business.vatFilingDates?.[materialPeriod(business)];
+  if (from > end || from > today || (filed && filed <= today)) return { period: "", list: [] };
   const rows = business.entries.filter(e => !e.check && e.use !== "personal" && e.date >= from && e.date <= end && e.date <= today);
-  const has = (direction: "sale" | "purchase", evidence: "cash_receipt" | "tax_invoice") =>
-    rows.some(e => e.direction === direction && e.evidence === evidence && (evidence !== "tax_invoice" || e.electronic));
+  const has = (direction: "sale" | "purchase", evidence: "cash_receipt" | "tax_invoice" | "invoice") =>
+    rows.some(e => e.direction === direction && annualEvidence(e, business) === evidence && (evidence === "cash_receipt" || e.electronic));
   const card = (registered: boolean) => rows.some(e => e.direction === "purchase" && e.evidence === "card" && !!e.registered === registered);
   const skipped = business.materialSkips?.[materialPeriod(business)] ?? [];
   const list: Wanted[] = [];
@@ -39,13 +44,13 @@ function wanted({ mode, business, personal, today }: Box, todo: Material[]): { p
   if (!skipped.includes("sales")) list.push(
     { title: "카드 매출", done: rows.some(e => e.direction === "sale" && e.evidence === "card"), hint: "배달앱은 따로" },
     { title: "현금영수증 매출", done: has("sale", "cash_receipt") },
-    { title: "세금계산서 매출", done: has("sale", "tax_invoice") });
+    profile.taxpayer === "exempt" ? { title: "계산서 매출", done: has("sale", "invoice") }
+      : { title: "세금계산서 매출", done: has("sale", "tax_invoice") });
   return { period: `${period.year}년 ${day(from)}~${day(end)}`, list };
 }
 
 function WantedList({ list }: { list: Wanted[] }) {
   const left = list.filter(item => !item.done);
-  if (list.length > 1 && !left.length) return <p className="wanted-all"><CheckCircle2 size={20} aria-hidden />{list.length}가지를 모두 받았어요</p>;
   return <ul>{[...left, ...list.filter(item => item.done)].map(({ title, done, hint }) => <li key={title} className={done ? "done" : undefined}>
     {done ? <CheckCircle2 size={20} role="img" aria-label="받음" /> : <Circle size={20} aria-hidden />}
     <span>{title}{hint && !done && <small>{hint}</small>}</span>
@@ -67,6 +72,9 @@ export function Materials({ standalone = false }: { standalone?: boolean }) {
     setSaving(false);
   };
   if (!todo.length && !receive?.list.length) return null;
+  if (!todo.length && receive && receive.list.length > 1 && receive.list.every(item => item.done)) {
+    return <p className="wanted-all"><CheckCircle2 size={20} aria-hidden />{receive.period} · 자료 {receive.list.length}가지 받음</p>;
+  }
   return <section className={standalone ? "card materials" : "materials"} aria-label="신고 자료">
     <h2>받을 자료</h2>
     {receive && <div className="wanted"><p className="note">{receive.period}</p>

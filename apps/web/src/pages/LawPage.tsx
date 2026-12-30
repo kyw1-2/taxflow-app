@@ -2,7 +2,7 @@ import { type FormEvent, useState } from "react";
 import { ExternalLink, Search } from "lucide-react";
 import { toast } from "sonner";
 import { call } from "../lib/box";
-import { ArticleSheet } from "../ui/savings";
+import { ArticleSheet, articleTitle } from "../ui/savings";
 
 interface Law { documentTitle: string; key: string; heading: string; snippet: string }
 interface Answer { id: string; title: string; docNo: string; registeredAt: string; snippet: string; sourceUrl: string }
@@ -28,7 +28,7 @@ export function LawPage() {
         <section className="card">
           <h2>법 조문</h2>
           <ul className="results">
-            {found.law.map((item) => <li key={`${item.documentTitle}${item.key}`}><button type="button" onClick={() => setOpen(item)}><b>{item.documentTitle} {item.key} {item.heading}</b><span>{item.snippet}</span></button></li>)}
+            {found.law.map((item) => <li key={`${item.documentTitle}${item.key}`}><button type="button" onClick={() => setOpen(item)}><b>{articleTitle(item.documentTitle, item.key, item.heading)}</b><span>{item.snippet}</span></button></li>)}
           </ul>
         </section>
       )}
