@@ -3,7 +3,7 @@ import { ChevronDown, ExternalLink } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { type DeductCategory, type Saving, DEDUCT_LABEL } from "@taxflow/tax-core";
 import { type Box, call, useBox } from "../lib/box";
-import { about, won } from "../lib/format";
+import { about, dday, won } from "../lib/format";
 import { useUpload } from "../lib/upload";
 import { savingLook, Tile } from "./tile";
 import { CountButtons, MoneyForm, Sheet } from "./base";
@@ -65,7 +65,7 @@ function ActionArea({ saving, box }: { saving: Saving; box: Box }) {
     return (
       <div className="choices">
         <button type="button" className="button choice" onClick={() => pick("youth")}>34세 이하에 입사</button>
-        <button type="button" className="button choice" onClick={() => pick("other")}>60세↑·장애·경력단절</button>
+        <button type="button" className="button choice" onClick={() => pick("other")}>60세 이상·장애인·경력단절</button>
         <button type="button" className="button choice" onClick={() => pick("no")}>해당 없어요</button>
       </div>
     );
@@ -85,6 +85,31 @@ function ActionArea({ saving, box }: { saving: Saving; box: Box }) {
   );
 }
 
+const NEXT = { answer: "금액을 적으면 계산돼요", upload: "자료를 올리면 계산돼요", entries: "거래를 확인해 주세요", review: "답하면 계산돼요", guide: "자세히 보기" };
+
+/** 줄어드는 세금과 남은 날. 금액을 아직 모르면 무엇을 하면 되는지 적는다. */
+export function savingHint(saving: Saving, today: string) {
+  const { action, amount, deadline, state } = saving;
+  const left = deadline && state !== "done" ? Math.round((Date.parse(deadline) - Date.parse(today)) / 86_400_000) : null;
+  const count = action.type === "answer" && ["children", "dependents", "parents"].includes(action.key);
+  return <span className="saving-hint">
+    {amount ? <b>{state === "done" ? won(amount) : about(amount)}</b> : <span>{count ? "인원을 고르면 계산돼요" : NEXT[action.type]}</span>}
+    {left !== null && left >= 0 && left <= 31 && <span className="badge red">{dday(left)}</span>}
+  </span>;
+}
+
+/** 바로 할 수 있는 일과, 조건부터 맞춰 봐야 하는 일을 나눈다. */
+export function SavingGroups({ savings, openFirst }: { savings: Saving[]; openFirst?: string }) {
+  const groups = [
+    { title: "지금 줄일 수 있는 세금", list: savings.filter(saving => saving.state === "todo") },
+    { title: "조건이 맞으면 줄어드는 세금", list: savings.filter(saving => saving.state === "check") },
+  ];
+  return <>{groups.filter(({ list }) => list.length).map(({ title, list }) => <section className="card" key={title}>
+    <h2>{title}</h2>
+    <SavingList savings={list} openFirst={list.some(saving => saving.id === openFirst) ? openFirst : undefined} />
+  </section>)}</>;
+}
+
 export function SavingList({ savings, openFirst }: { savings: Saving[]; openFirst?: string }) {
   const { box } = useBox();
   const [open, setOpen] = useState<string | null>(openFirst ?? null);
@@ -98,14 +123,13 @@ export function SavingList({ savings, openFirst }: { savings: Saving[]; openFirs
             <li key={saving.id} className={shown ? "saving open" : "saving"} id={saving.id}>
               <button type="button" className="saving-head" aria-expanded={shown} onClick={() => setOpen(shown ? null : saving.id)}>
                 <Tile look={savingLook(saving)} />
-                <span className="saving-title">{saving.title}
-                <b>{saving.amount ? (saving.state === "done" ? won(saving.amount) : about(saving.amount)) : "조건 확인"}{saving.state === "check" && saving.amount ? <small> · 조건이 맞으면</small> : null}</b></span>
+                <span className="saving-title">{saving.title}{savingHint(saving, box.today)}</span>
                 <ChevronDown size={20} aria-hidden />
               </button>
               {shown && (
                 <div className="saving-body">
                   <p>{saving.why}</p>
-                  {saving.steps.length > 0 && <ol>{saving.steps.map((step) => <li key={step}>{step}</li>)}</ol>}
+                  {saving.steps.length === 1 ? <p>{saving.steps[0]}</p> : saving.steps.length > 0 && <ol>{saving.steps.map((step) => <li key={step}>{step}</li>)}</ol>}
                   <ActionArea saving={saving} box={box} />
                   {saving.basis.length > 0 && (
                     <p className="basis">

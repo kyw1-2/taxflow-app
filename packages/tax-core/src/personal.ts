@@ -877,7 +877,7 @@ export function personalQuestions(book: PersonalBook): PersonalQuestion[] {
   ask(wage, { key: "noHouse", type: "choice", title: "집이 없는 세대의 세대주인가요?", detail: "월세와 주택청약 공제를 받을 수 있는지 확인해요.", options: yesNo("네", "아니요") });
   ask(wage, {
     key: "smallCompany", type: "choice", title: "중소기업 취업자 감면 대상인가요?", detail: "회사에서 대상 업종과 감면 기간을 확인해 주세요. 급여 전액이 감면 대상이라고 가정해요.",
-    options: [{ label: "네, 34세 이하에 입사", value: "youth" }, { label: "네, 60세↑·장애·경력단절", value: "other" }, { label: "아니요", value: "no" }],
+    options: [{ label: "네, 34세 이하에 입사", value: "youth" }, { label: "네, 60세 이상·장애인·경력단절", value: "other" }, { label: "아니요", value: "no" }],
   });
   return list;
 }
@@ -925,7 +925,7 @@ export function personalSavings(book: PersonalBook, today: string): Saving[] {
       push({
         id: "pension", title: `연금저축·IRP ${short(room)} 더 넣기`, why: `넣은 돈의 ${Math.round(result.pensionRate * 100)}%를 바로 돌려받아요.`,
         amount: gain(addItem("retirementPension", room)), state: "todo", action: { type: "answer", key: "item:retirementPension" },
-        steps: [`${due}이에요. 증권사·은행 앱에서 IRP를 만들어 넣으면 돼요.`, `연금저축은 ${won(PENSION_SAVINGS_CAP)}, 합쳐서 ${won(PENSION_TOTAL_CAP)}까지예요.`, "55세 이후에 받을 돈이라 중간에 빼면 불리해요."],
+        steps: [`${due}이에요. 증권사·은행 앱에서 IRP를 만들어 넣으면 돼요.`, `연금저축은 ${short(PENSION_SAVINGS_CAP)}, 합쳐서 ${short(PENSION_TOTAL_CAP)}까지예요.`, "55세 이후에 받을 돈이라 중간에 빼면 불리해요."],
         basis: law(basis(INCOME, "제59조의3")), deadline: yearEnd,
       });
     }

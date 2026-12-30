@@ -8,7 +8,7 @@ import { HomeUploads } from "../ui/hometax";
 import { Backing } from "../ui/materials";
 import { Deadline, Left } from "../ui/deadline";
 import { type Ask, Questions } from "../ui/questions";
-import { SavingList } from "../ui/savings";
+import { SavingGroups, SavingList } from "../ui/savings";
 import { FamilyAnswers, FamilyCard } from "../ui/family";
 import { ReviewNotice, UploadHero, UploadReportCard } from "../ui/upload";
 
@@ -116,10 +116,7 @@ export function PersonalHome() {
       </div>
       <div className="col">
       {open.length > 0 && result.ready && (
-        <section className="card">
-          <h2>세금 줄이는 방법</h2>
-          <SavingList savings={open} />
-        </section>
+        <SavingGroups savings={open} />
       )}
       {done.length > 0 && result.ready && (
         <section className="card">

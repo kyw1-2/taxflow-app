@@ -1,6 +1,6 @@
 # 2.4 화면을 고칠 때 본 사례
 
-2026-12-30에 검색으로 찾은 주소 125개다(79와 84는 같은 글). 원문 전체가 아니라 검색 결과가 보여 준 발췌를 읽었다. 요점은 그 발췌에서 이 앱에 쓸 만한 것을 우리 말로 적은 것이다. 코드와 그림은 가져오지 않았다. 세금 계산의 근거는 여기가 아니라 [references-review.md](references-review.md)와 [evidence.md](evidence.md)에 있다.
+2026-12-30에 검색으로 찾은 주소들이다. 처음 125개(79와 84는 같은 글)에 전 화면 점검 때 130~210번을 더했다. 원문 전체가 아니라 검색 결과가 보여 준 발췌를 읽었다. 요점은 그 발췌에서 이 앱에 쓸 만한 것을 우리 말로 적은 것이다. 코드와 그림은 가져오지 않았다. 세금 계산의 근거는 여기가 아니라 [references-review.md](references-review.md)와 [evidence.md](evidence.md)에 있다.
 
 ## 바꾼 것과 이유
 
@@ -171,3 +171,134 @@
 - **127** [Form — UI Bible](https://ui.skylanex.com/form) — 설정은 칸마다 저장하고 그 자리에서 알린다
 - **128** [Filling in the Blanks foreword by Jared Spool](https://theswissbay.ch/pdf/Gentoomen%20Library/The%20Actually%20Useful%20Programming%20Library/Design/Web%20Form%20Design%20Filling%20in%20the%20Blanks%20-%20Wroblewski%20-%20Rosenfeld%20%282008%29.pdf) — 주로 쓰는 것은 보이게, 나머지는 한 번 눌러서
 - **129** [Progressive Disclosure: Examples from Xerox Star to GOV.UK](https://theconceptlibrary.com/concept/progressive-disclosure) — 많이 쓰는 기능을 첫 단계에 두고 실제 행동으로 확인한다
+
+## 전 화면을 다시 점검해 바꾼 것
+
+2026-12-30에 개인·사업자의 모든 화면을 390과 1280 너비로 찍어 하나씩 보고 고쳤다. 새로 찾은 주소는 130~210번이고, 앞과 같이 검색 결과의 발췌만 읽었다.
+
+| 화면 | 문제 | 바꾼 것 | 기댄 묶음 |
+|---|---|---|---|
+| 홈 | 신고 기간을 바꾸려면 설정까지 가야 했다 | 금액 위에서 바로 고른다 | 세금 앱 |
+| 홈 | 부가세 계산과 소득세 예상이 한 목록에 섞였다 | ‘다른 신고’로 나눴다 | 세금 앱 |
+| 자료 | 거르는 칩이 화면 밖에 숨었다 | 줄을 바꿔 모두 보이고 확인할 것의 개수를 적는다 | 칩 |
+| 자료 | 달마다 얼마인지 알 수 없었다 | 달 이름 옆에 판 돈과 업무에 쓴 돈을 적는다. 확인 전이거나 개인용인 거래는 더하지 않는다 | 거래 목록 |
+| 자료 | 자료를 다 받았는데도 받는 방법이 계속 나왔다 | 받을 것이 남았을 때만 나온다 | 세금 앱 |
+| 절세 | 지금 할 일과 조건을 볼 일이 섞였다 | 두 묶음으로 나누고 한 달 안에 끝나는 것은 남은 날을 붙인다 | 줄일 수 있는 세금 |
+| 절세 | 금액을 모르는 줄에 모두 ‘조건 확인’이라고만 나왔다 | 금액 적기, 자료 올리기, 거래 확인처럼 할 일을 적는다 | 줄일 수 있는 세금 |
+| 신고서 | 이름이 길어 휴대폰에서 옆으로 밀어야 했다 | 짧은 이름으로 모두 보인다. 공식 이름은 카드에 있다 | 칩 |
+| 신고서 | PDF를 홈택스에 올리는 것으로 오해할 수 있었다 | 숫자를 복사해 옮긴다고 적고 홈택스 여는 버튼을 붙였다 | 세금 앱 |
+| 신고서 | 휴대폰에서 복사할 숫자가 작았다 | 숫자 칸 전체를 누르고 금액과 세액을 나란히 둔다 | 입력칸 |
+| 세법 찾기 | ‘접대비’처럼 흔히 쓰는 말로는 결과가 없었다 | 법에 적힌 말로 바꿔 찾고, 소득세·부가세 조문을 먼저 보인다. 자주 찾는 말을 누를 수 있다 | 결과 없음 |
+| 설정 | 부가세 신고일이 기간이 아니라 계산에 쓰는 값인데 위에 있었다 | 계산에 쓰는 값으로 옮기고, 빈칸에는 적는 형식을 보인다 | 설정 |
+| 가족 공제 | 켜고 끄는 표시가 ✓와 ＋라 뜻이 분명하지 않았다 | 스위치 모양으로 바꿨다 | 설정 |
+
+### 세금 앱과 장부 앱의 사례
+
+어려운 말을 풀고, 올릴 자료를 먼저 보이고, 남은 일을 한 곳에 모은다.
+
+- **130** [Redesigning the Virtual Tax Organizer for 1-800Accountant](https://brewihongi.com/1-800accountant-tax-organizer-redesign)
+- **131** [Redesigning a Tax Software for People Who Don’t Speak “Tax”](https://devanshu.framer.ai/work/ftj)
+- **132** [TurboTax AI Agents: Product Case Study · Kaci Nguyen](https://www.kacinguyen.com/work/turbotax-ai-innovation)
+- **133** [Scaling with Systems & Automation — Jacob Cotten](https://jacobcotten.com/uplinq/systems)
+- **134** [Annual Taxes](https://josuedesigns.com/work/annual-taxes)
+- **135** [Improving document collection completion for bookkeepers from 38% to 90%](https://alexyra.com/work/qblive)
+- **136** [UX Design Case Studies & Projects · Twist Open UX](https://twistopen.in/project/repositax)
+- **137** [Medium](https://medium.com/design-bootcamp/redesigning-a-tax-software-for-people-who-dont-speak-tax-97cdf0a228f0)
+- **138** [Tax filing made simple: an online funnel redesign - MINDWORX](https://mindworx.net/tax-filing-made-simple-an-online-funnel-redesign/)
+- **139** [Supplier Invoices · Jacopo Contin](https://www.jacopocontin.com/case-studies/qonto-supplier-invoices)
+- **140** [Intuit Financial Expert Dashboard Web](https://feliciatu.design/intuit)
+- **141** [Simplifying Tax Filing for 6M+ Indians · NetBramha Studios](https://www.netbramha.com/work/cleartax-design-case-study)
+
+### 고르는 칩
+
+휴대폰에서는 옆으로 숨기지 말고 줄을 바꿔 모두 보인다. 개수를 함께 적는다.
+
+- **142** [Filter Chip: Design · Components · Design System · eBay Playbook](https://playbook.ebay.com/design-system/components/filter-chip)
+- **143** [Tag chips and filter bars: overflow handling, wrap, scroll, selected states – cr](https://cr0x.net/en/tag-chips-filter-bars-overflow/)
+- **144** [Chip · DX Playbook](https://dx-playbook.toyota-europe.com/cds/components/chip/)
+- **145** [Chips · Components · Visa Product Design System](https://design.visa.com/components/chips/usage/)
+- **146** [How to Design a Product Filter for an E-commerce Site: Sidebar vs Top Bar Patter](https://www.fatcowwebdesign.com/how-to-design-a-product-filter-for-an-e-commerce-site-sidebar-vs-top-bar-patterns/)
+- **147** [Guidelines · Chip · Red Hat design system](https://ux.redhat.com/elements/chip/guidelines/)
+- **148** [Wise Design - Chip](https://wise.design/components/chip)
+- **149** [Chip: Usage](https://www.skyscanner.design/latest/components/chip/usage-H4bNCMyW)
+- **150** [Chip — UI Bible](https://ui.skylanex.com/chip)
+- **151** [Counted horizontal filter chips – HTML, CSS & JS component](https://dev-components.com/components/filter-chips-scroll-counts)
+- **152** [Filter](https://www.marigold-ui.io/patterns/user-input/filter)
+- **153** [Danny Skelley - Product Designer](https://dannyskelley.com/design-system/chips)
+- **154** [Chips / Tags · Bugwise](https://bugwise.kairoom.dev/components/chips/)
+- **155** [Chips — Usage · Volvo Cars Web Design System](https://designsystem.volvocars.com/web/components/chips/usage/)
+- **156** [Chip selection UX Pattern · UX Patterns Guide](https://uxpatternsguide.com/patterns/chip-selection/)
+
+### 달마다 묶은 거래 목록
+
+달 이름 옆에 들어온 돈과 나간 돈의 합계를 둔다.
+
+- **157** [Transaction history: finance app design · gluestack](https://gluestack.io/patterns/transaction-history)
+- **158** [src/components/MTransactionList.vue](https://github.com/m3ui-vue/m3ui-vue/blob/main/src/components/MTransactionList.vue)
+- **159** [LBG Online Statement page — UX Psych Design](https://www.thoughtfuldesign.online/lbg-statement)
+- **160** [Patterns - Account history](https://www.svenskaspel.design/patterns/account-history)
+- **161** [Marigold Transactions list screen: mobile banking app design](https://draftscreens.com/templates/marigold/screens/transactions)
+- **162** [Transaction List — Free HTML CSS JS Snippet](https://webdevpuneet.com/ui-snippets/transaction-list/)
+- **163** [Spending](https://cassdesigns.webflow.io/case-studies/cinch-financial/spending)
+- **164** [Pocket dashboard · Flow](https://flow.donta.io/screens/dashboard/pocket)
+- **165** [Hysab Kytab: Finance App UX · Muhammad Maavia](https://mmaavia.com/case-hysab-kytab.html)
+- **166** [vise-app/app/(tabs)/transactions.tsx](https://github.com/passionchips/vise/blob/main/vise-app/app/%28tabs%29/transactions.tsx)
+- **167** [Billfold Transactions list screen: digital wallet app design](https://draftscreens.com/templates/billfold/screens/transactions)
+- **168** [src/components/tabs/transactions-tab.tsx](https://github.com/kalmux1/kalcy/blob/main/src/components/tabs/transactions-tab.tsx)
+- **169** [TransactionList · Quillo UI](https://quillolang.org/components/transaction_list/)
+- **170** [Transactions - MX Documentation](https://docs.mx.com/products/experience/mobile/features/transactions)
+- **171** [Tally Transactions list screen: budget app design](https://draftscreens.com/templates/tally/screens/transactions)
+
+### 설정과 입력칸
+
+관련된 값은 한 묶음으로, 칸 너비는 들어갈 값의 길이에 맞춘다.
+
+- **172** [Settings panel · Borneo Design System](https://nexbooth.app/docs/patterns/settings-panel)
+- **173** [Forms › GOV.UK Elements › Styleguide](http://ministryofjustice.github.io/bower-playground/GOV.UK/forms.html)
+- **174** [Saving · Primer](https://primer.github.io/design/ui-patterns/saving/)
+- **175** [Settings page - Wallarm Design](https://design.wallarm.com/patterns/settings-page)
+- **176** [GitHub](https://shoreline.vtex.com/components/select/best-practices)
+- **177** [Form elements · Digital pattern library v1.27.2](https://www.st-andrews.ac.uk/dpl/1.27.2/patterns/form-elements/index.html)
+- **178** [Settings](https://shopify.dev/docs/api/app-home/v1.0/patterns/templates/settings)
+- **179** [Settings & Profile Standard · Development Standards](https://development-standards.infiwebsolutions.com/html/standards/frontend-settings.html)
+- **180** [Form Design: Layout, Validation and Steppers for SaaS](https://joineryui.com/patterns/form-design)
+- **181** [How to Build a Settings Page That Does Not Suck · Threshline](https://threshline.com/blog/settings-page-ux-design)
+
+### 찾기와 결과 없음
+
+찾은 말을 다시 보여 주고 다른 말을 바로 누르게 한다. 비슷한 말을 알아듣는다.
+
+- **182** [Search results list - Design System](https://designsystem.gov.scot/patterns/search-results)
+- **183** [Handling no results - Maersk Design System](https://designsystem.maersk.com/guidelines/search-filter-and-sort/handling-no-results/)
+- **184** [5 Proven UX Strategies For "No Results" Pages – Baymard](https://baymard.com/research-articles/no-results-page)
+- **185** [3 Guidelines for Search Engine "No Results" Pages - NN/G](https://www.nngroup.com/articles/search-no-results-serp/)
+- **186** [Using Zero-Result SERPs to Teach Users to Search](https://www.tdcommons.org/cgi/viewcontent.cgi?article=4154&context=dpubs_series)
+- **187** [GOOD SEARCH USER EXPERIENCE](https://redlink.at/docs/Redlink-2023-Good-Search-User-Experience.pdf)
+- **188** [EmptyState](https://dev.wix.com/docs/wix-design-system/components/empty-state-component)
+- **189** [Spell correction and query suggestion UX patterns · RelevantSearch.AI](https://relevantsearch.ai/patterns/spell-correction-and-query-suggestion-ux-patterns/)
+- **190** [3 ways to optimize ‘no results’ search pages · Algolia](https://www.algolia.com/blog/ux/3-examples-to-help-you-transform-the-no-results-search-results-page)
+- **191** [No results state (zero results) · pattern · vocab.design](https://vocab.design/no-results-state)
+- **192** [Search Empty State UX: Design Useful No-Results Recovery](https://pixso.net/articles/search-empty-state-ux/)
+- **193** [Search · Primer](https://primer.style/product/scenario-patterns/search/)
+- **194** [The empty state hierarchy and graceful failure patterns · RelevantSearch.AI](https://relevantsearch.ai/patterns/the-empty-state-hierarchy-and-graceful-failure-patterns/)
+- **195** [No Results UX: Turning Dead Ends Into Next Steps](https://figr.design/blog/no-results-ux)
+- **196** [Design ‘No Results Found’ Pages that Get Results](https://uxbooth.com/articles/design-no-results-found-pages-that-get-results/)
+
+### 줄일 수 있는 세금의 순서
+
+지금 할 일과 조건을 볼 일을 나누고, 금액과 마감이 먼저 보인다.
+
+- **197** [Direct File Design Guidelines & Processes](https://docs.openfile.tax/en/latest/design/guidelines-and-processes.html)
+- **198** [Agastya Doolam — Product Designer](https://www.agastya.design/work/taxaly)
+- **199** [Tax Checklist — Robin Kuang](https://www.robinkuang.com/project/checklist)
+- **200** [Check a service is suitable – GOV.UK Design System](https://design-system.service.gov.uk/patterns/check-a-service-is-suitable/)
+- **201** [Uswitch AI Product – Adrian Abacioaei – Designer](https://pencilage.co.uk/portfolio/uswitch/)
+- **202** [Tax Deductions Checklist: Find Every Write-Off · Warren](https://www.heywarren.com/resources/tax-planning/tax-deductions-checklist)
+- **203** [docs/design/Direct%20File%20Content%20Style%20Guide.md](https://github.com/IRS-Public/direct-file/blob/main/docs/design/Direct%20File%20Content%20Style%20Guide.md)
+- **204** [Interactive guidance (in-page) - Design resources for HMRC — GOV.UK](https://design.tax.service.gov.uk/interactive-guidance/)
+- **205** [CardFinder — NerdWallet — Charron Matthews](https://charronmatthews.com/artifacts/cardfinder)
+- **206** [Deductsy — see what you'll owe, and how to owe less](https://deductsy.com/)
+- **207** [Unifying the](https://ruchawairkar.com/work/unifying-ux)
+- **208** [TAX-IMPLICATION PAYOFF ANALYSIS (US Patent Application 20190114721)](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/20190114721)
+- **209** [IRS Direct File](https://taxpayer-rights.org/wp-content/uploads/2025/06/2025-14762.pdf)
+- **210** [Year End Tax Checklist: an AI skill for personal finance · Murage](https://murage.ai/skills/year-end-tax-checklist)

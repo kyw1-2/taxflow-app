@@ -55,7 +55,7 @@ export function FamilyCard({ close }: { close?: () => void }) {
           </select>
         </label> :
         <button key={key} type="button" className="button choice" aria-pressed={!!values[key]} onClick={() => setValues({ ...values, [key]: !values[key] })}>
-          {label}<span aria-hidden>{values[key] ? "✓" : "＋"}</span>
+          {label}<span className="switch" aria-hidden />
         </button>)}
       <details className="more"><summary>공제 대상 확인</summary>
         {fields.map(q => <p key={q.key}><b>{q.label}</b> · {q.detail}</p>)}

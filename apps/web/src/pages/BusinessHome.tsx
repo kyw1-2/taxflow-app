@@ -4,11 +4,13 @@ import { Link } from "react-router-dom";
 import { buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, needsCheck } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { about, comma, day } from "../lib/format";
+import { PeriodPicker } from "../ui/period";
 import { Rolling } from "../ui/base";
 import { HomeUploads } from "../ui/hometax";
 import { Backing } from "../ui/materials";
 import { Deadline, Left } from "../ui/deadline";
 import { type Ask, Questions } from "../ui/questions";
+import { savingHint } from "../ui/savings";
 import { savingLook, Tile } from "../ui/tile";
 import { ReviewNotice, UploadHero, UploadReportCard } from "../ui/upload";
 import { CashButton, CashEntry } from "./FilesPage";
@@ -75,7 +77,7 @@ function Home({ onWrite }: { onWrite: () => void }) {
       <div className="col">
       <UploadReportCard />
       <section className="card hero">
-        <p>{first.start.slice(0, 4)}년 {first.title} <span>{day(start)}~{day(end)}</span></p>
+        <p><PeriodPicker /> {first.title.replace(/^[상하]반기 /, "")} <span>{day(start)}~{day(end)}</span></p>
         {amount === null ? <h1 className="hero-wait">{first.id === "income" ? "거래 자료를 올려 주세요" : first.id === "exempt-status" ? "부가세 없이 수입만 신고해요" : "부가세 계산에 확인이 필요해요"}</h1> :
           <h1><small>{pending && "확인 전 거래 제외 · "}{amount >= 0 ? "예상 납부액" : "예상 환급액"}</small>
             {first.id === "income" ? about(Math.abs(amount)) : <><b><Rolling value={Math.abs(amount)} /></b>원</>}
@@ -90,19 +92,22 @@ function Home({ onWrite }: { onWrite: () => void }) {
       <HomeUploads><CashButton onClick={onWrite} /></HomeUploads>
       </div>
       <div className="col">
-      {(vat || annual?.amount != null || income.gifts.revenue > 0) && <section className="card"><h2>이렇게 계산했어요</h2><dl className="facts">
-        {vat && <>
+      {(vat || annual?.amount != null || income.gifts.revenue > 0) && <section className="card"><h2>이렇게 계산했어요</h2>
+        {vat && <dl className="facts">
           <div><dt>판 돈에 붙은 부가세</dt><dd>{comma(vat.outputVat)}원</dd></div>
           {vat.gifts.count > 0 && <div><dt>그중 재고 사용·증여 매출세액</dt><dd>{comma(vat.gifts.vat)}원</dd></div>}
           <div><dt>쓴 돈에서 공제되는 부가세</dt><dd>{comma(vat.inputVat)}원</dd></div>
-          <div><dt>전자신고 공제 <Link className="text-link" to="/settings">{vat.filingDate} 기준</Link></dt><dd>{comma(vat.lines["19"]!.vat)}원</dd></div>
+          <div><dt>전자신고 공제 <Link className="text-link" to="/settings">{day(vat.filingDate)} 신고 기준</Link></dt><dd>{comma(vat.lines["19"]!.vat)}원</dd></div>
           <div><dt>카드 매출 공제</dt><dd>{comma(vat.lines["20"]!.vat)}원</dd></div>
-          <div><dt>미리 고지된 부가세 <small>예정고지 세액</small></dt><dd>{comma(vat.lines["24"]!.vat)}원</dd></div>
-        </>}
+          <div><dt>미리 낸 부가세 (예정고지)</dt><dd>{comma(vat.lines["24"]!.vat)}원</dd></div>
+        </dl>}
+        {(annual?.amount != null || income.gifts.revenue > 0 || (vat && rest.length > 0)) && <>
+        {vat && <h3>다른 신고</h3>}
+        <dl className="facts">
         {annual?.amount != null && <div><dt>{income.year}년 소득세 예상{incomePending && " (확인 전 거래 제외)"}</dt><dd>{annual.amount >= 0 ? "" : "환급 "}{about(Math.abs(annual.amount))}</dd></div>}
         {income.gifts.revenue > 0 && <div><dt>재고 사용·증여 총수입 산입</dt><dd>{comma(income.gifts.revenue)}원</dd></div>}
         {vat && deadlines}
-      </dl></section>}
+      </dl></>}</section>}
 
       {savings.length > 0 && (
         <section className="card">
@@ -112,7 +117,7 @@ function Home({ onWrite }: { onWrite: () => void }) {
               <li key={saving.id}>
                 <Link to={`/savings?open=${encodeURIComponent(saving.id)}`}>
                   <Tile look={savingLook(saving)} />
-                  <span className="saving-title">{saving.title}<b>{saving.amount ? about(saving.amount) : "조건 확인"}</b></span>
+                  <span className="saving-title">{saving.title}{savingHint(saving, today)}</span>
                   <ChevronRight size={20} aria-hidden />
                 </Link>
               </li>

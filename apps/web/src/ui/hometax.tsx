@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import { ExternalLink } from "lucide-react";
+import { toast } from "sonner";
 import { useBox } from "../lib/box";
 import { useUpload } from "../lib/upload";
-import { Materials } from "./materials";
+import { allReceived, Materials } from "./materials";
 import { UploadButton } from "./upload";
 
 export function HomeUploads({ empty = false, children }: { empty?: boolean; children?: ReactNode }) {
@@ -41,6 +42,8 @@ export function HometaxButton() {
   const open = () => {
     window.open("https://hometax.go.kr", "_blank", "noopener,noreferrer");
     void configure(true);
+    // 허용 창이 뜨는 그때 알려 준다.
+    if (!on && /Mac/.test(navigator.platform)) toast("다운로드 폴더 접근을 물으면 허용해 주세요");
   };
   return <button type="button" className="button weak" disabled={busy} onClick={open}>
     {on ? "홈택스 다시 열기" : "홈택스에서 받기"}<ExternalLink size={18} aria-hidden />
@@ -58,9 +61,7 @@ export function HometaxPanel({ list = false }: { list?: boolean }) {
     {on && !problem ? <div className="hometax-state">
       <p role="status"><strong>{file} 내려받으면 바로 들어와요.</strong> <span>파일은 이 컴퓨터 밖으로 나가지 않아요.</span></p>
       <button type="button" className="button quiet" disabled={busy} onClick={() => void configure(false)}>끄기</button>
-    </div> : !problem && <p className="note">
-      {file} 내려받으면 바로 들어와요.{/Mac/.test(navigator.platform) && " 처음 한 번은 다운로드 폴더 접근을 허용해 주세요."}
-    </p>}
+    </div> : !problem && !(list && allReceived(box)) && <p className="note">{file} 내려받으면 바로 들어와요.</p>}
     <HometaxFolder />
     {list && <Materials />}
   </section>;

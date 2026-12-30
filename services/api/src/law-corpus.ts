@@ -121,6 +121,20 @@ export async function getCorpusMetadata(): Promise<CorpusMetadata | null> {
   };
 }
 
+// 흔히 쓰는 말과 법에 적힌 말. 법 조문에는 왼쪽 말이 나오지 않는다.
+const LEGAL_WORDS: [RegExp, string][] = [
+  [/접대비/g, "기업업무추진비"], [/노란\s*우산(\s*공제)?/g, "공제부금"], [/간이\s*영수증|적격\s*증빙/g, "증명서류 수취"],
+  [/차량\s*유지비|업무용\s*차(량|(?=\s|$))/g, "업무용승용차"], [/알바비|아르바이트비/g, "일용근로자"],
+];
+
+/** "접대비"처럼 흔히 쓰는 말을 법에 적힌 말로 바꾼다. */
+export function legalWords(query: string): string {
+  return LEGAL_WORDS.reduce((text, [word, legal]) => text.replace(word, legal), query);
+}
+
+// 개인과 개인사업자가 쓰는 앱이라 법인세·관세보다 먼저 보여 준다.
+const COMMON_LAWS = new Set(["소득세법", "부가가치세법", "조세특례제한법"]);
+
 function cleanQuery(value: string): string[] {
   return value
     .toLowerCase()
@@ -172,6 +186,7 @@ export async function searchLawCorpus(
         else if (documentHaystack.includes(token)) score += 2;
         else score += 1;
       }
+      if (COMMON_LAWS.has(document.baseTitle)) score += 10;
       matches.push({
         documentId: document.id,
         lawId: document.lawId,

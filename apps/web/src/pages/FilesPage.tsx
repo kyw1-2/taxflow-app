@@ -349,6 +349,11 @@ export function CashEntry({ onClose }: { onClose: () => void }) {
   </Sheet>;
 }
 
+function MonthSum({ sum }: { sum?: { sale: number; purchase: number } }) {
+  if (!sum) return null;
+  return <p>{[sum.sale && `판 돈 ${won(sum.sale)}`, sum.purchase && `업무에 쓴 돈 ${won(sum.purchase)}`].filter(Boolean).map(text => <span key={text as string}>{text}</span>)}</p>;
+}
+
 function Entries() {
   const { box } = useBox();
   const { business: book } = box;
@@ -385,29 +390,42 @@ function Entries() {
   const months = useMemo(() => {
     const cash = homeCashMonths(book.entries);
     const groups = new Map<string, Entry[]>();
+    const sums = new Map<string, { sale: number; purchase: number }>();
+    const monthOfEntry = (entry: Entry) => entry.dateMissing ? "거래일 미확인" : monthOf(entry.date);
+    // 계산에 들어간 거래만 더한다. 확인 전이거나 겹치거나 개인용인 줄은 뺀다.
+    for (const entry of list) {
+      if (entry.check || (entry.direction === "purchase" && entry.use !== "business")) continue;
+      const sum = sums.get(monthOfEntry(entry)) ?? { sale: 0, purchase: 0 };
+      sum[entry.direction] += entry.total;
+      sums.set(monthOfEntry(entry), sum);
+    }
     for (const entry of list.slice(0, limit)) {
-      const month = entry.dateMissing ? "거래일 미확인" : monthOf(entry.date);
+      const month = monthOfEntry(entry);
       const group = groups.get(month);
       if (group) group.push(entry);
       else groups.set(month, [entry]);
     }
     return [...groups].map(([month, entries]) => <section className="card month" key={month}>
-      <h2>{month}</h2>
+      <header>
+        <h2>{month}</h2>
+        <MonthSum sum={sums.get(month)} />
+      </header>
       <ul className="rows">
         {entries.map(entry => <EntryRow key={entry.id} entry={entry} year={book.period.year} inCash={inHomeCash(entry,cash)}
           deductible={general ? vatStatus(entry, book).ok : null} choose={choose} />)}
       </ul>
     </section>);
   }, [book, general, list, limit, choose]);
+  const reviews = useMemo(() => book.entries.filter(needsReview).length, [book]);
   const extra = show === "simple_receipt" ? "간이영수증" : show === "asset" ? "장비·비품" : null;
   return (
     <>
       <div className="filters">
         <label className="search"><Search size={20} aria-hidden /><input type="search" aria-label="거래 찾기" placeholder="거래처, 분류, 금액" value={query} onChange={(event) => { setQuery(event.target.value); setLimit(STEP); }} /></label>
-        <div className="chips" role="group" aria-label="골라 보기">
+        <div className="chips wrap" role="group" aria-label="골라 보기">
           {extra && <button type="button" className="chip" aria-pressed>{extra}</button>}
           {filters.map((item) => (
-            <button key={item.value} type="button" className="chip" aria-pressed={show === item.value} onClick={() => { setLimit(STEP); setParams(item.value === "all" ? {} : { show: item.value }, { replace: true }); }}>{item.label}</button>
+            <button key={item.value} type="button" className="chip" aria-pressed={show === item.value} onClick={() => { setLimit(STEP); setParams(item.value === "all" ? {} : { show: item.value }, { replace: true }); }}>{item.label}{item.value === "review" && reviews > 0 && <b className="count">{reviews}</b>}</button>
           ))}
         </div>
       </div>
@@ -538,7 +556,7 @@ function PersonalItems() {
   }), [items, statuses, start]);
   return (
     <>
-      <div className="chips" role="group" aria-label="골라 보기">
+      <div className="chips wrap" role="group" aria-label="골라 보기">
         <button type="button" className="chip" aria-pressed={!review} onClick={() => setParams({})}>전체</button>
         <button type="button" className="chip" aria-pressed={review} onClick={() => setParams({ show: "review" })}>원본 확인</button>
       </div>

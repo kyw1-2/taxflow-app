@@ -37,7 +37,7 @@ import { version } from "../package.json";
 import { renderExcel } from "./excel";
 import { type FormId, FORM_FILES, renderAllForms, renderForm } from "./forms-pdf";
 import { downloadTask, HometaxError, hometaxView, keepLocked, loadHometax, receive, setHometax } from "./hometax";
-import { getArticle, getCorpusMetadata, searchLawCorpus } from "./law-corpus";
+import { getArticle, getCorpusMetadata, legalWords, searchLawCorpus } from "./law-corpus";
 import { getNtsQaMetadata, searchNtsQa } from "./nts-qa";
 import { closeOcr, ocrName } from "./read";
 import {
@@ -571,8 +571,9 @@ export async function buildServer(): Promise<FastifyInstance> {
     const { q = "" } = request.query as { q?: string };
     const query = q.trim().slice(0, 100);
     if (!query) return { law: [], qa: [] };
-    const [law, qa] = await Promise.all([searchLawCorpus(query, { limit: 12 }), searchNtsQa(query, { limit: 8 })]);
-    return { law: law.results, qa: qa.results };
+    const legal = legalWords(query);
+    const [law, qa] = await Promise.all([searchLawCorpus(legal, { limit: 12 }), searchNtsQa(legal, { limit: 8 })]);
+    return { law: law.results, qa: qa.results, ...(legal !== query && { legal }) };
   });
   app.get("/api/article", async (request) => {
     const { law = "", article = "" } = request.query as { law?: string; article?: string };

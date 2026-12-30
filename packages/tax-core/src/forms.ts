@@ -239,7 +239,7 @@ export function businessForms(book: Book): FormView[] {
     .filter((key) => !profile[key])
     .map((key) => ({ key, label: PROFILE_LABEL[key], kind: "profile" as const }));
   const asks = book.entries.filter((entry) => entry.use === "ask" && inScope(entry, book)).length;
-  const review: Missing[] = asks ? [{ key: "review", label: `업무용인지 고를 지출 ${asks}건`, kind: "review" }] : [];
+  const review: Missing[] = asks ? [{ key: "review", label: `이번 신고 기간에 업무용인지 고를 지출 ${asks}건`, kind: "review" }] : [];
   const sales = vat.gifts.count > 0 || book.entries.some((entry) => entry.direction === "sale" && inScope(entry, book));
   const noSales: Missing[] = sales ? [] : [{ key: "sales", label: "매출 자료(카드 매출, 세금계산서)", kind: "upload" }];
   const forms: FormView[] = [];
@@ -343,7 +343,7 @@ export function businessForms(book: Book): FormView[] {
   const ledger = ledgerLines(book);
   const balance = income.revenue - income.expenseTotal;
   const yearAsks = book.entries.filter((entry) => !entry.check && entry.use === "ask" && entry.date.startsWith(`${year}-`)).length;
-  const yearReview: Missing[] = yearAsks ? [{ key: "review", label: `업무용인지 고를 지출 ${yearAsks}건`, kind: "review" }] : [];
+  const yearReview: Missing[] = yearAsks ? [{ key: "review", label: `${year}년에 업무용인지 고를 지출 ${yearAsks}건`, kind: "review" }] : [];
   forms.push({
     id: "ledger",
     title: "간편장부 소득금액계산서·비용명세서",

@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from "react";
+import { useState } from "react";
 import { ExternalLink, Search } from "lucide-react";
 import { toast } from "sonner";
 import { call } from "../lib/box";
@@ -7,23 +7,34 @@ import { ArticleSheet, articleTitle } from "../ui/savings";
 interface Law { documentTitle: string; key: string; heading: string; snippet: string }
 interface Answer { id: string; title: string; docNo: string; registeredAt: string; snippet: string; sourceUrl: string }
 
+interface Found { law: Law[]; qa: Answer[]; legal?: string }
+
+const EXAMPLES = ["접대비", "차량 유지비", "월세 세액공제", "인적공제", "간이영수증", "노란우산"];
+
 export function LawPage() {
   const [query, setQuery] = useState("");
-  const [found, setFound] = useState<{ law: Law[]; qa: Answer[] } | null>(null);
+  const [found, setFound] = useState<Found | null>(null);
   const [open, setOpen] = useState<Law | null>(null);
-  const search = (event: FormEvent) => {
-    event.preventDefault();
-    if (!query.trim()) return;
-    call<{ law: Law[]; qa: Answer[] }>("GET", `/api/law?${new URLSearchParams({ q: query })}`).then(setFound, (error: Error) => toast.error(error.message));
+  const [asked, setAsked] = useState("");
+  const search = (text: string) => {
+    const q = text.trim();
+    if (!q) return;
+    setQuery(q);
+    call<Found>("GET", `/api/law?${new URLSearchParams({ q })}`).then(result => { setFound(result); setAsked(q); }, (error: Error) => toast.error(error.message));
   };
+  const none = found && found.law.length + found.qa.length === 0;
   return (
     <div className="page">
       <header className="page-head"><h1>세법 조문과 국세청 답변 찾기</h1></header>
-      <form className="inline-form" onSubmit={search} role="search">
+      <form className="inline-form law-search" onSubmit={event => { event.preventDefault(); search(query); }} role="search">
         <label className="search"><Search size={20} aria-hidden /><input type="search" aria-label="찾을 말" placeholder="예: 접대비 매입세액" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
         <button className="button" type="submit">찾기</button>
       </form>
-      {found && found.law.length + found.qa.length === 0 && <p className="nothing">맞는 내용이 없어요. 낱말을 줄여서 다시 찾아 보세요.</p>}
+      {found?.legal && !none && <p role="status">법에 적힌 말로 바꿔 찾았어요: {found.legal}</p>}
+      {none && <p role="status">‘{asked}’에 맞는 내용이 없어요. 낱말을 줄이거나 아래 말로 찾아 보세요.</p>}
+      {(!found || none) && <div className="chips wrap" role="group" aria-label="자주 찾는 말">
+        {EXAMPLES.map(text => <button type="button" className="chip" key={text} onClick={() => search(text)}>{text}</button>)}
+      </div>}
       {found && found.law.length > 0 && (
         <section className="card">
           <h2>법 조문</h2>

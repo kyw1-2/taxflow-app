@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronRight, Copy, Download, FileArchive, FileSpreadsheet, Plus, Printer } from "lucide-react";
+import { Check, ChevronRight, Copy, Download, ExternalLink, FileArchive, FileSpreadsheet, Plus, Printer } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { type FormView, type Missing, businessFilings, businessForms, businessMaterials, materialPeriod, needsCheck, periodLabel, periodRange, personalForms, personalMaterials } from "@taxflow/tax-core";
@@ -210,13 +210,15 @@ function FilingPath({ form }: { form: FormView }) {
   if (form.estimateOnly) return null;
   const route = routes[form.id];
   if (!route) return <p className="note">{form.where}</p>;
-  return <p className="filing-path">
+  return <><p className="filing-path">
     <b>홈택스</b> → {route[0]}{form.id === "deduction" && " (회사에서 간편제출을 쓰는 경우)"}{" "}
     <a className="text-link" href={route[1]} target="_blank" rel="noreferrer">국세청 안내</a>
-  </p>;
+  </p>
+  <a className="button weak" href="https://hometax.go.kr" target="_blank" rel="noreferrer">홈택스 열기<ExternalLink size={18} aria-hidden /></a>
+  {form.id !== "deduction" && <p className="note">홈택스는 PDF를 신고서로 받지 않아요. 아래 숫자를 복사해 홈택스 칸에 붙여 넣으세요.</p>}</>;
 }
 
-function Detail({ form, stamp, missing, hasReport }: { form: FormView; stamp: string; missing: Missing[]; hasReport: boolean }) {
+function Detail({ forms, form, stamp, missing, hasReport }: { forms: FormView[]; form: FormView; stamp: string; missing: Missing[]; hasReport: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const url = `/api/forms/${form.id}.pdf`;
   const kind = deadlineKind(form.id);
@@ -254,6 +256,7 @@ function Detail({ form, stamp, missing, hasReport }: { form: FormView; stamp: st
           <a className="button big quiet" href={`${url}?download=1`}><Download size={20} aria-hidden /> PDF 받기</a>
           <a className="button big quiet only-small" href={url} target="_blank" rel="noreferrer">서식 보기</a>
         </div>}
+        <Downloads forms={forms} />
         {form.lines.length > 0 && <Lines key={stamp} form={form} />}
         {form.notes.length > 0 && <ul className="card notes" tabIndex={-1}>{form.notes.map((note) => <li key={note}>{note}</li>)}</ul>}
       </div>
@@ -268,12 +271,18 @@ function Detail({ form, stamp, missing, hasReport }: { form: FormView; stamp: st
 function Downloads({ forms }: { forms: FormView[] }) {
   const pdf = forms.filter(item => !item.estimateOnly).length;
   return <div className="form-downloads" role="group" aria-label="지금 장부 내려받기">
-    {pdf > 0 && <a className="button quiet" href="/api/forms.pdf?download=1" aria-label="신고서 PDF 모두 받기"><Download size={18} aria-hidden />{pdf > 1 ? "전체 PDF" : "신고서 PDF"}</a>}
+    {pdf > 1 && <a className="button quiet" href="/api/forms.pdf?download=1" aria-label="신고서 PDF 모두 받기"><Download size={18} aria-hidden />전체 PDF</a>}
     <a className="button quiet" href="/api/export.xlsx" aria-label="장부·계산 엑셀로 받기"><FileSpreadsheet size={18} aria-hidden />엑셀</a>
     <a className="button quiet" href="/api/bundle.zip" title={`엑셀${pdf ? " · 신고서 PDF" : ""} · 월별 원본`}
       aria-label={`세무사용 묶음 받기 · 엑셀${pdf ? ", 신고서 PDF" : ""}, 월별 원본`}><FileArchive size={18} aria-hidden />세무사용 묶음</a>
   </div>;
 }
+
+// 공식 이름은 아래 카드에 그대로 있다. 고르는 줄에서는 한눈에 다 보이는 것이 먼저다.
+const TAB: Record<string, string> = {
+  vat: "부가세", "vat-simple": "부가세", "sales-invoices": "매출 세금계산서", "purchase-invoices": "매입 세금계산서", "card-slips": "카드·현금영수증",
+  "exempt-status": "사업장현황", income: "종합소득세", "income-simple": "종합소득세", ledger: "간편장부", deduction: "연말정산",
+};
 
 export function FormsPage() {
   const { box } = useBox();
@@ -289,12 +298,6 @@ export function FormsPage() {
     return main && main !== list[0] ? [main, ...list.filter(item => item !== main)] : list;
   }, [box]);
   const form = forms.find((item) => item.id === id) ?? forms[0];
-  const activeTab = useRef<HTMLAnchorElement>(null);
-  useEffect(() => {
-    const tab = activeTab.current;
-    const strip = tab?.parentElement;
-    if (tab && strip && strip.scrollWidth > strip.clientWidth) tab.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [form?.id, forms.length]);
   // 값이 바뀔 때만 미리보기를 다시 그린다.
   const [stamp, setStamp] = useState("0");
   const seen = useRef(box);
@@ -309,13 +312,10 @@ export function FormsPage() {
   return (
     <div className="page wide filing-page">
       {hasReport && <UploadReportCard />}
-      <div className="form-bar">
-      {forms.length > 1 && <nav className="chips form-tabs" aria-label="신고서 고르기">
-        {forms.map((item) => <Link key={item.id} to={`/forms/${item.id}`} replace className="chip" ref={item.id === form.id ? activeTab : null} aria-current={item.id === form.id ? "page" : undefined}>{item.title}</Link>)}
+      {forms.length > 1 && <nav className="chips wrap form-tabs" aria-label="신고서 고르기">
+        {forms.map((item) => <Link key={item.id} to={`/forms/${item.id}`} replace className="chip" title={item.title} aria-current={item.id === form.id ? "page" : undefined}>{TAB[item.id] ?? item.title}</Link>)}
       </nav>}
-      <Downloads forms={forms} />
-      </div>
-      <Detail key={form.id} form={form} stamp={stamp} missing={fields} hasReport={hasReport} />
+      <Detail key={form.id} forms={forms} form={form} stamp={stamp} missing={fields} hasReport={hasReport} />
     </div>
   );
 }

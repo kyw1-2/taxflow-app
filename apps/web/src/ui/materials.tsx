@@ -57,6 +57,13 @@ function WantedList({ list }: { list: Wanted[] }) {
   </li>)}</ul>;
 }
 
+/** 이 기간에 받을 자료를 모두 받았는지. 다 받았으면 받는 방법을 다시 설명하지 않는다. */
+export function allReceived(box: Box) {
+  const todo = (box.mode === "personal" ? personalMaterials(box.personal, box.today) : businessMaterials(box.business, box.today)).filter(m => m.state !== "done");
+  const { list } = wanted(box, todo);
+  return !todo.length && list.length > 0 && list.every(item => item.done);
+}
+
 export function Materials({ standalone = false }: { standalone?: boolean }) {
   const { box, act } = useBox();
   const { hash } = useLocation();
@@ -72,8 +79,8 @@ export function Materials({ standalone = false }: { standalone?: boolean }) {
     setSaving(false);
   };
   if (!todo.length && !receive?.list.length) return null;
-  if (!todo.length && receive && receive.list.length > 1 && receive.list.every(item => item.done)) {
-    return <p className="wanted-all"><CheckCircle2 size={20} aria-hidden />{receive.period} · 자료 {receive.list.length}가지 받음</p>;
+  if (receive && allReceived(box)) {
+    return <p className="wanted-all"><CheckCircle2 size={20} aria-hidden />{receive.period} · {receive.list.length > 1 ? `자료 ${receive.list.length}가지` : receive.list[0]!.title} 받음</p>;
   }
   return <section className={standalone ? "card materials" : "materials"} aria-label="신고 자료">
     <h2>받을 자료</h2>

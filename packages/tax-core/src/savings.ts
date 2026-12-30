@@ -101,7 +101,7 @@ export function buildQuestions(book: Book): Question[] {
       amount: vehicles.reduce((acc, entry) => acc + entry.total, 0),
       options: [
         { label: "일반 승용차", value: "passenger" },
-        { label: "경차·화물·9인승↑", value: "deductible" },
+        { label: "경차·화물차·9인승 이상", value: "deductible" },
       ],
     });
   }
@@ -169,7 +169,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
   if (asks.length > 0) {
     list.push({
       id: "review",
-      title: `업무용인지 고르기 · ${asks.length}건`,
+      title: `${year}년 지출 ${asks.length}건 업무용인지 고르기`,
       why: !general ? "모두 업무용으로 골랐을 때 연간 세금 차이예요." : "식당·마트처럼 이름만으로 알 수 없는 지출이에요. 현재 분류 그대로 모두 업무용일 때의 연간 소득세와 이번 기 부가세 차액이에요.",
       amount: purchaseGain(asks, { use: "business" }),
       state: "todo",
@@ -282,7 +282,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
         amount: pensionCut,
         state: "todo",
         action: { type: "answer", key: pensionRoom + savings > PENSION_SAVINGS_CAP ? "retirementPension" : "pensionSavings" },
-        steps: [`IRP에 ${won(pensionRoom)} 더 넣은 경우예요. 올해 합계액을 적어 주세요.`, `연금저축은 ${won(PENSION_SAVINGS_CAP)}, IRP까지 합쳐 ${won(PENSION_TOTAL_CAP)}이 한도예요.`, `12월 31일까지 넣어야 해요 (${wait(left)}).`, "55세 이후 연금으로 받을 돈이라 중간에 빼면 불리해요."],
+        steps: [`IRP에 ${short(pensionRoom)} 더 넣은 경우예요. 올해 합계액을 적어 주세요.`, `연금저축은 ${short(PENSION_SAVINGS_CAP)}, IRP까지 합쳐 ${short(PENSION_TOTAL_CAP)}이 한도예요.`, `12월 31일까지 넣어야 해요 (${wait(left)}).`, "55세 이후 연금으로 받을 돈이라 중간에 빼면 불리해요."],
         basis: [basis(INCOME, "제59조의3")],
         deadline: yearEnd,
       });

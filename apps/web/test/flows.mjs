@@ -250,7 +250,9 @@ export async function downloads({ page, base, state, seed, look }) {
     const group = page.getByRole("group", { name: "지금 장부 내려받기" });
     await group.waitFor();
     assert.deepEqual(await group.locator("a").evaluateAll(links => links.map(a => a.getAttribute("href"))),
-      ["/api/forms.pdf?download=1", "/api/export.xlsx", "/api/bundle.zip"]);
+      [...(mode === "business" ? ["/api/forms.pdf?download=1"] : []), "/api/export.xlsx", "/api/bundle.zip"]);
+    // 신고서가 하나면 ‘PDF 받기’와 같은 파일이라 두 번 보이지 않는다.
+    await page.getByRole("link", { name: "PDF 받기" }).waitFor();
     await look(`downloads-${mode}`, group);
     const [bundle] = await Promise.all([page.waitForEvent("download"), group.getByRole("link", { name: /세무사용 묶음/ }).click()]);
     assert.match(bundle.suggestedFilename(), /\.zip$/);
@@ -1218,4 +1220,38 @@ export async function receiveUndo({page, base, seed, api, downloads}) {
     await field.waitFor({state:"hidden"});
     assert.deepEqual((await api("/api/state")).business.docs.map(d=>d.name),["잠금.xlsx"]);
   } finally {await configure({on:false,folder:downloads});}
+}
+
+/** 홈에서 신고 기간을 바꾸고, 신고서 이름과 세법 찾기를 한눈에 쓴다. */
+export async function everyday({ page, base, state, seed, look }) {
+  const { createDemoBook } = await import("@taxflow/tax-core");
+  state.mode = "business";
+  state.business = createDemoBook("2026-12-20");
+  await seed();
+  await page.goto(base);
+  const period = page.getByLabel("신고할 기간");
+  assert.equal(await period.inputValue(), "2026-2");
+  await period.selectOption("2026-1");
+  await page.locator(".hero").getByText("1월 1일~6월 30일").waitFor();
+  await period.selectOption("2026-2");
+  await page.locator(".hero").getByText("7월 1일~12월 31일").waitFor();
+  await look("everyday-home");
+  await page.goto(`${base}/files`);
+  await page.getByRole("button", { name: /^확인할 것 ?\d+$/ }).waitFor();
+  await page.locator(".month header").first().getByText(/판 돈 [\d,]+원/).waitFor();
+  await page.goto(`${base}/forms`);
+  assert.ok(await page.locator(".form-tabs a").evaluateAll(tabs => tabs.length > 3 && tabs.every(tab => {
+    const { left, right } = tab.getBoundingClientRect();
+    return left >= 0 && right <= innerWidth;
+  })));
+  assert.equal(await page.getByRole("link", { name: "홈택스 열기" }).getAttribute("href"), "https://hometax.go.kr");
+  await page.goto(`${base}/law`);
+  await page.getByRole("button", { name: "접대비" }).click();
+  await page.getByText("법에 적힌 말로 바꿔 찾았어요: 기업업무추진비").waitFor();
+  await page.getByText(/소득세법 제35조/).waitFor();
+  await page.getByRole("searchbox").fill("없는말없는말");
+  await page.keyboard.press("Enter");
+  await page.getByText(/맞는 내용이 없어요/).waitFor();
+  await page.getByRole("button", { name: "노란우산" }).waitFor();
+  await look("everyday-law");
 }

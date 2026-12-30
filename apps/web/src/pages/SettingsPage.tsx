@@ -14,6 +14,9 @@ const PROFILE: { key: keyof Profile; label: string; type?: "date" | "email" | "t
   { key: "openDate", label: "개업일", type: "date" }, { key: "address", label: "사업장 주소", wide: true }, { key: "bizType", label: "업태" }, { key: "bizItem", label: "종목" },
   { key: "industryCode", label: "업종코드", hint: "홈택스에서 '기준·단순경비율' 검색으로 찾을 수 있어요." }, { key: "phone", label: "사업장 전화", type: "tel" }, { key: "mobile", label: "휴대전화", type: "tel" }, { key: "email", label: "이메일", type: "email", wide: true },
 ];
+const PLACEHOLDER: Partial<Record<keyof Profile, string>> = {
+  bizNo: "숫자 10자리", bizType: "예: 음식점업", bizItem: "예: 커피 전문점", industryCode: "숫자 6자리", phone: "예: 02-123-4567", mobile: "예: 010-1234-5678", email: "예: name@example.com",
+};
 const MONEY: { key: keyof Answers; label: string }[] = [
   { key: "vatPrepaid", label: "미리 낸 부가세 (예정고지)" }, { key: "incomePrepaid", label: "미리 낸 소득세 (중간예납)" }, { key: "nationalPension", label: "국민연금" }, { key: "healthInsurance", label: "건강보험료" },
   { key: "yellowUmbrella", label: "노란우산" }, { key: "pensionSavings", label: "연금저축" }, { key: "retirementPension", label: "IRP" },
@@ -23,10 +26,10 @@ const COUNT: [string, string][] = Array.from({ length: 21 }, (_, n) => [String(n
 function Count({ label, value, onChange }: { label: string; value: number | null; onChange: (value: number) => void }) {
   return <Choice label={label} value={value === null ? null : String(value)} options={COUNT} onChange={v => onChange(Number(v))} />;
 }
-function Choice({ label, value, options, onChange }: { label: string; value: string | null; options: [string, string][]; onChange: (value: string) => void }) {
+function Choice({ label, value, options, onChange, wide }: { wide?: boolean; label: string; value: string | null; options: [string, string][]; onChange: (value: string) => void }) {
   const selected = options.find(([key]) => key === value)?.[1];
   return (
-    <label className="field">
+    <label className={wide ? "field long" : "field"}>
       <span>{label}</span>
       <select value={value ?? ""} onChange={(event) => onChange(event.target.value)}>
         {value === null && <option value="" disabled>고르세요</option>}
@@ -59,11 +62,7 @@ function BusinessSettings() {
           <Choice label="연도" value={String(period.year)} options={years.map((year) => [String(year), `${year}년`])} onChange={(year) => void act("PATCH", "/api/period", { year: Number(year) })} />
           {general && <Choice label="부가세 기간" value={String(period.half)} options={[["1", "상반기 (1~6월)"], ["2", "하반기 (7~12월)"]]} onChange={(half) => void act("PATCH", "/api/period", { half: Number(half) })} />}
           <Choice label="과세유형" value={profile.taxpayer} options={[["general", "일반과세자"], ["simplified", "간이과세자"], ["exempt", "면세사업자"]]} onChange={(taxpayer) => void act("PATCH", "/api/profile", { taxpayer })} />
-          {general && <Field key={periodLabel(period)} label="부가세 확정 전자신고일" type="date" value={filingDate ?? ""}
-            hint="비우면 정기 신고 기한을 써요. 기한이 지났다면 연장 승인을 받은 경우만 적으세요. 기한후·수정신고는 제외해요."
-            onSave={(date) => act("PATCH", "/api/vat-filing-date", { ...period, date })} />}
         </div>
-        {general && filingDate && <button type="button" className="text-link" onClick={() => void act("PATCH", "/api/vat-filing-date", { ...period, date: null })}>정기 기한 기준으로 되돌리기</button>}
         <p role="status">{FILING_GUIDE[profile.taxpayer]}</p>
         <p className="note">과세유형은 사업자등록증 제목 바로 아래 괄호 안에 있어요. 등록증을 올리면 사업자 정보도 함께 채워요.</p>
         <button type="button" className="button quiet" disabled={!!busy} onClick={pick}>{progress || "사업자등록증 올리기"}</button>
@@ -71,8 +70,8 @@ function BusinessSettings() {
       </section>
       <section className="card">
         <h2>사업자 정보</h2>
-        <div className="grid tight">
-          {PROFILE.map(({ key, label, type, hint, wide }) => <Field key={key} label={label} type={type} hint={hint} wide={wide} value={profile[key]} onSave={(value) => act("PATCH", "/api/profile", { [key]: value })} />)}
+        <div className="grid tight pair">
+          {PROFILE.map(({ key, label, type, hint, wide }) => <Field key={key} placeholder={PLACEHOLDER[key]} label={label} type={type} hint={hint} wide={wide} value={profile[key]} onSave={(value) => act("PATCH", "/api/profile", { [key]: value })} />)}
         </div>
       </section>
       <section className="card">
@@ -84,8 +83,12 @@ function BusinessSettings() {
           {MONEY.filter(({ key }) => general || key !== "vatPrepaid").map(({ key, label }) => <Field key={key} label={label} money value={answers[key] === null ? "" : comma(answers[key] as number)} onSave={(value) => act("PATCH", "/api/answers", { [key]: toNumber(value) })} />)}
           <Choice label="직접 전자신고 예정" value={String(answers.selfFiling !== false)} options={YES} onChange={(value) => answer({ selfFiling: value === "true" })} />
           {general && <Choice label="카드 공제 대상 업종·직전 연도 공급가액 10억원 이하" value={answers.consumerFacing === null ? null : String(answers.consumerFacing)} options={YES} onChange={(value) => answer({ consumerFacing: value === "true" })} />}
-          {general && <Choice label="업무에 쓰는 차" value={answers.vehicle} options={[["passenger", "일반 승용차"], ["deductible", "경차·화물차·9인승 이상"]]} onChange={(vehicle) => answer({ vehicle: vehicle as Answers["vehicle"] })} />}
+          {general && <Choice wide label="업무에 쓰는 차" value={answers.vehicle} options={[["passenger", "일반 승용차"], ["deductible", "경차·화물차·9인승 이상"]]} onChange={(vehicle) => answer({ vehicle: vehicle as Answers["vehicle"] })} />}
+          {general && <Field label="부가세 확정 전자신고일" type="date" value={filingDate ?? ""}
+            hint="비우면 정기 신고 기한을 써요. 기한이 지났다면 연장 승인을 받은 경우만 적으세요. 기한후·수정신고는 제외해요."
+            onSave={(date) => act("PATCH", "/api/vat-filing-date", { ...period, date })} />}
         </div>
+        {general && filingDate && <button type="button" className="text-link" onClick={() => void act("PATCH", "/api/vat-filing-date", { ...period, date: null })}>정기 기한 기준으로 되돌리기</button>}
       </section>
     </>
   );
@@ -125,8 +128,8 @@ function PersonalSettings() {
           <Choice label={`${year}년에 태어나거나 입양한 아이`} value={answers.newborn === null ? null : String(answers.newborn)} options={[["0", "없음"], ["1", "첫째"], ["2", "둘째"], ["3", "셋째 이상"]]} onChange={(value) => answer({ newborn: Number(value) })} />
           {count("parents", "소득이 적은 60세 이상 부모님")}{count("seniors", "그중 70세 이상")}{count("disabled", "가족 중 장애인")}
           {year >= 2024 && year <= 2026 && flag("married", `${year}년 혼인신고 · 생애 첫 혼인공제`)}{flag("noHouse", "집 없는 세대의 세대주")}
-          <Choice label="중소기업 취업" value={answers.smallCompany} options={[["youth", "34세 이하에 입사"], ["other", "60세 이상·장애인·경력단절"], ["no", "아니요"]]} onChange={(value) => answer({ smallCompany: value as PersonalAnswers["smallCompany"] })} />
-          {freelance && <Choice label="하는 일" value={answers.freelanceCode} options={FREELANCE_CODES.map((item) => [item.code, item.label])} onChange={(freelanceCode) => answer({ freelanceCode })} />}
+          <Choice wide label="중소기업 취업" value={answers.smallCompany} options={[["youth", "34세 이하에 입사"], ["other", "60세 이상·장애인·경력단절"], ["no", "아니요"]]} onChange={(value) => answer({ smallCompany: value as PersonalAnswers["smallCompany"] })} />
+          {freelance && <Choice wide label="하는 일" value={answers.freelanceCode} options={FREELANCE_CODES.map((item) => [item.code, item.label])} onChange={(freelanceCode) => answer({ freelanceCode })} />}
           {freelance && flag("bigFreelance", `${year - 1}년 3.3% 수입이 3,600만원 이상`)}
         </div>
       </section>
