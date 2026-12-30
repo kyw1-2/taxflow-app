@@ -72,7 +72,7 @@ export function BoxProvider({ children }: { children: ReactNode }) {
   const act = useCallback<BoxContext["act"]>(async (method, url, body, done) => {
     try {
       const shown = latest.current!;
-      if (["/api/mode", "/api/clear", "/api/demo"].includes(url)) await reading.current;
+      if (["/api/mode", "/api/clear", "/api/demo", "/api/restore"].includes(url)) await reading.current;
       await enqueue(async (current, update) => {
         const period = current.business.period;
         if (current.mode !== shown.mode && url !== "/api/mode") throw new Error("장부가 바뀌어 저장하지 않았어요.");

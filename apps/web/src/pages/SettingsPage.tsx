@@ -1,8 +1,9 @@
-import { useState } from "react";
-import { ChevronRight } from "lucide-react";
+import { useRef, useState } from "react";
+import { ChevronRight, Download, Upload } from "lucide-react";
 import { Link } from "react-router-dom";
 import { type Answers, type PersonalAnswers, type Profile, childCutoff, FREELANCE_CODES, periodLabel, yearPays } from "@taxflow/tax-core";
-import { useBox } from "../lib/box";
+import { useBox, useUndo } from "../lib/box";
+import { useUpload } from "../lib/upload";
 import { comma, personalYears, toNumber } from "../lib/format";
 import { Field } from "../ui/base";
 
@@ -128,16 +129,52 @@ function PersonalSettings() {
   );
 }
 
+function Transfer({ onRestore }: { onRestore: () => void }) {
+  const { box, act } = useBox();
+  const { busy, dismiss } = useUpload();
+  const undo = useUndo();
+  const file = useRef<HTMLInputElement>(null);
+  const [restoring, setRestoring] = useState(false);
+  const restore = async (backup: File) => {
+    const body = new FormData();
+    body.append("file", backup);
+    setRestoring(true);
+    if (await act("POST", "/api/restore", body)) {
+      dismiss();
+      onRestore();
+      undo("백업한 장부를 넣었어요");
+    }
+    setRestoring(false);
+  };
+  return <section className="block" aria-label="장부 옮기기">
+    <h2>장부 옮기기</h2>
+    <p className="note">현재 {box.mode === "personal" ? "개인" : "사업자"} 장부와 원본을 ZIP으로 받아요. 백업을 넣으면 지금 장부가 바뀌어요.</p>
+    <div className="form-actions">
+      <a className="button quiet" href="/api/backup.zip" download><Download size={18} aria-hidden />백업 받기</a>
+      <button type="button" className="button quiet" disabled={restoring || !!busy} onClick={() => file.current?.click()}>
+        <Upload size={18} aria-hidden />{restoring ? "넣는 중" : "백업 넣기"}
+      </button>
+      <input type="file" accept=".zip" aria-label="장부 백업 파일" hidden ref={file} onChange={event => {
+        const backup = event.currentTarget.files?.[0];
+        event.currentTarget.value = "";
+        if (backup) void restore(backup);
+      }} />
+    </div>
+  </section>;
+}
+
 export function SettingsPage() {
   const { box, act } = useBox();
   const mode = box.mode!;
   const personal = mode === "personal";
   const book = personal ? box.personal : box.business;
   const [armed, setArmed] = useState(false);
+  const [revision, setRevision] = useState(0);
   return (
     <div className="page">
       <header className="page-head"><h1>{personal ? "개인" : "사업자"} 설정</h1></header>
-      {personal ? <PersonalSettings /> : <BusinessSettings />}
+      <Transfer onRestore={() => { setArmed(false); setRevision(n => n + 1); }} />
+      {personal ? <PersonalSettings key={revision} /> : <BusinessSettings key={revision} />}
       <section className="block">
         <h2>더 보기</h2>
         <ul className="link-rows"><li><Link to="/law"><span>세법 조문과 국세청 답변 찾기</span><ChevronRight size={20} aria-hidden /></Link></li></ul>

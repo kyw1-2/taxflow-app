@@ -1,5 +1,33 @@
 import assert from "node:assert/strict";
 
+export async function transfer({ page, base, state, look }) {
+  const original = state.business.profile.name;
+  await page.route("**/api/backup.zip", r => r.fulfill({ contentType: "application/zip", body: "synthetic archive" }));
+  await page.route("**/api/restore", route => {
+    assert.equal(route.request().method(), "POST");
+    assert.match(route.request().postDataBuffer().toString(), /name="file"; filename="backup.zip"/);
+    state.business.profile.name = "옮긴 가게";
+    return route.fulfill({ json: state });
+  });
+  await page.route("**/api/undo", route => {
+    state.business.profile.name = original;
+    return route.fulfill({ json: state });
+  });
+  await page.goto(`${base}/settings`);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "백업 받기" }).click()]);
+  assert.equal(download.suggestedFilename(), "backup.zip");
+  await look("transfer");
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "백업 넣기" }).click()]);
+  await chooser.setFiles({ name: "backup.zip", mimeType: "application/zip", buffer: Buffer.from("synthetic archive") });
+  const back = page.getByRole("button", { name: "되돌리기", exact: true });
+  await back.waitFor();
+  const name = page.getByLabel("상호", { exact: true });
+  assert.equal(await name.inputValue(), "옮긴 가게");
+  await back.click();
+  await page.getByText("되돌렸어요").waitFor();
+  assert.equal(await name.inputValue(), original);
+}
+
 export async function home({ page, base, state, look }) {
   await page.goto(base);
   await page.locator(".hero ~ details.more").waitFor();
