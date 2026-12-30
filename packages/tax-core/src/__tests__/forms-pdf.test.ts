@@ -257,3 +257,40 @@ it("수기 매출의 4번·총수입과 묶음 PDF 전 페이지를 개별 서�
   expect(businessForms(book).some(f=>f.id==="vat")).toBe(false);
   expect((await read("income",state))[1]!.at(395,280,421)).toBe("110000");
 },15000);
+
+it("제44호 본문과 3쪽 업종 명세에 두 반기가 한 번씩 들어간다", async () => {
+  const state = fresh(), b = state.business;
+  Object.assign(b.profile, { taxpayer: "simplified", bizType: "소매업", openDate: "2026-01-07", industryCode: "525101" });
+  b.entries.push(entry(1, { date: "2026-02-01", direction: "sale", evidence: "card", total: 33_000_000, supply: 30_000_000, vat: 3_000_000 }),
+    entry(2, { direction: "sale", evidence: "etc", total: 22_000_000, supply: 20_000_000, vat: 2_000_000 }),
+    entry(3, { total: 11_000_000, supply: 10_000_000, vat: 1_000_000 }));
+  const [one, three] = await read("vat-simple", state);
+  expect(one!.at(196)).toBe("2026171231");
+  expect(one!.at(379)).toBe("55000000825000");
+  expect(one!.at(603)).toBe("1100000055000");
+  expect(one!.at(836)).toBe("336000");
+  expect(three!.at(297)).toBe("33000000");
+  expect(three!.at(323)).toBe("22000000");
+  expect(three!.at(350)).toBe("55000000");
+  b.answers.taxpayerChanged = true;
+  await expect(renderForm("vat-simple", state)).rejects.toMatchObject({ statusCode: 400 });
+});
+
+it("제19호 결제수단과 제29호 매출·매입 갑을 연속번호 및 합계", async () => {
+  const state = fresh(), b = state.business;
+  b.profile.taxpayer = "exempt";
+  for (let i = 1; i <= 19; i++) for (const direction of ["purchase", "sale"] as const)
+    b.entries.push(entry(i, { direction, evidence: "invoice", supply: 100_000, vat: 0, total: 100_000 }));
+  b.entries.push(entry(20, { direction: "sale", evidence: "card", total: 800_000, date: "2026-03-05" }));
+  const [status] = await read("exempt-status", state);
+  expect(status!.at(518, 690, 802)).toBe("2700000");
+  expect(status!.at(650, 301, 381)).toBe("1900000");
+  expect(status!.at(650, 462, 604)).toBe("800000");
+  expect(status!.at(799, 343, 424)).toBe("1900000");
+  for (const sale of [true, false]) {
+    const pages = await read(sale ? "exempt-sales" : "exempt-purchases", state);
+    expect(pages).toHaveLength(3);
+    expect(pages[0]!.at(sale ? 555 : 637, sale ? 466 : 447)).toBe("1900000");
+    expect(pages[2]!.at(sale ? 352 : 397, 110, 172)).toBe("19");
+  }
+});

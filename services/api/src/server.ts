@@ -14,7 +14,7 @@ import {
   type DeductCategory,
   type Evidence,
   addManual, businessMaterials, personalMaterials, materialPeriod,
-  changeAnswers,
+  changeAnswers, changeProfile,
   periodRange,
   createBook,
   selectPersonalYear,
@@ -54,7 +54,7 @@ import {
   withWorkspace,
 } from "./store";
 import { ArchiveError, FILE_BYTES, members } from "./archive";
-import { backup, backupLimit, inheritLedger, readBackup } from "./transfer";
+import { backup, backupLimit, bundle, inheritLedger, readBackup } from "./transfer";
 import { type UploadResult, ingestFile, markRemoved, refreshTables } from "./upload";
 
 const WEB_DIST = process.env.TAXFLOW_WEB_DIST
@@ -83,6 +83,7 @@ const entrySchema = z.object({
   use: z.enum(["business", "personal"]), direction: z.enum(["sale", "purchase"]),
 }).partial();
 const answersSchema = z.object({
+  simpleVatPaid: money.nullable(), simpleIndustry: z.enum(["15", "20", "25", "30", "40"]), taxpayerChanged: z.boolean(),
   selfFiling: z.boolean(), children: count.nullable(), dependents: count.nullable(), pensionSavings: money.nullable(), retirementPension: money.nullable(),
   yellowUmbrella: money.nullable(), nationalPension: money.nullable(), healthInsurance: money.nullable(), incomePrepaid: money.nullable(),
   vatPrepaid: money.nullable(), consumerFacing: z.boolean().nullable(), vehicle: z.enum(["passenger", "deductible"]).nullable(),
@@ -334,8 +335,9 @@ export async function buildServer(): Promise<FastifyInstance> {
   app.patch("/api/vat-filing-date", (request, reply) =>
     change(request, reply, ({ business }) => {
       const body = parse(periodSchema.extend({ date: date.nullable() }), request.body);
-      if (body.date && body.date <= periodRange(body).end) throw new UserError("해당 반기가 끝난 뒤의 신고일을 입력해 주세요.");
-      const key = `${body.year}-${body.half}`;
+      const annual = business.profile.taxpayer === "simplified";
+      if (body.date && body.date <= (annual ? body.year + "-12-31" : periodRange(body).end)) throw new UserError("해당 반기가 끝난 뒤의 신고일을 입력해 주세요.");
+      const key = body.year + "-" + (annual ? "simplified" : body.half);
       business.vatFilingDates ??= {};
       if (body.date) business.vatFilingDates[key] = body.date;
       else delete business.vatFilingDates[key];
@@ -347,7 +349,7 @@ export async function buildServer(): Promise<FastifyInstance> {
         if (!isBizNo(patch.bizNo)) throw new UserError("사업자등록번호가 맞지 않아요. 숫자 10자리를 확인해 주세요.");
         patch.bizNo = formatBizNo(patch.bizNo);
       }
-      Object.assign(business.profile, patch);
+      changeProfile(business, patch);
     }));
   app.patch("/api/period", (request, reply) =>
     change(request, reply, ({ business }) => { selectPeriod(business, parse(periodSchema, request.body)); }));
@@ -445,6 +447,24 @@ export async function buildServer(): Promise<FastifyInstance> {
       if (mode === "personal") workspace.personal = createPersonalBook(todayKst());
       else workspace.business = createBook(todayKst());
     }));
+
+  app.get("/api/bundle.zip", async (request, reply) => {
+    const visitor = visitorOf(request, reply);
+    const workspace = await loadWorkspace(visitor);
+    const mode = selectedMode(workspace);
+    const book = workspace[mode];
+    // 기존 ZIP 스트림의 32비트 오프셋 범위를 지킨다.
+    if (book.docs.reduce((n, d) => n + d.size, 0) > 3 * 1024 ** 3) throw new UserError("원본이 너무 많아 한 파일로 묶지 못했어요.", 413);
+    const excel = await renderExcel(workspace);
+    const reports = [{ name: excel.name, data: excel.buffer }];
+    const forms = await renderAllForms(workspace);
+    if (forms) reports.push({ name: forms.name, data: Buffer.from(forms.bytes) });
+    const name = (mode === "personal" ? "개인" : "사업자") + " 세무 자료 " + todayKst() + ".zip";
+    return reply.header("Content-Type", "application/zip")
+      .header("Content-Disposition", `attachment; filename="taxflow-bundle.zip"; filename*=UTF-8''${encodeURIComponent(name)}`)
+      .header("Cache-Control", "no-store")
+      .send(Readable.from(bundle(visitor, book, reports), { objectMode: false }));
+  });
 
   app.get("/api/backup.zip", async (request, reply) => {
     const visitor = visitorOf(request, reply);

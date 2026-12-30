@@ -306,3 +306,30 @@ it("보관함끼리 같은 원본 번호도 분리하고 원본 폴더 밖은 �
   await expect(store.readOriginal(a,id)).rejects.toThrow();
   await expect(store.readOriginal(a,"../../"+b+"/originals/"+id)).rejects.toThrow();
 });
+
+it("세무사 묶음은 현재 장부 엑셀·신고서·거래월별 원본만 담는다", async () => {
+  await send("POST", "/api/mode", { mode: "business" });
+  await send("POST", "/api/clear", { mode: "business" });
+  await send("PATCH", "/api/period", { year: 2026, half: 1 });
+  await send("PATCH", "/api/profile", { taxpayer: "simplified", openDate: "2025-01-01" });
+  const state = await send("PATCH", "/api/answers", { simpleIndustry: "15" });
+  expect(state.json().business.answers.simpleIndustry).toBe("15");
+  const csv = table("2026-02-01,합성,50000000,5000000,55000000,12345678");
+  await sendFile("/api/documents", "매출.csv", csv);
+  expect((await send("GET", "/api/forms/vat-simple.pdf")).statusCode).toBe(200);
+  for (const mode of ["business", "personal"]) {
+    await send("POST", "/api/mode", { mode });
+    const reply = await send("GET", "/api/bundle.zip");
+    expect(reply.statusCode).toBe(200);
+    const zip = await JSZip.loadAsync(reply.rawPayload);
+    const names = Object.keys(zip.files);
+    expect(names.some(n => n.endsWith(".xlsx"))).toBe(true);
+    expect(names.some(n => n.includes("workspace.json"))).toBe(false);
+    const file = names.find(n => n.startsWith("원본/2026-02/") && n.endsWith("매출.csv"));
+    if (mode === "business") {
+      expect(await zip.file(file!)!.async("string")).toBe(csv);
+      const pdf = await zip.file(names.find(n => n.endsWith(".pdf"))!)!.async("uint8array");
+      expect((await PDFDocument.load(pdf)).getPageCount()).toBeGreaterThan(2);
+    } else expect(file).toBeUndefined();
+  }
+}, 15000);

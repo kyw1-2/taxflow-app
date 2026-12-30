@@ -21,7 +21,7 @@ export function giftDecision(book: Book, entry: Entry) {
     return hold("취득일과 실제 사용·증여일을 대조하세요.");
   if (gift.date < "2026-04-01" || gift.date > "2026-12-31") return hold("해당 공급일의 법령 판본을 확인하세요.");
   if (entry.direction !== "purchase" || entry.account !== "goods" || entry.use !== "business" || entry.check || entry.vat <= 0 ||
-      !vatStatus(entry, book).ok || !gift.deducted) return hold("과세사업용 재고의 당초 매입세액 공제 사실을 확인하세요.");
+    book.profile.taxpayer !== "general" || !vatStatus(entry, book).ok || !gift.deducted) return hold("과세사업용 재고의 당초 매입세액 공제 사실을 확인하세요.");
   if (gift.kind === "rental" && !gift.ownRisk)
     return hold("렌탈 가입 사은품을 본인 책임·계산으로 구입해 무상 지급했는지, 렌탈료에 포함됐는지 확인하세요.");
   if (!gift.ordinary || !["customer", "private", "rental"].includes(gift.kind))

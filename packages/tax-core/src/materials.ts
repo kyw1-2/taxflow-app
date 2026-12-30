@@ -15,12 +15,12 @@ export interface Material {
   skippable: boolean;
 }
 
-import { periodRange } from "./model";
+import { periodRange, vatKey } from "./model";
 import { yearPays } from "./personal";
 import { profileReady } from "./ledger";
 
 export const materialPeriod = (b: Book | PersonalBook) =>
-  "period" in b ? b.period.year + "-" + b.period.half : String(b.year);
+  "period" in b ? vatKey(b.profile.taxpayer, b.period) : String(b.year);
 
 function visible(book: Book | PersonalBook, list: Material[]) {
   const skipped = book.materialSkips?.[materialPeriod(book)] ?? [];
@@ -34,7 +34,8 @@ function item(id: string, title: string, why: string, how: string, state: Materi
 // 국세청 홈택스 이용 안내 nttSn=1509, 1347979. 바뀔 수 있는 상위 메뉴는 생략한다.
 const cardHow = "홈택스 → 사업용신용카드 → 매입세액 공제금액 조회에서 엑셀로 받으세요.";
 export function businessMaterials(book: Book, today: string): Material[] {
-  const {start, end} = periodRange(book.period);
+  const { start, end } = book.profile.taxpayer === "general" ? periodRange(book.period) :
+    { start: book.period.year + "-01-01", end: book.period.year + "-12-31" };
   const filed = book.vatFilingDates?.[materialPeriod(book)];
   const from = book.profile.openDate > start ? book.profile.openDate : start;
   if (from > today || from > end || (filed && filed <= today)) return [];
