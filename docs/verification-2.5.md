@@ -23,4 +23,4 @@
 
 ## 재현
 
-@@RUN@@
+2026-12-30 macOS에서 워크스페이스 3개 타입 검사, 38개 파일 451건, 웹 빌드, 화면 흐름 32개가 통과했다. macOS Vision과 Tesseract로 각각 `npm run smoke`를 끝까지 통과했다. 명령은 [v2.4.0 기록](verification-2.4.md#재현)과 같다.
