@@ -7,7 +7,7 @@ function family(book: PersonalBook) {
   const cutoff = childCutoff(book.year);
   const labels: Record<string, string> = {
     spouse: "소득이 적은 배우자", olderChildren: `자녀 · ${cutoff}년까지 출생`,
-    youngerChildren: `자녀 · ${cutoff + 1}년부터 출생`, parents: "60세 이상 부모님",
+    youngerChildren: `자녀 · ${cutoff + 1}년부터 출생`, parents: "소득이 적은 60세 이상 부모님",
     married: `${book.year}년 혼인신고 · 첫 공제`,
   };
   const answers = { ...book.answers, spouse: null, olderChildren: null, youngerChildren: null, parents: null, married: null };
@@ -34,10 +34,10 @@ export function FamilyCard({ close }: { close?: () => void }) {
   const [values, setValues] = useState(() => Object.fromEntries(fields.map(q => [q.key, personal.answers[q.key] ?? q.none])));
   const [busy, setBusy] = useState(false);
   const save = async (none: boolean) => {
-    const answers = none ? Object.fromEntries(fields.map(q => [q.key, q.none])) : { ...values };
+    const answers: Partial<PersonalBook["answers"]> = none ? Object.fromEntries(fields.map(q => [q.key, q.none])) : { ...values };
     // 인원 변경으로 더 이상 맞지 않는 추가 공제를 남기지 않는다.
     if (!answers.youngerChildren && personal.answers.newborn !== null) answers.newborn = null;
-    if ((personal.answers.seniors ?? 0) > answers.parents) answers.seniors = null;
+    if (answers.parents != null && (personal.answers.seniors ?? 0) > answers.parents) answers.seniors = null;
     setBusy(true);
     if (await act("PATCH", "/api/personal", { answers })) close?.();
     setBusy(false);
