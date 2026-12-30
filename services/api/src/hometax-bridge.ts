@@ -229,6 +229,31 @@ async function attachFile(cdp: Cdp, file: string) {
   return false;
 }
 
+/** 파일변환신고 화면이 새 탭으로 열리는 경우까지 포함해 열린 모든 홈택스 탭에서 파일 입력을 찾는다. */
+async function attachAcrossPages(file: string) {
+  const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json() as Array<{ type: string; url: string; webSocketDebuggerUrl?: string }>;
+  const pages = list.filter((item) => item.type === "page" && item.webSocketDebuggerUrl);
+  pages.sort((a, b) => Number(b.url.includes("hometax.go.kr")) - Number(a.url.includes("hometax.go.kr")));
+  for (const page of pages) {
+    let socket: WebSocket | undefined;
+    try {
+      socket = new WebSocket(page.webSocketDebuggerUrl!);
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("timeout")), 5_000);
+        socket!.addEventListener("open", () => { clearTimeout(timer); resolve(); }, { once: true });
+        socket!.addEventListener("error", () => { clearTimeout(timer); reject(new Error("error")); }, { once: true });
+      });
+      const cdp = new Cdp(socket);
+      await cdp.send("Page.enable");
+      await cdp.send("Runtime.enable");
+      const found = await attachFile(cdp, file);
+      cdp.close();
+      if (found) return true;
+    } catch { try { socket?.close(); } catch { /* already closed */ } }
+  }
+  return false;
+}
+
 export async function openHometax(url = HOMETAX_HOME) {
   const cdp = await connect();
   try {
@@ -260,13 +285,13 @@ export async function uploadEfileToHometax(file: string, kind: "vat" | "vat-simp
     }
     const clicked = await clickText(cdp, ["파일변환신고(회계프로그램)", "파일변환신고", "파일 변환신고(회계프로그램)", "파일 변환신고"]);
     if (clicked) await sleep(1800);
-    let attached = await attachFile(cdp, file);
+    let attached = await attachAcrossPages(file);
     if (!attached) {
       // 메뉴가 접혀 있을 수 있으므로 한 번 더 시도한다.
       await sleep(1200);
       const again = await clickText(cdp, ["파일변환신고(회계프로그램)", "파일변환신고", "파일 변환신고(회계프로그램)", "파일 변환신고"]);
       if (again) await sleep(1800);
-      attached = await attachFile(cdp, file);
+      attached = await attachAcrossPages(file);
     }
     const final = await pageInfo(cdp);
     return {
