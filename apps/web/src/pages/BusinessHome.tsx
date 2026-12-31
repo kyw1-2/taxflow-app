@@ -55,7 +55,7 @@ function Home({ onWrite }: { onWrite: () => void }) {
     return (
       <div className="page empty">
         <UploadReportCard />
-        <p><PeriodPicker /> 신고 자료</p>
+        <p role="heading" aria-level={1}><PeriodPicker /> 신고 자료</p>
         {lastYear}
         <UploadHero title="사업 자료 올리기" hint="영수증 사진, 카드 내역, 세금계산서, 사업자등록증을 함께 올려도 돼요." />
         <HomeUploads empty><CashButton onClick={onWrite} /></HomeUploads>

@@ -33,7 +33,7 @@ export function PersonalHome() {
     return (
       <div className="page empty">
         <UploadReportCard />
-        <p>{yearPicker} 소득 자료</p>
+        <p role="heading" aria-level={1}>{yearPicker} 소득 자료</p>
         <UploadHero title="소득·공제 자료 올리기" hint={book.answers.job === "freelancer"
           ? "3.3% 소득은 사업소득 원천징수영수증을 올려 주세요."
           : book.answers.job === "both" ? "급여명세서, 원천징수영수증, 3.3% 사업소득 원천징수영수증, 간소화 PDF"
