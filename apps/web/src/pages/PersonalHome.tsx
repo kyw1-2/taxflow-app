@@ -67,6 +67,9 @@ export function PersonalHome() {
   const multipleJobs = yearPays(book).filter(p => p.kind === "yearly").length > 1;
   const mixed = result.freelance > 0 && result.gross > 0;
   const pending = [...book.pays, ...book.items].some(row => row.check && (row.dateMissing || row.date.startsWith(`${book.year}-`)));
+  // 공제 자료가 하나도 없는 '더 낼 세금'은 정해진 돈처럼 보이지 않게 한다.
+  const bare = result.gross > 0 && !back && !settled && !result.paidUnknown && !book.items.some(row => row.date.startsWith(`${book.year}-`))
+    && !book.materialSkips?.[String(book.year)]?.includes("bundle");
   // 바로 아래에서 묻고 있는 내용을 금액 옆에서 또 알리지 않는다.
   const asking = questions.some(q => q.key === "freelanceCode" || q.key === "bigFreelance");
   // 2025년 단순경비율 신고만 파일로 넘길 수 있다. 답할 것이 남았으면 질문이 먼저다.
@@ -91,6 +94,7 @@ export function PersonalHome() {
                 : may ? <><Left date={incomeDue(result.year)} today={today} /><Deadline date={incomeDue(result.year)} kind="income" /></> : `${result.year + 1}년 1~2월 회사 연말정산 기준`}
               <span>지방소득세는 따로예요</span>
             </p>
+            {bare && <p className="hero-note">카드·의료비·보험료 공제를 넣기 전이에요. 간소화 PDF를 올리면 줄어들 수 있어요.</p>}
             {settled && <p className="hero-note">{left === null
               ? <>회사 연말정산에서 이미 돌려받은 돈이 섞여 있어요. 원천징수영수증의 결정세액을 적으면 더 돌려받을 돈만 보여 드려요. <Link className="text-link" to="/files">급여 자료 확인</Link></>
               : left ? "회사 연말정산에서 빠진 공제가 있어요. 홈택스에서 직접 신고하면 돌려받아요."

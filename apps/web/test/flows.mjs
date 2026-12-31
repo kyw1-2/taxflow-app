@@ -99,6 +99,8 @@ export async function deductions({ page, base, state, seed, look }) {
   const rows = page.locator(".month .rows");
   for (const [type, stale] of [["simplified", "deduct"], ["exempt", "blocked"], ["general", "deduct"]]) {
     state.business.profile.taxpayer = type;
+    // 업종이 분명하면 묻지 않으므로 도매가 섞인 가게로 본다.
+    if (type === "general") Object.assign(state.business.profile, { industryCode: "", bizType: "도매 및 소매업", bizItem: "의류" });
     await seed();
     await page.goto(`${base}/files?show=${stale}`);
     await rows.first().waitFor();
