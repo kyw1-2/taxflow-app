@@ -120,7 +120,7 @@ function findHeader(rows: Cell[][]): Header | null {
     // 할부 명세서의 결제금액은 당월 청구분이다. 다른 거래금액끼리의 충돌은 계속 검사한다.
     for (const kind of ["total", "won"] as const) {
       const indices = columns.get(kind);
-      if (indices?.some(i => /^이용금액(?:\(|$)/.test(key(row[i])))) {
+      if (indices?.some(i => /^(이용|승인)금액(?:\(|$)/.test(key(row[i])))) {
         columns.set(kind, indices.filter(i => !/^결제금액/.test(key(row[i]))));
       }
     }
@@ -206,7 +206,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
       : !/^[-0.,]*$/.test(key(at(row, "foreign"))) || /해외(이용|사용|승인|거래)|외화내역/.test(label);
     const headerRow = rows[header.index]!;
     const billedWon = (columns.get("won") ?? []).every(i => /^결제금액/.test(key(headerRow[i])));
-    const purchaseTotal = (columns.get("total") ?? []).some(i => key(headerRow[i]) === "이용금액");
+    const purchaseTotal = (columns.get("total") ?? []).some(i => /^(이용|승인)금액$/.test(key(headerRow[i])));
     const useWon = !!key(at(row, "won")) && (foreign || !billedWon || !purchaseTotal);
     if (foreign && (!useWon || parseWon(at(row, "won")) === null)) {
       explained++;
@@ -223,7 +223,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
       (vat === null && !!key(at(row, "vat"))) || (total === null && !!key(at(row, amount)));
     const mixedConflict = useWon && !foreign && (columns.get("total") ?? []).some(i => {
       const title = key(headerRow[i]);
-      if (title === "결제금액" && (columns.get("won") ?? []).some(j => /^이용금액/.test(key(headerRow[j])))) return false;
+      if (title === "결제금액" && (columns.get("won") ?? []).some(j => /^(이용|승인)금액/.test(key(headerRow[j])))) return false;
       return !!key(row[i]) && parseWon(row[i]) !== total && !/^원화/.test(key(headerRow[columns.get("won")![0]!]));
     });
     const competing = mixedConflict || (["date", "supply", "vat", amount] as const).some((column) =>
@@ -340,7 +340,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
 function settleFlags(rows: TableRow[], flipped: Set<TableRow>, flag: boolean): number {
   const same = (a: TableRow, b: TableRow) => a.total === -b.total && sameCard(a.cardNo, b.cardNo) &&
     (!!a.approvalNo && !!b.approvalNo && [a.approvalNo, a.originalApprovalNo].some(no => !!no && approvalKey(no) === approvalKey(b.approvalNo!)) || a.merchant === b.merchant);
-  const marked = [...flipped].filter(row => row.direction === "purchase" && row.evidence === "card");
+  const marked = [...flipped].filter(row => row.direction === "purchase" && row.evidence === "card" && !row.partialRefund);
   if (!marked.length) return 0;
   const others = rows.filter(row => !flipped.has(row));
   const lone: TableRow[] = [];

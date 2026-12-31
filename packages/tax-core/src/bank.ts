@@ -28,7 +28,7 @@ const CARD = /체크\s?(?:카드|결제|승인)|^체크(?=\s|$)|신용카드|카
 const TAX = /국세(?!환급)|부가가치세|부가세|소득세|종소세|원천세|국민연금|건강보험|건보료?|노란우산|소기업소상공인공제|과태료|범칙금|벌금/;
 const OWN = /적금|예금(?!이자)|청약|저축|펀드|증권|투자금|원금|원리금|대출(?:상환|금)|(?:^|\s)ATM|현금\s?(?:인출|출금|지급)|CD\s?(?:출금|이체|지급)|본인|내\s?계좌|카드론|환전|보증금/i;
 const INTEREST = /이자(?!카야)/;
-export const PAYROLL = /급여|월급|상여|인건비|알바|아르바이트|주급|일당/;
+export const PAYROLL = /(?<!비)급여|월급|상여|인건비|알바|아르바이트|주급|일당/;
 /** 사람 이름으로만 보이는 받는 분. 가운데를 가린 이름도 있다. */
 const PERSON = /^[가-힣][가-힣*○]{1,3}님?$/;
 
@@ -70,10 +70,13 @@ export function bankTable(rows: Cell[][], fileName: string): TableResult | null 
   const signed = !split && body.some(row => (money(row, "amount") ?? 0) < 0);
 
   /** 부호도 입출금 구분도 없는 표는 앞뒤 줄의 잔액 차이로 방향을 정한다. */
-  const byBalance = (index: number, amount: number): number | null => {
+  const byBalance = (index: number, amount: number, date: string | null): number | null => {
     const now = money(body[index]!, "balance");
-    if (now === null) return null;
-    const before = [index - 1, index + 1].flatMap(i => body[i] ? money(body[i]!, "balance") ?? [] : []);
+    if (now === null || !date) return null;
+    const before = [index - 1, index + 1].flatMap(i => {
+      const row = body[i], previous = row && parseDate(at(row, "date"));
+      return row && previous && previous <= date ? money(row, "balance") ?? [] : [];
+    });
     const signs = new Set(before.flatMap(value => now - value === amount ? 1 : value - now === amount ? -1 : []));
     return signs.size === 1 ? [...signs][0]! * amount : null;
   };
@@ -91,7 +94,7 @@ export function bankTable(rows: Cell[][], fileName: string): TableResult | null 
       const amount = money(row, "amount");
       const kind = texts(row, "kind").join(" ");
       change = amount === null ? null : signed ? amount
-        : /출금|지급|인출|보냄/.test(kind) ? -amount : /입금|받음/.test(kind) ? amount : byBalance(index, amount);
+        : /출금|지급|인출|보냄/.test(kind) ? -amount : /입금|받음/.test(kind) ? amount : byBalance(index, amount, date);
     }
     if (!date) {
       if (change && !/합계|소계|총계|이월|누계/.test(row.map(key).join(""))) skipped += 1;
@@ -145,7 +148,7 @@ export function bankPages(pages: string[][]): Cell[][] | null {
       words: words.filter((_, i) => !spots.includes(i)) });
   }
   if (found.length < 2) return null;
-  const chain = (older: Line | undefined, row: Line) => !older ? 0
+  const chain = (older: Line | undefined, row: Line) => !older || older.date > row.date ? 0
     : row.balance - older.balance === row.amount ? 1 : older.balance - row.balance === row.amount ? -1 : 0;
   const read = (step: number) => found.map((row, i) => chain(found[i + step], row));
   const score = (signs: number[]) => signs.filter(Boolean).length;
@@ -158,7 +161,7 @@ export function bankPages(pages: string[][]): Cell[][] | null {
   const rows = found.map((row, i): Cell[] => {
     const learned = slots.get(row.slot);
     const word = /출금|결제|보냄/.test(row.words.join(" ")) ? -1 : /입금|받음/.test(row.words.join(" ")) ? 1 : 0;
-    const sign = signs[i] || row.sign || (learned?.size === 1 ? [...learned][0]! : 0) || word;
+    const sign = row.sign || signs[i] || word || (learned?.size === 1 ? [...learned][0]! : 0);
     return [row.date, sign < 0 ? row.amount : sign ? 0 : "?", sign > 0 ? row.amount : sign ? 0 : "?", row.balance, row.words.join(" ")];
   });
   return [["거래일자", "출금액", "입금액", "잔액", "내용"], ...rows, ...Array.from({ length: unread }, (): Cell[] => ["?", 1, 0, "", ""])];

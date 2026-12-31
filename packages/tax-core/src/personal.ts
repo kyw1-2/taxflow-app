@@ -216,9 +216,9 @@ export function selectPersonalYear(book: PersonalBook, year: number) {
 function settleIncome(book: PersonalBook, added?: Pay) {
   const pays = yearPays(book);
   const free = pays.filter((item) => item.kind === "freelance");
-  const wage = pays.length > free.length || !!book.answers.gross;
-  // 3.3% 수입도 있다고 답했으면, 월급 자료만 올렸다고 그 답을 지우지 않는다.
-  const freelance = free.length > 0 || !!book.answers.freelanceNet || (wage && book.answers.job === "both");
+  const { job } = book.answers;
+  const wage = pays.length > free.length || !!book.answers.gross || job === "both";
+  const freelance = free.length > 0 || job === "both" || (job !== "employee" && !!book.answers.freelanceNet);
   if (free.length || wage) book.answers.job = freelance && wage ? "both" : freelance ? "freelancer" : "employee";
   const codes = new Set(free.flatMap((item) => item.industry ?? []));
   const [code] = codes;

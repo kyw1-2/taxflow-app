@@ -49,6 +49,23 @@ it("월급 자료를 올려도 3.3% 수입이 있다는 답은 남는다", () =>
   }
 });
 
+it.each([2025, 2026])("%i년 소득 자료를 한쪽만 올려도 선택한 소득 종류를 보존한다", year => {
+  const b = book("both", null);
+  b.year = year;
+  const free = extractDocument([["거주자의 사업소득 원천징수영수증", `귀속연도 ${year}년`, "징수의무자 법인명 합성물결",
+    `지급일 ${year}-03-31`, "지급총액 10,000,000 소득세 300,000 지방소득세 30,000"]]);
+  ingestPersonal(b, free, "free", `${year}-12-31`);
+  expect(calculatePersonal(b).freelance).toBe(10_000_000);
+  expect.soft(b.answers.job).toBe("both");
+  expect.soft(keys(b)).toContain("gross");
+
+  const employee = book("employee", 967_000);
+  employee.year = year;
+  const wage = extractDocument([["급여명세서", "회사명 합성담장", `지급일 ${year}-11-25`, "지급합계 3,000,000", "소득세 74,350", "국민연금 135,000"]]);
+  ingestPersonal(employee, wage, "wage", `${year}-12-31`);
+  expect(calculatePersonal(employee)).toMatchObject({ gross: 36_000_000, freelance: 0, filing: "year_end" });
+});
+
 it("둘 다라고 답하면 금액을 적기 전에도 5월 신고로 안내한다", () => {
   const b = book("both", null);
   b.answers.gross = 30_000_000;
