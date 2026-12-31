@@ -5,7 +5,7 @@ import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promise
 import path from "node:path";
 import {
   type Book, type Entry, annualRange, businessForms, calculateVat, cardSlips, eligiblePurchase, exemptInvoices, groupInvoices, inScope,
-  type InvoiceParty, isIncluded, offTenPercent, periodRange, simpleVat, vatStatus,
+  type InvoiceParty, isIncluded, offTenPercent, periodRange, sentLate, simpleVat, vatStatus,
 } from "@taxflow/tax-core";
 import { DATA_DIR, REPO_ROOT, todayKst } from "./store";
 
@@ -124,8 +124,8 @@ export function efileBlock(book: Book, today = todayKst()): string | null {
   // 합계표의 전자분과 그 외 명세는 서로 바꿔 쓸 수 없다. 구분이 없으면 기존 거래의 증빙 선택으로 연결한다.
   const unknown = invoices.filter(entry => entry.electronic === undefined);
   if (unknown.length) return `내역에서 읽은 값 고치기 → 증빙에서 전자 또는 종이를 골라 주세요: ${names(unknown)}`;
-  const nameless = invoices.filter(entry => entry.electronic === false && ![10, 13].includes(digits(entry.merchantNo).length));
-  if (nameless.length) return `종이 세금계산서에 거래처 사업자등록번호가 필요해요: ${names(nameless)}. 번호가 있는 원본을 올리거나 홈택스에서 직접 작성해 주세요.`;
+  const nameless = invoices.filter(entry => (entry.electronic === false || sentLate(entry, book)) && ![10, 13].includes(digits(entry.merchantNo).length));
+  if (nameless.length) return `종이나 늦게 전송된 세금계산서에는 거래처 사업자등록번호가 필요해요: ${names(nameless)}. 번호가 있는 원본을 올리거나 홈택스에서 직접 작성해 주세요.`;
   const deductible = (entry: Entry) => vatStatus(entry, book).ok;
   // 등록하지 않은 카드는 카드번호와 가맹점 번호를 모두 적는다. 등록한 카드인 것처럼 합계로 적지 않는다.
   const cards = buys.filter(entry => entry.evidence === "card" && !entry.registered && deductible(entry)

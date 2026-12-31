@@ -232,6 +232,17 @@ assert r==b"E"+buy+period+b"0000010000010"+b"00000000000300"+b" "*151
   expect(forms.find(f=>f.id==="exempt-sales")?.result?.amount).toBe(35);
   expect(forms.find(f=>f.id==="exempt-purchases")?.result?.amount).toBe(400);
 });
+it("867 홈택스 목록에 전송일자가 있으면 늦은 계산서를 묻지 않는다",async()=>{
+  const b=invoices();save(b);
+  const asked=await invoicePost();
+  for(const e of b.entries) if(e.electronic) e.sentOn=e.id==="late"?"2027-01-12":"2027-01-11";
+  save(b);
+  const view=(await app.inject({method:"GET",url:invoiceURL})).json();
+  expect(view.electronicIds).toEqual([]);
+  expect(view.missing.map((m:{key:string})=>m.key)).not.toContain("lateIds");
+  const sent=await invoicePost({lateIds:[]});
+  expect(sent.rawPayload.equals(asked.rawPayload)).toBe(true);
+});
 it("867 미확인 전송·사업자번호·세무서·우편번호 누락과 다른 장부는 차단",async()=>{
   const b=invoices();save(b);
   const missing=(await app.inject({method:"GET",url:invoiceURL})).json();

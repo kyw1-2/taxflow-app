@@ -1,4 +1,4 @@
-import { annualEvidence, annualRange, businessForms, exemptStatus, inYear, isRealDate, needsCheck, taxOfficeCode, type Book } from "@taxflow/tax-core";
+import { annualEvidence, annualRange, businessForms, exemptStatus, inYear, isRealDate, needsCheck, sentLate, taxOfficeCode, type Book } from "@taxflow/tax-core";
 import { z } from "zod";
 import { encodeKsc, isBizNo } from "./efile-income";
 import { EfileError } from "./efile";
@@ -270,7 +270,8 @@ export function invoiceFiling(book:Book, input:z.infer<typeof invoiceInput>={}, 
   if(rows.some(e=>!isBizNo(digits(e.merchantNo))||/^0+$/.test(digits(e.merchantNo))||digits(e.merchantNo)===no))
     return stop("거래처 사업자등록번호를 확인해 주세요. 주민등록번호 발행분은 홈택스에서 작성해 주세요.");
   if(new Set(rows.map(e=>e.id)).size!==rows.length) return stop("계산서 거래가 중복돼요. 장부를 확인해 주세요.");
-  for(const e of rows) if(e.electronic) electronicIds.push(e.id);
+  // 홈택스 목록에 전송일자가 있으면 묻지 않는다.
+  for(const e of rows) if(e.electronic && !e.sentOn) electronicIds.push(e.id);
   const electronic=new Set(electronicIds), late=new Set(input.lateIds);
   if(electronic.size && !input.lateIds) missing.push({key:"lateIds",label:"2027년 1월 11일까지 국세청에 전송되지 않은 전자계산서"});
   if([...late].some(key=>!electronic.has(key))) return stop("전자계산서 목록이 달라요. 다시 확인해 주세요.");
@@ -297,7 +298,7 @@ export function invoiceFiling(book:Book, input:z.infer<typeof invoiceInput>={}, 
         const parties=new Map<string,{name:string;count:number;amount:bigint}>();
         let count=0, amount=0n;
         for(const e of group) {
-          if((e.electronic && !late.has(e.id))!==(kind==="E")) continue;
+          if((e.electronic && !late.has(e.id) && !sentLate(e,book))!==(kind==="E")) continue;
           const key=digits(e.merchantNo);
           const party=parties.get(key)??{name:e.merchant.trim(),count:0,amount:0n};
           if(kind==="C" && (!party.name||party.name!==e.merchant.trim()||/^(거래처|이름 없음|이름을 못 읽은 가게)$/.test(party.name))) return stop("계산서의 거래처 상호를 확인해 주세요.");

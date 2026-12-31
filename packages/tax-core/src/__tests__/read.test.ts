@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { amountsIn, detectType, extractBundle, extractDocument, findDates, isBizNo, merchantKey, parseDate, parseTable, parseWon, tidyLine } from "../index";
+import { addEntries, amountsIn, businessForms, createBook, entriesFromTable, groupInvoices, sentLate, detectType, extractBundle, extractDocument, findDates, isBizNo, merchantKey, parseDate, parseTable, parseWon, tidyLine } from "../index";
 
 /** 검증식에 맞는 가짜 번호 */
 export function fakeBizNo(seed: string): string {
@@ -118,6 +118,21 @@ describe("표 파일", () => {
     expect(t.title).toBe("세금계산서 매입 2건");
     expect(t.rows[0]).toMatchObject({ direction: "purchase", merchant: "가온빌딩", merchantNo: SHOP, supply: 1200000, vat: 120000, evidence: "tax_invoice", electronic: true });
     expect(t.rows[1]!.total).toBe(-110000);
+  });
+  it("늦게 전송된 계산서는 전자분이 아니라 거래처별 명세에 적는다", () => {
+    const head = ["작성일자", "승인번호", "발급일자", "전송일자", "공급자사업자등록번호", "상호", "공급받는자사업자등록번호", "상호", "합계금액", "공급가액", "세액"];
+    const line = (date: string, sent: string, no: string) => [date, no, sent, sent, SHOP, "가온빌딩", ME, "모퉁이", 110_000, 100_000, 10_000];
+    const book = createBook("2027-01-20");
+    Object.assign(book, { period: { year: 2026, half: 2 } });
+    Object.assign(book.profile, { bizNo: ME, taxpayer: "general" });
+    const rows = parseTable([head, line("2026-12-31", "2027-01-11", "A"), line("2026-12-30", "2027-01-12", "B"), line("2026-11-30", "2026-12-20", "C")], "매입전자세금계산서목록.xls", ME)!.rows;
+    addEntries(book, entriesFromTable(book, rows, "a"));
+    expect(groupInvoices(book, "purchase")).toMatchObject({ electronic: [{ count: 2, supply: 200_000 }], paper: [{ count: 1, supply: 100_000 }] });
+    expect(businessForms(book).find(f => f.id === "purchase-invoices")!.notes[0]).toContain("늦게 전송된 1장");
+    // 상반기 거래는 7월 11일이 토요일이라 13일까지다.
+    expect(["2026-07-13", "2026-07-14"].map(sentOn => sentLate({ ...book.entries[0]!, date: "2026-06-30", sentOn }, book))).toEqual([false, true]);
+    book.profile.taxpayer = "simplified";
+    expect(sentLate({ ...book.entries[0]!, date: "2026-06-30", sentOn: "2026-07-14" }, book)).toBe(false);
   });
   it("같은 파일도 내가 공급자면 매출이고 받는 쪽 이름을 쓴다", () => {
     const t = parseTable([

@@ -4,7 +4,7 @@ import { annualEvidence, annualRange, exemptStatus, simpleVat } from "./annual";
 import { inPeriod, inYear } from "./ledger";
 import { needsCheck } from "./sales";
 import type { Book, Entry } from "./model";
-import { periodLabel, periodRange } from "./model";
+import { filingDay, periodLabel, periodRange } from "./model";
 import { POSTNATAL_CAP } from "./rates";
 import { type PersonalBook, RATE_NOTICE, type SettledRefund, bundleIndex, calculatePersonal, itemStatus, personalQuestions, settledRefund } from "./personal";
 import { won } from "./parse";
@@ -86,6 +86,14 @@ export function exemptInvoices(book: Book) {
 
 export const inScope = (e: Entry, b: Book) => b.profile.taxpayer === "general" ? inPeriod(e, b.period) : inYear(e, b.period.year);
 
+/** 과세기간이 끝난 다음 달 11일까지 전송해야 합계표의 전자분이다 (부가가치세법 제54조②). 면세 계산서 합계표도 같은 날로 나눈다. */
+export function sentLate(entry: Entry, book: Book): boolean {
+  if (!entry.electronic || !entry.sentOn) return false;
+  const first = book.profile.taxpayer === "general" && entry.date.slice(5, 7) <= "06";
+  const year = Number(entry.date.slice(0, 4));
+  return entry.sentOn > filingDay(first ? `${year}-07-11` : `${year + 1}-01-11`);
+}
+
 /** 거래처별 세금계산서 합계 (별지 제38·39호) */
 export function groupInvoices(book: Book, direction: Entry["direction"], kind: "invoice" | "tax_invoice" = "tax_invoice"): InvoiceSummary {
   const collect = (electronic: boolean | undefined): InvoiceParty[] => {
@@ -95,7 +103,8 @@ export function groupInvoices(book: Book, direction: Entry["direction"], kind: "
       if (entry.use === "personal") continue;
       const general = book.profile.taxpayer === "general";
       if (!general && entry.use === "ask") continue;
-      if ((general ? entry.electronic !== false : entry.electronic) !== electronic) continue;
+      const online = sentLate(entry, book) ? false : general ? entry.electronic !== false : entry.electronic;
+      if (online !== electronic) continue;
       const key = entry.merchantNo || entry.merchant;
       const party = map.get(key) ?? { no: entry.merchantNo ?? "", name: entry.merchant, count: 0, supply: 0, vat: 0 };
       party.count += 1;
@@ -329,6 +338,7 @@ export function businessForms(book: Book): FormView[] {
       const { electronic, paper, unknown = [] } = groupInvoices(book, direction, plain ? "invoice" : "tax_invoice");
       const total = [...electronic, ...paper, ...unknown];
       if (!total.length) continue;
+      const tardy = book.entries.filter(e => e.direction === direction && e.use !== "personal" && inScope(e, book) && annualEvidence(e, book) === (plain ? "invoice" : "tax_invoice") && sentLate(e, book)).length;
       forms.push({
         id, title, official,
         where: profile.taxpayer === "exempt" ? "사업장현황신고서와 함께 제출" : "부가가치세 신고서와 함께 제출",
@@ -341,7 +351,7 @@ export function businessForms(book: Book): FormView[] {
           { no: "계", label: `거래처 ${total.length}곳`, amount: total.reduce((acc, party) => acc + party.supply, 0), tax: total.reduce((acc, party) => acc + party.vat, 0), strong: true },
         ],
         missing: identity,
-        notes: unknown.length ? ["전자·종이 구분을 확인해 주세요. 미확인분은 합계에만 넣었어요."] : electronic.length ? [annual ? "전자분은 다음 해 1월 11일까지 국세청에 전송됐는지 확인하세요." : "전자세금계산서는 합계만 적으면 돼요."] : [],
+        notes: tardy ? [`국세청에 늦게 전송된 ${tardy}장은 종이 계산서처럼 거래처별로 적어요.`] : unknown.length ? ["전자·종이 구분을 확인해 주세요. 미확인분은 합계에만 넣었어요."] : electronic.length ? [annual ? "전자분은 다음 해 1월 11일까지 국세청에 전송됐는지 확인하세요." : "전자세금계산서는 합계만 적으면 돼요."] : [],
       });
     }
   }
