@@ -5,7 +5,7 @@ import { inPeriod, inYear } from "./ledger";
 import { needsCheck } from "./sales";
 import type { Book, Entry } from "./model";
 import { periodLabel, periodRange } from "./model";
-import { type PersonalBook, calculatePersonal, itemStatus, personalQuestions } from "./personal";
+import { type PersonalBook, bundleIndex, calculatePersonal, itemStatus, personalQuestions } from "./personal";
 import { won } from "./parse";
 import { calculateIncome, calculateVat, incomeDue, vatDue, vatStatus } from "./tax";
 
@@ -522,4 +522,7 @@ export function personalForms(book: PersonalBook): FormView[] {
 }
 
 /** 신고서에 실제로 들어간 항목만 (출력·엑셀용) */
-export const countedItems = (book: PersonalBook) => book.items.filter((item) => itemStatus(item, book).ok);
+export const countedItems = (book: PersonalBook) => {
+  const bundles = bundleIndex(book);
+  return book.items.filter(item => itemStatus(item, book, bundles).ok);
+};
