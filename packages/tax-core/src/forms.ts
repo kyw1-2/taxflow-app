@@ -290,6 +290,7 @@ export function businessForms(book: Book): FormView[] {
         { no: "20", label: "카드 매출 공제", amount: at("20").supply, tax: at("20").vat },
         { no: "21", label: "경감·공제 합계", tax: at("21").vat },
         { no: "24", label: "이미 낸 예정고지", tax: at("24").vat },
+        ...(at("29").vat ? [{ no: "29", label: "늦은 세금계산서 가산세", tax: at("29").vat }] : []),
         { no: "30", label: vat.payable >= 0 ? "낼 세금" : "돌려받을 세금", tax: vat.payable, strong: true },
         ...["44", "45", "46", "52", "53", "56", "57", "63"].map((no, i) => ({ no,
           label: ["카드 등 일반 매입", "카드 등 장비 매입", "의제매입세액(면세로 산 재료)", "그 밖의 공제매입 합계", "공제받지 못할 매입", "공제받지 못할 매입 합계", "전자신고 공제 명세", "그 밖의 공제 합계"][i]!,

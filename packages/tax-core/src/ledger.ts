@@ -36,6 +36,7 @@ interface Draft {
   hint: string;
   electronic?: boolean;
   sentOn?: string;
+  issuedOn?: string;
   registered?: boolean;
   grossConfirmed?: boolean;
   vatMissing?: boolean;
@@ -275,10 +276,10 @@ export function refreshLearned(book: Book) {
 const CONFLICT = "같은 거래의 원본마다 공급가액이나 부가세가 달라요. 연결된 원본을 모두 봐 주세요.";
 
 function sourcesOf(entry: Entry): NonNullable<Entry["sources"]> {
-  const { supply, vat, vatMissing, merchantNo, approvalNo, originalApprovalNo, cardNo, registered, vatBlocked, electronic, sentOn } = entry;
+  const { supply, vat, vatMissing, merchantNo, approvalNo, originalApprovalNo, cardNo, registered, vatBlocked, electronic, sentOn, issuedOn } = entry;
   // 직접 적은 거래도 빈 docId로 남겨, 나중에 겹친 원본을 지우면 적었던 값으로 돌아온다.
   return entry.sources ?? (entry.manual ? [""] : entry.docIds).map(docId => ({
-    docId, ...(entry.manual ? { evidence: entry.evidence } : {}), supply, vat, vatMissing, merchantNo, approvalNo, originalApprovalNo, cardNo, registered, vatBlocked, electronic, ...(sentOn && { sentOn }),
+    docId, ...(entry.manual ? { evidence: entry.evidence } : {}), supply, vat, vatMissing, merchantNo, approvalNo, originalApprovalNo, cardNo, registered, vatBlocked, electronic, ...(sentOn && { sentOn }), ...(issuedOn && { issuedOn }),
     // 결제액에서 나눈 값은 원본에 적혀 있던 세액이 아니다. 명시된 세액과 구별해 둔다.
     ...(entry.sales && entry.direction === "sale" ? { grossConfirmed: !!entry.grossConfirmed, vatMissing: entry.grossConfirmed || vatMissing } : {}),
     classification: { account: entry.account, use: entry.use, reason: entry.reason },
@@ -313,6 +314,7 @@ function rebuild(entry: Entry) {
   entry.registered = sources.find(s => s.registered !== undefined)?.registered;
   if (!entry.electronicEdited) entry.electronic = sources.find(s => s.electronic !== undefined)?.electronic;
   entry.sentOn = sources.find(s => s.sentOn)?.sentOn;
+  entry.issuedOn = sources.find(s => s.issuedOn)?.issuedOn;
   entry.vatBlocked = sources.find(s => s.vatBlocked)?.vatBlocked;
   if (first.evidence) entry.evidence = first.evidence;
   if (entry.sources!.length === 1) delete entry.sources;

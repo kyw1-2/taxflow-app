@@ -53,7 +53,7 @@ export interface Entry {
   docIds: string[];
   /** 둘 이상의 자료가 합쳐질 때만, 삭제 시 복구할 원본별 값을 보관한다. */
   sources?: Array<{ docId: string; classification?: Pick<Entry, "account" | "use" | "reason"> } & Pick<Entry, "supply" | "vat" | "vatMissing" | "merchantNo" |
-    "approvalNo" | "originalApprovalNo" | "cardNo" | "registered" | "vatBlocked" | "electronic" | "sentOn"> & Partial<Pick<Entry, "evidence">>>;
+    "approvalNo" | "originalApprovalNo" | "cardNo" | "registered" | "vatBlocked" | "electronic" | "sentOn" | "issuedOn"> & Partial<Pick<Entry, "evidence">>>;
   /** 원본 없이 사용자가 직접 적은 거래 */
   manual?: true;
   separateSale?: boolean;
@@ -79,6 +79,8 @@ export interface Entry {
   electronic?: boolean;
   /** 전자(세금)계산서를 국세청에 전송한 날. 늦으면 합계표의 전자분이 아니다. */
   sentOn?: string;
+  /** 세금계산서를 발급한 날. 작성일의 다음 달 10일이 지났으면 가산세가 붙는다. 수정세금계산서에는 없다. */
+  issuedOn?: string;
   /** 홈택스에 등록한 사업용카드로 쓴 거래. 수령명세서에 합계만 적으면 된다. */
   registered?: boolean;
   /** 공급가액으로 역산하지 않고 원본에서 확인한 결제 총액 */

@@ -22,6 +22,7 @@ export interface TableRow {
   hint: string;
   electronic?: boolean;
   sentOn?: string;
+  issuedOn?: string;
   registered?: boolean;
   check?: string;
   grossConfirmed?: boolean;
@@ -65,12 +66,16 @@ type Column =
   | "voidDate"
   | "item"
   | "sentOn"
+  | "issuedOn"
+  | "invoiceKind"
   | "supplierNo"
   | "buyerNo"
   | "purpose";
 
 const COLUMNS: [Column, RegExp][] = [
   ["sentOn", /^전송일자?$/],
+  ["issuedOn", /^발급일자?$/],
+  ["invoiceKind", /^전자(세금)?계산서종류$/],
   ["supplierNo", /^공급자(사업자)?(등록)?번호$/],
   ["buyerNo", /^공급받는자(사업자)?(등록)?번호$/],
   ["date", /^(작성일자|작성일|승인일시|승인일자|승인일|거래일시|거래일자|거래일|이용일시|이용일자|이용일|사용일시|사용일자|사용일|매출일자|매출일시|매입일시|매입일자|결제일시|결제일자|일자|날짜)$/],
@@ -296,6 +301,8 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
       hint: (columns.get("item") ?? []).map((index) => String(row[index] ?? "")).join(" ").trim(),
       electronic: isInvoice ? !/종이/.test(label) : undefined,
       sentOn: isInvoice ? parseDate(at(row, "sentOn")) ?? undefined : undefined,
+      // 수정세금계산서는 발급기한이 사유마다 달라 늦었는지 이 날짜로 정하지 않는다.
+      issuedOn: isInvoice && !/수정/.test(key(at(row, "invoiceKind"))) ? parseDate(at(row, "issuedOn")) ?? undefined : undefined,
       registered: !isInvoice && !isCash && columns.has("deduct") ? true : undefined,
       check: unmatched ? "내 사업자번호가 보이지 않아 판 것인지 산 것인지 모르겠어요. 원본을 봐 주세요."
         : competing ? "같은 종류의 날짜·금액 열이 서로 달라요. 원본에서 거래일과 금액을 확인해 주세요."

@@ -83,6 +83,8 @@ export interface VatReturn {
   lines: Record<string, Money2>;
   /** 양수면 낼 세금, 음수면 돌려받을 세금 */
   payable: number;
+  /** 아직 넣지 못한 공제가 있어 신고 파일을 만들면 안 된다. */
+  held: boolean;
   outputVat: number;
   inputVat: number;
   /** 의제매입세액 계산 내역. 받을 수 없거나 정할 수 없으면 null */
@@ -163,6 +165,24 @@ function issueCredit(book: Book, slips: Entry[], limit: number, review: string[]
   return only(credit, issued);
 }
 
+/**
+ * 늦게 발급하거나 받은 세금계산서의 가산세 (부가가치세법 제34조③, 제60조②1·⑦1, 시행령 제75조3·제108조⑤).
+ * 발급일을 아는 것만 센다. 확정신고기한이 지난 뒤 발급된 것은 이 신고서에서 다루지 않는다.
+ */
+function lateInvoices(book: Book, invoices: Entry[], due: string) {
+  const late = invoices.filter(e => {
+    if (!e.issuedOn || e.supply <= 0 || e.issuedOn > due) return false;
+    const [year, month] = [Number(e.date.slice(0, 4)), Number(e.date.slice(5, 7))];
+    return e.issuedOn > filingDay(month === 12 ? `${year + 1}-01-10` : `${year}-${String(month + 1).padStart(2, "0")}-10`);
+  });
+  const fine = (rows: Entry[], perMille: number): Money2 => {
+    const { supply, count } = sum(rows);
+    return { supply, vat: Math.floor(supply * perMille / 1000), count };
+  };
+  return { issued: fine(late.filter(e => e.direction === "sale"), 10),
+    received: fine(late.filter(e => e.direction === "purchase" && e.vat > 0 && vatStatus(e, book).ok), 5) };
+}
+
 export function calculateVat(book: Book, period: Period = book.period): VatReturn {
   if (period.year !== book.period.year || period.half !== book.period.half) {
     book = { ...book, answers: { ...book.answers }, pastVat: { ...book.pastVat }, pastAnswers: { ...book.pastAnswers } };
@@ -231,9 +251,10 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   const active = line9.supply !== 0 || line16.supply !== 0;
   const { due, end } = periodRange(period);
   const filingDate = book.vatFilingDates?.[`${period.year}-${period.half}`] ?? due;
-  let efile = 0;
+  let efile = 0, held = false;
   if (active && book.answers.selfFiling !== false && book.profile.taxpayer === "general") {
     if (parseDate(filingDate) !== filingDate || filingDate <= end) {
+      held = true;
       review.push("전자신고 공제를 아직 안 넣었어요. 신고일을 과세기간이 끝난 뒤로 고쳐 주세요.");
     } else {
       if (filingDate > due) review.push("신고일이 마감일보다 늦어요. 세무서에서 기한을 연장받았을 때만 이 계산이 맞아요. 마감이 지난 뒤 하는 신고는 지원하지 않아요.");
@@ -244,20 +265,25 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   const line20 = mixed ? only(0) : issueCredit(book, taxableSlips, net - efile, review, notes);
   const line21 = only(efile + line20.vat);
   const line24 = only(book.answers.vatPrepaid ?? 0);
-  const payable = net - line21.vat - line24.vat;
+  const fines = book.profile.taxpayer === "general" ? lateInvoices(book, [...sales.filter(e => e.evidence === "tax_invoice"), ...invoices], due) : { issued: only(0), received: only(0) };
+  const line29 = only(fines.issued.vat + fines.received.vat);
+  const payable = net - line21.vat - line24.vat + line29.vat;
+  for (const [{ count, vat }, what] of [[fines.issued, "발급한"], [fines.received, "발급받은"]] as const)
+    if (vat) notes.push(`작성일의 다음 달 10일이 지나서 ${what} 세금계산서 ${count}장의 가산세 ${vat.toLocaleString("ko-KR")}원을 넣었어요.`);
 
   return {
     period,
     filingDate,
     review,
     notes,
+    held: held || review.some(reason => reason.startsWith(creditHeld)),
     gifts,
     lines: {
       "1": line1, "3": line3, "4": line4, "5": line5, "9": line9,
       "10": line10, "12": line12, "15": line15, "16": line16, "17": line17, "18": line18,
       "net": only(net),
-      "19": line19, "20": line20, "21": line21, "24": line24, "30": only(payable),
-      "44": line44, "45": line45, "46": line46, "52": line15, "53": line17, "56": line17, "57": line19, "63": line19,
+      "19": line19, "20": line20, "21": line21, "24": line24, "29": line29, "30": only(payable),
+      "44": line44, "45": line45, "46": line46, "52": line15, "53": line17, "56": line17, "57": line19, "63": line19, "65": fines.issued, "66": fines.received, "84": line29,
     },
     payable,
     outputVat: line9.vat,

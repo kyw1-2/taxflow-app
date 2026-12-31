@@ -328,6 +328,7 @@ async function vat(book: Book, { add }: Draft): Promise<void> {
   one.money(907, 741, lines["19"]!.vat);
   one.money(907, 781, lines["21"]!.vat);
   one.money(907, 841, lines["24"]!.vat);
+  one.money(907, 941, lines["29"]!.vat);
   one.money(907, 962, payable, { zero: true });
   one.text(138, 1227, profile.bizType, { width: 54, size: 7, wrap: true });
   one.text(198, 1227, profile.bizItem, { width: 32, size: 7, wrap: true });
@@ -345,6 +346,10 @@ async function vat(book: Book, { add }: Draft): Promise<void> {
   }
   two.money(908, 678, lines["57"]!.vat);
   two.money(908, 787, lines["63"]!.vat);
+  for (const [no, y] of [["65", 849], ["66", 867], ["84", 1197]] as const) {
+    if (no !== "84") two.money(681, y, lines[no]!.vat && lines[no]!.supply);
+    two.money(908, y, lines[no]!.vat);
+  }
   const exempt = exemptInvoices(book);
   two.money(908, 1315, exempt.sale);
   two.money(908, 1338, exempt.purchase);

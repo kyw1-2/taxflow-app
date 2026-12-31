@@ -114,7 +114,7 @@ export function efileBlock(book: Book, today = todayKst()): string | null {
   const sales = rows.filter(entry => entry.direction === "sale"), buys = rows.filter(entry => entry.direction === "purchase");
   if (sales.some(entry => entry.evidence === "invoice") || sales.some(entry => entry.vat === 0 && entry.evidence !== "simple_receipt" && entry.evidence !== "etc"))
     return "면세·영세율 매출이 있어요. 따로 내는 명세서가 있어서 홈택스에서 직접 신고해 주세요.";
-  if (general && calculateVat(book).review.some(reason => reason.includes("보류:"))) return "아직 확인할 내용이 있어요. 아래 안내를 먼저 풀어 주세요.";
+  if (general && calculateVat(book).held) return "아직 확인할 내용이 있어요. 아래 안내를 먼저 풀어 주세요.";
   if (!general && sales.some(entry => entry.evidence === "tax_invoice" && entry.date <= `${book.period.year}-06-30`))
     return "상반기에 세금계산서를 발급해서 7월 예정신고 내역이 필요해요. 홈택스에서 직접 신고해 주세요.";
   // 세액이 공급가액의 10%가 아닌 매출은 신고서에서 추정으로만 계산한다. 확정한 숫자처럼 파일에 넣지 않는다.
@@ -260,6 +260,8 @@ export function efileInput(book: Book, settings: Settings, today: string) {
       } })),
       credits: { ...(lines["57"]!.vat ? { efiling: true } : {}), ...(lines["20"]!.vat ? { card_sales: lines["20"]!.vat } : {}) },
       ...(lines["24"]!.vat ? { prepaid: { preliminary_notice: lines["24"]!.vat } } : {}),
+      ...(lines["29"]!.vat ? { penalties: { items: ([["B3100", lines["65"]!], ["B3200", lines["66"]!]] as const).filter(([, line]) => line.vat)
+        .map(([code, line]) => ({ code, base: line.supply, amount: line.vat })) } } : {}),
     },
     expect: { "I103200.17": {
       매출과세세금계산서발급금액: lines["1"]!.supply, 매출과세세금계산서발급세액: lines["1"]!.vat, 매출과세카드현금발행금액: lines["3"]!.supply, 매출과세카드현금발행세액: lines["3"]!.vat,
@@ -267,7 +269,7 @@ export function efileInput(book: Book, settings: Settings, today: string) {
       매입세금계산서수취일반금액: lines["10"]!.supply, 매입세금계산서수취일반세액: lines["10"]!.vat, 매입세금계산서수취고정자산금액: lines["12"]!.supply, 매입세금계산서수취고정자산세액: lines["12"]!.vat,
       매입기타공제매입금액: lines["15"]!.supply, 매입기타공제매입세액: lines["15"]!.vat, 공제받지못할매입합계금액: lines["17"]!.supply, 공제받지못할매입합계세액: lines["17"]!.vat,
       차감합계금액: lines["18"]!.supply, 차감합계세액: lines["18"]!.vat, "납부(환급)세액": lines["net"]!.vat, 그밖의경감공제세액: lines["19"]!.vat, 그밖의경감공제명세합계세액: lines["63"]!.vat,
-      경감공제합계세액: lines["21"]!.vat, 예정고지세액: lines["24"]!.vat, 차감납부할세액: vat.payable, 계산서수취금액: exemptInvoices(book).purchase,
+      경감공제합계세액: lines["21"]!.vat, 예정고지세액: lines["24"]!.vat, 가산세액계: lines["29"]!.vat, 차감납부할세액: vat.payable, 계산서수취금액: exemptInvoices(book).purchase,
     } },
     payable: vat.payable, notes: [] as string[],
   };

@@ -336,6 +336,29 @@ it("늦게 전송된 전자세금계산서는 거래처별 명세에 들어간�
   expect(onTime.some(row => row.record === "TI.2")).toBe(false);
 });
 
+it("늦게 발급하거나 받은 세금계산서의 가산세를 신고서와 파일에 같은 금액으로 넣는다", async () => {
+  const book = demo(next => {
+    // 10월 10일은 토요일이고 9일도 쉬는 날이라 12일까지다.
+    buy(next, { date: "2026-09-30", issuedOn: "2026-10-12", merchant: "합성제때" });
+    buy(next, { date: "2026-09-30", issuedOn: "2026-10-13", supply: 1_000_300, vat: 100_030, total: 1_100_330 });
+    buy(next, { date: "2026-12-31", issuedOn: "2027-01-12", direction: "sale", account: "sales", supply: 500_000, vat: 50_000, total: 550_000 });
+    buy(next, { date: "2026-11-30", issuedOn: "2026-12-30", vatBlocked: undefined, account: "entertain" });
+  });
+  const plain = { ...book, entries: book.entries.map(entry => ({ ...entry, issuedOn: undefined })) };
+  const vat = calculateVat(book);
+  expect([vat.lines["65"], vat.lines["66"]].map(line => [line!.supply, line!.vat])).toEqual([[500_000, 5_000], [1_000_300, 5_001]]);
+  expect(vat.payable - calculateVat(plain).payable).toBe(10_001);
+  expect(vat.notes.join(" ")).toMatch(/발급한 세금계산서 1장의 가산세 5,000원.*발급받은 세금계산서 1장의 가산세 5,001원/);
+  const made = await build(book), rows = read(made.path);
+  expect(made.payable).toBe(vat.payable);
+  expect(rows.filter(row => row.record === "VAT.13").map(({ fields }) => [fields["가산세코드"], Number(fields["가산세액"])])).toEqual([["B3100", 5_000], ["B3200", 5_001]]);
+});
+
+it("아직 넣지 못한 공제가 있으면 파일을 만들지 않는다", async () => {
+  await expect(build(demo(book => { book.answers.consumerFacing = null; }))).rejects.toThrow("아직 확인할 내용이 있어요");
+  await expect(build(demo(book => { book.vatFilingDates = { "2026-2": "2026-12-31" }; }))).rejects.toThrow("아직 확인할 내용이 있어요");
+});
+
 it("긴 이름은 글자를 깨지 않고 칸 크기에 맞춘다", () => {
   expect(efile.fit("가나다라마바사 아자", 15)).toBe("가나다라마바사");
   expect(efile.fit("  A 가 나 ", 6)).toBe("A 가");
