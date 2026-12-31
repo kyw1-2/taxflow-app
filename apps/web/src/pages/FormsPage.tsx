@@ -230,7 +230,7 @@ const settledRoute = (stage: NonNullable<FormView["settled"]>): [string, string]
 /** 신고 파일로 올릴 수 있는 서식에서는 직접 적는 길을 숫자 표 바로 위에 둔다. */
 function FilingPath({ form, hasFile }: { form: FormView; hasFile: boolean }) {
   if (form.estimateOnly) return null;
-  const route = form.settled ? settledRoute(form.settled) : routes[form.id];
+  const route = form.settled ? settledRoute(form.settled) : routes[form.id === "income" && form.title.includes("단순경비율") ? "income-simple" : form.id];
   if (!route) return <p className="note">{form.where}</p>;
   return <><p className="filing-path">
     <b>홈택스</b> → {route[0]}{form.id === "deduction" && !form.settled && " (회사에서 간편제출을 쓰는 경우)"}{" "}

@@ -1,4 +1,5 @@
 import type { Book } from "./model";
+import { expenseRate } from "./expense-rates";
 import { inYear } from "./ledger";
 
 /** 규모와 상관없이 복식부기를 써야 하는 전문직 (소득세법 시행령 제208조⑤ 단서, 제147조의2, 부가가치세법 시행령 제109조②7) */
@@ -50,3 +51,34 @@ export function bookkeepingDuty(book: Book, year: number): BookkeepingDuty {
   }
   return { kind: "simple", note: now >= top ? `올해 매출이 ${NAMES[top]} 이상이라 ${year + 1}년 장부부터는 복식부기로 써야 해요.` : "" };
 }
+
+/** 단순경비율로 신고할 수 있는 직전 연도 매출 (시행령 제143조④2) */
+const SIMPLE: Record<number, [number, string]> = { 300_000_000: [60_000_000, "6천만원"], 150_000_000: [36_000_000, "3,600만원"], 75_000_000: [24_000_000, "2,400만원"] };
+
+export interface SimpleRate {
+  code: string; base: number; over: number;
+  /** 올해 열었거나 지난해 매출이 기준보다 적은 것을 장부에서 확인했는지 */
+  sure: boolean;
+  /** 직전 연도 매출 기준 */
+  limit: string;
+  /** 장부를 쓰지 않은 가산세가 붙는지. 새로 열었거나 지난해 매출이 4,800만원 미만이면 없다 (법 제81조의5, 시행령 제132조④). */
+  penalty: boolean;
+}
+
+/** 영수증 대신 업종 비율로 비용을 빼는 단순경비율 신고를 할 수 있는지 (시행령 제143조④·⑦). 업종코드가 없으면 code가 비어 있다. */
+export function simpleRateOffer(book: Book, year: number): SimpleRate | null {
+  const text = trade(book), code = book.profile.industryCode.replace(/\D/g, ""), rate = expenseRate(code);
+  if (!text || PROFESSION.test(text) || (code && !rate) || rate?.[0] === 0) return null;
+  // 여러 업종이면 가장 낮은 기준으로 본다.
+  const limit = Math.min(...limitsOf(text), ...(limitsOf(text).length ? [] : [75_000_000])), [cap, name] = SIMPLE[limit]!;
+  if (salesOf(book, year) >= limit) return null;
+  const fresh = book.profile.openDate.startsWith(`${year}-`), last = salesOf(book, year - 1);
+  if (!fresh && last >= cap) return null;
+  const months = book.profile.openDate.startsWith(`${year - 1}-`) ? 13 - Number(book.profile.openDate.slice(5, 7)) : 12;
+  const full = new Set(salesRows(book, year - 1).map(e => e.date.slice(5, 7))).size >= months;
+  return { code, base: rate?.[0] ?? 0, over: rate?.[1] ?? 0, sure: fresh || full, limit: name, penalty: !fresh && last >= 48_000_000 };
+}
+
+/** 단순경비율로 뺄 비용. 4천만원을 넘는 부분은 초과율을 쓴다 (고시 제4조). */
+export const simpleCost = ({ base, over }: SimpleRate, revenue: number) =>
+  Math.floor((Math.min(revenue, 40_000_000) * Math.round(base * 10) + Math.max(0, revenue - 40_000_000) * Math.round(over * 10)) / 1000);

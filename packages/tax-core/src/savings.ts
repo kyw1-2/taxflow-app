@@ -1,6 +1,6 @@
 import { type ReliefKind, smallOffer, startupOffer } from "./relief";
 import { letsProperty } from "./rent";
-import { bookkeepingDuty } from "./bookkeeping";
+import { bookkeepingDuty, simpleRateOffer } from "./bookkeeping";
 import { simpleVat, industries, needsConsumerAnswer, sector } from "./annual";
 import { ACCOUNTS, isMeal } from "./accounts";
 import type { Answers, Book, Entry } from "./model";
@@ -18,7 +18,7 @@ import {
   pensionRoom,
   yellowUmbrellaCap,
 } from "./rates";
-import { calculateIncome, calculateVat, costOf, daysUntil, lossPeriods, vatStatus } from "./tax";
+import { calculateIncome, calculateVat, costOf, daysUntil, lossPeriods, RATE_YEAR, vatStatus } from "./tax";
 
 export type SavingAction =
   | { type: "review" }
@@ -140,7 +140,7 @@ export function buildQuestions(book: Book): Question[] {
 
 const wait = (days: number) => (days < 0 ? "지난 기한" : days === 0 ? "오늘까지" : `${days}일 남음`);
 
-const owed = (income: ReturnType<typeof calculateIncome>) => income.finalTax + income.ruralTax;
+const owed = (income: ReturnType<typeof calculateIncome>) => income.finalTax + income.ruralTax + income.penalty;
 
 export function buildSavings(book: Book, today: string): Saving[] {
   const list: Saving[] = [];
@@ -286,6 +286,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
 
   // 전액 감면으로 세금이 0원이 된 뒤에도 뺄 수 있어야 한다.
   if (income.finalTax > 0 || income.relief) list.push(...reductions(book, income, year));
+  list.push(...simpleRate(book, income, year));
 
   if (income.finalTax > 0) {
     const yearEnd = `${year}-12-31`;
@@ -340,7 +341,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
         deadline: yearEnd,
       });
     }
-    if (answers.healthInsurance === null) {
+    if (answers.healthInsurance === null && !income.simple) {
       list.push({
         id: "health-insurance",
         title: "내 건강보험료도 비용으로 넣기",
@@ -429,7 +430,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
       });
     }
 
-    if (bookkeepingDuty(book, year).kind !== "double") list.push({
+    if (!income.simple && bookkeepingDuty(book, year).kind !== "double") list.push({
       id: "bookkeeping",
       title: "복식부기로 신고하면 세금 20% 공제",
       why: "간편장부 대상자가 복식부기로 신고하면 받는 혜택이에요. 최대 100만원이에요.",
@@ -440,7 +441,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
       basis: [basis(INCOME, "제56조의2")],
     });
     const instant = purchases.filter(entry => entry.account === "asset" && entry.use === "business" && !entry.check);
-    if (income.assets > 0 && instant.length) {
+    if (!income.simple && income.assets > 0 && instant.length) {
       list.push({
         id: "depreciation",
         title: `장비 ${instant.length}건, 한 번에 비용으로 넣을 수 있는지 보기`,
@@ -452,7 +453,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
         basis: [basis(`${INCOME} 시행령`, "제67조"), basis(`${INCOME} 시행령`, "제62조")],
       });
     }
-    const last = answers.carriedLoss == null ? calculateIncome(book, year - 1) : null;
+    const last = answers.carriedLoss == null && !income.simple ? calculateIncome({ ...book, answers: { ...answers, simpleRate: null } }, year - 1) : null;
     const loss = last?.loss ?? 0;
     if (last?.revenue && loss > 0) {
       list.push({
@@ -494,10 +495,35 @@ export function buildSavings(book: Book, today: string): Saving[] {
     .sort((a, b) => order[a.state] - order[b.state] || Number(b.id === "pay-report") - Number(a.id === "pay-report") || (b.amount ?? 1) - (a.amount ?? 1));
 }
 
+/** 영수증이 적은 작은 가게는 장부보다 단순경비율 신고가 쌀 수 있다. 두 방법을 모두 셈해 더 적을 때만 권한다. */
+function simpleRate(book: Book, income: ReturnType<typeof calculateIncome>, year: number): Saving[] {
+  const offer = simpleRateOffer(book, year), applied = !!income.simple;
+  if (!offer || !income.revenue || (!applied && !income.finalTax)) return [];
+  const cost = (on: boolean) => owed(calculateIncome({ ...book, answers: { ...book.answers, simpleRate: on } }, year));
+  const last = `${year - 1}년 매출이 ${offer.limit}보다 적었거나 ${year}년에 새로 연 가게만 쓸 수 있어요. 가게가 둘이면 매출을 더해요.`;
+  const lose = "창업 감면과 지난 손실은 장부로 신고할 때만 빼 줘요. 표시 금액에는 이 차이도 들어 있어요.";
+  if (!offer.code) return [{
+    id: "simple-rate", title: "영수증이 적다면 단순경비율 신고", state: "check", amount: null, hint: "업종코드를 고르면 계산돼요",
+    why: "영수증 대신 업종마다 정해진 비율로 비용을 빼는 신고예요.", action: { type: "answer", key: "industryCode" },
+    steps: [last], basis: [basis(`${INCOME} 시행령`, "제143조")],
+  }];
+  const amount = applied ? cost(false) - owed(income) : owed(income) - cost(true);
+  return [{
+    id: "simple-rate", title: applied ? `단순경비율 ${offer.base}%로 신고` : "단순경비율로 신고하기", state: applied ? "done" : "check",
+    // 더 비싸져도 고른 것은 남겨 다시 뺄 수 있게 한다.
+    amount: applied && amount <= 0 ? null : amount, ...(applied && amount <= 0 ? { hint: "지금은 장부로 신고하는 편이 나아요" } : {}),
+    why: `영수증 대신 매출의 ${offer.base}%를 비용으로 빼요. 지금 모은 영수증으로 신고하는 것과 견준 금액이에요.`,
+    action: { type: "answer", key: "simpleRate" },
+    steps: [...(offer.sure ? [] : [last]), lose, `비율은 ${RATE_YEAR}년 것이에요.${year === RATE_YEAR ? "" : ` ${year}년 비율은 ${year + 1}년 3월 말에 나와요.`}`,
+      ...(offer.penalty ? [`${year - 1}년 매출이 4,800만원 이상이라 장부를 쓰지 않은 가산세 20%가 붙어요. 표시 금액은 가산세까지 뺀 값이에요.`] : [])],
+    basis: [basis(`${INCOME} 시행령`, "제143조"), basis(INCOME, "제81조의5")],
+  }];
+}
+
 /** 창업감면과 중소기업특별감면은 같이 못 받으므로 더 큰 하나만 권한다 (조특법 제127조⑤). 고르면 신고서에 들어간다. */
 function reductions(book: Book, income: ReturnType<typeof calculateIncome>, year: number): Saving[] {
   const { profile, answers } = book;
-  const cost = (relief: ReliefKind | null) => { const r = calculateIncome({ ...book, answers: { ...answers, relief } }, year); return r.finalTax + r.ruralTax; };
+  const cost = (relief: ReliefKind | null) => { const r = calculateIncome({ ...book, answers: { ...answers, relief } }, year); return owed(r); };
   const chosen = income.relief?.kind;
   const without = chosen ? cost(null) : owed(income);
   return [startupOffer(profile, year, income.revenue), smallOffer(profile, year)].flatMap((offer): Saving[] => {

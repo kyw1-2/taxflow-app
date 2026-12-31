@@ -526,13 +526,13 @@ async function income(book: Book, { add }: Draft): Promise<void> {
   one.text(185, 249, profile.mobile, { size: 8 });
   one.text(556, 249, profile.email, { size: 8, width: 230 });
   one.ring(400, 268);
-  one.ring(418, 288);
+  one.ring(r.simple ? 575 : 418, 288);
   one.ring(193, 309);
   const rows: [number, number][] = [
-    [440, r.income], [462, r.deductions.total], [484, r.base], [529, r.tax], [551, r.relief?.amount ?? 0], [573, r.credits.total], [595, r.finalTax], [639, r.finalTax],
-    [722, r.finalTax], [744, r.prepaid], [766, r.finalTax - r.prepaid], [855, r.finalTax - r.prepaid],
+    [440, r.income], [462, r.deductions.total], [484, r.base], [529, r.tax], [551, r.relief?.amount ?? 0], [573, r.credits.total], [595, r.finalTax], [639, r.finalTax], [661, r.penalty],
+    [722, r.finalTax + r.penalty], [744, r.prepaid], [766, r.finalTax + r.penalty - r.prepaid], [855, r.finalTax + r.penalty - r.prepaid],
   ];
-  for (const [y, value] of rows) one.money(546, y, value, { size: 9, zero: y !== 744 && y !== 551 });
+  for (const [y, value] of rows) one.money(546, y, value, { size: 9, zero: ![551, 661, 744].includes(y) });
   one.text(546, 506, `${Math.round(r.rate * 100)}%`, { size: 9, align: "right" });
   if (r.ruralTax) {
     one.money(789, 484, r.credits.care + r.credits.rent, { size: 9 });
@@ -550,7 +550,7 @@ async function income(book: Book, { add }: Draft): Promise<void> {
   cell(256, profile.name);
   cell(284, profile.bizNo);
   cell(312, "2");
-  cell(339, "20");
+  cell(339, r.simple ? "32" : "20");
   cell(367, profile.industryCode);
   two.money(411, 395, r.revenue, { zero: true });
   two.money(411, 422, r.expenseTotal, { zero: true });

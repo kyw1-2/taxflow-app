@@ -6,7 +6,7 @@ import { donationKind, inPeriod, inYear } from "./ledger";
 import { isIncluded, PAID_INVOICE } from "./sales";
 import { giftAdjustment, giftIncome } from "./gift";
 import { depositInterest, letsProperty } from "./rent";
-import { bookkeepingDuty, certifiedDuty } from "./bookkeeping";
+import { type SimpleRate, bookkeepingDuty, certifiedDuty, simpleCost, simpleRateOffer } from "./bookkeeping";
 import { type ReliefKind, reliefOffer } from "./relief";
 import { parseDate } from "./parse";
 import {
@@ -373,6 +373,10 @@ export interface IncomeReturn {
   ownTax: number;
   /** 세액감면. 고르지 않았거나 대상이 아니면 0원 */
   relief: { kind: ReliefKind; rate: number; amount: number } | null;
+  /** 장부 대신 단순경비율로 신고할 때만 */
+  simple: SimpleRate | null;
+  /** 장부를 쓰지 않은 가산세 */
+  penalty: number;
   /** 신고 기한. 성실신고확인서를 내는 사업자는 한 달 길다. */
   due: string;
   credits: { wage: number; work: number; child: number; birth: number; marriage: number; political: number; hometown: number; pensionAccount: number; pensionRate: number; standard: number; efile: number; care: number; rent: number; careBase: number; rentBase: number; total: number };
@@ -447,7 +451,11 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
     .filter((entry) => entry.direction === "sale")
     .reduce((acc, entry) => acc + (simplified ? entry.total : entry.supply), 0);
   const gifts = giftIncome(book, year);
-  const revenue = salesRevenue + gifts.revenue;
+  const offered = book.answers.simpleRate ? simpleRateOffer(book, year) : null, simple = offered?.code ? offered : null;
+  // 소득세법 제25조①, 시행령 제53조③2·④2: 장부면 건물값(토지 제외)을 넘는 보증금에만, 추계면 보증금 전부에 이자를 붙인다. 건물값을 몰라 최대 금액만 알린다.
+  const halves = book.profile.taxpayer === "general" ? [1, 2] as const : [2] as const;
+  const deemedRent = halves.reduce((n, half) => n + depositInterest(book, { year, half }).supply, 0);
+  const revenue = salesRevenue + gifts.revenue + (simple ? deemedRent : 0);
   const expenses: Partial<Record<AccountCode, number>> = {};
   const given = { political: 0, hometown: 0 };
   for (const entry of entries.filter(isDirectCost)) {
@@ -475,7 +483,8 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   const opening = parseDate(book.profile.openDate);
   const opened = opening?.startsWith(String(year)) ? 13 - Number(opening.slice(5, 7)) : 12;
   const entertainOver = Math.max(0, (expenses.entertain ?? 0) - entertainCap(salesRevenue, opened));
-  const { answers } = book;
+  // 추계신고에는 이월결손금(소득세법 제45조④), 창업감면(조특법 제128조①2), 성실사업자 공제가 없다. 특별세액감면(제7조)은 받는다.
+  const answers = simple ? { ...book.answers, carriedLoss: null, faithful: null, relief: book.answers.relief === "startup" ? null : book.answers.relief } : book.answers;
   // 정치자금·고향사랑기부금은 10만원까지 세액공제하고 나머지만 비용이다 (조특법 제58·76조).
   const gifted = { political: Math.max(0, Math.min(100_000, given.political)), hometown: Math.max(0, Math.min(100_000, given.hometown)) };
   const credited = gifted.political + gifted.hometown;
@@ -487,7 +496,7 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   const room = Math.max(0, revenue - (spent - donated) - (answers.carriedLoss ?? 0));
   const allowed = Math.min(special, room);
   const donationOver = donated - allowed - Math.min(donated - special, Math.floor((room - allowed) * 3 / 10));
-  const expenseTotal = spent - donationOver;
+  const expenseTotal = simple ? simpleCost(simple, revenue) : spent - donationOver;
   // 소득세법 제45조③: 장부로 신고할 때만 기한이 남은 손실을 먼저 뺀다.
   // 제45조①③: 남은 손실은 근로소득에서도 뺀다. 부동산임대업의 손실은 뺄 수 없다(②).
   const profit = revenue - expenseTotal, wageBefore = gross - wageDeduction(gross);
@@ -528,19 +537,18 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   if (atWork("wageCredits") && income > 45_000_000)
     review.push(`직장에서 월세 공제를 받았다면 확인해 주세요. 사업소득까지 합친 소득이 4,500만원을 넘으면 공제율이 17%가 아니라 15%${income > 70_000_000 ? "이고, 7천만원을 넘으면 받을 수 없어요" : "예요"}.`);
   if (gross && answers.wageTax == null) review.push("직장에서 낸 소득세를 몰라 빼지 않았어요. 원천징수영수증을 올리거나 설정에 결정세액을 적어 주세요.");
+  if (simple) review.push(`비용은 영수증 대신 업종코드 ${simple.code}의 단순경비율 ${simple.base}%로 셈했어요.${year === RATE_YEAR ? "" : ` ${year}년 비율은 ${year + 1}년 3월 말에 나와서 ${RATE_YEAR}년 비율로 어림했어요.`}${simple.sure ? "" : ` ${year - 1}년 매출이 ${simple.limit}보다 적었어야 쓸 수 있어요.`}`);
   if (offset) review.push(`사업 손실 ${offset.toLocaleString("ko-KR")}원을 월급에서 뺐어요. 장부로 신고할 때만 되고, 남은 손실은 15년 동안 빠져요.`);
   else if (profit < 0) review.push("올해는 손실이라 사업소득을 0원으로 계산했어요. 다른 소득에서 빼고 남은 손실은 다음 해 설정의 '이월결손금'에 적으면 15년 동안 빠져요.");
-  if (equipment.used) review.push("장비는 비품·차량 기준인 5년 정률법으로 나눠 넣었어요. 업종 전용 기계라면 내용연수를 확인해 주세요.");
-  if (equipment.property) review.push(`건물·토지 취득액 ${equipment.property.toLocaleString("ko-KR")}원은 비용에서 뺐어요. 건물은 감가상각비를 따로 확인해 주세요.`);
-  if (donationOver) review.push(`한도를 넘은 기부금 ${donationOver.toLocaleString("ko-KR")}원은 비용에서 뺐어요. 일반기부금은 10년 동안 이월할 수 있어요.`);
-  if (donated > special) review.push("기부금은 비종교단체 한도 30%로 셈했어요. 종교단체라면 10%예요.");
+  if (equipment.used && !simple) review.push("장비는 비품·차량 기준인 5년 정률법으로 나눠 넣었어요. 업종 전용 기계라면 내용연수를 확인해 주세요.");
+  if (equipment.property && !simple) review.push(`건물·토지 취득액 ${equipment.property.toLocaleString("ko-KR")}원은 비용에서 뺐어요. 건물은 감가상각비를 따로 확인해 주세요.`);
+  if (donationOver && !simple) review.push(`한도를 넘은 기부금 ${donationOver.toLocaleString("ko-KR")}원은 비용에서 뺐어요. 일반기부금은 10년 동안 이월할 수 있어요.`);
+  if (donated > special && !simple) review.push("기부금은 비종교단체 한도 30%로 셈했어요. 종교단체라면 10%예요.");
   if (answers.carriedLoss) review.push(`이월결손금은 아직 쓸 수 있는 금액을 적었다고 보고 올해 소득까지만 뺐어요. ${lossPeriods} 주거용이 아닌 부동산을 빌려주고 생긴 손실은 그 임대소득에서만 빠져요.`);
-  if ((expenses.entertain ?? 0) > 1_000_000 * opened)
+  if (!simple && (expenses.entertain ?? 0) > 1_000_000 * opened)
     review.push("거래처 접대비는 중소기업 한도로 셈했어요. 중소기업이 아니거나 가족·특수관계 회사에 판 매출이 많으면 한도가 줄어요. 카드·현금영수증·세금계산서로 낸 것인지 봐 주세요.");
-  // 소득세법 제25조①, 시행령 제53조③2·④2: 장부면 건물값(토지 제외)을 넘는 보증금에만, 추계면 보증금 전부에 이자를 붙인다. 건물값을 몰라 최대 금액만 알린다.
-  const halves = book.profile.taxpayer === "general" ? [1, 2] as const : [2] as const;
-  const deemedRent = halves.reduce((n, half) => n + depositInterest(book, { year, half }).supply, 0);
-  if (deemedRent) review.push(`보증금 이자는 소득세에도 더할 수 있어요. 보증금이 건물값(땅값 빼고)보다 크면 넘는 만큼에 연 이자를 곱해 더하고, 경비율로 신고하면 ${deemedRent.toLocaleString("ko-KR")}원을 모두 더해요. 여기에는 넣지 않았어요.`);
+  if (simple && deemedRent) review.push(`경비율로 신고하면 보증금 이자도 매출이라 ${deemedRent.toLocaleString("ko-KR")}원을 더했어요.`);
+  else if (deemedRent) review.push(`보증금 이자는 소득세에도 더할 수 있어요. 보증금이 건물값(땅값 빼고)보다 크면 넘는 만큼에 연 이자를 곱해 더하고, 경비율로 신고하면 ${deemedRent.toLocaleString("ko-KR")}원을 모두 더해요. 여기에는 넣지 않았어요.`);
   if (yellowUmbrella && rental)
     review.push("부동산 임대소득이 있으면 노란우산 공제가 줄어들 수 있어요. 가입한 때에 따라 셈이 달라서 여기서는 줄이지 않았어요.");
   // 신고서의 소득공제 합계는 각 줄을 더한 값이다. 소득보다 커도 자르지 않고 과세표준만 0원이 된다.
@@ -616,6 +624,8 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   if (yellowUmbrella < umbrellaPaid && finalTax > 0) review.push(umbrellaNote(umbrellaPaid, yellowUmbrella));
   const pensionLeft = pensionNote((answers.pensionSavings ?? 0) + (answers.retirementPension ?? 0), pensionAccount, pensionRate);
   if (pensionLeft) review.push(pensionLeft);
+  // 소득세법 제81조의5: 산출세액 중 장부를 쓰지 않은 소득의 몫에 20%
+  const penalty = simple?.penalty ? Math.floor((tax - wageShare) * 20 / 100) : 0;
   const prepaid = (answers.incomePrepaid ?? 0) + atWork("wageTax");
   return {
     year,
@@ -641,11 +651,13 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
     ownTax: tax - wageShare,
     due: incomeDue(year, certified?.sure),
     relief,
+    simple,
+    penalty,
     credits,
     finalTax,
     ruralTax,
     prepaid,
-    payable: finalTax + ruralTax - prepaid,
+    payable: finalTax + ruralTax + penalty - prepaid,
     months: [...new Set(entries.map((entry) => Number(entry.date.slice(5, 7))))].sort((a, b) => a - b),
   };
 }
@@ -656,4 +668,6 @@ export function daysUntil(date: string, today: string): number {
 }
 
 export const vatDue = (period: Period) => periodRange(period).due;
+/** 단순경비율 표의 귀속연도 */
+export const RATE_YEAR = 2025;
 export const incomeDue = (year: number, certified = false) => filingDay(`${year + 1}-${certified ? "06-30" : "05-31"}`);
