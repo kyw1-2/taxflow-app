@@ -17,7 +17,7 @@ export interface Depreciation {
   property: number;
 }
 
-/** 장비 하나의 해당 연도 상각비와 남은 금액 (소득세법 시행령 제62·67·71조) */
+/** 장비 하나의 해당 연도 상각비와 남은 금액 (소득세법 시행령 제62·67·71조). bought는 사업에 쓰기 시작한 날이다. */
 export function assetCost(cost: number, bought: string, year: number, opening = false): { used: number; left: number } {
   const from = Number(bought.slice(0, 4));
   if (year < from) return { used: 0, left: 0 };
@@ -48,7 +48,9 @@ export function depreciation(book: Book, year: number, costOf: (entry: Entry) =>
       if (bought === year) total.property += cost;
       continue;
     }
-    const { used, left } = assetCost(cost, entry.date, year, !!opened && entry.date.slice(0, 7) <= opened);
+    // 개업 전에 산 것은 사업에 쓴 달, 곧 개업한 달부터 센다 (제62조① 후단).
+    const early = !!opened && entry.date.slice(0, 7) <= opened;
+    const { used, left } = assetCost(cost, early ? book.profile.openDate : entry.date, year, early);
     total.used += used;
     total.left += left;
   }

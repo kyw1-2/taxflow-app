@@ -486,10 +486,11 @@ function extractPay(source: string[], type: DocType): PayInfo {
   const base = { payer: cleanName(payer), payerNo: numbers[0] };
   if (type === "freelance_statement") {
     const gross = pick(/지급총액|지급액|총지급액|합계/);
-    // 소득세 3% + 지방소득세 0.3%. 줄에 여러 숫자가 이어지므로 3%에 맞는 값을 고른다.
+    // 줄에 여러 숫자가 이어지므로 세율에 맞는 값을 고른다.
+    const fits = (tax: number, value: number) => freelanceRates(text).some(rate => Math.abs(tax - value * rate / 100) <= 10);
     const all = lines.flatMap(amountsIn);
-    const total = Math.max(gross, ...all.filter((value) => all.some((tax) => value >= 1000 && Math.abs(tax - value * 0.03) <= 10)), 0);
-    const tax = all.find((value) => total > 0 && Math.abs(value - total * 0.03) <= 10) ?? pick(/소득세/, /지방/);
+    const total = Math.max(gross, ...all.filter((value) => all.some((tax) => value >= 1000 && fits(tax, value))), 0);
+    const tax = all.find((value) => total > 0 && fits(value, total)) ?? pick(/소득세/, /지방/);
     // 940909처럼 생년월일과 모양이 같은 코드가 있다. 업종 칸 바로 뒤에 하나만 적힌 값만 믿는다.
     const codes = new Set([...text.matchAll(/업종\s*(?:구분|코드)[^\d\n]{0,12}(9\d{5})(?![\d,]|\s*[-–~*])/g)].map(m => m[1]!));
     return { ...base, ...(codes.size === 1 && { industry: [...codes][0] }), gross: total, tax, pension: 0, health: 0, employment: 0 };
@@ -542,6 +543,9 @@ const BUNDLE_LABELS: [RegExp, BundleCategory][] = [
   [/교육비|교복|수능|학자금/, "education"],
   [/기부금/, "donation"],
 ];
+
+/** 프리랜서 수입에서 뗀 소득세율. 2027년에 받은 돈부터 2%이고 보험 모집 등은 3% 그대로다. */
+const freelanceRates = (text: string) => /20(?:2[7-9]|[3-9]\d)/.test(text) ? [3, 2] : [3];
 
 function attributionYears(text: string): Set<number> {
   return new Set([...text.matchAll(/(20\d{2})년?(?:도)?귀속|귀속(?:연도|년도|년월)?[:：]?(20\d{2})/g)]
@@ -678,8 +682,8 @@ export function extractDocument(pages: string[][]): Extraction {
         (deducted !== null && (deducted < deductions || (net !== null && pay.gross - deducted !== net))) ||
         [pay.tax, pay.pension, pay.health, pay.employment, pay.settledTax ?? 0].some((n) => n < 0 || n > pay.gross) || deductions > pay.gross) {
         check = "급여와 공제액이 맞지 않아요. 원본의 총액·세액을 확인해 주세요.";
-      } else if (type === "freelance_statement" && Math.abs(pay.tax - pay.gross * 0.03) > 10) {
-        check = "3.3% 인적용역 자료인지 지급액과 소득세를 확인해 주세요.";
+      } else if (type === "freelance_statement" && !freelanceRates(pages.flat().join("\n")).some(rate => Math.abs(pay.tax - pay.gross * rate / 100) <= 10)) {
+        check = "프리랜서(인적용역) 자료인지 지급액과 소득세를 확인해 주세요.";
       } else if (type === "wage_statement" && !pay.tax) {
         check = "기납부 소득세가 0원으로 읽혔어요. 결정세액과 구분해 확인해 주세요.";
       }

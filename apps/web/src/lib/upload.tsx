@@ -1,7 +1,7 @@
 import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { calculatePersonal, calculateVat } from "@taxflow/tax-core";
 import { type Box, call, ConnectionError, useBox } from "./box";
+import { gainOf } from "./gain";
 import { useHometax } from "./hometax";
 
 export interface UploadResult {
@@ -60,19 +60,6 @@ async function droppedFiles(transfer: DataTransfer) {
   }
   for (const entry of entries) if (entry) await visit(entry);
   return files;
-}
-
-/** 좋아진 만큼. 예시 자료를 보던 중이면 비교할 값이 없다. */
-function gainOf(before: Box, after: Box): number {
-  if (after.mode === "personal") {
-    if (before.personal.demo || before.personal.year !== after.personal.year) return 0;
-    // 소득이나 이미 낸 세금을 새로 안 것은 절세가 아니다. 같은 소득에서 줄어든 세금만 센다.
-    const [old, now] = [calculatePersonal(before.personal), calculatePersonal(after.personal)];
-    return old.ready && old.gross === now.gross && old.freelance === now.freelance ? old.finalTax - now.finalTax : 0;
-  }
-  if (before.business.profile.taxpayer !== "general" || after.business.profile.taxpayer !== "general") return 0;
-  const { period } = after.business;
-  return before.business.demo ? 0 : calculateVat(before.business, period).payable - calculateVat(after.business, period).payable;
 }
 
 export function UploadProvider({ children }: { children: ReactNode }) {

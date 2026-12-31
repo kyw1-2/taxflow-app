@@ -60,3 +60,22 @@ it("둘 다라고 답하면 금액을 적기 전에도 5월 신고로 안내한�
 it("어림한 수입으로는 인쇄할 신고서를 만들지 않는다", () => {
   expect(personalForms(book("freelancer", 9_670_000)).map(f => [f.id, f.estimateOnly])).toEqual([["income-simple", true]]);
 });
+
+it("2027년에 받은 돈부터는 2.2%를 뗀 것으로 본다", () => {
+  const b = book("freelancer", 9_780_000);
+  b.year = 2027;
+  expect(personalQuestions(book("freelancer", null))[0]!.title).toContain("3.3%");
+  expect(calculatePersonal(b)).toMatchObject({ freelance: 10_000_000, withheld: 200_000 });
+  // 보험 모집은 3.3% 그대로다.
+  Object.assign(b.answers, { freelanceNet: 9_670_000, freelanceCode: "940906" });
+  expect(calculatePersonal(b)).toMatchObject({ freelance: 10_000_000, withheld: 300_000 });
+});
+
+it("2027년 영수증은 2% 세율도 맞는 것으로 읽는다", () => {
+  const read = (year: number, tax: string, local: string) => extractDocument([["거주자의 사업소득 원천징수영수증", `귀속연도 ${year}년`, "징수의무자 법인명 (주)가나", "사업자등록번호 220-81-62517",
+    `지급일 ${year}-03-31`, `지급총액 10,000,000 소득세 ${tax} 지방소득세 ${local}`]]);
+  expect(read(2027, "200,000", "20,000")).toMatchObject({ type: "freelance_statement", pay: { gross: 10_000_000, tax: 200_000 } });
+  expect(read(2027, "200,000", "20,000").check).toBeFalsy();
+  expect(read(2027, "300,000", "30,000").check).toBeFalsy();
+  expect(read(2026, "200,000", "20,000").check).toBeTruthy();
+});

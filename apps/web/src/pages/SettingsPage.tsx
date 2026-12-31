@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { ChevronRight, Download, Upload } from "lucide-react";
 import { Link } from "react-router-dom";
-import { type Answers, type PersonalAnswers, type Profile, childCutoff, FREELANCE_CODES, industries, sector, vatKey, periodLabel, yearPays } from "@taxflow/tax-core";
+import { type Answers, type PersonalAnswers, type Profile, childCutoff, FREELANCE_CODES, freelanceTaxName, industries, sector, vatKey, periodLabel, yearPays } from "@taxflow/tax-core";
 import { useBox, useUndo } from "../lib/box";
 import { useUpload } from "../lib/upload";
 import { comma, personalYears, toNumber } from "../lib/format";
@@ -150,12 +150,12 @@ function PersonalSettings() {
           <Choice label="소득 연도" value={String(year)} options={years.map((item) => [String(item), `${item}년`])} onChange={(value) => void act("PATCH", "/api/personal", { year: Number(value) })} />
           {!pays.some((pay) => pay.kind === "yearly") && <>
             {answers.job && !pays.length && <Choice id="job" label="소득 종류" value={answers.job}
-              options={[["employee","월급"],["freelancer","3.3% 소득"],["both","둘 다"]]}
+              options={[["employee","월급"],["freelancer",`${freelanceTaxName(year)} 소득`],["both","둘 다"]]}
               onChange={value => answer({job: value as PersonalAnswers["job"]})} />}
             {!onlyFree && <Field id="gross" label="연간 총급여 직접 입력" hint="비우면 급여명세서로 추정해요." money value={answers.gross === null ? "" : comma(answers.gross)} onSave={(value) => act("PATCH", "/api/personal", { answers: { gross: value ? toNumber(value) : null } })} />}
             {!onlyFree && <Field id="withheld" label="한 해 동안 이미 낸 소득세" hint="기납부 소득세 · 지방소득세는 빼고 적어 주세요." money value={answers.withheld === null ? "" : comma(answers.withheld)} onSave={(value) => act("PATCH", "/api/personal", { answers: { withheld: value ? toNumber(value) : null } })} />}
           </>}
-          {net && <Field id="freelanceNet" label="3.3% 떼고 통장에 받은 돈" hint="원천징수영수증을 올리면 영수증 금액을 써요." money value={answers.freelanceNet == null ? "" : comma(answers.freelanceNet)} onSave={(value) => act("PATCH", "/api/personal", { answers: { freelanceNet: value ? toNumber(value) : null } })} />}
+          {net && <Field id="freelanceNet" label={`${freelanceTaxName(year, answers.freelanceCode)} 떼고 통장에 받은 돈`} hint="원천징수영수증을 올리면 영수증 금액을 써요." money value={answers.freelanceNet == null ? "" : comma(answers.freelanceNet)} onSave={(value) => act("PATCH", "/api/personal", { answers: { freelanceNet: value ? toNumber(value) : null } })} />}
           {freelance && <Choice label="직접 전자신고 예정" value={String(answers.selfFiling !== false)} options={YES} onChange={(value) => answer({ selfFiling: value === "true" })} />}
           {text("name", "이름")}{!onlyFree && <>{text("company", "회사 이름")}{text("companyNo", "회사 사업자등록번호")}</>}
           {freelance && <>{text("mobile", "휴대전화")}{text("address", "주소")}</>}
@@ -172,7 +172,7 @@ function PersonalSettings() {
           {personalHasMortgage && <Choice id="mortgage" wide label="주택담보대출 조건" value={answers.mortgage ?? null} options={[["both", "15년 이상 · 고정금리로 나눠 갚기"], ["either", "15년 이상 · 둘 중 하나"], ["plain", "15년 이상 · 둘 다 아님"], ["short", "10~15년 · 둘 중 하나"], ["old", "2011년까지 빌린 대출"], ["no", "조건에 안 맞음"]]} onChange={(value) => answer({ mortgage: value as PersonalAnswers["mortgage"] })} />}
           <Choice id="smallCompany" wide label="중소기업 취업" value={answers.smallCompany} options={[["youth", "34세 이하에 입사"], ["other", "60세 이상·장애인·경력단절"], ["no", "아니요"]]} onChange={(value) => answer({ smallCompany: value as PersonalAnswers["smallCompany"] })} />
           {freelance && <Choice id="freelanceCode" wide label="하는 일" value={answers.freelanceCode} options={FREELANCE_CODES.map((item) => [item.code, item.label])} onChange={(freelanceCode) => answer({ freelanceCode })} />}
-          {freelance && flag("bigFreelance", `${year - 1}년 3.3% 수입이 3,600만원 이상`)}
+          {freelance && flag("bigFreelance", `${year - 1}년 프리랜서 수입이 3,600만원 이상`)}
         </div>
       </section>
     </>

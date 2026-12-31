@@ -283,6 +283,12 @@ export const FREELANCE_CODES: { code: string; label: string; base: number; over:
   { code: "940906", label: "보험설계사", base: 77.6, over: 68.6 },
   { code: "940916", label: "행사 도우미", base: 69.8, over: 57.7 },
 ];
+/** 3%를 그대로 떼는 업종: 보험 모집, 음료 배달, 방문판매 (소득세법 제129조①3나) */
+const KEEPS_THREE = new Set(["940906", "940907", "940908"]);
+/** 프리랜서 수입에서 떼는 소득세율(%). 2027년에 받은 돈부터 2%다 (법률 제22151호 부칙 제16조). */
+export const freelanceTaxRate = (year: number, code: string | null = null) => year >= 2027 && !KEEPS_THREE.has(code ?? "") ? 2 : 3;
+/** 지방소득세까지 더한 이름: 3.3% 또는 2.2% */
+export const freelanceTaxName = (year: number, code: string | null = null) => `${freelanceTaxRate(year, code) * 11 / 10}%`;
 export const RATE_NOTICE = { year: 2025, title: "국세청 고시 제2026-14호(2025년 귀속 경비율)" };
 
 /** 4천만원까지는 기본율, 넘는 부분은 초과율 (고시 제4조) */
@@ -809,14 +815,15 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   else if (yearly.length > 1) reviewReasons.add("근무처별 원천징수영수증에 전 직장 소득이 중복 합산됐는지 확인해 주세요.");
   const free = pays.filter((pay) => pay.kind === "freelance");
   const net = freelanceNet(book, free.length > 0);
-  // 소득세 3%와 지방소득세 0.3%를 뗀 돈이 통장에 들어온다.
-  const freelance = net ? Math.round(net / 0.967) : free.reduce((acc, pay) => acc + pay.gross, 0);
-  if (net) reviewReasons.add("3.3% 수입을 통장에 받은 돈으로 어림했어요. 신고하려면 사업소득 원천징수영수증을 올려 주세요.");
+  // 소득세와 그 10%인 지방소득세를 뗀 돈이 통장에 들어온다.
+  const cut = freelanceTaxRate(year, answers.freelanceCode), cutName = freelanceTaxName(year, answers.freelanceCode);
+  const freelance = net ? Math.round(net * 1000 / (1000 - cut * 11)) : free.reduce((acc, pay) => acc + pay.gross, 0);
+  if (net) reviewReasons.add(`${cutName} 수입을 통장에 받은 돈으로 어림했어요. 신고하려면 사업소득 원천징수영수증을 올려 주세요.`);
   const combined = freelance > 0 || multiple;
   const paidAtWork = yearly.length
     ? yearly.reduce((sum, pay) => sum + (combined ? pay.settledTax ?? pay.tax : pay.tax), 0)
     : answers.withheld ?? add("tax");
-  const withheld = paidAtWork + (net ? Math.floor(freelance * 0.03) : free.reduce((acc, pay) => acc + pay.tax, 0));
+  const withheld = paidAtWork + (net ? Math.floor(freelance * cut / 100) : free.reduce((acc, pay) => acc + pay.tax, 0));
 
   const wageIncome = gross - wageDeduction(gross);
   const simpleOk = (multiple && !freelance) || (answers.bigFreelance !== true && freelance < 75_000_000);
@@ -1043,17 +1050,17 @@ export function personalQuestions(book: PersonalBook, result = calculatePersonal
   };
   ask(!hasWage && !hasFree, {
     key: "job", type: "choice", title: "어떻게 돈을 버세요?", detail: "맞는 신고 방법을 알아서 골라 드려요.",
-    options: [{ label: "회사에 다녀요", value: "employee" }, { label: "3.3% 떼고 받아요", value: "freelancer" }, { label: "둘 다요", value: "both" }],
+    options: [{ label: "회사에 다녀요", value: "employee" }, { label: `${freelanceTaxName(year)} 떼고 받아요`, value: "freelancer" }, { label: "둘 다요", value: "both" }],
   });
   const wage = answers.job === "employee" || answers.job === "both" || hasWage;
   ask(wage && !hasWage, { key: "gross", type: "money", title: `${year}년 세전 연봉은 얼마예요?`, detail: "급여명세서나 원천징수영수증을 올리면 자동으로 채워져요." });
   ask(result.gross > 0 && !pays.some((pay) => pay.kind !== "freelance"), { key: "withheld", type: "money", title: `${year}년 월급에서 뗀 소득세는요?`, detail: "급여명세서 '소득세'를 1년치 더한 금액이에요. 적으면 돌려받거나 더 낼 돈이 나와요." });
-  ask(!documented && (answers.job === "both" || (answers.job === "freelancer" && !hasWage)), { key: "freelanceNet", type: "money", title: `${year}년에 3.3% 떼고 받은 돈은요?`, detail: "통장에 들어온 금액을 모두 더해 주세요. 떼기 전 금액과 뗀 세금은 알아서 셈해요." });
+  ask(!documented && (answers.job === "both" || (answers.job === "freelancer" && !hasWage)), { key: "freelanceNet", type: "money", title: `${year}년에 ${freelanceTaxName(year, answers.freelanceCode)} 떼고 받은 돈은요?`, detail: "통장에 들어온 금액을 모두 더해 주세요. 떼기 전 금액과 뗀 세금은 알아서 셈해요." });
   ask(hasFree && result.simpleOk, {
     key: "freelanceCode", type: "choice", title: "어떤 일을 하세요?", detail: "직업마다 자동으로 인정되는 비용이 달라요.",
     options: FREELANCE_CODES.map((item) => ({ label: item.label, value: item.code })),
   });
-  ask(hasFree && result.simpleOk, { key: "bigFreelance", type: "choice", title: `${year - 1}년 3.3% 수입이 3,600만원 이상이었나요?`, detail: `미만이거나 ${year}년에 처음이면 영수증 없이도 비용을 크게 인정받아요.`, options: yesNo("네, 이상이에요", "아니요") });
+  ask(hasFree && result.simpleOk, { key: "bigFreelance", type: "choice", title: `${year - 1}년 프리랜서 수입이 3,600만원 이상이었나요?`, detail: `미만이거나 ${year}년에 처음이면 영수증 없이도 비용을 크게 인정받아요.`, options: yesNo("네, 이상이에요", "아니요") });
   ask(true, { group: "family", none: false, key: "spouse", type: "choice", title: "소득이 거의 없는 배우자가 있나요?", detail: `배우자 소득금액이 ${year <= 2026 ? "100만원(월급만 있으면 총급여 500만원)" : "300만원(월급만 있으면 총급여 750만원)"} 이하면 150만원을 공제받아요.`, options: yesNo("있어요", "없어요") });
   ask(true, { group: "family", none: 0, key: "olderChildren", type: "count", title: `${childCutoff(year)}년 12월 31일까지 태어난 자녀는 몇 명인가요?`, detail: "기본공제 대상인 20세 이하 자녀·손자녀만 세어 주세요." });
   ask(true, { group: "family", none: 0, key: "youngerChildren", type: "count", title: `${childCutoff(year) + 1}년부터 태어난 자녀는 몇 명인가요?`, detail: "기본공제 대상인 자녀·손자녀만 세어 주세요." });

@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Link, useLocation } from "react-router-dom";
 import clsx from "clsx";
-import { calculatePersonal, incomeDue, personalQuestions, personalSavings, yearPays } from "@taxflow/tax-core";
+import { calculatePersonal, freelanceTaxName, incomeDue, personalQuestions, personalSavings, yearPays } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { personalYears, won } from "../lib/format";
 import { Rolling } from "../ui/base";
@@ -89,7 +89,7 @@ export function PersonalHome() {
               <span>지방소득세는 따로예요</span>
             </p>
             {may && back && result.refund > 0 && today > incomeDue(result.year) && !book.answers.lateFiling && <p className="hero-note">아직 신고하지 않았다면 기한이 지나도 환급 신고를 할 수 있어요.</p>}
-            {result.freelanceGuess && <p className="hero-note">3.3% 수입은 통장에 받은 돈으로 어림했어요. 신고하려면 사업소득 원천징수영수증을 올려 주세요.</p>}
+            {result.freelanceGuess && <p className="hero-note">{freelanceTaxName(result.year, book.answers.freelanceCode)} 수입은 통장에 받은 돈으로 어림했어요. 신고하려면 사업소득 원천징수영수증을 올려 주세요.</p>}
             {result.payMonths < 12 && <p className="hero-note">급여 {result.payMonths}개월치를 1년으로 환산했어요. <Link className="text-link" to="/settings#gross">실제 연봉 입력</Link></p>}
             {result.freelance > 0 && !asking && (!result.simpleOk || result.year !== 2025 || !book.answers.freelanceCode || book.answers.bigFreelance === null) &&
               <p className="hero-note">{result.simpleOk ? "2025년 단순경비율로 추정했어요. 업종과 적용 요건을 확인해 주세요." : "단순경비율 대상이 아니어서 사업 경비를 반영하지 않았어요. 장부 확인이 필요해요."} <Link className="text-link" to={result.simpleOk ? "/settings#freelanceCode" : "/files"}>소득 확인</Link></p>}
@@ -103,7 +103,7 @@ export function PersonalHome() {
               <summary>소득세 계산 내역</summary>
               <dl className="facts">
                 <div><dt>총급여</dt><dd>{won(result.gross)}</dd></div>
-                {result.freelance > 0 && <div><dt>3.3% 수입</dt><dd>{won(result.freelance)}</dd></div>}
+                {result.freelance > 0 && <div><dt>프리랜서 수입</dt><dd>{won(result.freelance)}</dd></div>}
                 <div><dt>근로소득공제·경비 차감 후 소득</dt><dd>{won(result.income)}</dd></div>
                 <div><dt>소득공제</dt><dd>{won(result.deductions.total)}</dd></div>
                 <div><dt>세율을 적용할 소득 <small>과세표준</small></dt><dd>{won(result.base)}</dd></div>

@@ -52,6 +52,13 @@ describe("감가상각", () => {
     expect(assetCost(900_000, "2026-07-31", 2026)).toEqual({ used: 900_000, left: 0 });
     expect(assetCost(900_000, "2026-07-31", 2026, true).left).toBeGreaterThan(0);
   });
+  it("개업 전에 산 장비는 개업한 달부터 센다", () => {
+    const book = shop(sell(60_000_000), buy({ total: 10_000_000, account: "asset", date: "2026-01-05", merchant: "주방설비" }));
+    book.profile.openDate = "2026-03-20";
+    expect(calculateIncome(book).expenses.asset).toBe(Math.floor(4_510_000 * 10 / 12));
+    book.entries.at(-1)!.date = "2025-12-20";
+    expect(calculateIncome(book).expenses.asset).toBe(Math.floor(4_510_000 * 10 / 12));
+  });
   it("지난해 산 장비도 이어서 비용에 넣고 건물은 뺀다", () => {
     const book = shop(sell(60_000_000), buy({ total: 10_000_000, account: "asset", date: "2025-01-05", merchant: "주방설비" }),
       buy({ total: 90_000_000, account: "asset", merchant: "상가 분양" }));

@@ -252,7 +252,7 @@ function Detail({ forms, form, stamp, missing, hasReport }: { forms: FormView[];
           <p className="note"><Deadline date={form.due} kind={kind} /></p>
           {!canSend && <FilingPath form={form} hasFile={false} />}
         </header>
-        {form.estimateOnly && <p className="alert">{form.id === "income-simple" ? guess ? "3.3% 수입을 통장에 받은 돈으로 어림해 예상액만 보여 드려요. 사업소득 원천징수영수증을 올리면 신고서를 만들어요." : `단순경비율을 쓸 수 없어 예상액만 보여 드려요. ${form.where}` : "신고서 작성에 필요한 내용을 아래에서 확인하세요."}</p>}
+        {form.estimateOnly && <p className="alert">{form.id === "income-simple" ? guess ? "프리랜서 수입을 통장에 받은 돈으로 어림해 예상액만 보여 드려요. 사업소득 원천징수영수증을 올리면 신고서를 만들어요." : `단순경비율을 쓸 수 없어 예상액만 보여 드려요. ${form.where}` : "신고서 작성에 필요한 내용을 아래에서 확인하세요."}</p>}
         <Remaining form={form} fields={missing} hasReport={hasReport} />
         {missing.length > 0 && (
           <section className="card missing" aria-label="신고서 빈칸">
