@@ -43,7 +43,9 @@ export function businessFilings(book: Book, today?: string): Filing[] {
   }
   list.push({ id: "income", title: "종합소득세", start: `${income.year}-01-01`, end: `${income.year}-12-31`, due: incomeDue(income.year),
     amount: book.entries.some(entry => inYear(entry, income.year)) ? income.payable : null, form: "income", note: null, review: income.review });
-  if (today && Number(today.slice(0, 4)) > period.year && today > list[0]!.due) list.reverse();
+  // 1월에 상반기를 골라 보는 사람에게는 고른 부가세를 그대로 보여 준다.
+  const last = profile.taxpayer === "general" ? vatDue({ ...period, half: 2 }) : list[0]!.due;
+  if (today && Number(today.slice(0, 4)) > period.year && today > last) list.reverse();
   return list;
 }
 

@@ -445,6 +445,8 @@ mark { background: var(--accent-wash-2); color: inherit; font-weight: 600; borde
 .efile-part { display: grid; gap: 12px; padding: 12px 0 0; border: 0; min-width: 0; }
 .efile-part legend { padding: 0 0 10px; font-weight: 700; }
 .efile-row { display: grid; gap: 12px; }
+.efile .chip { gap: 6px; background: var(--wash); }
+.efile .text-link { gap: 4px; justify-self: start; }
 .efile [role="status"]:empty { position: absolute; }
 .efile [role="status"] .button { justify-self: start; }
 .efile .button.quiet:disabled { opacity: 0.55; }

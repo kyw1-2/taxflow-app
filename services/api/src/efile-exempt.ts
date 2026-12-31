@@ -22,14 +22,14 @@ export const exemptInput = z.object({
   ownerIdNo: z.string().max(20).regex(/^[\d -]*$/), hometaxId: z.string().trim().max(20).regex(/^[!-~]*$/),
   unregistered: z.boolean(), scope: z.enum(["single","multiple","joint"]),
   industries: z.object({
-    primary: z.int(),
+    primary: z.int().optional(),
     others: z.array(z.object({
       code:z.string().regex(/^\d{6}$/),type:z.string().trim().min(1).max(30),item:z.string().trim().min(1).max(50),amount:z.int(),
     }).strict()).min(1).max(2),
   }).strict(),
   partners: z.array(z.object({
     name:z.string().trim().min(1).max(60),no:z.string().max(20).regex(/^[\d -]+$/),
-    share:z.string().regex(/^\d{1,3}(?:\.\d{1,4})?$/),amounts:z.array(z.int().positive()).min(1).max(3),
+    share:z.string().regex(/^\d{1,3}(?:\.\d{1,4})?$/),amounts:z.array(z.int().positive()).min(1).max(3).optional(),
   }).strict()).min(2).max(10000),
   closedOn: z.iso.date(), purchases: method, sales: method, taxPurchases: method,
 }).partial().strict();
@@ -74,7 +74,8 @@ export function exemptFiling(book: Book, input: z.infer<typeof exemptInput> = {}
   const p = book.profile, year = book.period.year, range = annualRange(book);
   const missing: {key:string; label:string}[] = [];
   const notes = ["개인정보가 든 평문 파일이에요. 전송 전에 국세청 세무자료 암호화 전환 프로그램을 이용하세요."];
-  const state = (block: string | null) => ({year, due:range.due, missing, block, notes});
+  const state = (block: string | null) => ({year, due:range.due, missing, block, notes,
+    canUnregister: !p.bizNo?.trim() && allowsUnregistered(p.industryCode)});
   const stop = (reason: string | null) => ({view:state(reason), file:null});
   if (p.taxpayer !== "exempt") return stop("면세사업자 장부에서만 만들 수 있어요.");
   if (year !== 2026) return stop("2026년 귀속 사업장현황신고만 지원해요.");
@@ -85,8 +86,8 @@ export function exemptFiling(book: Book, input: z.infer<typeof exemptInput> = {}
   if (input.unregistered && p.bizNo?.trim()) return stop("등록번호가 있는 장부예요. 미등록 여부를 확인해 주세요.");
   if (!input.unregistered && (!isBizNo(no) || !/^(80|89|9\d)$/.test(no.slice(3,5))))
     missing.push({key:"bizNo",label:!no && allowsUnregistered(p.industryCode) ? "사업자등록번호 또는 미등록 개인 선택" : "면세 개인사업자 등록번호"});
-  for (const [key,label] of [["name","상호"],["owner","대표자명"],["bizType","업태"],["bizItem","종목"]] as const)
-    if (!p[key]?.trim()) missing.push({key,label});
+  for (const [key,label] of [["name",input.unregistered ? "" : "상호"],["owner","대표자명"],["bizType","업태"],["bizItem","종목"]] as const)
+    if (label && !p[key]?.trim()) missing.push({key,label});
   if (!/^\d{6}$/.test(p.industryCode)) missing.push({key:"industryCode",label:"업종코드 6자리"});
   if (!z.iso.date().safeParse(p.openDate).success) missing.push({key:"openDate",label:"개업일"});
   const id = digits(input.ownerIdNo);
@@ -122,8 +123,10 @@ export function exemptFiling(book: Book, input: z.infer<typeof exemptInput> = {}
   if (missing.length || !input.hometaxId) return stop(null);
   if (!Number.isSafeInteger(s.total)) return stop("수입금액의 자릿수를 확인해 주세요.");
   const stamp = compact(today), partners = input.partners ?? [];
-  const items = [{code:p.industryCode,type:p.bizType,item:p.bizItem,amount:input.industries?.primary ?? s.total},
-    ...(input.industries?.others ?? [])];
+  const others = input.industries?.others ?? [];
+  const items = [{code:p.industryCode,type:p.bizType,item:p.bizItem,
+    amount:input.industries?.primary ?? s.total-others.reduce((sum,i)=>sum+i.amount,0)}, ...others];
+  if (others.length && items.some(i=>i.amount <= 0)) return stop("다른 업종의 수입금액이 장부의 매출보다 작은지 확인해 주세요.");
   if (new Set(items.map(i=>i.code)).size !== items.length) return stop("같은 업종코드는 한 줄로 합쳐 주세요.");
   if (items.some(i=>needsSchedule(i.code))) return stop("검토표가 필요한 업종이 있어요. 홈택스에서 함께 작성해 주세요.");
   if (input.unregistered && items.some(i=>!allowsUnregistered(i.code))) return stop("미등록 개인으로 신고할 수 있는 업종코드를 확인해 주세요.");
@@ -138,6 +141,14 @@ export function exemptFiling(book: Book, input: z.infer<typeof exemptInput> = {}
     const jointHeads:Buffer[] = [], details:Buffer[] = [];
     if (partners.length) {
       const seen = new Set<string>(), totals = items.map(()=>0n);
+      const shares = partners.map(partner=>{
+        const [whole,fraction=""] = partner.share.split(".");
+        return Number(whole+fraction.padEnd(4,"0"));
+      });
+      // Ⅱ.2.2: 개인별 금액은 업종 수입 × 지분율. 나누고 남은 원은 대표자에게 둔다.
+      const part = (amount:number,share:number)=>Number(BigInt(amount)*BigInt(share)/1000000n);
+      const split = shares.map((share,index)=>items.map(i=>index ? part(i.amount,share)
+        : i.amount-shares.slice(1).reduce((sum,other)=>sum+part(i.amount,other),0)));
       let sum = 0;
       for (const [index,partner] of partners.entries()) {
         const key = digits(partner.no), registered = key.length === 10;
@@ -145,18 +156,18 @@ export function exemptFiling(book: Book, input: z.infer<typeof exemptInput> = {}
           return stop("공동사업자 번호와 중복 여부를 확인해 주세요.");
         if (!index && key !== id && key !== no) return stop("대표자를 첫 줄에 적어 주세요.");
         seen.add(key);
-        if (partner.amounts.length !== items.length) return stop("각 공동사업자의 업종별 수입금액이 필요해요.");
-        const seq = money(index+1,6), total = partner.amounts.reduce((a,b)=>a+b,0);
-        const [whole,fraction=""] = partner.share.split(".");
-        const share = Number(whole+fraction.padEnd(4,"0"));
+        const amounts = partner.amounts ?? split[index]!;
+        if (amounts.length !== items.length) return stop("각 공동사업자의 업종별 수입금액이 필요해요.");
+        const seq = money(index+1,6), total = amounts.reduce((a,b)=>a+b,0), share = shares[index]!;
         const delta = BigInt(share)*BigInt(s.total)-BigInt(total)*1000000n;
-        if (!share || share >= 1000000 || delta >= BigInt(s.total) || -delta >= BigInt(s.total))
+        if (!share || share >= 1000000 || amounts.some(n=>n <= 0) ||
+            partner.amounts && (delta >= BigInt(s.total) || -delta >= BigInt(s.total)))
           return stop("공동사업자 지분율과 개인별 수입금액을 확인해 주세요.");
         sum += share;
         jointHeads.push(Buffer.concat([ascii("12C102400"),seq,field("납세자번호",key,13),ascii("1Y"),
           korean("공동사업자 성명·상호",registered ? partner.name : partner.name.replace(/\s/g,""),60),money(total),money(share,7),ascii((index?"2":"1")+(registered?"1":"2")),blank(16)]));
         for (const [k,item] of industries.entries()) {
-          const amount = partner.amounts[k]!;
+          const amount = amounts[k]!;
           totals[k] = totals[k]! + BigInt(amount);
           details.push(Buffer.concat([ascii("16C102400"),seq,item.code,item.seq,money(amount,13),blank(13)]));
         }
@@ -168,7 +179,7 @@ export function exemptFiling(book: Book, input: z.infer<typeof exemptInput> = {}
     const head = Buffer.concat([
       ascii("11C102400"),field("납세자 번호",input.unregistered ? id : no,13),ascii("1"+year+"0001"),field("아이디",input.hometaxId,20),
       ascii(stamp.slice(0,6)+"10"),money(partners.length ? partners.length-1 : 0,4),ascii((input.unregistered ? "2":"1")+id+"Y"),blank(60),
-      korean("상호",p.name,60),korean("성명",p.owner.replace(/\s/g,""),30),korean("주소",p.address ?? "",70),phone(p.phone,12),
+      korean("상호",input.unregistered ? p.owner.replace(/\s/g,"") : p.name,60),korean("성명",p.owner.replace(/\s/g,""),30),korean("주소",p.address ?? "",70),phone(p.phone,12),
       blank(82),phone(p.mobile,14),field("이메일",p.email ?? "",50),industry,code,
       ascii(compact(range.start)+compact(end)+compact(p.openDate)),field("폐업일",compact(input.closedOn ?? ""),8),ascii("9000"+stamp),
       money(s.total),money(s.total),money(0),money(s.total),money(s.card,13),money(s.invoice,13),money(s.other,13),

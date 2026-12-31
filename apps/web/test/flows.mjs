@@ -170,7 +170,7 @@ export async function remaining({ page, base, state, seed }) {
 }
 
 export async function profile({ page, base, state, seed, look }) {
-  Object.assign(state.business.profile, { name: "", owner: "", address: "", bizNo: "" });
+  Object.assign(state.business.profile, { name: "", owner: "", address: "", bizNo: "", industryCode: "552303" });
   await seed();
   const patches = [];
   page.on("request", req => {

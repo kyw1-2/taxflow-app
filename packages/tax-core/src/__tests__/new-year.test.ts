@@ -20,6 +20,8 @@ test("같은 해의 상반기 기한이 지난 것만으로는 순서를 바꾸�
   const book = createDemoBook("2026-12-31");
   selectPeriod(book, { year: 2026, half: 1 });
   expect(businessFilings(book, "2026-08-20")[0]!.id).toBe("vat");
+  expect(businessFilings(book, "2027-01-06")[0]!.id).toBe("vat");
+  expect(businessFilings(book, "2027-01-26")[0]!.id).toBe("income");
 });
 
 test("올해 자료로 넘어간 뒤에도 지난해 종합소득세 기한을 알린다", () => {
