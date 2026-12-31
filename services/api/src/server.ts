@@ -49,7 +49,7 @@ import {
   VISITOR_SECONDS,
   CapacityError, WorkspaceError,
   SHARED,
-  type Workspace, type UndoAction,
+  type Workspace, type UndoAction, type Mode,
   isVisitorId,
   loadWorkspace,
   newVisitorId,
@@ -198,6 +198,10 @@ export async function buildServer(): Promise<FastifyInstance> {
     const shown = request.headers["x-taxflow-mode"];
     if (shown && shown !== workspace.mode) throw new UserError("다른 탭에서 장부가 바뀌었어요. 새로고침해 주세요.", 409);
     return workspace;
+  };
+  const scoped = (mode: Mode, work: Work): Work => (ws,before) => {
+    if (ws.mode !== mode) throw new UserError("다른 장부가 열려 있어요. 새로고침해 주세요.",409);
+    return work(ws,before);
   };
   type Work = (workspace: Workspace, before: Workspace["before"]) => Promise<void> | void;
   const change = (request: FastifyRequest, reply: FastifyReply, work: Work, remember = false) => {
@@ -389,8 +393,8 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   app.get("/api/documents/:id/file", async (request, reply) => {
     const visitor = visitorOf(request, reply);
-    const workspace = await loadWorkspace(visitor);
-    const doc = [...workspace.business.docs, ...workspace.personal.docs].find((item) => item.id === idOf(request));
+    const workspace = checkMode(request, await loadWorkspace(visitor));
+    const doc = workspace[selectedMode(workspace)].docs.find((item) => item.id === idOf(request));
     if (!doc) throw new UserError("원본을 찾지 못했어요.", 404);
     const buffer = await readOriginal(visitor, doc.previewId ?? doc.id).catch(() => null);
     if (!buffer) throw new UserError("예시 자료에는 원본이 없어요.", 404);
@@ -406,20 +410,20 @@ export async function buildServer(): Promise<FastifyInstance> {
   });
   app.delete("/api/documents/:id", (request, reply) =>
     undoable(request, reply, (workspace) => {
-      removeDoc(workspace.business, idOf(request));
-      removePersonalDoc(workspace.personal, idOf(request));
+      if (selectedMode(workspace) === "business") removeDoc(workspace.business, idOf(request));
+      else removePersonalDoc(workspace.personal, idOf(request));
     }));
   app.post("/api/documents/:id/flip", (request, reply) =>
-    change(request, reply, ({ business }) => {
+    change(request, reply, scoped("business", ({ business }) => {
       if (!flipDoc(business, idOf(request))) throw new UserError("직접 고쳤거나 다른 자료와 합친 거래예요. 거래를 열어 하나씩 바꿔 주세요.");
       const doc = business.docs.find((item) => item.id === idOf(request));
       if (doc) delete doc.unsure;
-    }));
+    })));
   app.post("/api/documents/:id/sure", (request, reply) =>
-    change(request, reply, ({ business }) => {
+    change(request, reply, scoped("business", ({ business }) => {
       const doc = business.docs.find((item) => item.id === idOf(request));
       if (doc) delete doc.unsure;
-    }));
+    })));
 
   /** 원본이 없는 거래. 하루치나 한 달치 현금 매출을 한 줄로 적는다. */
   app.post("/api/entries", (request, reply) =>
@@ -433,7 +437,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       settlePeriod(business, todayKst());
     }));
   app.patch("/api/entries/:id", (request, reply) =>
-    undoable(request, reply, ({ business }) => {
+    undoable(request, reply, scoped("business", ({ business }) => {
       const patch = clean(parse(entrySchema, request.body)) as Parameters<typeof patchEntry>[2];
       const original = business.entries.find((e) => e.id === idOf(request));
       if (original) {
@@ -453,17 +457,17 @@ export async function buildServer(): Promise<FastifyInstance> {
       if (!done) throw new UserError("이미 지워진 거래예요.", 404);
       if (done.also) reply.header("X-TaxFlow-Also", done.also);
       if (patch.confirm) settlePeriod(business, todayKst());
-    }));
+    })));
   app.delete("/api/entries/:id", (request, reply) =>
-    undoable(request, reply, ({ business }) => {
+    undoable(request, reply, scoped("business", ({ business }) => {
       markRemoved(business.docs, business.entries, idOf(request));
       business.entries = business.entries.filter((entry) => entry.id !== idOf(request));
       reconcileLedger(business);
-    }));
+    })));
   app.patch("/api/answers", (request, reply) =>
-    undoable(request, reply, ({ business }) => { changeAnswers(business, clean(parse(answersSchema, request.body))); }));
+    undoable(request, reply, scoped("business", ({ business }) => { changeAnswers(business, clean(parse(answersSchema, request.body))); })));
   app.patch("/api/vat-filing-date", (request, reply) =>
-    change(request, reply, ({ business }) => {
+    change(request, reply, scoped("business", ({ business }) => {
       const body = parse(periodSchema.extend({ date: date.nullable() }), request.body);
       const annual = business.profile.taxpayer === "simplified";
       if (body.date && body.date <= (annual ? body.year + "-12-31" : periodRange(body).end)) throw new UserError("해당 반기가 끝난 뒤의 신고일을 입력해 주세요.");
@@ -471,18 +475,18 @@ export async function buildServer(): Promise<FastifyInstance> {
       business.vatFilingDates ??= {};
       if (body.date) business.vatFilingDates[key] = body.date;
       else delete business.vatFilingDates[key];
-    }));
+    })));
   app.patch("/api/profile", (request, reply) =>
-    change(request, reply, ({ business }) => {
+    change(request, reply, scoped("business", ({ business }) => {
       const patch = clean(parse(profileSchema, request.body));
       if (patch.bizNo) {
         if (!isBizNo(patch.bizNo)) throw new UserError("사업자등록번호가 맞지 않아요. 숫자 10자리를 확인해 주세요.");
         patch.bizNo = formatBizNo(patch.bizNo);
       }
       changeProfile(business, patch);
-    }));
+    })));
   app.patch("/api/period", (request, reply) =>
-    change(request, reply, ({ business }) => { selectPeriod(business, parse(periodSchema, request.body)); }));
+    change(request, reply, scoped("business", ({ business }) => { selectPeriod(business, parse(periodSchema, request.body)); })));
 
   app.patch("/api/personal", (request, reply) =>
     undoable(request, reply, ({ personal,mode }) => {
@@ -499,7 +503,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       Object.assign(personal.answers, clean(patch.answers ?? {}));
     }));
   app.patch("/api/pays/:id", (request, reply) =>
-    change(request, reply, ({ personal }) => {
+    change(request, reply, scoped("personal", ({ personal }) => {
       const pay = personal.pays.find((item) => item.id === idOf(request));
       if (!pay) throw new UserError("이미 지워진 자료예요.", 404);
       const { confirm, ...values } = parse(paySchema, request.body);
@@ -515,25 +519,25 @@ export async function buildServer(): Promise<FastifyInstance> {
         delete pay.dateMissing;
         settlePersonalYear(personal, todayKst());
       }
-    }));
+    })));
   app.delete("/api/pays/:id", (request, reply) =>
-    undoable(request, reply, ({ personal }) => {
+    undoable(request, reply, scoped("personal", ({ personal }) => {
       markRemoved(personal.docs, personal.pays, idOf(request));
       const prior = personal.pays.find(item => item.id === idOf(request) && item.employerSource);
       personal.pays = personal.pays.filter((item) => item.id !== idOf(request));
       if (prior) updateEmployer(personal, Number(prior.date.slice(0,4)), prior);
-    }));
+    })));
   /** 직접 적은 금액. 같은 종류를 다시 적으면 바꿔 넣는다. */
   app.post("/api/items", (request, reply) =>
-    change(request, reply, ({ personal }) => {
+    change(request, reply, scoped("personal", ({ personal }) => {
       const body = parse(z.object({ category, amount: money }), request.body);
       personal.items = personal.items.filter((item) => !(item.source === "manual" && item.date.startsWith(String(personal.year)) && item.category === body.category));
       if (body.amount > 0) {
         personal.items.push({ id: nextId("i"), docIds: [], ...body, pay: null, date: `${personal.year}-12-31`, name: "직접 적은 금액", source: "manual", reason: "직접 적은 금액이에요." });
       }
-    }));
+    })));
   app.patch("/api/items/:id", (request, reply) =>
-    change(request, reply, ({ personal }) => {
+    change(request, reply, scoped("personal", ({ personal }) => {
       const item = personal.items.find((other) => other.id === idOf(request));
       if (!item) throw new UserError("이미 지워진 항목이에요.", 404);
       const { confirm, ...values } = parse(itemSchema, request.body);
@@ -545,12 +549,12 @@ export async function buildServer(): Promise<FastifyInstance> {
         delete item.check;
         delete item.dateMissing;
       }
-    }));
+    })));
   app.delete("/api/items/:id", (request, reply) =>
-    undoable(request, reply, ({ personal }) => {
+    undoable(request, reply, scoped("personal", ({ personal }) => {
       markRemoved(personal.docs, personal.items, idOf(request));
       personal.items = personal.items.filter((item) => item.id !== idOf(request));
-    }));
+    })));
 
   app.post("/api/materials/:id/skip", (request, reply) =>
     undoable(request, reply, (workspace) => {
@@ -592,7 +596,7 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   app.get("/api/bundle.zip", async (request, reply) => {
     const visitor = visitorOf(request, reply);
-    const workspace = await loadWorkspace(visitor);
+    const workspace = checkMode(request, await loadWorkspace(visitor));
     const mode = selectedMode(workspace);
     const book = workspace[mode];
     // 기존 ZIP 스트림의 32비트 오프셋 범위를 지킨다.
@@ -610,7 +614,7 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   app.get("/api/backup.zip", async (request, reply) => {
     const visitor = visitorOf(request, reply);
-    const workspace = await loadWorkspace(visitor);
+    const workspace = checkMode(request, await loadWorkspace(visitor));
     const mode = selectedMode(workspace);
     if (workspace[mode].docs.reduce((sum, doc) => sum + doc.size, 0) > backupLimit(visitor) * 0.9) {
       throw new UserError("원본이 너무 커서 한 파일로 묶지 못했어요. .data 폴더를 통째로 복사해 주세요.", 413);
@@ -654,7 +658,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   });
 
   app.get("/api/forms.pdf", async (request, reply) => {
-    const all = await renderAllForms(await loadWorkspace(visitorOf(request, reply)));
+    const all = await renderAllForms(checkMode(request, await loadWorkspace(visitorOf(request, reply))));
     if (!all) throw new UserError("아직 만들 신고서가 없어요.", 404);
     const download = (request.query as { download?: string }).download === "1";
     return reply
@@ -668,7 +672,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   app.get("/api/forms/:id", async (request, reply) => {
     const id = idOf(request).replace(/\.pdf$/, "") as FormId;
     if (!Object.hasOwn(FORM_FILES, id)) throw new UserError("없는 서식이에요.", 404);
-    const workspace = await loadWorkspace(visitorOf(request, reply));
+    const workspace = checkMode(request, await loadWorkspace(visitorOf(request, reply)));
     const { name, bytes } = await renderForm(id, workspace);
     const download = (request.query as { download?: string }).download === "1";
     return reply
@@ -680,7 +684,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       .send(Buffer.from(bytes));
   });
   app.get("/api/export.xlsx", async (request, reply) => {
-    const { name, buffer } = await renderExcel(await loadWorkspace(visitorOf(request, reply)));
+    const { name, buffer } = await renderExcel(checkMode(request, await loadWorkspace(visitorOf(request, reply))));
     return reply
       .header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
       .header("Content-Disposition", `attachment; filename="taxflow.xlsx"; filename*=UTF-8''${encodeURIComponent(name)}`)

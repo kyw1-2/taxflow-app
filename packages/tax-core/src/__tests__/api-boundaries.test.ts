@@ -1,0 +1,70 @@
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import path from "node:path";
+import type { FastifyInstance } from "fastify";
+let app:FastifyInstance, dir:string;
+beforeAll(async () => {
+  dir = await mkdtemp(path.join(process.cwd(),".boundaries-"));
+  vi.stubEnv("TAXFLOW_DATA_DIR",dir);
+  vi.stubEnv("TAXFLOW_SHARED","1");
+  vi.stubEnv("TAXFLOW_NO_AUTOSTART","1");
+  vi.stubEnv("LOG_LEVEL","silent");
+  app = await (await import("../../../../services/api/src/server")).buildServer();
+});
+afterAll(async () => {
+  await app?.close();
+  await rm(dir,{recursive:true,force:true});
+  vi.unstubAllEnvs();
+});
+
+// 공유 서버의 경로별 접근 표. 기본 JSON 1 MiB, documents 25 MiB × 50, restore 160 MiB × 1.
+const routes = [
+  ["GET",200,"health state law"],
+  ["GET",404,"article"],
+  ["GET",401,"documents/:id/file bundle.zip backup.zip forms.pdf forms/:id export.xlsx"],
+  ["POST",401,"mode documents documents/:id/flip documents/:id/sure entries items materials/:id/skip undo demo clear restore"],
+  ["PATCH",401,"entries/:id answers vat-filing-date profile period personal pays/:id items/:id"],
+  ["DELETE",401,"documents/:id entries/:id pays/:id items/:id"],
+  ["PUT",404,"hometax"],
+  ["POST",404,"hometax/receive efile efile-income"],
+  ["GET",404,"efile efile/:name efile-income efile-income/:name"],
+  ["DELETE",404,"efile efile-income"],
+] as const;
+it("공유 서버 전체 경로의 세션과 외부 Origin", async () => {
+  let n=0;
+  for (const [method,status,list] of routes) for (const route of list.split(" ")) {
+    const pattern = "/api/"+route;
+    expect(app.hasRoute({method,url:pattern}),pattern).toBe(true);
+    const url = pattern.replace(":id","vat").replace(":name","file");
+    expect((await app.inject({method,url})).statusCode,url).toBe(status);
+    if (method!=="GET") expect((await app.inject({method,url,headers:{origin:"https://other.invalid"}})).statusCode,url).toBe(403);
+    n++;
+  }
+  expect(n).toBe(43);
+});
+const client = (n:number) => (method:"POST"|"GET"|"PATCH"|"DELETE",route:string,payload?:object,headers:Record<string,string>={}) =>
+  app.inject({method,url:"/api/"+route,headers:{cookie:"tf_box="+String(n).repeat(48),...headers},payload});
+it("다른 방문자와 다른 장부의 원본·수정 경로 분리", async () => {
+  const a=client(1), b=client(2);
+  await a("POST","mode",{mode:"business"});
+  await b("POST","mode",{mode:"business"});
+  const store = await import("../../../../services/api/src/store");
+  const owner="1".repeat(48);
+  await store.withWorkspace(owner,async ws=>{
+    ws.business.docs.push({id:"doc",ext:"csv",name:"test.csv"} as typeof ws.business.docs[number]);
+    await store.saveOriginal(owner,"doc",Buffer.from("synthetic"));
+  });
+  expect((await a("GET","documents/doc/file")).body).toBe("synthetic");
+  expect((await b("GET","documents/doc/file")).statusCode).toBe(404);
+  expect((await b("GET","state")).json().business.docs).toEqual([]);
+  await a("POST","mode",{mode:"personal"});
+  expect.soft((await a("GET","documents/doc/file")).statusCode).toBe(404);
+  expect.soft((await a("PATCH","profile",{name:"합성"})).statusCode).toBe(409);
+  await a("DELETE","documents/doc");
+  await a("POST","mode",{mode:"business"});
+  expect.soft((await a("GET","documents/doc/file")).body).toBe("synthetic");
+  expect.soft((await a("DELETE","items/i")).statusCode).toBe(409);
+  for (const route of ["backup.zip","bundle.zip","export.xlsx","forms.pdf","forms/vat"]) {
+    expect.soft((await a("GET",route,undefined,{"x-taxflow-mode":"personal"})).statusCode,route).toBe(409);
+  }
+});
