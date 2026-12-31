@@ -7,16 +7,17 @@ import { useUpload } from "../lib/upload";
 import { comma, personalYears, toNumber } from "../lib/format";
 import { Field } from "../ui/base";
 import { HometaxFolder } from "../ui/hometax";
+import { IndustryField } from "../ui/industry";
 import { Tenants } from "../ui/tenants";
 import { UploadReportCard } from "../ui/upload";
 
 const PROFILE: { key: keyof Profile; label: string; type?: "date" | "email" | "tel"; hint?: string; wide?: true }[] = [
   { key: "name", label: "상호" }, { key: "owner", label: "대표자 이름" }, { key: "bizNo", label: "사업자등록번호", wide: true }, { key: "birth", label: "생년월일", type: "date" },
   { key: "openDate", label: "개업일", type: "date" }, { key: "address", label: "사업장 주소", wide: true }, { key: "bizType", label: "업태" }, { key: "bizItem", label: "종목" },
-  { key: "industryCode", label: "업종코드", hint: "홈택스에서 '기준·단순경비율' 검색으로 찾을 수 있어요." }, { key: "phone", label: "사업장 전화", type: "tel" }, { key: "mobile", label: "휴대전화", type: "tel" }, { key: "email", label: "이메일", type: "email", wide: true },
+  { key: "industryCode", label: "업종코드" }, { key: "phone", label: "사업장 전화", type: "tel" }, { key: "mobile", label: "휴대전화", type: "tel" }, { key: "email", label: "이메일", type: "email", wide: true },
 ];
 const PLACEHOLDER: Partial<Record<keyof Profile, string>> = {
-  bizNo: "숫자 10자리", bizType: "예: 음식점업", bizItem: "예: 커피 전문점", industryCode: "숫자 6자리", phone: "02-123-4567", mobile: "010-1234-5678", email: "예: name@example.com",
+  bizNo: "숫자 10자리", bizType: "예: 음식점업", bizItem: "예: 커피 전문점", phone: "02-123-4567", mobile: "010-1234-5678", email: "예: name@example.com",
 };
 const MONEY: { key: keyof Answers; label: string }[] = [
   { key: "vatPrepaid", label: "미리 낸 부가세 (예정고지)" }, { key: "incomePrepaid", label: "미리 낸 소득세 (중간예납)" }, { key: "nationalPension", label: "국민연금" }, { key: "healthInsurance", label: "건강보험료" },
@@ -85,7 +86,7 @@ function BusinessSettings() {
       <section className="card">
         <h2>사업자 정보</h2>
         <div className="grid tight pair">
-          {PROFILE.map(({ key, label, type, hint, wide }) => <Field id={key} key={key} placeholder={PLACEHOLDER[key]} label={label} type={type} hint={hint} wide={wide} value={profile[key]} onSave={(value) => act("PATCH", "/api/profile", { [key]: value })} />)}
+          {PROFILE.map(({ key, label, type, hint, wide }) => key === "industryCode" ? <IndustryField key={key} value={profile.industryCode} bizType={profile.bizType} bizItem={profile.bizItem} onSave={(industryCode) => act("PATCH", "/api/profile", { industryCode })} /> : <Field id={key} key={key} placeholder={PLACEHOLDER[key]} label={label} type={type} hint={hint} wide={wide} value={profile[key]} onSave={(value) => act("PATCH", "/api/profile", { [key]: value })} />)}
         </div>
       </section>
       <section className="card">

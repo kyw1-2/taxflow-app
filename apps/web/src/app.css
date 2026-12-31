@@ -435,6 +435,7 @@ mark { background: var(--accent-wash-2); color: inherit; font-weight: 600; borde
 .filing-path .text-link { margin-block: -10px; }
 .form-tabs .chip { max-width: 100%; }
 .form-side > .ready { padding: 0 24px; color: var(--sub); }
+.industry-field { grid-column: 1 / -1; display: grid; gap: 8px; }
 .industry-codes { display: grid; gap: 8px; }
 .industry-codes .chip:not([aria-pressed="true"]) { background: var(--wash); }
 .industry-codes .chip { max-width: 100%; padding-block: 8px; text-align: start; }

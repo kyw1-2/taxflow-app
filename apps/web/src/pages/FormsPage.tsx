@@ -9,15 +9,15 @@ import { Deadline } from "../ui/deadline";
 import { materialTitle } from "../ui/materials";
 import { IncomeCorrection, ReviewLinks } from "../ui/review";
 import { UploadReportCard } from "../ui/upload";
-import { suggestIndustry } from "../lib/industry";
 import { EfilePanel } from "../ui/efile";
 import { ExemptFilePanel } from "../ui/efile-exempt";
 import { IncomeEfilePanel } from "../ui/efile-income";
+import { IndustryChoices } from "../ui/industry";
 import { useUpload } from "../lib/upload";
 import { copiedCells, saveCells } from "../lib/copyProgress";
 import { CountButtons, MoneyForm, TextForm } from "../ui/base";
 
-const PLACEHOLDER: Record<string, string> = { bizNo: "숫자 10자리", birth: "1990-01-31", openDate: "2024-03-02", industryCode: "숫자 6자리" };
+const PLACEHOLDER: Record<string, string> = { bizNo: "숫자 10자리", birth: "1990-01-31", openDate: "2024-03-02", industryCode: "숫자 6자리나 업종 이름" };
 
 function MissingProfile({ items }: { items: Missing[] }) {
   const { box, act } = useBox();
@@ -25,9 +25,8 @@ function MissingProfile({ items }: { items: Missing[] }) {
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   // 등록증을 뒤늦게 올려 채워진 칸이나 비워 둔 칸은 덮어쓰지 않는다.
-  const filled = items.filter(({ key }) => draft[key]?.trim());
+  const filled = items.filter(({ key }) => key === "industryCode" ? /^\d{6}$/.test(draft[key]?.trim() ?? "") : draft[key]?.trim());
   const { bizType, bizItem } = box.business.profile;
-  const codes = items.some(item => item.key === "industryCode") ? suggestIndustry(bizType || draft.bizType || "", bizItem || draft.bizItem || "") : [];
   const send = async (patch: Record<string, string>) => {
     if (busy) return;
     setBusy(true);
@@ -47,14 +46,11 @@ function MissingProfile({ items }: { items: Missing[] }) {
       <fieldset className="profile-fields" disabled={busy}>
         {items.map(({ key, label }) => <label key={key} className="field">
           <span>{label}</span>
-          <input name={key} inputMode={key === "bizNo" || key === "industryCode" ? "numeric" : undefined} placeholder={PLACEHOLDER[key]}
+          <input name={key} inputMode={key === "bizNo" ? "numeric" : undefined} placeholder={PLACEHOLDER[key]}
             value={draft[key] ?? ""} onChange={e => setDraft({ ...draft, [key]: e.target.value })} />
         </label>)}
-        {items.some(item => item.key === "industryCode") && <div className="industry-codes">
-          {codes.length > 0 && <div className="chips wrap" role="group" aria-label="업종코드 고르기">{codes.map(({ code, name }) =>
-            <button key={code} type="button" className="chip" aria-pressed={draft.industryCode === code} onClick={() => choose(code)}>{name} {code}</button>)}</div>}
-          <p className="note">{codes.length > 0 ? "등록한 업종과 같은 것을 고르세요. " : ""}등록한 코드는 홈택스에 로그인해 사업자등록 정보에서 볼 수 있어요.</p>
-        </div>}
+        {items.some(item => item.key === "industryCode") &&
+          <IndustryChoices typed={draft.industryCode ?? ""} bizType={bizType || draft.bizType || ""} bizItem={bizItem || draft.bizItem || ""} onPick={choose} />}
         <button className="button" type="submit" disabled={!filled.length}>적은 칸 저장</button>
       </fieldset>
     </form>
