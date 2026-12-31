@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  buildSavings, calculateIncome, calculateVat, createBook, createPersonalBook, personalSavings, type Book, type Entry,
+  bookkeepingDuty, buildSavings, calculateIncome, calculateVat, createBook, createPersonalBook, personalSavings, type Book, type Entry,
 } from "../index";
 
 const today = "2026-10-01";
@@ -92,4 +92,32 @@ it("선택한 연도보다 나중인 개업일로 창업감면을 권하지 않�
   book.profile.openDate = "2027-01-01";
   book.profile.address = "대전";
   expect(find(book,"startup")).toBeUndefined();
+});
+
+it("복식부기 의무자를 업종과 지난해 매출로 가린다", () => {
+  const duty = (bizType: string, sales: Record<number, number>, openDate = "2015-01-01", bizItem = "") => {
+    const book = business();
+    Object.assign(book.profile, { bizType, bizItem, openDate });
+    const like = book.entries[0]!;
+    book.entries = Object.entries(sales).map(([year, supply]) => ({ ...like, id: year, date: `${year}-08-01`, direction: "sale", account: "sales", supply, vat: 0, total: supply, check: undefined }));
+    return bookkeepingDuty(book, 2026);
+  };
+  // 소득세법 시행령 제208조⑤2 나목 1억5천만원, 다목 7,500만원, 가목 3억원
+  expect(duty("음식점업", { 2025: 150_000_000, 2026: 10 }).kind).toBe("double");
+  expect(duty("음식점업", { 2025: 149_999_999, 2026: 10 }).kind).toBe("simple");
+  expect(duty("부동산업", { 2025: 75_000_000 }, undefined, "비주거용 건물 임대업").kind).toBe("double");
+  expect(duty("도매 및 소매업", { 2025: 200_000_000 }).kind).toBe("simple");
+  expect(duty("음식점업", { 2025: 100_000_000 }, undefined, "커피전문점").kind).toBe("simple");
+  // 여러 업종이면 높은 기준을 넘어야 확실하다.
+  expect(duty("소매업, 서비스업", { 2025: 200_000_000 }).kind).toBe("maybe");
+  // 지난해 자료가 없으면 확인만 권하고, 올해 연 가게는 간편장부다.
+  expect(duty("음식점업", { 2026: 200_000_000 }).kind).toBe("maybe");
+  const full = business(); full.profile.bizType = "음식점업"; full.profile.openDate = "2015-01-01";
+  full.entries = [...Array(12)].map((_, i) => ({ ...full.entries[0]!, id: `m${i}`, date: `2025-${String(i + 1).padStart(2, "0")}-10`, supply: 10_000_000 }));
+  full.entries.push({ ...full.entries[0]!, id: "now", date: "2026-08-01", supply: 160_000_000 });
+  // 지난해 열두 달이 다 있고 기준 아래면 묻지 않고, 다음 해만 알린다.
+  expect(bookkeepingDuty(full, 2026)).toMatchObject({ kind: "simple", note: expect.stringContaining("2027년") });
+  expect(calculateIncome(full, 2026).review.join()).not.toContain("복식부기");
+  expect(duty("음식점업", { 2026: 200_000_000 }, "2026-03-01")).toMatchObject({ kind: "simple", note: expect.stringContaining("2027년 장부부터") });
+  expect(duty("서비스업", { 2026: 10 }, "2026-03-01", "세무사업").kind).toBe("double");
 });

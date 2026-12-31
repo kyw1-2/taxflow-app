@@ -6,6 +6,7 @@ import { donationKind, inPeriod, inYear } from "./ledger";
 import { isIncluded, PAID_INVOICE } from "./sales";
 import { giftAdjustment, giftIncome } from "./gift";
 import { depositInterest, letsProperty } from "./rent";
+import { bookkeepingDuty } from "./bookkeeping";
 import { parseDate } from "./parse";
 import {
   BASIC_DEDUCTION,
@@ -514,7 +515,8 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   const yellowUmbrella = umbrellaWithinMinimum(beforeUmbrella, umbrellaPaid, share);
   // 소득세법 제51조의3③: 인적공제·조특법 소득공제 차감 후 남은 금액까지만 적용.
   const pension = Math.min(pensionPaid, Math.max(0, income - basic - extra - paidAtWork - yellowUmbrella));
-  const review = [...gifts.review];
+  const duty = revenue > 0 ? bookkeepingDuty(book, year) : null;
+  const review = [...(duty && duty.kind !== "simple" ? [duty.note] : []), ...gifts.review];
   if (gross && [answers.wageCard, answers.wageHousing, answers.wageCredits].every(value => value == null))
     review.push("직장에서 연말정산한 카드·주택자금·보험·의료비·교육비·월세 공제는 아직 안 뺐어요. 설정의 '직장 월급'에 적으면 세금이 줄어요.");
   if (atWork("wageCredits") && income > 45_000_000)

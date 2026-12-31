@@ -1,3 +1,4 @@
+import { bookkeepingDuty } from "./bookkeeping";
 import { childCutoff } from "./rates";
 import { ACCOUNTS } from "./accounts";
 import { annualEvidence, annualRange, exemptStatus, simpleVat } from "./annual";
@@ -445,6 +446,8 @@ export function businessForms(book: Book): FormView[] {
     if (annual) {
       if (income.gifts.revenue) form.notes.push(`재고를 직접 쓰거나 남에게 준 ${won(income.gifts.revenue)}도 매출에 넣었어요. (소득세법 제25조②)`);
       form.notes.push(...income.review.map(reason => `검토 필요: ${reason}`));
+      const duty = bookkeepingDuty(book, year);
+      if (duty.kind === "simple" && duty.note) form.notes.push(duty.note);
     }
     const pending = book.entries.filter(e => needsCheck(e) && (e.dateMissing || (annual ? e.date.startsWith(`${year}-`) : e.date >= range.start && e.date <= range.end))).length;
     if (pending) form.missing.unshift({ kind: "review", key: "ocr", label: `아직 계산에 안 넣은 거래 ${pending}건` });

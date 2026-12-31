@@ -1,5 +1,6 @@
 import { smallBusinessFits, startupFits } from "./relief";
 import { letsProperty } from "./rent";
+import { bookkeepingDuty } from "./bookkeeping";
 import { simpleVat, industries, needsConsumerAnswer, sector } from "./annual";
 import { ACCOUNTS, isMeal } from "./accounts";
 import type { Answers, Book, Entry } from "./model";
@@ -437,7 +438,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
 
     list.push(...reductions(book, income, year));
 
-    list.push({
+    if (bookkeepingDuty(book, year).kind !== "double") list.push({
       id: "bookkeeping",
       title: "복식부기로 신고하면 세금 20% 공제",
       why: "간편장부 대상자가 복식부기로 신고하면 받는 혜택이에요. 최대 100만원이에요.",
