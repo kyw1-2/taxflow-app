@@ -251,8 +251,9 @@ export function salesTable(rows: Cell[][], fileName: string): TableResult | null
         split(data, period, { source, tax: b ? "exempt" : "taxable" }, [c, d, e], check);
       } else {
         if (a !== b + c + d) { invalid = true; continue; }
-        split(data, period, { source }, [b, 0, 0]);
-        if (c || d) split(data, period, { source }, [0, 0, c + d], "현금영수증 발행 여부와 간편결제 수단을 확인해 주세요.");
+        const posSale = { source, store: clean(r[store]) || undefined } as const;
+        split(data, period, posSale, [b, 0, 0]);
+        if (c || d) split(data, period, posSale, [0, 0, c + d], "현금영수증 발행 여부와 간편결제 수단을 확인해 주세요.");
       }
     }
     return result(source, data, invalid || !data.length ? source + "에서 매출 날짜와 결제수단별 금액이 보이는 내역을 다시 받아 주세요." : undefined);
