@@ -18,6 +18,9 @@ import {
   childCredit,
   incomeTaxOn,
   pensionCreditBase,
+  minimumTax,
+  umbrellaNote,
+  umbrellaWithinMinimum,
   yellowUmbrellaCap,
 } from "./rates";
 import type { Saving } from "./savings";
@@ -936,9 +939,13 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
     : "주택담보대출 이자는 살고 있는 1주택과 취득 때 기준시가(2024년부터 6억원, 2019~2023년 5억원) 요건을 확인해 주세요.");
   const card = cardDeduction(usage, gross, kids, year);
   card.deduction = Math.min(wageIncome - health - housing - loan, card.deduction);
-  const yellow = freelance > 0 ? Math.min(freelanceIncome, of("yellowUmbrella"), yellowUmbrellaCap(freelanceIncome, year)) : 0;
+  const besides = loan + housing + (hasWage ? card.deduction : 0);
+  const yellowPaid = freelance > 0 ? Math.min(freelanceIncome, of("yellowUmbrella"), yellowUmbrellaCap(freelanceIncome, year)) : 0;
+  const beforeYellow = Math.max(0, income - basic - extra - health - Math.min(25_000_000, besides) - pensionPaid);
+  const freelanceShare = income > 0 ? freelanceIncome / income : 0;
+  const yellow = umbrellaWithinMinimum(beforeYellow, yellowPaid, freelanceShare);
   // 그 밖의 소득공제는 합쳐서 연 2,500만원까지 (조특법 제132조의2)
-  const capped = loan + housing + (hasWage ? card.deduction : 0) + yellow;
+  const capped = besides + yellow;
   const others = Math.min(25_000_000, capped);
   // 소득세법 제51조의3③: 종합소득금액을 넘는 부분부터 연금보험료 미공제로 처리한다.
   const pension = Math.min(pensionPaid, Math.max(0, income - basic - extra - health - others));
@@ -1037,7 +1044,8 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   if (year === 2026 && combined && (older || homeSum > 100_000))
     reviewReasons.add("제40호(4) 인쇄본과 2026년 귀속 기준이 달라요. 자녀는 2016년생까지, 고향사랑기부금 10만원 초과 20만원 이하 구간은 40%로 계산했어요. 신고 시 최신 서식을 확인해 주세요.");
   const standard = itemized && hasWage ? 0 : take(hasWage ? 130_000 : 70_000);
-  const efile = combined && answers.selfFiling !== false && answers.lateFiling !== true ? take(incomeFilingCredit(year)) : 0;
+  const efile = combined && answers.selfFiling !== false && answers.lateFiling !== true
+    ? take(yellowPaid ? Math.min(incomeFilingCredit(year), Math.max(0, tax - minimumTax(incomeTaxOn(beforeYellow), freelanceShare))) : incomeFilingCredit(year)) : 0;
   // 제61조②의 공제군 한도를 먼저 적용하고, ③의 전체 초과액만큼 연금계좌 미공제로 본다.
   const pensionRequested = Math.floor(pensionCreditBase(of("pensionSavings"), of("retirementPension")) * Math.round(pensionRate * 100) / 100);
   const donationRoom = Math.max(0, tax - child - birth - pensionRequested - insurance - insuranceDisabled - medical - education - political - hometown - standard);
@@ -1058,6 +1066,7 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
     donation: wants ? gift : 0,
   };
   const finalTax = tax - reduction - credits.total;
+  if (yellow < yellowPaid && finalTax > 0) reviewReasons.add(umbrellaNote(yellowPaid, yellow));
   return {
     year, wageTax, reviewReasons: [...reviewReasons], filing, gross, payMonths: yearly.length || answers.gross !== null || months === 0 ? 12 : months,
     wageIncome, freelance, freelanceExpense, freelanceIncome, simpleOk, income, pensionPaid, people, sums, card,

@@ -78,6 +78,33 @@ export function yellowUmbrellaCap(businessIncome: number, year = 2026): number {
   return 2_000_000;
 }
 
+/**
+ * 소득세 최저한세 (조세특례제한법 제132조 제2항). 사업소득 산출세액 3천만원까지 35%, 넘는 부분은 45%.
+ * share는 종합소득 중 사업소득의 몫이다.
+ */
+export function minimumTax(tax: number, share = 1): number {
+  const own = tax * share;
+  return share > 0 ? Math.ceil((Math.min(own, 30_000_000) * 35 + Math.max(0, own - 30_000_000) * 45) / 100 / share) : 0;
+}
+
+/**
+ * 노란우산(제86조의3)은 최저한세 대상이라, 빼고 난 세금이 최저한세보다 적어지지 않는 만큼만 뺀다.
+ * room은 노란우산을 빼기 전 과세표준이다. 세율 구간 때문에 식 대신 가장 큰 금액을 찾는다.
+ */
+export function umbrellaWithinMinimum(room: number, wanted: number, share = 1): number {
+  const floor = minimumTax(incomeTaxOn(room), share);
+  if (wanted <= 0 || incomeTaxOn(room - wanted) >= floor) return wanted;
+  let low = 0, high = wanted;
+  while (high - low > 1) {
+    const middle = Math.floor((low + high) / 2);
+    if (incomeTaxOn(room - middle) >= floor) low = middle; else high = middle;
+  }
+  return low;
+}
+
+export const umbrellaNote = (wanted: number, used: number) =>
+  `노란우산 ${wanted.toLocaleString("ko-KR")}원 중 ${used.toLocaleString("ko-KR")}원만 뺐어요. 노란우산을 빼도 원래 세금의 35%는 내야 하는 최저한세 때문이고, 남은 금액은 다음 해로 넘어가지 않아요.`;
+
 /** 신용카드매출전표 발행세액공제 (부가가치세법 제46조, 시행령 제88조) */
 export function cardIssueRule(year: number): { rate: number; cap: number } {
   return year <= 2027 ? { rate: 0.013, cap: 10_000_000 } : { rate: 0.01, cap: 5_000_000 };

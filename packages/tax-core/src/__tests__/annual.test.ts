@@ -24,7 +24,7 @@ it.each([[11_000_000_000, 68_000_000], [51_000_000_000, 146_300_000]])("매출 %
 it("소득 300만원에서 기본공제와 노란우산을 빼고 국민연금 50만원만 공제한다", () => {
   const b = store("exempt");
   b.entries = [row(3_000_000, { evidence: "invoice" })];
-  b.answers.nationalPension = 900_000;
+  b.answers.nationalPension = 1_500_000;
   b.answers.yellowUmbrella = 1_000_000;
   expect(calculateIncome(b).deductions).toMatchObject({ pension: 500_000, total: 3_000_000 });
 });

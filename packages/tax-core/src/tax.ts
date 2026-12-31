@@ -15,6 +15,9 @@ import {
   birthCredit, childCredit,
   incomeTaxOn,
   pensionCreditBase,
+  minimumTax,
+  umbrellaNote,
+  umbrellaWithinMinimum,
   yellowUmbrellaCap,
 } from "./rates";
 
@@ -361,7 +364,10 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
   const extras = { elder: Math.min(answers.elder ?? 0, people), disabled: Math.min(answers.disabled ?? 0, people),
     single, woman: !single && answers.woman === true && income <= 30_000_000 };
   const extra = extras.elder * 1_000_000 + extras.disabled * 2_000_000 + (single ? 1_000_000 : 0) + (extras.woman ? 500_000 : 0);
-  const yellowUmbrella = Math.min(income, answers.yellowUmbrella ?? 0, yellowUmbrellaCap(income, year));
+  const umbrellaPaid = Math.min(income, answers.yellowUmbrella ?? 0, yellowUmbrellaCap(income, year));
+  // 최저한세는 노란우산을 빼기 전 과세표준으로 센다. 국민연금이 다 들어갈 자리가 없으면 그 과세표준은 0원이다.
+  const beforeUmbrella = Math.max(0, income - basic - extra - (answers.nationalPension ?? 0));
+  const yellowUmbrella = umbrellaWithinMinimum(beforeUmbrella, umbrellaPaid);
   // 소득세법 제51조의3③: 인적공제·조특법 소득공제 차감 후 남은 금액까지만 적용.
   const pension = Math.min(answers.nationalPension ?? 0, Math.max(0, income - basic - extra - yellowUmbrella));
   const review = [...gifts.review];
@@ -398,12 +404,14 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
   const political = take(gifted.political * 100 / 110);
   const hometown = take(gifted.hometown * 100 / 110);
   const standard = take(70_000);
-  const efile = answers.selfFiling === false ? 0 : take(incomeFilingCredit(year));
+  // 전자신고 공제(조특법 제104조의8)도 최저한세 아래로는 못 내린다.
+  const efile = answers.selfFiling === false ? 0 : take(Math.min(incomeFilingCredit(year), Math.max(0, tax - minimumTax(incomeTaxOn(beforeUmbrella)))));
   // 소득세법 제61조③: 전체 공제 초과액만큼 연금계좌 공제를 받지 않은 것으로 본다.
   const pensionAccount = take(pensionCreditBase(answers.pensionSavings ?? 0, answers.retirementPension ?? 0) * Math.round(pensionRate * 100) / 100);
   const credits = { child, birth, marriage, political, hometown, pensionAccount, pensionRate, standard, efile,
     total: child + birth + marriage + political + hometown + pensionAccount + standard + efile };
   const finalTax = tax - credits.total;
+  if (yellowUmbrella < umbrellaPaid && finalTax > 0) review.push(umbrellaNote(umbrellaPaid, yellowUmbrella));
   const prepaid = answers.incomePrepaid ?? 0;
   return {
     year,
