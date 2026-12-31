@@ -147,7 +147,7 @@ it("이미 합친 매출은 한 번만 신고하고 미확인 거래는 막는�
   expect(Number(main["매출과세카드현금발행금액"])).toBe(100_000);
   expect(Number(main["차감납부할세액"])).toBe(10_000);
   book.entries[1]!.check = "겹침 확인";
-  await expect(build(book)).rejects.toThrow(/확인/);
+  await expect(build(book)).rejects.toThrow(/아직 계산에 안 넣은 거래 1건/);
 });
 
 it.each(["general", "simplified"] as const)("%s 무실적도 주업종 01 한 줄, 전자신고 공제 없음", async taxpayer => {

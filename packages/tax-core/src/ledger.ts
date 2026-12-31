@@ -271,7 +271,7 @@ export function refreshLearned(book: Book) {
   }
 }
 
-const CONFLICT = "같은 거래의 원본마다 공급가액이나 부가세가 달라요. 연결된 원본을 모두 대조해 주세요.";
+const CONFLICT = "같은 거래의 원본마다 공급가액이나 부가세가 달라요. 연결된 원본을 모두 봐 주세요.";
 
 function sourcesOf(entry: Entry): NonNullable<Entry["sources"]> {
   const { supply, vat, vatMissing, merchantNo, approvalNo, originalApprovalNo, cardNo, registered, vatBlocked, electronic } = entry;
@@ -523,7 +523,7 @@ function ingestBundle(book: Book, found: Extraction): Ingested {
 function ingestWage(book: Book, found: Extraction): Ingested {
   const { pay } = found, year = found.taxYear ?? Number(found.date?.slice(0, 4));
   if (found.check || !pay || pay.gross <= 0) return failed(found, found.check ?? "총급여를 읽지 못했어요. 설정의 '직장 월급'에 적어 주세요.");
-  if (!year || year < 2000 || year > 2099) return failed(found, "소득 귀속연도를 원본과 대조해 주세요.");
+  if (!year || year < 2000 || year > 2099) return failed(found, "소득 귀속연도를 원본에서 확인해 주세요.");
   const answers = year === book.period.year ? book.answers : book.pastAnswers?.[year];
   if (answers?.wageGross != null) return failed(found, `${year}년 월급이 이미 있어 덮어쓰지 않았어요. 회사가 둘이면 설정의 '직장 월급'에 더한 금액을 적어 주세요.`);
   return fillAnswers(book, found, year, [

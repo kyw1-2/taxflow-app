@@ -293,7 +293,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
       hint: (columns.get("item") ?? []).map((index) => String(row[index] ?? "")).join(" ").trim(),
       electronic: isInvoice ? !/종이/.test(label) : undefined,
       registered: !isInvoice && !isCash && columns.has("deduct") ? true : undefined,
-      check: unmatched ? "본인 사업자번호와 매출·매입 구분을 원본에서 대조해 주세요."
+      check: unmatched ? "내 사업자번호가 보이지 않아 판 것인지 산 것인지 모르겠어요. 원본을 봐 주세요."
         : competing ? "같은 종류의 날짜·금액 열이 서로 달라요. 원본에서 거래일과 금액을 확인해 주세요."
         : malformed ? "금액 칸에 읽을 수 없는 값이 있어요. 원본에서 확인해 주세요."
         : total !== supply + vat || (vat !== 0 && (Math.sign(vat) !== Math.sign(total) || Math.abs(vat) > Math.abs(total) / 11 + 1))

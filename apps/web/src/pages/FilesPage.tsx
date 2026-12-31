@@ -178,7 +178,7 @@ function ReviewSheet({ row, docs, onClose, remaining }: { row: ReviewRow; docs: 
             : row.details?.some(d => d.settledTax !== undefined) && <label className="field">
               <span>연말정산 결정세액 · 소득세 (원)</span>
               <input name="settledTax" inputMode="numeric" pattern="[0-9]+" placeholder="원본에서 확인" />
-              <small>비우면 합산 신고 때 원천징수액으로 추정해요.</small>
+              <small>비우면 합쳐서 신고할 때 급여에서 뗀 세금으로 어림해요.</small>
             </label>}
           {number("pension", "국민연금", row.pension)}
           {number("health", "건강보험", row.health)}
@@ -564,7 +564,7 @@ function PaySheet({ pay, onClose }: { pay: Pay; onClose: () => void }) {
       {money("gross", pay.kind === "freelance" ? "세전 금액" : "세전 총급여")}
       {money("tax", "이미 낸 소득세 · 지방소득세 제외")}
       {pay.kind === "yearly" && <Field label="연말정산 결정세액 · 소득세" money value={pay.settledTax === undefined ? "" : comma(pay.settledTax)}
-        hint="3.3% 소득과 합산할 때 써요. 비어 있으면 급여에서 뗀 소득세로 추정해요."
+        hint="3.3% 소득과 합산할 때 써요. 비어 있으면 급여에서 뗀 소득세로 어림해요."
         onSave={(value) => act("PATCH", `/api/pays/${pay.id}`, { settledTax: toNumber(value) })} />}
       {pay.kind !== "freelance" && <>{money("pension", "국민연금")}{money("health", "건강보험(장기요양 포함)")}{money("employment", "고용보험")}</>}
       <Original docs={box.personal.docs.filter((doc) => pay.docIds.includes(doc.id))} />

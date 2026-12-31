@@ -386,7 +386,7 @@ export async function overlap({ page, base, seed, today, api, look }) {
   const before = (await api("/api/state")).business.entries;
   assert.ok(before.find(e => e.manual).check);
   await page.goto(`${base}/forms/vat`);
-  await page.getByRole("link", { name: /확인 전 계산에서 제외한 거래 1건/ }).waitFor();
+  await page.getByRole("link", { name: /아직 계산에 안 넣은 거래 1건/ }).waitFor();
   await page.goto(base);
   await page.getByRole("link", { name: /거래 확인 1건/ }).click();
   const row = page.locator(".rows button").filter({ hasText: "중복 확인" });

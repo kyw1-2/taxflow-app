@@ -112,7 +112,7 @@ export function exemptFiling(book: Book, input: z.infer<typeof exemptInput> = {}
   const end = input.closedOn ?? range.end;
   if (input.closedOn && (end < range.start || end >= range.end)) return stop("폐업일은 개업 이후이고 과세기간 종료일보다 빨라야 해요.");
   if (book.entries.some(e => needsCheck(e) && (e.dateMissing || e.date.startsWith(year+"-"))))
-    return stop("확인할 거래가 있어요. 원본과 대조해 주세요.");
+    return stop("확인할 거래가 있어요. 원본을 봐 주세요.");
   const entries = book.entries.filter(e => inYear(e,year) && e.use !== "personal");
   if (entries.some(e => e.use === "ask")) return stop("업무용인지 고르지 않은 거래가 있어요.");
   if (entries.some(e => e.date > end || e.date < range.start)) return stop("영업 기간 밖의 거래가 있어요. 날짜를 확인해 주세요.");

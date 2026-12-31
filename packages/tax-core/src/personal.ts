@@ -402,7 +402,7 @@ const SPORTS_START = "2025-07-01";
 const SPORTS = /헬스(?!케어)|피트니스|휘트니스|수영장|스포츠센터|체력단련장/;
 const sportsTooEarly = (item: DeductItem) => item.category === "culture" &&
   (item.sportsCandidate || SPORTS.test(item.name)) && item.date < SPORTS_START;
-const sportsReview = "체육시설은 일반 결제로 계산했어요. 지정 수영장·체력단련장의 시설이용분만 원본과 대조한 뒤 문화체육으로 바꿔 주세요. 개인강습비·입회금은 제외해요.";
+const sportsReview = "체육시설은 일반 결제로 셈했어요. 지정된 수영장·체력단련장의 이용료라면 분류를 문화체육으로 바꿔 주세요. 개인 강습비와 입회금은 안 돼요.";
 
 /** 국민참여형 국민성장펀드 소득공제 (조특법 제91조의28②, 납입증명서 별지 제60호의20 계산식) */
 export const growthFundDeduction = (paid: number) => Math.floor((Math.min(paid, 30_000_000) * 40
@@ -506,7 +506,7 @@ function reconcileBundle(item: DeductItem) {
   if (item.bundleAmounts.length === 1) delete item.bundleAmounts;
 }
 
-const payConflict = "같은 급여 자료의 결정세액이나 보험료가 달라요. 원본을 대조해 주세요.";
+const payConflict = "같은 급여 자료의 결정세액이나 보험료가 달라요. 원본을 봐 주세요.";
 
 function payDetail(docId: string, { settledTax, pension, health, employment }: Pick<Pay, PayField>): PayDetail {
   return { docId, settledTax, pension, health, employment };
@@ -882,7 +882,7 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const { answers, year } = book;
   const reviewReasons = new Set<string>();
   if (year === 2027) reviewReasons.add("2027년 귀속은 2026년 12월 22일에 공포된 법으로 계산했어요. 청년 나이와 지역 우대처럼 시행령이 정하는 기준은 아직 넣지 않았어요.");
-  if (year < 2025 || year > 2027) reviewReasons.add(`${year}년 귀속은 전체 공제·감면 규정을 검증하지 않았어요. 해당 연도 법령을 확인해 주세요.`);
+  if (year < 2025 || year > 2027) reviewReasons.add(`${year}년 소득은 그해 법을 모두 확인하지 못했어요. 신고하기 전에 그해 기준을 봐 주세요.`);
   const pays = yearPays(book);
   const yearly = pays.filter((pay) => pay.kind === "yearly");
   const slips = pays.filter((pay) => pay.kind === "payslip");
@@ -893,17 +893,17 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
     Math.round(wages.reduce((acc, pay) => acc + pay[key], 0) * scale);
   const gross = yearly.length ? add("gross") : answers.gross ?? add("gross");
   if (!yearly.length && months > 0 && months < 12) {
-    if (answers.gross == null) reviewReasons.add(`급여명세서 ${months}개월분을 연환산했어요. 연간 원천징수영수증과 대조해 주세요.`);
-    else if (answers.withheld == null && add("tax")) reviewReasons.add("급여에서 뗀 소득세를 연환산했어요. 실제 낸 금액을 확인해 주세요.");
+    if (answers.gross == null) reviewReasons.add(`급여명세서 ${months}개월분으로 1년 급여를 어림했어요. 1년치 원천징수영수증을 올리면 정확해져요.`);
+    else if (answers.withheld == null && add("tax")) reviewReasons.add("급여에서 뗀 소득세로 1년 세금을 어림했어요. 실제로 낸 금액을 적으면 정확해져요.");
     if (answers.gross != null && (add("pension") || add("health") || add("employment")))
-      reviewReasons.add("급여명세서의 보험료는 연환산했어요. 연간 원천징수영수증과 대조해 주세요.");
+      reviewReasons.add("급여명세서의 보험료로 1년 보험료를 어림했어요. 1년치 원천징수영수증을 올리면 정확해져요.");
   }
   // 제73조②·제137조의2·제138조: 별도 정산한 두 근무지는 합산 신고. 월 명세서 수로 판단하지 않는다.
   const employerIds = new Set(yearly.map(p => p.payerNo?.replace(/\D/g, "")).filter(Boolean));
   const employerNames = new Set(yearly.map(p => p.payer.replace(/\s/g, "")).filter(Boolean));
   const multiple = employerIds.size > 1 || (!employerIds.size && employerNames.size > 1);
-  if (multiple) reviewReasons.add("각 회사가 따로 연말정산했다고 보고 합산 신고를 계산했어요. 이미 합산 정산했다면 이전 회사 급여와 세액을 중복으로 넣지 마세요. 주된 근무지와 공제 배분도 확인해 주세요.");
-  else if (yearly.length > 1) reviewReasons.add("근무처별 원천징수영수증에 전 직장 소득이 중복 합산됐는지 확인해 주세요.");
+  if (multiple) reviewReasons.add("회사마다 따로 연말정산했다고 보고 5월에 합쳐서 하는 신고를 셈했어요. 이미 한 회사에서 합쳐 정산했다면 이전 회사 급여와 세금은 빼 주세요.");
+  else if (yearly.length > 1) reviewReasons.add("근무처별 원천징수영수증이 여러 장이에요. 전 직장 소득이 두 번 들어가지 않았는지 봐 주세요.");
   const free = pays.filter((pay) => pay.kind === "freelance");
   const net = freelanceNet(book, free.length > 0);
   // 소득세와 그 10%인 지방소득세를 뗀 돈이 통장에 들어온다.
@@ -920,8 +920,8 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const simpleOk = (multiple && !freelance) || (answers.bigFreelance !== true && freelance < 75_000_000);
   if (freelance > 0) {
     if (!simpleOk) reviewReasons.add(freelance >= 75_000_000
-      ? "해당 연도 수입으로 단순경비율 대상에서 제외했어요. 장부 또는 기준경비율을 확인해 주세요."
-      : "단순경비율 대상이 아니어서 경비를 반영하지 않았어요. 장부 또는 기준경비율을 확인해 주세요.");
+      ? "해당 연도 수입으로 보면 단순경비율을 쓸 수 없어 비용을 넣지 않았어요. 장부를 쓰거나 기준경비율로 신고해야 해요."
+      : "단순경비율 대상이 아니라서 비용을 넣지 않았어요. 장부를 쓰거나 기준경비율로 신고해야 해요.");
     else {
       if (!FREELANCE_CODES.some(({ code }) => code === answers.freelanceCode) || answers.bigFreelance == null) reviewReasons.add(`하는 일이나 ${year - 1}년 프리랜서 수입을 아직 답하지 않았어요. 답하면 인정받는 비용이 정해져요.`);
     }
@@ -946,7 +946,7 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
     sums[item.category] = (sums[item.category] ?? 0) + item.amount;
     const line = cardLine(item, gross, year);
     if (line) {
-      if (line !== item.category && unconfirmedPay(item)) reviewReasons.add(`${DEDUCT_LABEL[item.category]} 합계의 결제수단을 확인할 수 없어 일반 신용카드로 추정했어요.`);
+      if (line !== item.category && unconfirmedPay(item)) reviewReasons.add(`${DEDUCT_LABEL[item.category]} 합계는 무엇으로 결제했는지 적혀 있지 않아 신용카드로 셈했어요.`);
       usage[line] += item.amount;
     } else if (item.pay && countCardPayment(item, book, bundles)) usage[item.pay] += item.amount;
   }
@@ -980,7 +980,7 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   if (of("leaseLoan")) reviewReasons.add("전세·월세 대출은 전용 85㎡ 이하 집을 빌린 무주택 세대주의 원금과 이자만 돼요. 개인에게 빌렸다면 총급여 5천만원 이하여야 해요.");
   if (of("mortgage") && answers.mortgage !== "no") reviewReasons.add(answers.mortgage === "old"
     ? "2011년까지 빌린 주택담보대출은 상환기간에 따라 한도가 1,000만~1,500만원일 수 있어요. 여기서는 600만원까지만 계산했어요."
-    : "주택담보대출 이자는 살고 있는 1주택과 취득 때 기준시가(2024년부터 6억원, 2019~2023년 5억원) 요건을 확인해 주세요.");
+    : "주택담보대출 이자는 집이 한 채이고 직접 살 때, 집을 산 때의 기준시가가 6억원(2019~2023년에 샀다면 5억원) 이하일 때만 돼요.");
   const card = cardDeduction(usage, gross, kids, year);
   card.deduction = Math.min(wageIncome - health - housing - loan, card.deduction);
   // 신고서 제40호(4) 작성방법: 개인연금저축은 납입액의 40%와 72만원 중 적은 금액.
@@ -995,7 +995,7 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const employeeStock = Math.min(wageLeft, of("employeeStock"), 4_000_000);
   if (of("employeeStock") > 4_000_000) reviewReasons.add("우리사주 출연금은 400만원까지 셈했어요. 벤처기업이면 1,500만원까지예요.");
   const growthFund = year >= 2026 ? growthFundDeduction(of("growthFund")) : 0;
-  if (growthFund) reviewReasons.add("국민성장펀드 공제는 전용계좌로 가입하고 3년 이상 유지할 때만 받아요. 납입증명서와 대조해 주세요.");
+  if (growthFund) reviewReasons.add("국민성장펀드 공제는 전용계좌로 가입하고 3년 이상 유지할 때만 받아요. 납입증명서 금액과 같은지 봐 주세요.");
   const besides = loan + housing + (hasWage ? card.deduction : 0) + employeeStock + growthFund;
   const yellowPaid = freelance > 0 ? Math.min(freelanceIncome, of("yellowUmbrella"), yellowUmbrellaCap(freelanceIncome, year)) : 0;
   const beforeYellow = Math.max(0, income - basic - extra - health - personalPension - youthFund - Math.min(25_000_000, besides) - pensionPaid);
@@ -1018,7 +1018,7 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const wageTax = wagePortion(100);
   const reductionRate = answers.smallCompany === "youth" ? 90 : answers.smallCompany === "other" ? 70 : 0;
   const reduction = Math.min(2_000_000, wagePortion(reductionRate));
-  if (reduction > 0) reviewReasons.add("근로소득 전액을 감면 대상으로 가정했어요. 중소기업 업종·감면기간과 대상 급여를 확인해 주세요.");
+  if (reduction > 0) reviewReasons.add("근로소득 전액을 감면받는 급여로 셈했어요. 감면받는 회사에서, 감면 기간 안에 받은 급여가 맞는지 봐 주세요.");
   if (reductionRate === 70 && year >= 2027) reviewReasons.add("중소기업 취업자 감면은 70%로 계산했어요. 2027년부터 회사가 지방 우대 지역에 있으면 75~90%예요.");
 
   let left = tax - reduction;
@@ -1032,7 +1032,7 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const conflict = claimed && [2024, 2025, 2026].find(y => y !== year && book.pastAnswers?.[y]?.married);
   if (conflict) reviewReasons.add(`혼인공제를 아직 안 넣었어요. ${conflict}년에도 받는 것으로 골랐어요. 혼인신고한 해에만 남겨 주세요.`);
   const marriage = claimed && !conflict ? take(500_000) : 0;
-  if (marriage > 0) reviewReasons.add("혼인신고 연도와 생애 1회 공제 여부를 확인해 주세요. 혼인무효 후 수정신고 등은 별도 검토가 필요해요.");
+  if (marriage > 0) reviewReasons.add("혼인신고한 해에 평생 한 번만 받는 공제예요. 전에 받은 적이 있으면 골라 둔 것을 빼 주세요.");
   const child = take(childCredit(older, year));
   const birth = take(birthCredit(answers.newborn ?? 0, year));
   const onlyWage = freelance === 0;
@@ -1075,11 +1075,11 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const medical = takeSpecial(((familyOver + selfOver) * 15 + infertilityOver * 30) / 100);
   if (infertilityPaid && inBundle) reviewReasons.add("난임시술비는 간소화 의료비에 이미 들어 있다고 보고 그만큼 빼서 30%로 계산했어요. 간소화에 없는 금액이면 의료비에도 더해 주세요.");
   if (refunded && of("medicalFamily") && (of("medicalSelf") || of("glasses")))
-    reviewReasons.add("실손보험금은 본인 의료비부터 차감한 추정이에요. 실제 보전받은 사람별로 확인해 주세요.");
+    reviewReasons.add("실손보험금은 내 의료비부터 뺐어요. 가족이 받은 보험금이면 금액이 달라질 수 있어요.");
   if (of("postnatal") > POSTNATAL_CAP) reviewReasons.add("산후조리원은 출산 한 번에 200만원까지만 의료비로 셈했어요. 한 해에 두 번 출산했다면 확인해 주세요.");
-  if (of("glasses") > 500_000) reviewReasons.add("시력보정용 안경·렌즈는 대상자 한 명당 연 50만원까지예요. 구입자별 금액을 확인해 주세요.");
+  if (of("glasses") > 500_000) reviewReasons.add("안경·렌즈는 한 사람당 1년에 50만원까지예요. 한 사람 몫이 넘지 않는지 봐 주세요.");
   if (of("medicalFamily") || book.items.some(i => i.source === "hometax" && i.category === "medicalSelf" && i.date.startsWith(String(year)) && !i.check))
-    reviewReasons.add("의료비는 나이·소득 제한 없이 실제 부담한 금액 기준이에요. 맞벌이 중복과 일반 가족 700만원 한도, 본인·65세 이상 등 한도 예외를 확인해 주세요.");
+    reviewReasons.add("의료비는 가족의 나이나 소득과 상관없이 실제로 낸 사람이 받아요. 맞벌이라면 둘이 같은 의료비를 넣지 않았는지 봐 주세요. 가족 몫은 700만원까지지만 본인·65세 이상 등은 한도가 없어요.");
 
   const seats = Math.max(1, kids);
   // 소득세법 제59조의4③3: 장애인 특수교육비에는 한도가 없다.
@@ -1088,13 +1088,13 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
     + Math.min(of("educationUniv"), 9_000_000 * seats);
   const education = takeSpecial(educationBase * 15 / 100);
   if (of("educationChild") || of("educationUniv") || of("uniform"))
-    reviewReasons.add(`가족 교육비는 인원별 지출을 몰라 추정했어요. ${year === 2025 ? "소득 요건과 " : ""}학생별 한도(취학 전·초중고 300만원, 대학생 900만원), 교복은 중고생별 50만원과 중복 신청을 확인해 주세요.`);
+    reviewReasons.add(`가족 교육비는 한 명당 얼마인지 몰라 어림했어요. 한 명당 취학 전·초중고는 300만원, 대학생은 900만원, 중고생 교복은 50만원까지예요.${year === 2025 ? " 소득이 많은 가족의 교육비는 빼 주세요." : ""}`);
   const rentOk = answers.noHouse === true && gross <= (year < 2024 ? 70_000_000 : 80_000_000) && income <= (year < 2024 ? 60_000_000 : 70_000_000);
   const rentBase = Math.min(of("rent"), year < 2024 ? 7_500_000 : year < 2027 ? 10_000_000 : 14_000_000);
   const rentRate = gross <= 55_000_000 && income <= 45_000_000 ? 0.17 : 0.15;
   const rent = rentOk ? takeSpecial(rentBase * Math.round(rentRate * 100) / 100) : 0;
   if (rent > 0 && rentRate < 0.17 && year >= 2027 && year <= 2029) reviewReasons.add("청년이면 월세 공제율이 15%가 아니라 17%예요. 나이 기준은 시행령에서 정해요.");
-  if (of("rent")) reviewReasons.add("월세는 무주택 요건, 임대차계약·전입 주소, 지급액과 배우자 중복 신청 여부를 확인해 주세요.");
+  if (of("rent")) reviewReasons.add("월세는 집이 없는 세대만 받아요. 계약서와 전입 주소가 같은지, 배우자도 신청하지 않았는지 봐 주세요.");
   const tenth = (value: number) => (Math.min(value, 100_000) * 100) / 110;
   // 조특법 제76조·제58조. 사업자의 10만원 초과분은 필요경비 검토 대상이다.
   const politicalSum = Math.min(of("political"), onlyWage ? income : 100_000);
@@ -1106,9 +1106,9 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   if (year >= 2027 && homeSum > 100_000)
     reviewReasons.add("고향사랑기부금은 가장 낮은 공제율로 계산했어요. 지방 우대 지역에 기부했다면 10만원 초과분을 50%까지 돌려받아요.");
   if (year >= 2025 && homeSum > (year === 2025 ? 100_000 : 200_000))
-    reviewReasons.add("고향사랑기부금은 일반지역 기준이에요. 특별재난지역에 기부했다면 선포일과 우대 기간을 확인해 주세요.");
+    reviewReasons.add("고향사랑기부금은 일반 지역 기준으로 셈했어요. 특별재난지역에 냈다면 더 돌려받을 수 있으니 기부한 날과 지역을 봐 주세요.");
   if (year === 2026 && combined && (older || homeSum > 100_000))
-    reviewReasons.add("제40호(4) 인쇄본과 2026년 귀속 기준이 달라요. 자녀는 2016년생까지, 고향사랑기부금 10만원 초과 20만원 이하 구간은 40%로 계산했어요. 신고 시 최신 서식을 확인해 주세요.");
+    reviewReasons.add("지금 나와 있는 서식과 2026년 기준이 조금 달라요. 자녀는 2016년생까지, 고향사랑기부금은 10만원 넘고 20만원까지 40%로 셈했어요. 신고할 때는 새 서식을 써 주세요.");
   const standard = itemized && hasWage ? 0 : take(hasWage ? 130_000 : 70_000);
   const efile = combined && answers.selfFiling !== false && answers.lateFiling !== true
     ? take(yellowPaid ? Math.min(incomeFilingCredit(year), Math.max(0, tax - minimumTax(incomeTaxOn(beforeYellow), freelanceShare))) : incomeFilingCredit(year)) : 0;
@@ -1117,7 +1117,7 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const donationRoom = Math.max(0, tax - child - birth - pensionRequested - insurance - insuranceDisabled - medical - education - political - hometown - standard);
   const gift = Math.min(of("donation"), Math.floor(income * 30 / 100));
   const donation = wants ? take(Math.min(donationRoom, (Math.min(gift, 10_000_000) * 15 + Math.max(0, gift - 10_000_000) * 30) / 100)) : 0;
-  if (of("donation")) reviewReasons.add("일반 기부금은 비종교단체 기부로 추정해요. 기부금 유형·필요경비 산입·이월액을 확인해 주세요.");
+  if (of("donation")) reviewReasons.add("일반 기부금은 종교단체가 아닌 곳에 낸 것으로 셈했어요. 종교단체라면 한도가 달라요.");
   const pensionCredit = take(pensionRequested);
   const credits = {
     wage, child, birth, marriage, pension: pensionCredit, insurance, insuranceDisabled, medical, education, donation, political, hometown, rent, standard, efile,

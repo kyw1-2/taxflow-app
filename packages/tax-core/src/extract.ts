@@ -255,7 +255,7 @@ export function reconcileMoney(lines: string[]): Money {
   for (const sum of sorted) {
     if (total !== null && sum !== total) continue;
     const tax = sorted.find((value) => nearVat(value, sum / 11) && sorted.includes(sum - value));
-    if (tax && vat !== 0) return { supply: sum - tax, vat: tax, total: sum, check: "숫자 조합으로 금액을 추정했어요. 원본과 비교해 주세요." };
+    if (tax && vat !== 0) return { supply: sum - tax, vat: tax, total: sum, check: "금액이 흐려서 다른 숫자로 맞춰 봤어요. 원본과 같은지 봐 주세요." };
   }
   if (total !== null && total > 0) {
     if (supply !== null && supply + free + tip !== total) return { supply: total, vat: 0, total, vatMissing: true, check: conflict };
@@ -837,7 +837,7 @@ export function extractDocument(pages: string[][]): Extraction {
       if (years.size > 1 || (taxYear && date && !date.startsWith(`${taxYear}-`)) ||
         (type === "wage_statement" && !taxYear && (!period || !/근무기간|귀속/.test(compact(period)))) ||
         (type === "payroll" && period && !day && /지급일|귀속일/.test(compact(period)))) {
-        check = "소득 귀속연도를 원본과 대조해 주세요.";
+        check = "소득 귀속연도를 원본에서 확인해 주세요.";
       } else if (suspectField(payroll, /지급합계|지급총액|급여총액|급여합계|총지급액/) ||
         suspectField(payroll, /소득세|갑근세/, /지방|주민/) ||
         (deducted !== null && (deducted < deductions || (net !== null && pay.gross - deducted !== net))) ||
@@ -872,7 +872,7 @@ export function extractDocument(pages: string[][]): Extraction {
         const label = /납입금액합계|납입합계|납부합계|총납입액|총납부액|납부할세액|고지세액|기부금액|총합계|합계|납입금액|납부금액|금액/;
         const amount = labelled(lines, label);
         const check = amount === null || years.size > 1 || (taxYear && base.date && !base.date.startsWith(`${taxYear}-`)) || suspectField(lines, label)
-          ? "귀속연도와 납입금액을 원본과 대조해 주세요." : undefined;
+          ? "귀속연도와 납입금액을 원본에서 확인해 주세요." : undefined;
         return { ...base, amount: amount ?? base.total, check };
       }
     case "vat_notice":
@@ -880,8 +880,8 @@ export function extractDocument(pages: string[][]): Extraction {
       const label = /납부할세액|예정부과세액|예정고지세액|중간예납세액|고지세액|고지금액|납부금액/;
       const amount = labelled(lines, label);
       const period = type === "vat_notice" && !/예정부과/.test(packed) ? noticePeriod(packed, years) : { taxYear };
-      const check = amount === null || suspectField(lines, label) ? "고지세액을 원본과 대조해 주세요."
-        : !period.taxYear ? "고지서의 과세기간을 원본과 대조해 주세요." : undefined;
+      const check = amount === null || suspectField(lines, label) ? "고지세액을 원본에서 확인해 주세요."
+        : !period.taxYear ? "고지서의 과세기간을 원본에서 확인해 주세요." : undefined;
       return { ...base, taxYear: undefined, ...period, amount: amount ?? 0, check };
     }
     default:

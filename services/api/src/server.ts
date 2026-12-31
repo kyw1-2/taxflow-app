@@ -565,7 +565,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       const pay = personal.pays.find((item) => item.id === idOf(request));
       if (!pay) throw new UserError("이미 지워진 자료예요.", 404);
       const { confirm, ...values } = parse(paySchema, request.body);
-      if (confirm && pay.check && (!values.date || !values.gross || values.tax === undefined)) throw new UserError("귀속일과 급여·소득세를 원본과 대조해 주세요.");
+      if (confirm && pay.check && (!values.date || !values.gross || values.tax === undefined)) throw new UserError("귀속일과 급여·소득세를 원본에서 확인해 주세요.");
       const next = { ...pay, ...clean(values) };
       if (!next.gross || next.tax + next.health + next.pension + next.employment > next.gross || (next.settledTax ?? 0) > next.gross) {
         throw new UserError("급여와 세금·보험료 합계를 확인해 주세요.");
@@ -599,7 +599,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       const item = personal.items.find((other) => other.id === idOf(request));
       if (!item) throw new UserError("이미 지워진 항목이에요.", 404);
       const { confirm, ...values } = parse(itemSchema, request.body);
-      if (confirm && item.check && (!values.date || !values.amount)) throw new UserError("거래일과 금액을 원본과 대조해 주세요.");
+      if (confirm && item.check && (!values.date || !values.amount)) throw new UserError("거래일과 금액을 원본에서 확인해 주세요.");
       Object.assign(item, clean(values));
       if (values.pay !== undefined) item.payConfirmed = !!values.pay;
       if (item.source === "hometax" && values.amount !== undefined) item.amountEdited = true;

@@ -33,7 +33,7 @@ it.each([2025, 2026])("%i 두 회사가 따로 정산한 급여는 합산 신고
   const r = calculatePersonal(b);
   expect(r).toMatchObject({ filing: "income_tax", base: 27_250_000, tax: 2_827_500, finalTax: 2_003_500,
     withheld: 300_000, refund: -1_703_500 });
-  expect(r.reviewReasons.join()).toContain("합산 정산");
+  expect(r.reviewReasons.join()).toContain("이미 한 회사에서 합쳐 정산했다면");
   expect(personalForms(b)[0]!.id).toBe("income-simple");
   b.answers.selfFiling = false;
   expect(calculatePersonal(b).refund).toBe(-1_713_500);
@@ -52,7 +52,7 @@ it("2026년 귀속 고향사랑 중간구간과 자녀 나이는 제40호 인쇄
   expect(r.credits).toMatchObject({ hometown: 145_909, child: 250_000 });
   expect(r.reviewReasons.join()).toContain("특별재난지역");
   const form = personalForms(b)[0]!;
-  expect(form.notes.join()).toContain("제40호");
+  expect(form.notes.join()).toContain("지금 나와 있는 서식과 2026년 기준이");
   expect(form.notes.join()).not.toContain("10만원까지만 세액공제");
 });
 
@@ -175,7 +175,7 @@ describe("조특법 제20617호 부칙과 증빙 검토", () => {
     book.answers.married = true;
     const result = calculatePersonal(book);
     expect(result.credits.marriage).toBe(amount);
-    expect(result.reviewReasons.some((r) => r.includes("생애 1회"))).toBe(amount !== 0);
+    expect(result.reviewReasons.some((r) => r.includes("평생 한 번만"))).toBe(amount !== 0);
   });
 
   it("체육시설은 상호로 우대하지 않고, 7월 1일 전·후를 합치지 않는다", () => {
@@ -184,7 +184,7 @@ describe("조특법 제20617호 부칙과 증빙 검토", () => {
     ingestPersonalTable(book, { title: "", rows: [row("2025-06-30"), row("2025-07-01")], skipped: 0, unsure: false }, "table");
     const [, before, after] = book.items;
     expect(calculatePersonal(book).card.deduction).toBe(33_000);
-    expect(calculatePersonal(book).reviewReasons.join()).toContain("지정 수영장");
+    expect(calculatePersonal(book).reviewReasons.join()).toContain("지정된 수영장");
     before!.category = "culture";
     expect(itemStatus(before!, book).ok).toBe(false);
     before!.category = "usage";

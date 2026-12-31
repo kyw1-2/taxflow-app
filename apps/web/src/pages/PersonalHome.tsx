@@ -104,7 +104,7 @@ export function PersonalHome() {
                 : `${result.year}년 경비율은 아직 나오지 않아 ${RATE_NOTICE.year}년 비율로 어림했어요.`} <Link className="text-link" to={result.simpleOk ? "/settings#freelanceCode" : "/files"}>{result.simpleOk ? "하는 일 보기" : "소득 확인"}</Link></p>}
             {(multipleJobs || mixed) && <p className="hero-note">
               {multipleJobs && "전 직장 급여를 두 번 더하지 않았는지 확인하세요. "}
-              {mixed && "급여에서 이미 낸 세금은 연말정산 결정세액을 써요. 없으면 원천징수액으로 추정해요. "}
+              {mixed && "급여에서 이미 낸 세금은 연말정산 결정세액을 써요. 없으면 급여에서 뗀 세금으로 어림해요. "}
               <Link className="text-link" to="/files">급여 자료 확인</Link>{" "}
               {multipleJobs && <Link className="text-link" to="/settings#company">회사 이름 확인</Link>}
             </p>}
