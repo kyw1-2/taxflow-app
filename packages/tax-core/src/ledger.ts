@@ -172,24 +172,69 @@ function reconcileBank(entries: Entry[]) {
     const [year = 0, month = 0] = e.date.split("-").map(Number);
     return [e.date.slice(0, 7), month === 12 ? `${year + 1}-01` : `${year}-${String(month + 1).padStart(2, "0")}`];
   }));
-  const byTotal = new Map<number, Entry[]>();
-  for (const e of papers) if (e.account !== "payroll" && !e.check) byTotal.set(e.total, [...(byTotal.get(e.total) ?? []), e]);
-  const used = new Set<Entry>();
-  const pairs = transfers.flatMap(transfer => {
+  // 금액·날짜별로 같은 가게 또는 계정의 증빙을 원래 순서대로 꺼낸다.
+  // 가맹점 번호가 양쪽에 있으면 이름이 같아도 번호로만 대조한다.
+  const transferAmounts = new Set(transfers.map(e => e.total));
+  const byName = transfers.some(e => !e.merchantNo) || papers.some(e => !e.merchantNo);
+  const keys = (e: Entry, paper: boolean) => {
+    if (!paper && e.use === "ask") return ["all"];
+    const list: string[] = [e.account];
+    if (paper) list.push("all");
+    if (e.merchantNo) list.push("id/" + digits(e.merchantNo));
+    if (!byName) return list;
+    const name = merchantKey(e.merchant);
+    if (name.length >= 2) {
+      if (paper || !e.merchantNo) list.push("name/" + name);
+      if (paper ? !e.merchantNo : e.merchantNo) list.push("unnumbered/" + name);
+    }
+    return list;
+  };
+  const day = (e: Entry) => Date.parse(e.date) / 86_400_000;
+  const byTotal = new Map<number, Map<number, Map<string, number[]>>>();
+  for (let i = papers.length - 1; i >= 0; i--) {
+    const e = papers[i]!;
+    if (e.account === "payroll" || e.check || !transferAmounts.has(e.total)) continue;
+    const at = day(e);
+    if (!Number.isFinite(at)) continue;
+    if (!byTotal.has(e.total)) byTotal.set(e.total, new Map());
+    const days = byTotal.get(e.total)!;
+    if (!days.has(at)) days.set(at, new Map());
+    const groups = days.get(at)!;
+    for (const key of keys(e, true)) {
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key)!.push(i);
+    }
+  }
+  const pending = transfers.flatMap(transfer => {
     if (transfer.account === "payroll") {
       if (months.has(transfer.date.slice(0, 7))) transfer.check = PAID_BANK;
       return [];
     }
-    return (byTotal.get(transfer.total) ?? []).flatMap(paper => {
-      const gap = dayGap(transfer.date, paper.date);
-      const alike = sameShop(transfer, paper) || transfer.use === "ask" || transfer.account === paper.account;
-      return alike && gap <= (["tax_invoice", "invoice"].includes(paper.evidence) ? 31 : 7) ? [{ transfer, paper, gap }] : [];
-    });
+    const days = byTotal.get(transfer.total);
+    return days ? [{ transfer, days, at: day(transfer), match: keys(transfer, false) }] : [];
   });
-  for (const { transfer, paper } of pairs.sort((a, b) => a.gap - b.gap)) {
-    if (transfer.check || used.has(paper)) continue;
-    transfer.check = PAID_BANK;
-    used.add(paper);
+  // 기존과 같은 우선순위: 날짜 차이 → 이체 순서 → 증빙 순서. 모든 쌍을 만들지 않는다.
+  const used = new Set<number>();
+  for (let gap = 0; gap <= 31; gap++) {
+    for (const { transfer, days, at, match } of pending) {
+      if (transfer.check) continue;
+      let best = Infinity;
+      for (const date of gap ? [at - gap, at + gap] : [at]) {
+        const groups = days.get(date);
+        if (!groups) continue;
+        for (const key of match) {
+          const stack = groups.get(key);
+          while (stack?.length) {
+            const i = stack[stack.length - 1]!;
+            if (used.has(i) || (gap > 7 && !["tax_invoice", "invoice"].includes(papers[i]!.evidence))) stack.pop();
+            else { best = Math.min(best, i); break; }
+          }
+        }
+      }
+      if (best === Infinity) continue;
+      transfer.check = PAID_BANK;
+      used.add(best);
+    }
   }
 }
 
@@ -299,19 +344,31 @@ export function addEntries(book: Book, entries: Entry[]): AddResult {
   let duplicates = 0;
   const key = (entry: Entry) => [entry.date, entry.direction, entry.total].join("/");
   const before = new Map<string, Entry[]>();
-  for (const row of book.entries) {
+  const unnumbered = new Map<string, Entry[]>();
+  const approved = new Map<string, Entry[]>();
+  const order = new Map<Entry, number>();
+  for (const [i, row] of book.entries.entries()) {
     const group = key(row);
     if (!before.has(group)) before.set(group, []);
     before.get(group)!.push(row);
+    order.set(row, i);
+    const index = row.approvalNo ? approved : unnumbered;
+    const ref = row.approvalNo ? approvalKey(row.approvalNo) : group;
+    if (!index.has(ref)) index.set(ref, []);
+    index.get(ref)!.push(row);
   }
-  const approved = new Map<string, Entry[]>();
-  for (const row of book.entries) if (row.approvalNo) approved.set(approvalKey(row.approvalNo), [...(approved.get(approvalKey(row.approvalNo)) ?? []), row]);
   const matched = new Set<string>();
   for (const entry of entries) {
     const fresh = (other: Entry) => !matched.has(other.id) && !other.docIds.some(id => entry.docIds.includes(id));
     // 한 파일 안의 같은 금액 두 건은 실제로 두 번 산 것일 수 있어 이전 자료하고만 비교한다.
-    const twin = before.get(key(entry))?.find(other => fresh(other) && isSame(other, entry)) ??
-      (entry.approvalNo ? approved.get(approvalKey(entry.approvalNo))?.find(other => fresh(other) && sameApproval(other, entry)) : undefined);
+    // 주문번호가 우선인 매출은 기존 순서로, 승인번호가 있는 매입은 번호가 같거나 없는 후보만 본다.
+    const numbered = entry.approvalNo && entry.direction === "purchase";
+    const same = (other: Entry) => fresh(other) && isSame(other, entry);
+    const candidates = numbered ? approved.get(approvalKey(entry.approvalNo!)) : undefined;
+    const exact = candidates?.find(same);
+    const fallback = (numbered ? unnumbered : before).get(key(entry))?.find(same);
+    const twin = exact && (!fallback || order.get(exact)! < order.get(fallback)!) ? exact :
+      fallback ?? candidates?.find(other => fresh(other) && sameApproval(other, entry));
     if (twin) {
       matched.add(twin.id);
       rowIds.push(twin.id);
