@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { changeAnswers, buildSavings, settlePeriod, entriesFromTable, parseTable, addEntries, businessForms, exemptStatus, changeProfile, ledgerLines, buildQuestions, businessFilings, businessMaterials, calculateIncome, createBook, extractDocument,
+import { letsProperty, changeAnswers, buildSavings, settlePeriod, entriesFromTable, parseTable, addEntries, businessForms, exemptStatus, changeProfile, ledgerLines, buildQuestions, businessFilings, businessMaterials, calculateIncome, createBook, extractDocument,
   ingestExtraction, removeDoc, selectPeriod, simpleVat, type Book, type Entry } from "../index";
 
 function store(taxpayer: Book["profile"]["taxpayer"] = "simplified", year = 2026) {
@@ -47,6 +47,17 @@ it("사업장 계산에서 자동 안분·이월할 수 없는 금액을 신고�
   expect(businessFilings(b)[1]!.review.join()).toContain("노란우산");
 });
 
+it("등록증에 적힌 말로 상가 임대인을 알아본다", () => {
+  const lets = (bizType: string, bizItem: string, industryCode = "") => {
+    const b = createBook("2026-12-31"); Object.assign(b.profile, { bizType, bizItem, industryCode });
+    return letsProperty(b);
+  };
+  for (const [type, item] of [["부동산업", "비주거용 건물 임대업"], ["부동산", "점포 임대"], ["부동산임대업", ""], ["부동산업", "상가"], ["음식점업, 부동산업", "한식, 비주거용 건물 임대업(점포, 자기땅)"]])
+    expect(lets(type!, item!), `${type}/${item}`).toBe(true);
+  for (const [type, item] of [["부동산업", "주거용 건물 임대업"], ["부동산업", "주택임대"], ["부동산업", "부동산 중개업"], ["임대업", "자동차 임대"], ["소매업", "의류"], ["서비스업", "정수기 임대"]])
+    expect(lets(type!, item!), `${type}/${item}`).toBe(false);
+  expect(lets("", "", "701201")).toBe(true);
+});
 it.each([["소매업", 15], ["소화물 전문 운송업", 20], ["숙박업", 25], ["정보통신업", 30], ["부동산임대업", 40],
 ["인물사진 촬영업", 30], ["전문·과학 및 기술서비스업", 40]] as const)("업종별 연간 공급대가 %s", (name, rate) => {
   const b = store();

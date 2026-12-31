@@ -3,8 +3,12 @@ import { annualRange } from "./annual";
 import { isIncluded } from "./sales";
 
 /** 상가 임대업. 주택 임대는 면세라 과세유형이 다르다. */
-export const letsProperty = ({ profile }: Pick<Book, "profile">) =>
-  /^701[2-7]/.test(profile.industryCode) || /부동산임대/.test((profile.bizType + profile.bizItem).replace(/\s/g, ""));
+export const letsProperty = ({ profile }: Pick<Book, "profile">) => {
+  if (/^701[2-7]/.test(profile.industryCode)) return true;
+  // 등록증에는 '부동산업 / 비주거용 건물 임대업', '부동산 / 점포임대'처럼 적힌다. 주택만 빌려주면 면세라 뺀다.
+  const text = (profile.bizType + profile.bizItem).replace(/\s/g, "");
+  return /부동산.*(임대|점포|상가)|(건물|점포|상가|사무실|오피스텔|토지)임대/.test(text) && !(/주택|(?<!비)주거용/.test(text) && !/비주거|점포|상가|사무실|토지/.test(text));
+};
 
 /** 부가가치세법 시행규칙 제47조(2026. 3. 20. 개정) 연 3.1%. 해마다 3월에 바뀌어 확인한 해만 셈한다. */
 const DEPOSIT_RATE: Record<number, number> = { 2026: 31 };

@@ -37,7 +37,7 @@ export function sector(b: Book) {
   if (/숙박|여관업|민박업|호텔업/.test(text)) rates.add("25");
   if (/건설|정보통신|미용업|세탁업|그밖의서비스|기타서비스/.test(text) ||
     (!parcel.test(text) && /운수|창고업|화물운송/.test(text)) || photo.test(text)) rates.add("30");
-  if (/금융및?보험관련|보험관련서비스|사업시설관리|사업지원|임대서비스|부동산관련|부동산임대/.test(text) ||
+  if (/금융및?보험관련|보험관련서비스|사업시설관리|사업지원|임대서비스|부동산관련/.test(text) || letsProperty(b) ||
     (!photo.test(text) && /전문과학|기술서비스업/.test(text))) rates.add("40");
   const mixed = rates.size > 1;
   return { mixed, rate: mixed ? undefined : [...rates][0] ?? b.answers.simpleIndustry };
