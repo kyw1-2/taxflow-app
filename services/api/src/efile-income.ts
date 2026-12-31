@@ -4,7 +4,7 @@ import {
   type DeductItem, type Pay, type PersonalBook, type PersonalReturn, RATE_NOTICE, calculatePersonal, childCutoff, incomeDue, itemStatus,
   personalQuestions, splitWageDeduction, yearPays,
 } from "@taxflow/tax-core";
-import { EfileError, fit, efileStamp } from "./efile";
+import { BANKS, EfileError, fit, efileStamp } from "./efile";
 import { DATA_DIR, todayKst } from "./store";
 
 /**
@@ -30,13 +30,6 @@ const FILE_NAME = /^\d{8}\.C110700\.0[14]$/;
 const digits = (value: string | undefined | null) => (value ?? "").replace(/\D/g, "");
 const day = (date: string) => `${Number(date.slice(0, 4))}년 ${Number(date.slice(5, 7))}월 ${Number(date.slice(8, 10))}일`;
 const sum = <T>(rows: T[], value: (row: T) => number) => rows.reduce((total, row) => total + value(row), 0);
-
-/** 설명서의 환급 계좌 은행 코드 */
-export const BANKS: Record<string, string> = {
-  "004": "국민", "088": "신한", "020": "우리", "081": "하나", "011": "농협", "012": "지역농협·축협", "003": "기업", "090": "카카오뱅크",
-  "002": "산업", "007": "수협", "023": "SC제일", "027": "씨티", "031": "iM뱅크(대구)", "032": "부산", "034": "광주", "035": "제주",
-  "037": "전북", "039": "경남", "045": "새마을금고", "048": "신협", "050": "저축은행",
-};
 
 /** 사업자등록번호 검증번호. 잘못 읽은 번호를 홈택스에 올리기 전에 막는다. */
 export function isBizNo(value: string) {

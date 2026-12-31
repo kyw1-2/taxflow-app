@@ -9,7 +9,7 @@ interface Premises { owned: boolean; tables: number; chairs: number; employees: 
 interface View {
   ownerIdSet: boolean; hometaxId: string; premises: Premises | null; askPremises: boolean; ready: boolean;
   /** 지금 만들 수 없는 까닭 */
-  block: string | null; zeroSales: boolean;
+  block: string | null; zeroSales: boolean; askAccount: boolean; accountSet: boolean; banks: Record<string, string>;
   step: "idle" | "login" | "menu" | "attached" | "closed" | "late";
   made?: { filename: string; notes: string[]; problem: string | null };
 }
@@ -42,6 +42,7 @@ export function EfilePanel() {
   const [busy, setBusy] = useState<"send" | "file" | "forget" | null>(null);
   const [problem, setProblem] = useState("");
   const [filled, setFilled] = useState(false);
+  const [bank, setBank] = useState("");
   const load = useCallback(() => call<View>("GET", "/api/efile", undefined, box.mode)
     .then(next => setView(now => ({ ...next, made: now?.made }))).catch(() => setLost(true)), [box.mode]);
   // 장부가 바뀌면 만들 수 있는지도 다시 본다. 앞서 만든 파일은 옛 숫자라 내려받지 않게 한다.
@@ -68,6 +69,7 @@ export function EfilePanel() {
           ...(view.ownerIdSet ? {} : { ownerIdNo: text("ownerIdNo") }), hometaxId: text("hometaxId"),
           ...(view.askPremises ? { premises: { owned: text("owned") === "own", tables: Number(text("tables")), chairs: Number(text("chairs")), employees: Number(text("employees")) } } : {}),
         }),
+        ...(text("bank") && text("account") ? { bank: text("bank"), account: text("account") } : {}),
       }, box.mode);
       setView(next);
       if (!send) location.assign(`/api/efile/${next.made!.filename}`);
@@ -83,6 +85,7 @@ export function EfilePanel() {
       setView(await call<View>("DELETE", "/api/efile", undefined, box.mode));
       setProblem("");
       setFilled(false);
+      setBank("");
       toast.success("주민등록번호와 신고 파일을 지웠어요");
     } catch (error) { setProblem(messageOf(error)); }
     setBusy(null);
@@ -110,6 +113,11 @@ export function EfilePanel() {
           </div>
           <p className="note">이 컴퓨터에만 저장하고 다음부터 묻지 않아요. 만든 파일에도 주민등록번호가 들어가요.</p>
         </>}
+        {view.askAccount && !view.accountSet && <fieldset className="efile-part"><legend>환급받을 내 계좌 · 선택</legend><div className="grid tight pair">
+          <label className="field"><span>은행</span><select name="bank" defaultValue="" onChange={event => setBank(event.currentTarget.value)}><option value="">홈택스에서 등록할게요</option>
+            {Object.entries(view.banks).sort(([, a], [, b]) => a.localeCompare(b, "ko")).map(([code, name]) => <option key={code} value={code}>{name}</option>)}</select></label>
+          {bank && <label className="field"><span>계좌번호</span><input name="account" inputMode="numeric" autoComplete="off" required pattern="[\d\s\-]{6,20}" maxLength={20} title="숫자 6~16자리" /></label>}
+        </div></fieldset>}
         <div className="form-actions">
           <button type="submit" value="send" className="button big" disabled={!!busy || running || (!ready && !filled)}>{busy === "send" ? "파일 만드는 중" : view.zeroSales ? "매출 0원으로 홈택스에 올리기" : "홈택스에 올리기"}</button>
           {running && made ? <a className="button big quiet" href={`/api/efile/${made.filename}`}><Download size={20} aria-hidden /> 파일만 받기</a>

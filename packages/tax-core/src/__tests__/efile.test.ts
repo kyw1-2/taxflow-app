@@ -498,6 +498,27 @@ it("부가세 파일은 장부나 설정, 파일 내용이 달라지면 다시 �
   expect((await readCurrent()) === null).toBe(true);
 });
 
+it("환급이면 언제 들어오는지 알리고, 적은 계좌를 신고서에 넣는다", async () => {
+  const account = (file: string) => { const { fields } = read(file).find(row => row.record === "I103200.17")!; return [fields["은행코드(국세환급금)"], fields["계좌번호(국세환급금)"], fields["환급구분코드"]].map(value => String(value ?? "").trim()); };
+  const plain = demo(book => buy(book, { supply: 100_000_000, vat: 10_000_000, total: 110_000_000 }));
+  const first = await build(plain);
+  expect(first.payable).toBeLessThan(0);
+  expect(first.notes).toEqual(["환급금은 2월 24일까지 들어와요.", "환급 계좌를 넣지 않았어요. 홈택스에서 신고한 뒤 환급계좌를 등록해 주세요."]);
+  expect(account(first.path)).toEqual(["", "", "10"]);
+  await expect(efile.saveEfileSettings({ bank: "004", account: "12" })).rejects.toThrow("계좌번호를 확인");
+  await efile.saveEfileSettings({ bank: "004", account: "123456-01-234567" });
+  // 장비를 샀으면 조기환급이라 15일 안에 들어온다.
+  const second = await build(demo(book => buy(book, { account: "asset", supply: 100_000_000, vat: 10_000_000, total: 110_000_000 })));
+  expect(second.notes).toEqual(["환급금은 2월 9일까지 들어와요."]);
+  expect(account(second.path)).toEqual(["004", "12345601234567", "30"]);
+  expect((await build(demo())).notes).toEqual([]);
+  // 5천만원부터는 계좌개설신고서를 따로 낸다.
+  const big = await build(demo(book => buy(book, { supply: 600_000_000, vat: 60_000_000, total: 660_000_000 })));
+  expect(big.notes[1]).toContain("계좌개설신고서");
+  expect(account(big.path)[0]).toBe("");
+  expect(JSON.stringify(await efile.efileView(plain))).not.toContain("12345601234567");
+});
+
 it("주민등록번호는 돌려주지 않고, 지우면 파일까지 사라진다", async () => {
   await build(demo());
   const view = await efile.efileView(demo());

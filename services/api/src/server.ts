@@ -39,10 +39,10 @@ import { isIncluded,
 } from "@taxflow/tax-core";
 import { version } from "../package.json";
 import { exemptFiling, exemptInput, invoiceFiling, invoiceInput } from "./efile-exempt";
-import { EfileError, buildEfile, efileBlock, efileView, forgetEfile, readEfile, saveEfileSettings } from "./efile";
+import { BANKS, EfileError, buildEfile, efileBlock, efileView, forgetEfile, readEfile, saveEfileSettings } from "./efile";
 import type { FormId } from "./forms-pdf";
 import { downloadTask, HometaxError, hometaxView, keepLocked, loadHometax, receive, setHometax } from "./hometax";
-import { BANKS, buildIncomeEfile, forgetIncomeEfile, incomeView, isLate, readIncomeEfile, saveIncomeSettings } from "./efile-income";
+import { buildIncomeEfile, forgetIncomeEfile, incomeView, isLate, readIncomeEfile, saveIncomeSettings } from "./efile-income";
 import { BridgeError, HOMETAX_INCOME, cancelPendingEfile, closeHometax, forgetHometaxWindow, uploadStep, uploadToHometax } from "./hometax-bridge";
 import { getArticle, getCorpusMetadata, legalWords, searchLawCorpus } from "./law-corpus";
 import { getNtsQaMetadata, searchNtsQa } from "./nts-qa";
@@ -352,6 +352,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   const efileSchema = z.object({
     ownerIdNo: z.string().max(20), hometaxId: z.string().trim().min(1).max(20).regex(/^[\x21-\x7e]+$/),
     premises: z.object({ owned: z.boolean(), tables: count, chairs: count, employees: count }),
+    bank: z.string().refine(code => code in BANKS), account: z.string().max(30).regex(/^[\d\s-]*$/),
   }).partial();
   const efile = async <T>(request: FastifyRequest, reply: FastifyReply, work: (book: Workspace["business"]) => Promise<T>): Promise<T> => {
     ownComputer();

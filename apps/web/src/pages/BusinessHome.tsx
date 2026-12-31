@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import clsx from "clsx";
-import { buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, depositsToAsk, lastYearIncomeDue, type IncomeReturn, lateBusiness, lateSales, needsCheck } from "@taxflow/tax-core";
+import { buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, depositsToAsk, lastYearIncomeDue, type IncomeReturn, lateBusiness, lateSales, needsCheck, vatRefundBy } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { about, comma, day } from "../lib/format";
 import { PeriodPicker } from "../ui/period";
@@ -134,6 +134,7 @@ function Home({ onWrite }: { onWrite: () => void }) {
         <ReviewNotice />
         <p className="hero-due"><Left date={due} today={today} /><Deadline date={due} kind={first.id} /></p>
         <LateNote late={late} refund={(amount ?? 0) < 0} />
+        {first.id === "vat" && (amount ?? 0) < 0 && !unsold && today <= due && <p className="hero-note">신고하면 {day(vatRefundBy(book))}까지 환급금이 들어와요.</p>}
         {!vat && rest.length > 0 && <dl className="facts">{deadlines}</dl>}
         {lastYear}
         <Link to={(!vat || first.id === "income") && first.form ? `/forms/${first.form}` : "/forms"} className={clsx("button big wide", !ripe && "weak")}>{file ? "신고 파일 만들기" : "신고서 보기"}</Link>

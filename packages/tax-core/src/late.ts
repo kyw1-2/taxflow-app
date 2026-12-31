@@ -1,5 +1,6 @@
 import { bookkeepingDuty } from "./bookkeeping";
-import { calculateIncome, calculateVat, incomeDue, type IncomeReturn, type VatReturn } from "./tax";
+import { calculateIncome, calculateVat, incomeDue, vatDue, vatStatus, type IncomeReturn, type VatReturn } from "./tax";
+import { inPeriod } from "./ledger";
 import { annualRange, simpleVat } from "./annual";
 import { type Book, periodRange } from "./model";
 import type { PersonalReturn } from "./personal";
@@ -63,4 +64,11 @@ export function latePersonal(result: PersonalReturn, today: string): Late | null
   if (result.filing !== "income_tax" || !result.ready || result.paidUnknown) return null;
   const due = incomeDue(result.year), late = lateFiling(result.credits.efile - result.refund, due, today);
   return late ?? (today > due && result.refund > 0 ? { until: due, cut: 0, penalty: 0 } : null);
+}
+
+/** 부가세 환급금이 들어오는 마지막 날. 신고 기한 뒤 30일이고, 장비 같은 설비를 샀으면 15일이다 (부가가치세법 제59조). */
+export function vatRefundBy(book: Book): string {
+  const general = book.profile.taxpayer === "general", due = general ? vatDue(book.period) : annualRange(book).due;
+  const early = general && book.entries.some(e => e.direction === "purchase" && e.account === "asset" && e.vat > 0 && inPeriod(e, book.period) && vatStatus(e, book).ok);
+  return after(due, { days: early ? 15 : 30 });
 }

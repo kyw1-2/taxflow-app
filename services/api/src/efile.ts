@@ -5,7 +5,7 @@ import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promise
 import path from "node:path";
 import {
   type Book, type Entry, annualRange, businessForms, calculateVat, cardSlips, eligiblePurchase, exemptInvoices, groupInvoices, inScope,
-  type InvoiceParty, isIncluded, offTenPercent, periodRange, sentLate, simpleVat, vatStatus,
+  type InvoiceParty, isIncluded, offTenPercent, periodRange, sentLate, simpleVat, vatRefundBy, vatStatus,
   lettings, letsProperty,
 } from "@taxflow/tax-core";
 import { DATA_DIR, REPO_ROOT, todayKst } from "./store";
@@ -19,8 +19,15 @@ import { DATA_DIR, REPO_ROOT, todayKst } from "./store";
  */
 export class EfileError extends Error {}
 
+/** 국세청 파일설명서가 환급 계좌로 받는 은행 */
+export const BANKS: Record<string, string> = {
+  "004": "국민", "088": "신한", "020": "우리", "081": "하나", "011": "농협", "012": "지역농협·축협", "003": "기업", "090": "카카오뱅크",
+  "002": "산업", "007": "수협", "023": "SC제일", "027": "씨티", "031": "iM뱅크(대구)", "032": "부산", "034": "광주", "035": "제주",
+  "037": "전북", "039": "경남", "045": "새마을금고", "048": "신협", "050": "저축은행",
+};
+
 export interface Premises { owned: boolean; tables: number; chairs: number; employees: number }
-interface Settings { ownerIdNo?: string; hometaxId?: string; premises?: Premises }
+interface Settings { ownerIdNo?: string; hometaxId?: string; premises?: Premises; bank?: string; account?: string }
 
 const SETTINGS = path.join(DATA_DIR, "hometax-efile.json");
 const EFILE_DIR = path.join(DATA_DIR, "efile");
@@ -52,6 +59,11 @@ export async function saveEfileSettings(input: Settings) {
   }
   if (input.hometaxId !== undefined) next.hometaxId = input.hometaxId.trim();
   if (input.premises) next.premises = input.premises;
+  if (input.bank) {
+    const account = digits(input.account);
+    if (!BANKS[input.bank] || !/^\d{6,16}$/.test(account)) throw new EfileError("환급 계좌의 은행과 계좌번호를 확인해 주세요.");
+    Object.assign(next, { bank: input.bank, account });
+  }
   await mkdir(DATA_DIR, { recursive: true, mode: 0o700 });
   const temp = `${SETTINGS}.${process.pid}.tmp`;
   await writeFile(temp, JSON.stringify(next), { mode: 0o600, flush: true });
@@ -237,7 +249,7 @@ export function efileInput(book: Book, settings: Settings, today: string) {
         과세표준금액: vat.total, 산출세액: vat.output, "매입세금계산서등공제금액_21.7.1.이후": vat.purchases, "매입세금계산서등공제세액_21.7.1.이후": vat.purchaseCredit,
         공제세액: vat.credits, "예정부과(신고)세액": vat.prepaid, 실차감납부할세액: vat.payable!,
       } },
-      payable: vat.payable!, notes: [] as string[],
+      payable: vat.payable!,
     };
   }
 
@@ -292,7 +304,7 @@ export function efileInput(book: Book, settings: Settings, today: string) {
       차감합계금액: lines["18"]!.supply, 차감합계세액: lines["18"]!.vat, "납부(환급)세액": lines["net"]!.vat, 그밖의경감공제세액: lines["19"]!.vat, 그밖의경감공제명세합계세액: lines["63"]!.vat,
       경감공제합계세액: lines["21"]!.vat, 예정고지세액: lines["24"]!.vat, 가산세액계: lines["29"]!.vat, 차감납부할세액: vat.payable, 계산서수취금액: exemptInvoices(book).purchase,
     } },
-    payable: vat.payable, notes: [] as string[],
+    payable: vat.payable,
   };
 }
 
@@ -345,10 +357,13 @@ export async function efileView(book: Book) {
   const settings = await readSettings();
   const zeroSales = !hasSales(book);
   const ask = !zeroSales && needsPremises(digits(book.profile.industryCode));
+  const block = efileBlock(book), payable = block ? 0 : book.profile.taxpayer === "general" ? calculateVat(book).payable : simpleVat(book).payable ?? 0;
   return {
     ownerIdSet: digits(settings.ownerIdNo).length === 13, hometaxId: settings.hometaxId ?? "", premises: settings.premises ?? null, askPremises: ask,
     ready: digits(settings.ownerIdNo).length === 13 && !!settings.hometaxId && (!ask || !!settings.premises),
-    block: efileBlock(book), zeroSales,
+    block, zeroSales,
+    /** 신고서에 계좌를 적을 수 있는 환급이면 은행을 고르게 한다. 저장한 계좌는 돌려주지 않는다. */
+    askAccount: payable < 0 && payable > -50_000_000, accountSet: !!settings.account, banks: BANKS,
   };
 }
 
@@ -371,7 +386,16 @@ export async function buildEfile(book: Book, today = todayKst()) {
   if (block) throw new EfileError(block);
   const settings = await readSettings();
   if (digits(settings.ownerIdNo).length !== 13 || !settings.hometaxId) throw new EfileError("주민등록번호와 홈택스 아이디를 먼저 적어 주세요.");
-  const { input, expect, payable, notes } = efileInput(book, settings, today);
+  const { input: numbers, expect, payable } = efileInput(book, settings, today);
+  const notes: string[] = [];
+  // 별지 제21호서식 ②: 환급세액이 5천만원 이상이면 신고서에 계좌를 적지 않는다.
+  const big = -payable >= 50_000_000, account = payable < 0 && !big && settings.bank && settings.account;
+  const input = { ...numbers, ...(account ? { refund_account: { bank_code: settings.bank, account_no: settings.account } } : {}) };
+  if (payable < 0) {
+    notes.push(`환급금은 ${day(vatRefundBy(book))}까지 들어와요.`);
+    if (big) notes.push("환급액이 5천만원 이상이면 세무서에 계좌개설신고서를 따로 내야 해요.");
+    else if (!account) notes.push("환급 계좌를 넣지 않았어요. 홈택스에서 신고한 뒤 환급계좌를 등록해 주세요.");
+  }
   await mkdir(EFILE_DIR, { recursive: true, mode: 0o700 });
   const made = await runKrvat({ ...input, _out_dir: EFILE_DIR, _expect: expect });
   if (made.different) throw new EfileError(`만든 파일의 ${made.different[0]!.name} 칸이 TaxFlow 계산과 달라서 쓰지 않았어요. 아래 숫자를 홈택스에 옮겨 적어 주세요.`);
