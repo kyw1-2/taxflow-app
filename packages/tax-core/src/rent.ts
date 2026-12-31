@@ -11,8 +11,12 @@ const DEPOSIT_RATE: Record<number, number> = { 2026: 31 };
 const DAY = 86_400_000;
 
 const general = (book: Book) => book.profile.taxpayer === "general";
-/** 일반과세자는 반년, 간이과세자는 한 해(개업한 해는 개업일부터) */
-const rangeOf = (book: Book, period: Period) => general(book) ? periodRange(period) : annualRange(book);
+/** 일반과세자는 반년, 간이과세자는 한 해. 기간 중에 개업했으면 개업일부터다(부가가치세법 제5조②). */
+function rangeOf(book: Book, period: Period) {
+  if (!general(book)) return annualRange(book);
+  const { start, end } = periodRange(period), { openDate } = book.profile;
+  return { start: openDate > start && openDate <= end ? openDate : start, end };
+}
 const invoicesOf = (book: Book, period: Period) => {
   const { start, end } = rangeOf(book, period);
   return book.entries.filter(e => e.direction === "sale" && e.evidence === "tax_invoice" && !e.check && !isIncluded(e) && e.date >= start && e.date <= end);

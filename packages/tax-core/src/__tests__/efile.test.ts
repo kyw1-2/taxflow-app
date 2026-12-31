@@ -415,6 +415,10 @@ it("상가 임대인은 세입자의 보증금 이자를 매출에 더하고 임
   const moved = landlord(next => { next.tenants = [{ ...tenant, to: "2026-08-31" }, { ...tenant, id: "t2", name: "새 가게", no: "2208162517", from: "2026-09-01", deposit: 50_000_000 }]; });
   expect(lettings(moved, moved.period).map(row => row.interest)).toEqual([526_575, 518_082]);
   await build(moved);
+  // 기간 도중에 개업했으면 개업일부터 셈한다. 7월 10일부터 175일
+  const opened = landlord(next => { next.profile.openDate = "2026-07-10"; next.tenants = [tenant]; });
+  expect(lettings(opened, opened.period)[0]!.interest).toBe(1_486_301);
+  await build(opened);
 });
 
 it("간이과세 임대인도 보증금 이자와 임대 명세서를 넣는다", async () => {
