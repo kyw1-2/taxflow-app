@@ -41,6 +41,9 @@ export function sector(b: Book) {
     (!parcel.test(text) && /운수|창고업|화물운송/.test(text)) || photo.test(text)) rates.add("30");
   if (/금융및?보험관련|보험관련서비스|사업시설관리|사업지원|임대서비스|부동산관련|부동산중개/.test(text) || letsProperty(b) ||
     (!photo.test(text) && /전문과학|기술서비스업/.test(text))) rates.add("40");
+  // 업태가 하나로 분명하면 종목의 '농업용', '건설용', '음식점용' 같은 말로 다른 업종을 더하지 않는다.
+  const plain = ({ 소매: "15", 제조: "20", 건설: "30" } as const)[b.profile.bizType.replace(/\s|업$/g, "") as "소매"];
+  if (plain && rates.has(plain) && (!code || code === plain) && !/소매|음식점/.test(plain === "15" ? "" : own.replace(/음식점용/g, ""))) return { mixed: false, rate: plain };
   const mixed = rates.size > 1;
   return { mixed, rate: mixed ? undefined : [...rates][0] ?? b.answers.simpleIndustry };
 }

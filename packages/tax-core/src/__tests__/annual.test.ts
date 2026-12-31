@@ -408,3 +408,12 @@ it("등록증의 업종이 분명하면 카드 매출 공제 대상을 묻지 �
     expect(ask(type!, item!), `${type}/${item}`).toEqual([0, true]);
   expect(ask("음식점업", "한식", false)).toEqual([0, false]); // 직접 고른 답이 먼저다
 });
+
+it("업태가 분명하면 종목의 용도 이름 때문에 업종이 섞였다고 하지 않는다", () => {
+  const rate = (bizType: string, bizItem: string) => { const b = store(); Object.assign(b.profile, { bizType, bizItem, industryCode: "" }); return sector(b); };
+  expect(rate("소매업", "농업용 기계장비")).toEqual({ mixed: false, rate: "15" });
+  expect(rate("제조", "주방용 및 음식점용 목재가구")).toEqual({ mixed: false, rate: "20" });
+  expect(rate("건설업", "제조업 및 유사산업용 건물")).toEqual({ mixed: false, rate: "30" });
+  expect(rate("제조업", "빵 제조, 소매").mixed).toBe(true);
+  expect(rate("제조업, 소매업", "떡").mixed).toBe(true);
+});
