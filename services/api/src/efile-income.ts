@@ -118,7 +118,7 @@ export function incomeBlock(book: PersonalBook, today = todayKst(), r = calculat
   if (!r.ready) return "소득 자료를 먼저 올려 주세요.";
   if (r.filing !== "income_tax") return "회사 연말정산으로 끝나는 소득이라 종합소득세 신고 파일이 필요 없어요.";
   if (year < INCOME_SPEC_YEAR) return `${INCOME_SPEC_YEAR}년 귀속부터 만들 수 있어요.`;
-  if (year > INCOME_SPEC_YEAR) return `${year}년 귀속 신고는 ${year + 1}년 5월에 시작해요. 국세청이 ${year}년 귀속 파일 규격과 경비율을 내놓으면 업데이트로 열려요.`;
+  if (year > INCOME_SPEC_YEAR) return `${today < `${year + 1}-05-01` ? `${year}년 귀속 신고는 ${year + 1}년 5월에 시작해요. ` : ""}국세청이 ${year}년 귀속 파일 규격과 경비율을 내놓으면 업데이트로 열려요.`;
   if (today < `${year + 1}-05-01`) return `${year + 1}년 5월 1일부터 신고할 수 있어요.`;
   if (r.freelance > 0 && !r.simpleOk) return "단순경비율로 신고할 수 없는 수입이에요. 장부나 기준경비율로 홈택스에서 직접 신고해 주세요.";
   if (r.freelance > 0 && RATE_NOTICE.year !== year) return `${year}년 귀속 경비율이 아직 없어요.`;

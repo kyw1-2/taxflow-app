@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import clsx from "clsx";
-import { buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, depositsToAsk, lastYearIncomeDue, lateIncome, lateSales, lateSimpleVat, lateVat, type IncomeReturn, needsCheck, simpleVat } from "@taxflow/tax-core";
+import { buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, depositsToAsk, lastYearIncomeDue, type IncomeReturn, lateBusiness, lateSales, needsCheck } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { about, comma, day } from "../lib/format";
 import { PeriodPicker } from "../ui/period";
@@ -86,9 +86,7 @@ function Home({ onWrite }: { onWrite: () => void }) {
   const unsold = amount !== null && !book.entries.some(e => e.direction === "sale" && (e.dateMissing || (e.date >= first.start && e.date <= end)));
   // 소득세를 신고할 때는 소득세 셈을 먼저 보여 준다. 끝난 부가세는 접어 둔다.
   const taxed = first.id === "income", past = taxed ? rest.find(f => f.id !== "income") : undefined;
-  const lateOf = (f: typeof first | undefined) => !f ? null : f.id === "vat" ? lateVat(vat!, f.due, today)
-    : f.id === "vat-simple" ? lateSimpleVat(simpleVat(book), f.due, today) : f.id === "income" && f.amount !== null ? lateIncome(book, income, today) : null;
-  const late = lateOf(first), pastLate = lateOf(past);
+  const late = amount === null ? null : lateBusiness(book, first.id, today), pastLate = past ? lateBusiness(book, past.id, today) : null;
   const annual = rest.find(f => f.id === "income");
   const incomePending = annual && book.entries.some(e => needsCheck(e) && (e.dateMissing || (e.date >= annual.start && e.date <= annual.end)));
   // 신고할 때가 됐고 답할 것이 없으면 다음 할 일은 신고 파일이다. 홈택스에 마지막 달 매출이 덜 나온 때는 재촉하지 않는다.
