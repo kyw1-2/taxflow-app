@@ -13,6 +13,7 @@ import {
   type Basis,
   basis,
   birthCredit,
+  dependentLimit,
   bracketOf,
   childCredit,
   incomeTaxOn,
@@ -1108,7 +1109,7 @@ export function personalQuestions(book: PersonalBook, result = calculatePersonal
     options: FREELANCE_CODES.map((item) => ({ label: item.label, value: item.code })),
   });
   ask(hasFree && result.simpleOk, { key: "bigFreelance", type: "choice", title: `${year - 1}년 프리랜서 수입이 3,600만원 이상이었나요?`, detail: `미만이거나 ${year}년에 처음이면 영수증 없이도 비용을 크게 인정받아요.`, options: yesNo("네, 이상이에요", "아니요") });
-  ask(true, { group: "family", none: false, key: "spouse", type: "choice", title: "소득이 거의 없는 배우자가 있나요?", detail: `배우자 소득금액이 ${year <= 2026 ? "100만원(월급만 있으면 총급여 500만원)" : "300만원(월급만 있으면 총급여 750만원)"} 이하면 150만원을 공제받아요.`, options: yesNo("있어요", "없어요") });
+  ask(true, { group: "family", none: false, key: "spouse", type: "choice", title: "소득이 거의 없는 배우자가 있나요?", detail: `배우자 소득금액이 ${dependentLimit(year)} 이하면 150만원을 공제받아요.`, options: yesNo("있어요", "없어요") });
   ask(true, { group: "family", none: 0, key: "olderChildren", type: "count", title: `${childCutoff(year)}년 12월 31일까지 태어난 자녀는 몇 명인가요?`, detail: "기본공제 대상인 20세 이하 자녀·손자녀만 세어 주세요." });
   ask(true, { group: "family", none: 0, key: "youngerChildren", type: "count", title: `${childCutoff(year) + 1}년부터 태어난 자녀는 몇 명인가요?`, detail: "기본공제 대상인 자녀·손자녀만 세어 주세요." });
   ask((answers.youngerChildren ?? 0) > 0 && year <= 2026, {

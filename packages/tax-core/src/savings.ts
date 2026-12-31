@@ -8,6 +8,7 @@ import {
   PENSION_TOTAL_CAP,
   type Basis,
   childCutoff,
+  dependentLimit,
   basis,
   cardIssueRule,
   yellowUmbrellaCap,
@@ -345,7 +346,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
       list.push({
         id: "dependents",
         title: "부양가족 1명마다 150만원 공제",
-        why: "소득이 없는 배우자, 20세 이하 자녀, 60세 이상 부모님이 해당돼요.",
+        why: `배우자, 20세 이하 자녀, 60세 이상 부모님이 해당돼요. 그 가족의 소득금액이 ${dependentLimit(year)} 이하여야 해요.`,
         amount: answerGain({ dependents: (answers.children ?? 0) + 1 }),
         state: "todo",
         action: { type: "answer", key: "dependents" },

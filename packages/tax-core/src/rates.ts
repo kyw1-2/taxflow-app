@@ -42,6 +42,9 @@ export const childCutoff = (year: number) =>
   year < 2026 ? year - 8 : year < 2030 ? 2016 : year - 13;
 export const CHILD_CREDIT_BORN_BY = `${childCutoff(2026)}년 12월 31일`;
 
+/** 공제받는 가족의 소득 한도 (소득세법 제50조 제1항, 2027년부터 법률 제22151호) */
+export const dependentLimit = (year: number) => year < 2027 ? "100만원(월급만 있으면 총급여 500만원)" : "300만원(월급만 있으면 총급여 750만원)";
+
 /** 소득세법 제59조의2 */
 export function childCredit(children: number, year = 2026): number {
   if (children <= 0) return 0;
