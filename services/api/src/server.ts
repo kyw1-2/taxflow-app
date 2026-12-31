@@ -3,6 +3,8 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 import fastifyMultipart from "@fastify/multipart";
 import fastifyStatic from "@fastify/static";
 import Fastify, { LogController, type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
@@ -67,6 +69,7 @@ const WEB_DIST = process.env.TAXFLOW_WEB_DIST
   ? path.resolve(process.env.TAXFLOW_WEB_DIST)
   : path.join(REPO_ROOT, "apps/web/dist");
 const VERSION = version;
+const gzipAsync = promisify(gzip);
 /** 화면의 "되돌리기"가 떠 있는 시간보다 길게 둔다. */
 const UNDO_MS = 30_000;
 const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
@@ -161,6 +164,15 @@ export async function buildServer(): Promise<FastifyInstance> {
       const target = `${request.protocol}://${host}`;
       if (!URL.canParse(target) || origin !== new URL(target).origin) return reply.code(403).send({ message: "허용되지 않은 요청이에요." });
     }
+  });
+
+  // 인터넷으로 쓰는 서버에서는 장부 전체가 버튼마다 오간다. 압축해서 보낸다.
+  if (SHARED) app.addHook("onSend", async (request, reply, payload) => {
+    if (typeof payload !== "string" || payload.length < 2048 || !/\bgzip\b/.test(request.headers["accept-encoding"] ?? "")
+      || !String(reply.getHeader("content-type")).startsWith("application/json")) return payload;
+    const body = await gzipAsync(payload);
+    reply.headers({ "Content-Encoding": "gzip", "Content-Length": body.length, Vary: "Accept-Encoding" });
+    return body;
   });
 
   /** 같이 쓰는 서버에서는 쿠키로 보관함을 나눈다. 내 컴퓨터에서는 항상 하나다. */
@@ -783,7 +795,9 @@ export async function buildServer(): Promise<FastifyInstance> {
       root: WEB_DIST,
       wildcard: false,
       cacheControl: false,
+      preCompressed: true,
       setHeaders(response, filePath) {
+        response.setHeader("Vary", "Accept-Encoding");
         response.setHeader("Cache-Control", filePath.includes(`${path.sep}assets${path.sep}`) ? "public, max-age=31536000, immutable" : "no-cache");
       },
     });

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, readdir, rm, stat, truncate, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { gunzipSync } from "node:zlib";
 import type { FastifyInstance } from "fastify";
 let app: FastifyInstance;
 let store: typeof import("../../../../services/api/src/store");
@@ -42,6 +43,15 @@ it("활동 시 양쪽 만료 갱신과 만료 후 분리", async () => {
   const expired = new Date(Date.now()-25*3600000);
   await utimes(box,expired,expired);
   expect((await get()).json().mode).toBeNull();
+});
+it("장부는 압축해서 보내고, 받지 못하는 곳에는 그대로 보낸다", async () => {
+  const cookie = `tf_box=${store.newVisitorId()}`;
+  await app.inject({ method: "POST", url: "/api/demo", headers: { cookie }, payload: { mode: "business" } });
+  const get = (encoding?: string) => app.inject({ url: "/api/state", headers: { cookie, ...(encoding && { "accept-encoding": encoding }) } });
+  const [plain, packed] = [await get(), await get("gzip, br")];
+  expect([plain.headers["content-encoding"], packed.headers["content-encoding"]]).toEqual([undefined, "gzip"]);
+  expect(gunzipSync(packed.rawPayload).toString()).toBe(plain.body);
+  expect(packed.rawPayload.length * 4).toBeLessThan(plain.rawPayload.length);
 });
 it("보관함 용량과 동시 개설 상한", async () => {
   const id = store.newVisitorId();
