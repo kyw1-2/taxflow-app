@@ -1,4 +1,4 @@
-import { type ReliefKind, smallOffer, startupOffer } from "./relief";
+import { type ReliefKind, smallOffer, startupOffer, hiringCredit } from "./relief";
 import { businessIncentive } from "./incentive";
 import { letsProperty } from "./rent";
 import { bookkeepingDuty, simpleRateOffer } from "./bookkeeping";
@@ -282,6 +282,28 @@ export function buildSavings(book: Book, today: string): Saving[] {
       action: { type: "guide" },
       steps: ["신고서 (20)번 줄에 이미 들어 있어요."],
       basis: [basis(VAT, "제46조"), basis(`${VAT} 시행령`, "제88조")],
+    });
+  }
+
+  // 급여가 나간 가게만. 추계로 신고하면 받지 못한다(조특법 제128조①).
+  const hiring = income.finalTax > 0 && !income.simple && book.entries.some((entry) => entry.account === "payroll" && entry.direction === "purchase"
+    && entry.use === "business" && !entry.check && !entry.dateMissing && entry.date.startsWith(`${year}-`)) ? hiringCredit(profile, year) : null;
+  if (hiring) {
+    list.push({
+      id: "hiring",
+      title: `${year}년에 직원이 늘었다면 고용 세액공제`,
+      why: `지난해보다 직원이 늘면 한 명에 ${hiring.others}, 34세까지의 정규직이나 60세부터의 직원이면 ${hiring.young}을 종합소득세에서 빼 줘요.`,
+      amount: null,
+      hint: `한 명에 ${hiring.others}부터`,
+      state: "check",
+      action: { type: "guide" },
+      steps: [
+        "1년 이상 일하기로 계약하고 월급에서 세금이나 4대보험을 낸 직원만 세요. 사장님의 배우자와 가족은 빼요.",
+        "한 달에 60시간보다 적게 일하는 직원도 빼요.",
+        "늘어난 직원을 계속 두면 다음 해와 그다음 해에는 더 많이 빼 줘요.",
+        "종합소득세를 신고할 때 통합고용세액공제 신청서, 공제세액계산서, 상시근로자 명세서를 함께 내세요. 장부로 신고할 때만 돼요.",
+      ],
+      basis: [basis(SPECIAL, "제29조의8"), basis(`${SPECIAL} 시행령`, "제26조의8"), basis(SPECIAL, "제128조")],
     });
   }
 

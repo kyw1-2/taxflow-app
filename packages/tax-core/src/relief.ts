@@ -72,3 +72,13 @@ export function smallOffer(profile: Profile, year: number): ReliefOffer | null {
 export const reliefOffer = (profile: Profile, kind: ReliefKind, year: number, revenue: number) =>
   kind === "startup" ? startupOffer(profile, year, revenue) : smallOffer(profile, year);
 export const RELIEF_LABEL: Record<ReliefKind, string> = { startup: "창업중소기업 세액감면", small: "중소기업 특별세액감면" };
+
+/** 통합고용세액공제 첫해 한 사람 몫, 만원 (조특법 제29조의8①, 중소기업). 2026~2028년 소득에 쓴다. */
+export function hiringCredit(profile: Pick<Profile, "bizType" | "bizItem" | "address">, year: number): { others: string; young: string } | null {
+  // 여관·유흥주점 같은 소비성서비스업은 뺀다 (시행령 제29조③).
+  const text = activity(profile);
+  if (year < 2026 || year > 2028 || /여관|모텔|유흥|단란/.test(text) || (/호텔/.test(text) && !/관광/.test(text))) return null;
+  const { address } = profile;
+  if (!address.trim()) return { others: "400만~700만원", young: "700만~1,000만원" };
+  return METRO.test(address) ? { others: "400만원", young: "700만원" } : { others: "700만원", young: "1,000만원" };
+}

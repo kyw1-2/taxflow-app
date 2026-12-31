@@ -150,3 +150,16 @@ it("못 받은 외상값 안내는 세금계산서로 파는 일반과세자에�
   book.profile.taxpayer = "simplified";
   expect(find(book, "bad-debt")).toBeUndefined();
 });
+
+it("고용 세액공제 안내는 급여가 나간 해에만, 지역에 맞는 금액으로", () => {
+  const book = business(200_000_000);
+  expect(find(book, "hiring")).toBeUndefined();
+  book.entries.push(entry(20_000_000, { id: "p", account: "payroll", vat: 0, total: 20_000_000 }));
+  expect(find(book, "hiring")!.why).toContain("400만~700만원");
+  book.profile.address = "대전광역시 유성구";
+  expect(find(book, "hiring")!.hint).toBe("한 명에 700만원부터");
+  book.profile.address = "경기도 수원시";
+  expect(find(book, "hiring")!.why).toContain("한 명에 400만원, 34세까지의 정규직이나 60세부터의 직원이면 700만원");
+  book.profile.bizItem = "유흥주점";
+  expect(find(book, "hiring")).toBeUndefined();
+});
