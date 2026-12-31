@@ -17,6 +17,7 @@ import {
   cardSlips,
   countedItems,
   yearPays,
+  cardLine,
   countCardPayment,
   exemptInvoices,
   groupInvoices,
@@ -606,8 +607,10 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
     return [pick(true), pick(false)] as const;
   };
   const of = (...categories: string[]) => sum((item) => categories.includes(item.category));
-  const paid = (pay: string) => sum(item => item.category === "culture" && r.gross > 70_000_000
-    ? (item.pay ?? "card") === pay : item.pay === pay && countCardPayment(item, book));
+  const paid = (pay: string) => sum(item => {
+    const line = cardLine(item, r.gross, r.year);
+    return line ? line === pay : item.pay === pay && countCardPayment(item, book);
+  });
   const all = (...categories: string[]) => of(...categories).reduce((acc, value) => acc + value, 0);
   const one = await add(0);
   one.text(754, 138, String(r.year), { align: "right", size: 6.5 });
@@ -651,9 +654,9 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
   lower(462, 60, paid("debit"));
   const cash = paid("cash");
   lower(535, 70, [cash[0] + cash[1], 0]);
-  if (r.gross <= 70_000_000) lower(619, 80, of("culture"));
+  lower(619, 80, paid("culture"));
   lower(704, 82, of("market"));
-  lower(788, 80, of("transit"));
+  lower(788, 80, paid("transit"));
   lower(914, 120, of("donation", "political", "hometown"));
 
   const two = await add(1);

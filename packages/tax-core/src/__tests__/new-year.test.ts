@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { bundleHint, businessFilings, businessMaterialScope, changeProfile, createBook, calculatePersonal, createDemoBook, createDemoPersonal, createPersonalBook, personalForms, settledRefund, lastYearIncomeDue, lateSales, noticeAhead, selectPeriod, settlePeriod } from "../index";
+import { bundleHint, businessFilings, businessMaterialScope, changeProfile, createBook, calculatePersonal, cardDeduction, createDemoBook, createDemoPersonal, createPersonalBook, personalForms, settledRefund, lastYearIncomeDue, lateSales, noticeAhead, selectPeriod, settlePeriod } from "../index";
 
 const ids = (type: "general" | "simplified" | "exempt", today: string) => {
   const book = createDemoBook("2026-12-31");
@@ -124,4 +124,28 @@ test("회사 연말정산이 끝나면 더 돌려받을 돈과 직접 신고하�
   expect(personalForms(book, "2027-02-10")[0]).toMatchObject({ due: "2027-02-10", result: { label: expect.not.stringContaining("더 돌려받을") } });
   book.pays[0]!.settledTax = result.finalTax - 1;
   expect(settledRefund(book, result, "2027-05-01")!.amount).toBe(0);
+});
+
+test("2027년에 쓴 돈은 바뀐 카드공제와 월세 한도로 계산한다", () => {
+  const usage = { card: 20_000_000, debit: 0, cash: 0, culture: 1_000_000, market: 0, transit: 2_000_000 };
+  // 총급여 8천만원: 문화체육 30%가 새로 붙고 대중교통은 신용카드 15%로 내려간다.
+  expect(cardDeduction(usage, 80_000_000, 0, 2026).deduction).toBe(150_000 + 800_000);
+  expect(cardDeduction(usage, 80_000_000, 0, 2027).deduction).toBe(300_000 + 300_000);
+  // 추가 한도는 300만/200만원에서 200만/100만원으로 줄었다.
+  const market = { card: 40_000_000, debit: 0, cash: 0, culture: 0, market: 10_000_000, transit: 0 };
+  expect([2026, 2027].map(year => cardDeduction(market, 60_000_000, 0, year).deduction)).toEqual([6_000_000, 5_000_000]);
+  expect([2026, 2027].map(year => cardDeduction(market, 80_000_000, 0, year).deduction)).toEqual([4_500_000, 3_500_000]);
+
+  const run = (year: number) => {
+    const book = createPersonalBook(`${year + 1}-01-10`);
+    book.year = year;
+    Object.assign(book.answers, { gross: 60_000_000, noHouse: true, job: "employee" });
+    const item = { date: `${year}-05-01`, reason: "", docIds: [], source: "receipt" as const };
+    book.items.push({ ...item, id: "a", name: "월세", category: "rent", pay: null, amount: 15_000_000 },
+      { ...item, id: "b", name: "지하철", category: "transit", pay: "debit", amount: 1_000_000 });
+    return calculatePersonal(book);
+  };
+  expect([run(2026).bases.rent, run(2027).bases.rent]).toEqual([10_000_000, 14_000_000]);
+  expect([run(2026).card.usage.transit, run(2027).card.usage.debit]).toEqual([1_000_000, 1_000_000]);
+  expect(run(2027).card.usage.transit).toBe(0);
 });
