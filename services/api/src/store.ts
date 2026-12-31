@@ -73,9 +73,18 @@ async function reclaimEmpty(names: string[]) {
     const dir = dirOf(name);
     const info = await stat(dir).catch(() => null);
     if (!info || queues.has(name) || Date.now() - info.mtimeMs < EMPTY_TTL) continue;
-    if ((await readdir(uploadsDir(name)).catch(() => [])).length) continue;
-    await rm(dir, { recursive: true, force: true });
-    removed += 1;
+    const empty = await queued(name, async () => {
+      const files = await readdir(dir);
+      if (files.some(file => file !== "workspace.json" && file !== "originals")) return false;
+      if (files.includes("originals") && (await readdir(uploadsDir(name))).length) return false;
+      if (files.includes("workspace.json")) {
+        const ws = JSON.parse(await readFile(stateFile(name), "utf8"));
+        if (!isDeepStrictEqual(ws, { ...fresh(), mode: ws.mode })) return false;
+      }
+      await rm(dir, { recursive: true, force: true });
+      return true;
+    }).catch(() => false);
+    if (empty) removed += 1;
   }
   return removed;
 }
