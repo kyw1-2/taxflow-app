@@ -7,7 +7,7 @@ import {
   type DeductCategory, type DeductItem, type Doc, type Entry, type Pay,
   ACCOUNTS, DEDUCT_CATEGORIES, DEDUCT_LABEL, DOC_LABEL, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, asksPay, itemLabel, itemStatus, unconfirmedCulture, vatStatus,
   giftDecision, GIFT_SOURCE, RENTAL_CASE,
-  isIncluded, isSaleOverlap, needsCheck, SALES_INCLUDED,
+  isIncluded, isSaleOverlap, needsCheck, SALES_INCLUDED, isDeliveryApp,
 } from "@taxflow/tax-core";
 import { useUpload } from "../lib/upload";
 import { useBox, useUndo } from "../lib/box";
@@ -59,7 +59,7 @@ function ZoomImage({ url, name }: { url: string; name: string }) {
 type ReviewRow = Entry | Pay | DeductItem;
 const needsReview = (row: ReviewRow) => needsCheck(row) || ("use" in row && row.use === "ask");
 const manualOnly = (entry: Entry) => entry.manual && !entry.docIds.length;
-const onDelivery = (e: Entry) => e.sales?.source === "배달의민족" && !e.sales.agency && e.evidence === "card";
+const onDelivery = (e: Entry) => isDeliveryApp(e.sales) && !e.sales?.agency && e.evidence === "card";
 function saleMethod(e: Entry) {
   if (onDelivery(e)) return "만나서 결제 · 카드";
   if (e.sales?.source === "홈택스" && e.sales.agency) return "판매대행";

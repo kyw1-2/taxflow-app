@@ -2,8 +2,12 @@ import { parseDate, parseWon } from "./parse";
 import type { Entry } from "./model";
 import type { Cell, TableResult, TableRow } from "./table";
 
+/** 결제수단별 월 매출표를 주는 판매처. 열 이름의 근거는 data/forms/SALES.md. */
+const malls = ["요기요", "쿠팡", "11번가", "G마켓", "옥션", "온라인몰"] as const;
+type Mall = typeof malls[number];
+
 export interface SalesInfo {
-  source: "배달의민족" | "쿠팡이츠" | "스마트스토어" | "토스페이먼츠" | "포스" | "홈택스" | "여신금융협회" | "매출표";
+  source: "배달의민족" | "쿠팡이츠" | "스마트스토어" | "토스페이먼츠" | Mall | "포스" | "홈택스" | "여신금융협회" | "매출표";
   month?: boolean;
   sheet?: number;
   order?: string;
@@ -32,7 +36,7 @@ export function salesDate(cell: Cell) {
 }
 type Period = NonNullable<ReturnType<typeof salesDate>>;
 const methods = ["card", "cash_receipt", "etc"] as const;
-const agencies = new Set<SalesInfo["source"]>(["배달의민족", "쿠팡이츠", "스마트스토어", "토스페이먼츠"]);
+const agencies = new Set<SalesInfo["source"]>(["배달의민족", "쿠팡이츠", "스마트스토어", "토스페이먼츠", ...malls]);
 
 function split(rows: TableRow[], period: Period, sales: SalesInfo, amounts: number[], check?: string) {
   for (const [i, total] of amounts.entries()) {
@@ -164,6 +168,84 @@ function cashColumns(upper: string[], lower: string[]) {
   return receipt.length ? { receipt, excluded } : null;
 }
 
+type Part = "period" | "total" | "taxed" | "free" | "zero" | "card" | "cash" | "unissued" | "etc" | "storeCard" | "storeCash";
+const parts: [Part, RegExp][] = [
+  ["period", /^(기준년월|매출인식월|(부가세)?신고기간|년\/?월|매출월|기준월)$/],
+  ["total", /^(총매출(금액|액)|합계(금액)?|총합계)$/],
+  ["taxed", /^과세매출(금액|액)?$/],
+  ["free", /^면세매출(금액|액)?$/],
+  ["zero", /^영세(율)?매출(금액|액)?$/],
+  ["card", /^신용([/·]?체크)?카드(전표)?(결제|발행)?(매출)?(금액)?$|^온라인(신용)?카드$/],
+  ["unissued", /현금.*(발행제외|미발행)/],
+  ["cash", /^(온라인)?현금영수증(결제|발행)?(매출)?(금액)?$|^현금결제(금액)?\(?(현금영수증|소득공제|지출증빙)?\)?$|^현금영수증\(?(소득공제|지출증빙)\)?$/],
+  ["etc", /^(온라인)?(휴대폰|휴대전화|핸드폰|기타|선불전자)(결제|매출)?(금액)?$|^(G마켓|옥션)?쿠폰(금액)?$/i],
+  ["storeCard", /^현장(신용)?카드$/],
+  ["storeCash", /^현장현금$/],
+];
+const partOf = (title: string) => parts.find(([, pattern]) => pattern.test(title.replace(/\(원\)$/, "")))?.[0];
+
+function mallOf(titles: string[], label: string): Mall {
+  if (titles.some(t => /^(온라인|현장)(신용)?카드$/.test(t))) return "요기요";
+  if (titles.includes("매출인식월")) return "쿠팡";
+  if (titles.includes("부가수수료")) return "11번가";
+  return malls.find(name => label.includes(name)) ?? (titles.some(t => /^G마켓쿠폰/i.test(t)) ? "G마켓" : "온라인몰");
+}
+
+/** 요기요·쿠팡 윙·11번가·G마켓·옥션의 월별 매출표. 결제수단별 합이 총매출과 같을 때만 바로 넣는다. */
+function mall(rows: Cell[][], index: number, upper: string[], fileName: string): TableResult | null {
+  const next = (rows[index + 1] ?? []).map(clean);
+  const twoLines = next.some(Boolean) && !next.some(s => /\d/.test(s));
+  let group = "";
+  const titles = Array.from({ length: Math.max(upper.length, twoLines ? next.length : 0) }, (_, i) => {
+    const top = upper[i] ?? "", low = twoLines ? next[i] ?? "" : "";
+    if (top) group = top;
+    if (!low) return top;
+    return [group + low, low, top].find(title => partOf(title)) ?? top;
+  });
+  const at = new Map<Part, number[]>();
+  titles.forEach((title, i) => {
+    const part = partOf(title);
+    if (part) at.set(part, [...(at.get(part) ?? []), i]);
+  });
+  if (!at.has("period") || !at.has("card") || !(at.has("cash") || at.has("etc")) || !(at.has("total") || at.has("taxed"))) return null;
+  const label = clean(fileName) + rows.slice(0, index).flat().map(clean).join(" ");
+  const source = mallOf(titles, label);
+  const once: Part[] = ["period", "total", "taxed", "free", "zero", "card", "storeCard", "storeCash"];
+  if (once.some(part => (at.get(part)?.length ?? 0) > 1)) return result(source, [], guide);
+  // 쿠팡은 직접 보내는 상품과 로켓그로스를 다른 파일로 준다.
+  const store = source !== "쿠팡" ? undefined : /로켓그로스/.test(label) ? "로켓그로스" : "마켓플레이스";
+  const data: TableRow[] = [];
+  let invalid = false;
+  for (const r of rows.slice(index + (twoLines ? 2 : 1))) {
+    if (!r || r.every(c => !clean(c)) || r.some(c => /^(총계|소계|합계|총합계)$/.test(clean(c)))) continue;
+    const money = (part: Part) => (at.get(part) ?? []).map(i => /^-?$/.test(clean(r[i])) ? 0 : parseWon(r[i]));
+    const all = parts.slice(1).flatMap(([part]) => money(part));
+    const cell = r[at.get("period")![0]!];
+    const days = clean(cell).match(/^(20\d\d)[./-]?(\d\d)[./-]?01[~〜](20\d\d)[./-]?(\d\d)[./-]?\d\d$/);
+    const period = salesDate(days && days[1] === days[3] && days[2] === days[4] ? `${days[1]}-${days[2]}` : cell);
+    if (!period?.month || all.includes(null)) {
+      if (all.some(n => n)) invalid = true;
+      continue;
+    }
+    const of = (part: Part) => money(part).reduce<number>((n, x) => n + x!, 0);
+    const paid = [of("card"), of("cash"), of("etc")];
+    const [stood, handed, unissued, taxed, free, zero] = [of("storeCard"), of("storeCash"), of("unissued"), of("taxed"), of("free"), of("zero")];
+    const sum = paid.reduce((n, x) => n + x, 0) + stood + handed + unissued;
+    const whole = at.has("total") ? of("total") : taxed + free + zero;
+    if (!sum && !whole) continue;
+    if (!sum) { invalid = true; continue; }
+    const check = sum !== whole ? "총매출과 결제수단별 합계가 달라요. 원본에서 확인해 주세요."
+      : zero ? "영세율로 판 매출이 섞여 있어요. 과세 매출과 나눠 확인해 주세요."
+      : taxed && free ? "과세와 면세를 결제수단별로 나눠 확인해 주세요." : undefined;
+    const sales = { source, store, tax: !at.has("taxed") ? undefined : free ? "exempt" : "taxable" } as const;
+    split(data, period, sales, paid, check);
+    split(data, period, { ...sales, agency: false }, [stood, 0, 0], check);
+    split(data, period, { ...sales, agency: false }, [0, 0, handed], check ?? "만나서 결제한 현금의 현금영수증 발행 여부를 확인해 주세요.");
+    split(data, period, sales, [0, 0, unissued], check ?? "현금영수증을 발행하지 않은 현금 매출이에요. 직접 발행해서 홈택스 자료에 들어 있는지 확인해 주세요.");
+  }
+  return result(source, data, invalid || !data.length ? source + "에서 연도와 월, 결제수단별 금액이 보이는 부가세 신고 자료를 다시 받아 주세요." : undefined);
+}
+
 // 홈택스 화면 예시와 열 이름은 data/forms/SALES.md에 정리한다.
 // 분기 표지 대신 결제수단을 대조할 수 있는 월별 표를 읽는다.
 const cardFields = ["승인년월", "자료구분", "매출액계", "신용카드결제", "구매전용카드결제", "비과세금액"];
@@ -225,6 +307,8 @@ export function salesTable(rows: Cell[][], fileName: string): TableResult | null
         rows.slice(i + 1, i + 12).some(r => r.some(c => /신용·체크카드|현금영수증발행분|정규영수증외매출분/.test(clean(c))))) {
       return toss(rows, i, raw, fileName);
     }
+    if (["기준년월", "승인번호", "세액"].every(s => raw.includes(s)))
+      return { ...result("요기요", [], "요기요에 낸 수수료의 세금계산서 목록이에요. 홈택스에서 받은 세금계산서에 이미 들어 있어서 따로 올리지 않아도 돼요."), title: "요기요 매입 목록" };
     if (!raw.some(x => /판매|환불|매출|현금영수증|신용카드|실매출|과세|면세/.test(x))) continue;
     let h = raw.map(normalizeCard);
     // "현금영수증(소득공제)"처럼 한 줄로 적은 제목도 같은 표다.
@@ -237,7 +321,11 @@ export function salesTable(rows: Cell[][], fileName: string): TableResult | null
       if (layout) i++;
       cash ??= cashColumns(raw, rows[i]!.map(clean));
     }
-    if (!layout) continue;
+    if (!layout) {
+      const table = mall(rows, i, raw, fileName);
+      if (table) return table;
+      continue;
+    }
     if (layout === smart) cash ??= cashColumns(h, (rows[i + 1] ?? []).map(clean));
     const source = layout === eats ? "쿠팡이츠" : layout === smart ? "스마트스토어" : "포스";
     const dateFields = h.filter(s => dates.test(s));
@@ -297,7 +385,7 @@ export function settlementWarning(label: string, header: string): TableResult | 
   if (/세금계산서|계산서목록/.test(label) || cardUse(header)) return null;
   const name = clean(label);
   const net = /정산금액|정산액|정산예정|입금예정/.test(header) || /정산|입금예정/.test(name);
-  const vendor = /배달의민족|배민|쿠팡|요기요|스마트스토어|11번가|이니시스|토스페이먼츠/.test(name);
+  const vendor = /배달의민족|배민|쿠팡|요기요|스마트스토어|11번가|G마켓|옥션|이니시스|토스페이먼츠/.test(name);
   const purchase = /사용내역|이용내역|사업용신용카드|매입내역|카드청구명세서/.test(name);
   return net || (vendor && !purchase) ? result("정산", [], guide) : null;
 }
@@ -312,7 +400,11 @@ export const needsCheck = (row: { check?: string }) => !!row.check && !isInclude
 
 const priority: Record<SalesInfo["source"], number> = {
   "홈택스": 0, "여신금융협회": 1, "매출표": 2, "포스": 3, "토스페이먼츠": 5, "배달의민족": 5, "쿠팡이츠": 5, "스마트스토어": 5,
+  "요기요": 5, "쿠팡": 5, "11번가": 5, "G마켓": 5, "옥션": 5, "온라인몰": 5,
 };
+
+/** 만나서 결제가 있는 배달앱. 그 카드 매출은 가게 단말기 자료에도 나온다. */
+export const isDeliveryApp = (sales?: SalesInfo) => sales?.source === "배달의민족" || sales?.source === "요기요";
 
 export function isSalesReport(sales: SalesInfo) {
   return sales.month || ["배달의민족", "스마트스토어", "쿠팡이츠", "토스페이먼츠", "포스"].includes(sales.source);

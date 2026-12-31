@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { CheckCircle2, Circle } from "lucide-react";
-import { annualEvidence, bundleHint, businessMaterials, businessMaterialScope, lateSales, materialPeriod, personalMaterials, yearPays, type Material } from "@taxflow/tax-core";
+import { isDeliveryApp, annualEvidence, bundleHint, businessMaterials, businessMaterialScope, lateSales, materialPeriod, personalMaterials, yearPays, type Material } from "@taxflow/tax-core";
 import { type Box, useBox, useUndo } from "../lib/box";
 import { day } from "../lib/format";
 import { useUpload } from "../lib/upload";
@@ -44,7 +44,7 @@ function wanted({ mode, business, personal, today }: Box, todo: Material[]): { p
     // 계산서만 발급하거나 확인 중이면 카드·현금영수증을 재촉하지 않는다.
     // 앱 카드나 만나서 결제만으로 가게 단말기 자료까지 받았다고 하지 않는다.
     const received = sales.filter(e => !e.check);
-    const storeCard = (e: typeof sales[number]) => annualEvidence(e,business) === "card" && !e.sales?.agency && e.sales?.source !== "배달의민족";
+    const storeCard = (e: typeof sales[number]) => annualEvidence(e,business) === "card" && !e.sales?.agency && !isDeliveryApp(e.sales);
     const receipt = (e: typeof sales[number]) => annualEvidence(e,business).startsWith("cash_receipt");
     const terminal = received.some(storeCard);
     const cash = received.some(receipt);
