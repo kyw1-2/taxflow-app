@@ -100,3 +100,39 @@ it("개인·검토표·미확인 거래와 누락값은 가짜 0을 쓰지 않�
     save(b);expect((await post()).statusCode,alter).toBe(422);
   }
 });
+
+it("두 업종과 공동사업자 수입을 각각 대조하고 12·16 레코드로 나눈다",async()=>{
+  const b=sample();
+  b.entries=[line("card",300000),line("cash_receipt",300000)];
+  b.profile.phone="02-647-1234";b.profile.mobile="010-0000-0000";
+  save(b);
+  const industries={primary:400000,others:[{code:"522082",type:"소매업",item:"복권",amount:200000}]};
+  const partners=[
+    {name:"가나",no:input.ownerIdNo,share:"62.5000",amounts:[250000,125000]},
+    {name:"다라",no:"0202024"+"0".repeat(6),share:"37.5",amounts:[150000,75000]},
+  ];
+  const report={scope:"joint",industries,partners};
+  const result=await post(report);
+  expect(result.statusCode).toBe(200);
+  const rows=result.rawPayload.toString("latin1").split("\r\n");
+  expect(rows.map(r=>r.length)).toEqual([1000,200,200,130,130,50,50,50,50,0]);
+  const [main,one,two,a,c]=rows;
+  expect(main!.slice(59,63)).toBe("0001");
+  expect(main!.slice(918,919)).toBe("Y");
+  expect(main!.slice(298,310)).toBe("  02 6471234");
+  expect(main!.slice(392,406)).toBe(" 01000000000  ");
+  expect(one!.slice(9,18)).toBe("523511 01");
+  expect(two!.slice(9,18)).toBe("522082 02");
+  expect(Number(one!.slice(113,128))+Number(two!.slice(113,128))).toBe(600000);
+  expect(a!.slice(0,15)).toBe("12C102400000001");
+  expect(a!.slice(90,114)).toBe("000000000375000062500012");
+  expect(c!.slice(90,114)).toBe("000000000225000037500022");
+  expect(rows.slice(5,9).map(r=>r.trimEnd())).toEqual([
+    "16C102400000001523511 010000000250000","16C102400000001522082 020000000125000",
+    "16C102400000002523511 010000000150000","16C102400000002522082 020000000075000"]);
+  expect((await post({...report,industries:{...industries,primary:399999}})).statusCode).toBe(422);
+  expect((await post({...report,partners:[partners[0],{...partners[1],amounts:[150000,75001]}]})).statusCode).toBe(422);
+  expect((await post({...report,partners:[partners[0],{...partners[1],share:"37.4999"}]})).statusCode).toBe(422);
+  expect((await post({scope:"multiple",industries})).rawPayload.length).toBe(1406);
+  expect((await post({scope:"joint"})).json().missing[0].key).toBe("partners");
+});
