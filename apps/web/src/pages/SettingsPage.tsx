@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { ChevronRight, Download, Upload } from "lucide-react";
 import { Link } from "react-router-dom";
 import { type Answers, type PersonalAnswers, type Profile, childCutoff, FREELANCE_CODES, freelanceTaxName, industries, sector, vatKey, periodLabel, yearPays } from "@taxflow/tax-core";
-import { useBox, useUndo } from "../lib/box";
+import { fileUrl, useBox, useUndo } from "../lib/box";
 import { useUpload } from "../lib/upload";
 import { comma, personalYears, toNumber } from "../lib/format";
 import { Field } from "../ui/base";
@@ -200,7 +200,7 @@ function Transfer({ onRestore }: { onRestore: () => void }) {
     <h2>장부 옮기기</h2>
     <p className="note">{box.mode === "personal" ? "개인" : "사업자"} 장부와 원본을 ZIP으로 받아요. 복원하면 백업에 든 장부만 바뀌어요.</p>
     <div className="form-actions">
-      <a className="button quiet" href="/api/backup.zip" download><Download size={18} aria-hidden />백업 받기</a>
+      <a className="button quiet" href={fileUrl(box, "/api/backup.zip")} download><Download size={18} aria-hidden />백업 받기</a>
       <button type="button" className="button quiet" disabled={restoring || !!busy} onClick={() => file.current?.click()}>
         <Upload size={18} aria-hidden />{restoring ? "넣는 중" : "백업 넣기"}
       </button>

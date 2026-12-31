@@ -252,7 +252,7 @@ export async function downloads({ page, base, state, seed, look }) {
     const group = page.getByRole("group", { name: "지금 장부 내려받기" });
     await group.waitFor();
     assert.deepEqual(await group.locator("a").evaluateAll(links => links.map(a => a.getAttribute("href"))),
-      [...(mode === "business" ? ["/api/forms.pdf?download=1"] : []), "/api/export.xlsx", "/api/bundle.zip"]);
+      [...(mode === "business" ? ["/api/forms.pdf?download=1&book=business"] : []), `/api/export.xlsx?book=${mode}`, `/api/bundle.zip?book=${mode}`]);
     // 신고서가 하나면 ‘PDF 받기’와 같은 파일이라 두 번 보이지 않는다.
     await page.getByRole("link", { name: "PDF 받기" }).waitFor();
     await look(`downloads-${mode}`, group);

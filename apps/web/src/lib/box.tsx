@@ -50,6 +50,9 @@ export async function call<T>(method: string, url: string, body?: unknown, mode?
   return data;
 }
 
+/** 내려받는 주소. 다른 탭에서 장부를 바꿨다면 그 장부를 내려 주지 않는다. */
+export const fileUrl = (box: Pick<Box, "mode">, path: string) => `${path}${path.includes("?") ? "&" : "?"}book=${box.mode}`;
+
 type Publish = (next: Box, keepUndo?: boolean) => void;
 interface BoxContext {
   box: Box;

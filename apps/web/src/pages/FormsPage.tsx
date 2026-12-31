@@ -3,7 +3,7 @@ import { Check, ChevronRight, Copy, Download, ExternalLink, FileArchive, FileSpr
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { type FormView, type Missing, businessFilings, businessForms, businessMaterials, calculatePersonal, materialPeriod, needsCheck, periodLabel, periodRange, personalForms, personalMaterials } from "@taxflow/tax-core";
-import { type Box, useBox } from "../lib/box";
+import { type Box, fileUrl, useBox } from "../lib/box";
 import { comma, won } from "../lib/format";
 import { Deadline } from "../ui/deadline";
 import { materialTitle } from "../ui/materials";
@@ -237,10 +237,10 @@ function FilingPath({ form, hasFile }: { form: FormView; hasFile: boolean }) {
 
 function Detail({ forms, form, stamp, blanks, hasReport }: { forms: FormView[]; form: FormView; stamp: string; blanks: Missing[]; hasReport: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const url = `/api/forms/${form.id}.pdf`;
   const kind = deadlineKind(form.id);
   const pending = form.missing.find(item => item.key === "ocr");
   const { box } = useBox();
+  const url = fileUrl(box, `/api/forms/${form.id}.pdf`);
   const guess = box.mode === "personal" && calculatePersonal(box.personal).freelanceGuess;
   const hasIncomeFile = !box.shared && form.id === "income-simple" && !form.estimateOnly;
   const hasFile = !box.shared && (form.id === "vat" || form.id === "vat-simple");
@@ -281,7 +281,7 @@ function Detail({ forms, form, stamp, blanks, hasReport }: { forms: FormView[]; 
         {hasIncomeFile && <IncomeEfilePanel onAskName={setAsksName} />}
         {!form.estimateOnly && <div className="form-actions">
           <button type="button" className={canSend ? "button big quiet" : "button big"} onClick={print}><Printer size={20} aria-hidden /> 서식 인쇄</button>
-          <a className="button big quiet" href={`${url}?download=1`}><Download size={20} aria-hidden /> PDF 받기</a>
+          <a className="button big quiet" href={`${url}&download=1`}><Download size={20} aria-hidden /> PDF 받기</a>
           <a className="button big quiet only-small" href={url} target="_blank" rel="noreferrer">서식 보기</a>
         </div>}
         <Downloads forms={forms} />
@@ -290,7 +290,7 @@ function Detail({ forms, form, stamp, blanks, hasReport }: { forms: FormView[]; 
         {form.notes.length > 0 && <Notes notes={form.notes} />}
       </div>
       {!form.estimateOnly && <figure className="card form-paper">
-        <iframe ref={frame} key={stamp} src={`${url}?v=${stamp}#toolbar=0&navpanes=0&view=FitH`} title={`${form.title} 공식 서식`} />
+        <iframe ref={frame} key={stamp} src={`${url}&v=${stamp}#toolbar=0&navpanes=0&view=FitH`} title={`${form.title} 공식 서식`} />
         <figcaption>{form.official}</figcaption>
       </figure>}
     </div>
@@ -312,11 +312,12 @@ function Notes({ notes }: { notes: string[] }) {
 }
 
 function Downloads({ forms }: { forms: FormView[] }) {
+  const { box } = useBox();
   const pdf = forms.filter(item => !item.estimateOnly).length;
   return <div className="form-downloads" role="group" aria-label="지금 장부 내려받기">
-    {pdf > 1 && <a className="button quiet" href="/api/forms.pdf?download=1" aria-label="신고서 PDF 모두 받기"><Download size={18} aria-hidden />전체 PDF</a>}
-    <a className="button quiet" href="/api/export.xlsx" aria-label="장부·계산 엑셀로 받기"><FileSpreadsheet size={18} aria-hidden />엑셀</a>
-    <a className="button quiet" href="/api/bundle.zip" title={`엑셀${pdf ? " · 신고서 PDF" : ""} · 월별 원본`}
+    {pdf > 1 && <a className="button quiet" href={fileUrl(box, "/api/forms.pdf?download=1")} aria-label="신고서 PDF 모두 받기"><Download size={18} aria-hidden />전체 PDF</a>}
+    <a className="button quiet" href={fileUrl(box, "/api/export.xlsx")} aria-label="장부·계산 엑셀로 받기"><FileSpreadsheet size={18} aria-hidden />엑셀</a>
+    <a className="button quiet" href={fileUrl(box, "/api/bundle.zip")} title={`엑셀${pdf ? " · 신고서 PDF" : ""} · 월별 원본`}
       aria-label={`세무사용 묶음 받기 · 엑셀${pdf ? ", 신고서 PDF" : ""}, 월별 원본`}><FileArchive size={18} aria-hidden />세무사용 묶음</a>
   </div>;
 }

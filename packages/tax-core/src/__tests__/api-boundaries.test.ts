@@ -66,6 +66,7 @@ it("다른 방문자와 다른 장부의 원본·수정 경로 분리", async ()
   expect.soft((await a("DELETE","items/i")).statusCode).toBe(409);
   for (const route of ["backup.zip","bundle.zip","export.xlsx","forms.pdf","forms/vat"]) {
     expect.soft((await a("GET",route,undefined,{"x-taxflow-mode":"personal"})).statusCode,route).toBe(409);
+    expect.soft((await a("GET",route+"?book=personal")).statusCode,route).toBe(409);
   }
 });
 it("비정상 입력과 요청 크기 제한", async () => {

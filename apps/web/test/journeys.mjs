@@ -145,7 +145,7 @@ async function journey(name, page, base, today) {
   await page.locator(".missing").waitFor({ state: "hidden" });
   const final = await state();
   const form = personal ? (name === "salary" ? "deduction" : "income-simple") : "vat";
-  assert.equal(await page.getByRole("link", { name: "PDF 받기", exact: true }).getAttribute("href"), `/api/forms/${form}.pdf?download=1`);
+  assert.equal(await page.getByRole("link", { name: "PDF 받기", exact: true }).getAttribute("href"), `/api/forms/${form}.pdf?book=${final.mode}&download=1`);
   if (personal) {
     assert.equal(final.personal.person.name, values.이름);
     assert.equal(final.business.entries.length, 0);

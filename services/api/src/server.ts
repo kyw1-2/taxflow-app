@@ -196,7 +196,8 @@ export async function buildServer(): Promise<FastifyInstance> {
   };
   // 탭마다 보던 장부가 다를 수 있다. 이전 클라이언트는 기존 요청 모양도 그대로 허용한다.
   const checkMode = (request: FastifyRequest, workspace: Workspace) => {
-    const shown = request.headers["x-taxflow-mode"];
+    // 내려받기 링크는 머리글을 달 수 없어 주소에 장부를 적는다.
+    const shown = request.headers["x-taxflow-mode"] ?? (request.query as { book?: string } | undefined)?.book;
     if (shown && shown !== workspace.mode) throw new UserError("다른 탭에서 장부가 바뀌었어요. 새로고침해 주세요.", 409);
     return workspace;
   };
