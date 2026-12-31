@@ -411,6 +411,11 @@ it("상가 임대인은 세입자의 보증금 이자를 매출에 더하고 임
   const rows = read((await build(book)).path);
   expect(rows.find(row => row.record === "I103600.18")!.fields).toMatchObject({ 임대료보증금이자금액: 1_562_739, 임대료수입월세금액: 6_000_000, 임대계약보증금: 100_000_000 });
 
+  // 보증금을 안 적은 세입자가 있어도 적은 세입자의 이자는 빠지지 않는다.
+  const half = calculateVat(landlord(next => { next.tenants = [tenant, { ...tenant, id: "t2", name: "새 가게", no: "", deposit: null }]; }));
+  expect(half.lines["4"]!.supply - before).toBe(1_562_739);
+  expect(half.review.some(line => line.startsWith("세입자에게 받은 보증금") && line.endsWith("새 가게"))).toBe(true);
+
   // 8월 말에 나가고 9월에 새로 들어온 세입자는 있던 날만큼만 셈한다.
   const moved = landlord(next => { next.tenants = [{ ...tenant, to: "2026-08-31" }, { ...tenant, id: "t2", name: "새 가게", no: "2208162517", from: "2026-09-01", deposit: 50_000_000 }]; });
   expect(lettings(moved, moved.period).map(row => row.interest)).toEqual([526_575, 518_082]);

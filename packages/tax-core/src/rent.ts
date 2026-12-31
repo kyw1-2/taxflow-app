@@ -63,12 +63,14 @@ export function suggestedTenants(book: Book, period: Period): Tenant[] {
 export function depositInterest(book: Book, period: Period) {
   const none = { supply: 0, vat: 0, count: 0, ask: "" };
   if (!letsProperty(book)) return none;
-  const rows = lettings(book, period);
-  if (!rows.length || rows.some(row => row.deposit === null) || !DEPOSIT_RATE[period.year])
-    return { ...none, ask: "세입자에게 받은 보증금이 있으면 그 이자만큼을 매출에 더해 신고해야 해요. "
-      + (DEPOSIT_RATE[period.year] ? "설정의 세입자에 보증금을 적어 주세요. 없으면 0을 적어 주세요." : `${period.year}년 이자율을 아직 확인하지 못해 넣지 않았어요.`) };
-  const supply = rows.reduce((n, row) => n + row.interest, 0);
+  const lead = "세입자에게 받은 보증금이 있으면 그 이자만큼을 매출에 더해 신고해야 해요. ";
+  if (!DEPOSIT_RATE[period.year]) return { ...none, ask: `${lead}${period.year}년 이자율을 아직 확인하지 못해 넣지 않았어요.` };
+  const rows = lettings(book, period), blank = rows.filter(row => row.deposit === null);
   const unlisted = suggestedTenants(book, period).map(t => t.name);
+  const names = (list: string[]) => list.slice(0, 3).join(", ") + (list.length > 3 ? ` 외 ${list.length - 3}곳` : "");
+  const supply = rows.reduce((n, row) => n + row.interest, 0);
   return { supply, vat: Math.floor(supply / 10), count: supply ? 1 : 0,
-    ask: unlisted.length ? `세금계산서를 끊어 준 ${unlisted.slice(0, 3).join(", ")}${unlisted.length > 3 ? ` 외 ${unlisted.length - 3}곳` : ""}이 세입자 목록에 없어요. 세입자라면 설정에 적어 주세요.` : "" };
+    ask: !rows.length ? `${lead}설정의 세입자에 보증금을 적어 주세요. 없으면 0을 적어 주세요.`
+      : blank.length ? `세입자에게 받은 보증금을 적어 주세요. 없으면 0을 적어 주세요: ${names(blank.map(row => row.name || "이름 없는 세입자"))}`
+      : unlisted.length ? `세금계산서를 끊어 준 곳이 세입자 목록에 없어요. 세입자라면 설정에 적어 주세요: ${names(unlisted)}` : "" };
 }
