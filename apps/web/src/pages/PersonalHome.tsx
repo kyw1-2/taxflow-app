@@ -8,7 +8,7 @@ import { Rolling } from "../ui/base";
 import { HomeUploads } from "../ui/hometax";
 import { Backing } from "../ui/materials";
 import { Deadline, Left } from "../ui/deadline";
-import { type Ask, Questions } from "../ui/questions";
+import { type Ask, Questions, said } from "../ui/questions";
 import { SavingGroups, SavingList } from "../ui/savings";
 import { FamilyAnswers, FamilyCard } from "../ui/family";
 import { IncomeCorrection, ReviewLinks } from "../ui/review";
@@ -52,7 +52,8 @@ export function PersonalHome() {
       answer: (value) => {
         const typed = value === "true" ? true : value === "false" ? false
           : question.key === "newborn" ? Number(value) : value;
-        return act("PATCH", "/api/personal", { answers: { [question.key]: typed } });
+        return act("PATCH", "/api/personal", { answers: { [question.key]: typed } },
+          { undo: question.type === "choice" ? said(question.options, value) : "답을 저장했어요" });
       },
     };
   }

@@ -10,12 +10,15 @@ import { Rolling } from "../ui/base";
 import { HomeUploads } from "../ui/hometax";
 import { Backing } from "../ui/materials";
 import { Deadline, Left } from "../ui/deadline";
-import { type Ask, Questions } from "../ui/questions";
+import { type Ask, Questions, said } from "../ui/questions";
 import { savingHint } from "../ui/savings";
 import { savingLook, Tile } from "../ui/tile";
 import { ReviewLinks } from "../ui/review";
 import { ReviewNotice, UploadHero, UploadReportCard } from "../ui/upload";
 import { CashButton, CashEntry } from "./FilesPage";
+
+/** 판 돈의 부가세에서 빼는 금액이다. 음수면 거꾸로 더한다. */
+const less = (value: number) => `${value > 0 ? "− " : value < 0 ? "+ " : ""}${comma(Math.abs(value))}원`;
 
 const ENTRY_ANSWER: Record<string, object> = {
   business: { use: "business" },
@@ -84,8 +87,8 @@ function Home({ onWrite }: { onWrite: () => void }) {
   const asks: Ask[] = questions.map((question) => ({
     id: question.id, title: question.title, detail: question.detail, type: "choice", options: question.options,
     answer: (value) => question.kind === "entry"
-      ? act("PATCH", `/api/entries/${question.entryId}`, ENTRY_ANSWER[value]!)
-      : act("PATCH", "/api/answers", { [question.answerKey!]: value === "true" ? true : value === "false" ? false : value }),
+      ? act("PATCH", `/api/entries/${question.entryId}`, ENTRY_ANSWER[value]!, { undo: said(question.options, value) })
+      : act("PATCH", "/api/answers", { [question.answerKey!]: value === "true" ? true : value === "false" ? false : value }, { undo: said(question.options, value) }),
   }));
   return (
     <div className="page home">
@@ -112,10 +115,11 @@ function Home({ onWrite }: { onWrite: () => void }) {
         {vat && <dl className="facts">
           <div><dt>판 돈에 붙은 부가세</dt><dd>{comma(vat.outputVat)}원</dd></div>
           {vat.gifts.count > 0 && <div><dt>그중 재고 사용·증여 매출세액</dt><dd>{comma(vat.gifts.vat)}원</dd></div>}
-          <div><dt>쓴 돈에서 공제되는 부가세</dt><dd>{comma(vat.inputVat)}원</dd></div>
-          <div><dt>전자신고 공제 <Link className="text-link" to="/settings">{day(vat.filingDate)} 신고 기준</Link></dt><dd>{comma(vat.lines["19"]!.vat)}원</dd></div>
-          <div><dt>카드 매출 공제</dt><dd>{comma(vat.lines["20"]!.vat)}원</dd></div>
-          <div><dt>미리 낸 부가세 (예정고지)</dt><dd>{comma(vat.lines["24"]!.vat)}원</dd></div>
+          <div><dt>쓴 돈에서 공제되는 부가세</dt><dd>{less(vat.inputVat)}</dd></div>
+          <div><dt>전자신고 공제 <Link className="text-link" to="/settings">{day(vat.filingDate)} 신고 기준</Link></dt><dd>{less(vat.lines["19"]!.vat)}</dd></div>
+          <div><dt>카드 매출 공제</dt><dd>{less(vat.lines["20"]!.vat)}</dd></div>
+          <div><dt>미리 낸 부가세 (예정고지)</dt><dd>{less(vat.lines["24"]!.vat)}</dd></div>
+          <div className="sum"><dt>{vat.payable >= 0 ? "예상 납부액" : "예상 환급액"}</dt><dd>{comma(Math.abs(vat.payable))}원</dd></div>
         </dl>}
         {(annual?.amount != null || income.gifts.revenue > 0 || (vat && rest.length > 0)) && <>
         {vat && <h3>다른 신고</h3>}

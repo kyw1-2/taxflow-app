@@ -10,6 +10,10 @@ export interface Ask {
   answer: (value: string | number) => Promise<boolean>;
 }
 
+/** 되돌리기 알림에 쓸 말. 무엇으로 답했는지 그대로 보여 준다. */
+export const said = (options: Ask["options"], value: string | number) =>
+  `‘${options?.find(option => option.value === String(value))?.label ?? value}’로 답했어요`;
+
 const FIRST = 6;
 /** 고를 것이 많으면 자주 쓰는 것부터 보여 준다. */
 function Choices({ options, onPick }: { options: { label: string; value: string }[]; onPick: (value: string) => void }) {

@@ -84,6 +84,8 @@ svg { flex: none; }
 .card:not(.rows) { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
 .block { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
 .nothing { color: var(--sub); padding: 36px 0; text-align: center; }
+div.nothing { display: grid; gap: 14px; justify-items: center; }
+.nothing .button { background: var(--card); }
 
 /* 목록 왼쪽 그림 */
 .tile { flex: none; width: 44px; height: 44px; border-radius: 15px; display: grid; place-items: center; background: light-dark(var(--t-wash), color-mix(in srgb, var(--t) 22%, #1c1c21)); color: light-dark(var(--t), color-mix(in srgb, var(--t) 70%, white)); }
@@ -211,6 +213,9 @@ svg { flex: none; }
 .facts { display: grid; gap: 14px; }
 .facts div, .read div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
 .facts dt { color: var(--sub); }
+.facts .sum { padding-top: 14px; border-top: 1px solid var(--wash); }
+.facts .sum dt { color: var(--ink); font-weight: 600; }
+.facts .sum dd { font-size: 1.125rem; font-weight: 700; }
 .facts dd, .read dd { margin-left: auto; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
 
 /* 질문 */
@@ -310,6 +315,12 @@ select, .choice-text {
 .month header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; }
 .month header p { display: flex; flex-wrap: wrap; gap: 0 12px; color: var(--sub); font-variant-numeric: tabular-nums; }
 .month .button { margin-top: 8px; }
+/* 긴 달을 내려도 어느 달인지 보인다. */
+.card.month > header { position: sticky; top: 68px; z-index: 1; margin: -12px -24px 0; padding: 12px 24px 8px; background: var(--card); }
+.card.month { overflow: clip; }
+.found { color: var(--sub); padding-inline: 4px; font-variant-numeric: tabular-nums; }
+.card.continue { gap: 8px; }
+.card.continue .note { text-align: center; }
 .rows { display: grid; gap: 2px; grid-template-columns: minmax(0, 1fr); }
 .month .rows { margin-bottom: -10px; }
 .card.rows { padding-block: 14px; }
@@ -537,6 +548,7 @@ select, .choice-text {
   .page-head { padding: 12px 8px 4px; }
   .page-head h1 { font-size: 1.625rem; }
   .card { padding: 22px 20px; }
+  .card.month > header { top: 60px; margin-inline: -20px; padding-inline: 20px; }
   .hero h1 { font-size: clamp(1rem, 15cqi, 2.25rem); }
   .upload-bar span:not(.progress) { display: none; }
   .file-actions .upload-bar { flex-basis: 100%; }

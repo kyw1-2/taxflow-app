@@ -250,10 +250,11 @@ function EntrySheet({ entry, onClose, remaining }: { entry: Entry; onClose: () =
       {isIncluded(entry) && entry.direction === "purchase" && <button type="button" className="button weak" onClick={() => void patch({ confirm: true })}>따로 산 거래예요</button>}
       {!sale && (
         <>
-          <Segmented label="누가 쓴 돈인가요" value={entry.use === "ask" ? null : entry.use} onChange={(use) => void patch({ use })} options={[{ value: "business", label: "업무용" }, { value: "personal", label: "개인용" }]} />
+          <Segmented label="누가 쓴 돈인가요" value={entry.use === "ask" ? null : entry.use} onChange={(use) => void act("PATCH", `/api/entries/${entry.id}`, { use }, { undo: use === "business" ? "업무용으로 넣었어요" : "개인용으로 뺐어요" })} options={[{ value: "business", label: "업무용" }, { value: "personal", label: "개인용" }]} />
           <label className="field">
             <span>무엇에 쓴 돈인가요</span>
-            <select value={entry.account} onChange={(event) => void patch({ account: event.target.value })}>
+            <select value={entry.account} onChange={(event) => void act("PATCH", `/api/entries/${entry.id}`, { account: event.target.value },
+              { undo: `${ACCOUNTS[event.target.value as Entry["account"]].label}로 바꿨어요` })}>
               {EXPENSE_ACCOUNTS.map((code) => <option key={code} value={code}>{ACCOUNTS[code].label}</option>)}
             </select>
           </label>
@@ -388,6 +389,13 @@ function MonthSum({ sum }: { sum?: { sale: number; purchase: number } }) {
   return <p>{[sum.sale && `판 돈 ${won(sum.sale)}`, sum.purchase && `업무에 쓴 돈 ${won(sum.purchase)}`].filter(Boolean).map(text => <span key={text as string}>{text}</span>)}</p>;
 }
 
+/** 찾은 거래의 합계. 판 돈과 쓴 돈은 섞지 않는다. */
+function foundSum(list: Entry[]) {
+  const sum = (direction: Entry["direction"]) => list.reduce((all, entry) => entry.direction === direction ? all + entry.total : all, 0);
+  const sale = sum("sale"), purchase = sum("purchase");
+  return [sale && `판 돈 ${won(sale)}`, purchase && `쓴 돈 ${won(purchase)}`].filter(Boolean).join(" · ") || won(0);
+}
+
 function Entries() {
   const { box } = useBox();
   const { business: book } = box;
@@ -458,6 +466,7 @@ function Entries() {
     </section>);
   }, [book, general, list, limit, choose]);
   const reviews = useMemo(() => book.entries.filter(needsReview).length, [book]);
+  const reset = () => { setQuery(""); setMonth(""); setLimit(STEP); setParams({}, { replace: true }); };
   const extra = source ? "선택한 파일" : show === "simple_receipt" ? "간이영수증" : show === "asset" ? "장비·비품" : null;
   return (
     <>
@@ -476,7 +485,16 @@ function Entries() {
           ))}
         </div>
       </div>
-      {list.length === 0 && <p className="nothing">{book.entries.length === 0 ? "아직 거래가 없어요. 영수증을 올려 주세요." : "여기에 맞는 거래가 없어요."}</p>}
+      {list.length === 0 && (book.entries.length === 0 ? <p className="nothing">아직 거래가 없어요. 영수증을 올려 주세요.</p>
+        : <div className="nothing">
+          <p>{word ? `‘${query.trim()}’에 맞는 거래가 없어요.` : show === "review" && !source ? "확인할 거래가 없어요." : "여기에 맞는 거래가 없어요."}</p>
+          {(word || only || show !== "all" || source) && <button type="button" className="button quiet" onClick={reset}>모든 거래 보기</button>}
+        </div>)}
+      {word && list.length > 0 && <p className="found" role="status">{list.length}건 · {foundSum(list)}</p>}
+      {show === "review" && !source && list.length > 1 && <div className="card continue">
+        <button type="button" className="button big wide" onClick={() => start(list[0]!)}>{list.length}건 이어서 확인하기</button>
+        <p className="note">같은 거래처는 한 번만 고르면 돼요.</p>
+      </div>}
       {months}
       {list.length > limit && <MoreRows left={list.length - limit} more={more} />}
       {open && <EntrySheet entry={open} onClose={() => setOpenId(null)} />}

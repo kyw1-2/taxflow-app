@@ -426,7 +426,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       settlePeriod(business, todayKst());
     }));
   app.patch("/api/entries/:id", (request, reply) =>
-    change(request, reply, ({ business }) => {
+    undoable(request, reply, ({ business }) => {
       const patch = clean(parse(entrySchema, request.body)) as Parameters<typeof patchEntry>[2];
       const original = business.entries.find((e) => e.id === idOf(request));
       if (original) {
@@ -454,7 +454,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       reconcileLedger(business);
     }));
   app.patch("/api/answers", (request, reply) =>
-    change(request, reply, ({ business }) => { changeAnswers(business, clean(parse(answersSchema, request.body))); }));
+    undoable(request, reply, ({ business }) => { changeAnswers(business, clean(parse(answersSchema, request.body))); }));
   app.patch("/api/vat-filing-date", (request, reply) =>
     change(request, reply, ({ business }) => {
       const body = parse(periodSchema.extend({ date: date.nullable() }), request.body);

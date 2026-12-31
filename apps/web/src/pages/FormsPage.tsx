@@ -114,8 +114,8 @@ function Remaining({ form, fields, hasReport }: { form: FormView; fields: Missin
     {questions && <Link to="/#questions">남은 질문에 답하기{go}</Link>}
     {first && <Link to={`/#material-${first.id}`}>{first.state === "maybe" ? "해당하면" : "받을 자료"} · {materialTitle(first)}{materials.length > 1 && ` 외 ${materials.length - 1}개`}{go}</Link>}
     {(first || upload) && <button type="button" disabled={!!busy} onClick={pick}>{first ? "자료 올리기" : `${upload?.label} 올리기`}<Plus size={20} aria-hidden /></button>}
-    {optional > 0 && <button type="button" className="light" onClick={() => jump(".missing .optional input, .missing .optional button")}>선택 항목 {optional}개{go}</button>}
-    {notes && <button type="button" className="light" onClick={() => jump(".form-side .notes")}>계산 근거 확인{go}</button>}
+    {optional > 0 && <button type="button" className="light" onClick={() => jump(".missing .optional input, .missing .optional button")}>{optional === 1 ? `${fields.find(item => item.optional)!.label} (선택)` : `선택 항목 ${optional}개`}{go}</button>}
+    {notes && <button type="button" className="light" onClick={() => jump(".form-side .notes")}>계산에서 확인할 점{go}</button>}
   </section>;
 }
 
@@ -210,6 +210,7 @@ const routes: Record<string, [string, string]> = {
   deduction: ["편리한 연말정산 → 공제신고서 작성 → 회사에 제출", `${guide}2305&cntntsId=7706`],
 };
 
+/** 신고 파일로 올릴 수 있는 서식에서는 직접 적는 길을 숫자 표 바로 위에 둔다. */
 function FilingPath({ form, hasFile }: { form: FormView; hasFile: boolean }) {
   if (form.estimateOnly) return null;
   const route = routes[form.id];
@@ -219,7 +220,7 @@ function FilingPath({ form, hasFile }: { form: FormView; hasFile: boolean }) {
     <a className="text-link" href={route[1]} target="_blank" rel="noreferrer">국세청 안내</a>
   </p>
   <a className="button weak" href="https://hometax.go.kr" target="_blank" rel="noreferrer">홈택스 열기<ExternalLink size={18} aria-hidden /></a>
-  {form.id !== "deduction" && <p className="note">{hasFile ? "직접 적으려면 아래 숫자를 복사해 홈택스 칸에 붙여 넣으세요." : "홈택스는 PDF를 신고서로 받지 않아요. 아래 숫자를 복사해 홈택스 칸에 붙여 넣으세요."}</p>}</>;
+  {form.id !== "deduction" && <p className="note">{hasFile ? "아래 숫자를 복사해 홈택스 칸에 붙여 넣으세요." : "홈택스는 PDF를 신고서로 받지 않아요. 아래 숫자를 복사해 홈택스 칸에 붙여 넣으세요."}</p>}</>;
 }
 
 function Detail({ forms, form, stamp, missing, hasReport }: { forms: FormView[]; form: FormView; stamp: string; missing: Missing[]; hasReport: boolean }) {
@@ -231,6 +232,7 @@ function Detail({ forms, form, stamp, missing, hasReport }: { forms: FormView[];
   const { box } = useBox();
   const hasIncomeFile = !box.shared && form.id === "income-simple" && !form.estimateOnly;
   const hasFile = !box.shared && (form.id === "vat" || form.id === "vat-simple");
+  const canSend = hasFile || hasIncomeFile;
   const print = () => {
     const target = frame.current;
     // 휴대폰처럼 미리보기가 없는 화면에서는 PDF를 새 창으로 연다.
@@ -247,10 +249,8 @@ function Detail({ forms, form, stamp, missing, hasReport }: { forms: FormView[];
           {form.result && <p className="form-result">{pending ? "확인 전 자료 제외 · 예상 " : form.estimateOnly ? "예상 " : ""}{form.result.label} <b>{won(form.result.amount)}</b></p>}
           {kind === "exempt-status" && <p>부가세는 없고 종합소득세는 따로 신고해요.</p>}
           <p className="note"><Deadline date={form.due} kind={kind} /></p>
-          <FilingPath form={form} hasFile={hasFile || hasIncomeFile} />
+          {!canSend && <FilingPath form={form} hasFile={false} />}
         </header>
-        {hasFile && <EfilePanel />}
-        {hasIncomeFile && <IncomeEfilePanel />}
         {form.estimateOnly && <p className="alert">{form.id === "income-simple" ? `단순경비율을 쓸 수 없어 예상액만 보여 드려요. ${form.where}` : "신고서 작성에 필요한 내용을 아래에서 확인하세요."}</p>}
         <Remaining form={form} fields={missing} hasReport={hasReport} />
         {missing.length > 0 && (
@@ -261,12 +261,15 @@ function Detail({ forms, form, stamp, missing, hasReport }: { forms: FormView[];
             </ul>
           </section>
         )}
+        {hasFile && <EfilePanel />}
+        {hasIncomeFile && <IncomeEfilePanel />}
         {!form.estimateOnly && <div className="form-actions">
-          <button type="button" className={hasFile || hasIncomeFile ? "button big quiet" : "button big"} onClick={print}><Printer size={20} aria-hidden /> 서식 인쇄</button>
+          <button type="button" className={canSend ? "button big quiet" : "button big"} onClick={print}><Printer size={20} aria-hidden /> 서식 인쇄</button>
           <a className="button big quiet" href={`${url}?download=1`}><Download size={20} aria-hidden /> PDF 받기</a>
           <a className="button big quiet only-small" href={url} target="_blank" rel="noreferrer">서식 보기</a>
         </div>}
         <Downloads forms={forms} />
+        {canSend && <section className="card by-hand"><h2>직접 적기</h2><FilingPath form={form} hasFile /></section>}
         {form.lines.length > 0 && <Lines key={stamp} form={form} />}
         {form.notes.length > 0 && <Notes notes={form.notes} />}
       </div>

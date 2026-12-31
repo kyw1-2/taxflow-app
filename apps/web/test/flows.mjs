@@ -153,7 +153,7 @@ export async function remaining({ page, base, state, seed }) {
   book.docs[0].status = "done";
   await seed();
   await page.goto(`${base}/forms/vat`);
-  await page.getByRole("button", { name: "계산 근거 확인" }).press("Space");
+  await page.getByRole("button", { name: "계산에서 확인할 점" }).press("Space");
   await page.locator(".form-side .notes:focus").waitFor();
   book.answers.consumerFacing = false;
   await seed();
@@ -1525,4 +1525,27 @@ export async function smooth({ page, base, state, seed, today, api, look }) {
   await page.goto(`${base}/settings#newborn`);
   await page.getByLabel(/태어나거나 입양한 아이/).selectOption({ label: "첫째" }).catch(() => page.getByRole("button", { name: "첫째" }).click());
   await look("settings-money");
+}
+
+/** 잘못 누른 답은 알림의 되돌리기 한 번으로 원래 질문으로 돌아간다. */
+export async function answerUndo({ page, base, seed, api }) {
+  await seed();
+  await page.goto(base);
+  const title = await page.locator("#question-title").textContent();
+  const before = (await api("/api/state")).business.answers;
+  await page.locator(".question .choice").first().click();
+  await page.getByText(/로 답했어요/).waitFor();
+  await page.waitForFunction(old => document.querySelector("#question-title")?.textContent !== old, title);
+  await page.getByRole("button", { name: "되돌리기" }).click();
+  await page.waitForFunction(old => document.querySelector("#question-title")?.textContent === old, title);
+  assert.deepEqual((await api("/api/state")).business.answers, before);
+  // 확인할 거래는 맨 위 단추로 이어서 답하고, 찾는 말에 맞는 거래가 없으면 한 번에 전체로 돌아간다.
+  await page.goto(`${base}/files?show=review`);
+  await page.getByRole("button", { name: /이어서 확인하기/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "개인용" }).click();
+  await page.getByText(/개인용으로 뺐어요/).waitFor();
+  await page.goto(`${base}/files`);
+  await page.getByRole("searchbox", { name: "거래 찾기" }).fill("없는가게");
+  await page.getByRole("button", { name: "모든 거래 보기" }).click();
+  await page.locator(".month").first().waitFor();
 }

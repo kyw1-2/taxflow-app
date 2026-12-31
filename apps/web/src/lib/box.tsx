@@ -22,6 +22,8 @@ export class ApiError extends Error {
 
 // 변경 번호는 해당 응답을 보여 주는 동안에만 사용한다. 다른 탭의 직전 작업은 취소하지 않는다.
 const undoOf = new WeakMap<object, string>();
+// 한 번 고른 대로 함께 바뀐 같은 거래처의 건수
+const alsoOf = new WeakMap<object, number>();
 
 export async function call<T>(method: string, url: string, body?: unknown, mode?: Mode | null, undo?: string): Promise<T> {
   let response: Response;
@@ -38,8 +40,8 @@ export async function call<T>(method: string, url: string, body?: unknown, mode?
   const data = (await response.json().catch(() => null)) as (T & { message?: string }) | null;
   if (!data) throw new ConnectionError("저장 결과를 받지 못했어요. 연결 상태를 확인해 주세요.");
   if (!response.ok) throw new ApiError(data.message ?? "처리하지 못했어요. 잠시 뒤 다시 해 주세요.", response.status);
-  const also = response.headers.get("X-TaxFlow-Also");
-  if (also) toast.success(`같은 거래처 ${also}건도 똑같이 바꿨어요`);
+  const also = Number(response.headers.get("X-TaxFlow-Also"));
+  if (also) alsoOf.set(data, also);
   const action = response.headers.get("X-TaxFlow-Undo");
   if (action && typeof data === "object") {
     const state = "state" in data ? data.state : data;
@@ -55,8 +57,8 @@ interface BoxContext {
   enqueue: (work: (current: Box, publish: Publish) => Promise<void>) => Promise<void>;
   /** 파일을 다 읽으면 끝난다. 장부를 통째로 바꾸는 일은 이것을 기다린다. */
   reading: RefObject<Promise<void>>;
-  /** 바꾸고 화면을 새 값으로 갈아 끼운다. 성공하면 true */
-  act: (method: "POST" | "PATCH" | "DELETE", url: string, body?: unknown, done?: string) => Promise<boolean>;
+  /** 바꾸고 화면을 새 값으로 갈아 끼운다. 성공하면 true. undo를 주면 그 말과 함께 되돌리기 버튼을 띄운다. */
+  act: (method: "POST" | "PATCH" | "DELETE", url: string, body?: unknown, done?: string | { undo: string }) => Promise<boolean>;
 }
 const Context = createContext<BoxContext | null>(null);
 
@@ -95,9 +97,11 @@ export function BoxProvider({ children }: { children: ReactNode }) {
   }, [publish]);
   useEffect(load, [load]);
 
+  const self = useRef<BoxContext["act"] | null>(null);
   const act = useCallback<BoxContext["act"]>(async (method, url, body, done) => {
     try {
       const shown = latest.current!;
+      let also = 0;
       if (["/api/mode", "/api/clear", "/api/demo", "/api/restore", "/api/undo"].includes(url)) await reading.current;
       await enqueue(async (current, update) => {
         // 이전 토스트를 누른 뒤 새 파일이 먼저 저장되면 서버의 되돌리기 대상도 바뀐다.
@@ -113,15 +117,20 @@ export function BoxProvider({ children }: { children: ReactNode }) {
         }
         const payload = url === "/api/period" ? { ...period, ...body as Partial<typeof period> } : body;
         const undo = url === "/api/undo" ? undoOf.get(shown) : undefined;
-        update(await call<Box>(method, url, payload, url === "/api/mode" ? null : current.mode, undo));
+        const next = await call<Box>(method, url, payload, url === "/api/mode" ? null : current.mode, undo);
+        also = alsoOf.get(next) ?? 0;
+        update(next);
       });
-      if (done) toast.success(done);
+      const same = also ? `같은 거래처 ${also}건도 똑같이 바꿨어요` : "";
+      if (typeof done === "object") showUndo(undoToast, self.current!, same ? `${done.undo} · ${same}` : done.undo);
+      else if (done || same) toast.success(done || same);
       return true;
     } catch (error) {
       toast.error((error as Error).message);
       return false;
     }
   }, [enqueue]);
+  self.current = act;
   const value = useMemo(() => (box ? { box, enqueue, act, reading, undoToast } : null), [box, act, enqueue]);
 
   if (!value) {
@@ -142,15 +151,17 @@ export function useBox(): BoxContext {
 
 export function useUndo(position: "top-center" | "bottom-center" = "top-center") {
   const { act, undoToast } = useBox();
-  return useCallback((message: string, onUndone?: () => void) => {
-    // 닫히는 중인 알림과 같은 ID를 쓰면 새 되돌리기 버튼까지 사라진다.
-    const id = toast.success(message, {
-      duration: 20_000, position,
-      action: { label: "되돌리기", onClick: async () => {
-        if (undoToast.current !== id) return;
-        if (await act("POST", "/api/undo", undefined, "되돌렸어요")) onUndone?.();
-      } },
-    });
-    undoToast.current = id;
-  }, [act, position, undoToast]);
+  return useCallback((message: string, onUndone?: () => void) => showUndo(undoToast, act, message, position, onUndone), [act, position, undoToast]);
+}
+
+function showUndo(shown: BoxContext["undoToast"], act: BoxContext["act"], message: string, position: "top-center" | "bottom-center" = "top-center", onUndone?: () => void) {
+  // 닫히는 중인 알림과 같은 ID를 쓰면 새 되돌리기 버튼까지 사라진다.
+  const id = toast.success(message, {
+    duration: 20_000, position,
+    action: { label: "되돌리기", onClick: async () => {
+      if (shown.current !== id) return;
+      if (await act("POST", "/api/undo", undefined, "되돌렸어요")) onUndone?.();
+    } },
+  });
+  shown.current = id;
 }
