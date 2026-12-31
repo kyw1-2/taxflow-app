@@ -22,6 +22,10 @@ const MONEY: { key: keyof Answers; label: string }[] = [
   { key: "yellowUmbrella", label: "노란우산" }, { key: "pensionSavings", label: "연금저축" }, { key: "retirementPension", label: "IRP" },
   { key: "carriedLoss", label: "지난해까지의 손실 (이월결손금)" },
 ];
+const LIVING: { key: keyof Answers; label: string }[] = [
+  { key: "rentPaid", label: "사는 집 월세 (무주택)" }, { key: "medicalSelf", label: "의료비 · 본인, 65세 이상, 장애인" }, { key: "medicalFamily", label: "의료비 · 그 밖의 가족" },
+  { key: "educationChild", label: "교육비 · 고등학생까지" }, { key: "educationUniv", label: "교육비 · 대학생과 본인" },
+];
 const COUNT: [string, string][] = Array.from({ length: 21 }, (_, n) => [String(n), `${n}명`]);
 
 function Count({ id, label, value, onChange }: { id?: string; label: string; value: number | null; onChange: (value: number) => void }) {
@@ -104,6 +108,14 @@ function BusinessSettings() {
             onSave={value => act("PATCH", "/api/answers", { simpleVatPaid: toNumber(value) })} />}
         </div>
       </section>
+      {period.year <= 2029 && <section className="card">
+        <h2>월세·의료비·교육비</h2>
+        <p className="note">2년 넘게 사업하고, 카드·현금영수증을 받고, 장부와 사업용 계좌로 신고하고, 밀린 세금이 없는 성실사업자가 받아요. 성실신고확인서를 낸 사업자도 돼요.</p>
+        <div className="grid" key={periodLabel(period)}>
+          <Choice id="faithful" label="성실사업자예요" value={answers.faithful == null ? null : String(answers.faithful)} options={YES} onChange={(value) => answer({ faithful: value === "true" })} />
+          {answers.faithful && LIVING.map(({ key, label }) => <Field key={key} id={key} label={label} money value={answers[key] == null ? "" : comma(answers[key] as number)} onSave={(value) => act("PATCH", "/api/answers", { [key]: toNumber(value) })} />)}
+        </div>
+      </section>}
       <section className="card">
         <h2>업종과 신고 방법</h2>
         <p className="note">전자신고 공제는 직접 신고할 때만 적용하세요.</p>

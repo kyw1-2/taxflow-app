@@ -95,6 +95,7 @@ const answersSchema = z.object({
   simpleVatPaid: money.nullable(), simpleIndustry: z.enum(["15", "20", "25", "30", "40"]), taxpayerChanged: z.boolean(),
   selfFiling: z.boolean(), children: count.nullable(), dependents: count.nullable(), elder: count.nullable(), disabled: count.nullable(), single: z.boolean().nullable(), woman: z.boolean().nullable(), newborn: count.nullable(), married: z.boolean().nullable(), pensionSavings: money.nullable(), retirementPension: money.nullable(),
   yellowUmbrella: money.nullable(), nationalPension: money.nullable(), healthInsurance: money.nullable(), incomePrepaid: money.nullable(), carriedLoss: money.nullable(),
+  faithful: z.boolean().nullable(), rentPaid: money.nullable(), medicalSelf: money.nullable(), medicalFamily: money.nullable(), educationChild: money.nullable(), educationUniv: money.nullable(),
   vatPrepaid: money.nullable(), consumerFacing: z.boolean().nullable(), vehicle: z.enum(["passenger", "deductible"]).nullable(),
 }).partial();
 const profileSchema = z.object({

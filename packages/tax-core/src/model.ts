@@ -190,6 +190,13 @@ export interface Answers {
   incomePrepaid: number | null;
   /** 지난해까지 장부로 신고한 손실 중 아직 쓰지 않은 금액 */
   carriedLoss?: number | null;
+  /** 조특법 제122조의3 성실사업자. 맞을 때만 아래 지출을 묻는다. 의료비 self는 본인·65세 이상·장애인처럼 한도가 없는 몫 */
+  faithful?: boolean | null;
+  rentPaid?: number | null;
+  medicalSelf?: number | null;
+  medicalFamily?: number | null;
+  educationChild?: number | null;
+  educationUniv?: number | null;
   vatPrepaid: number | null;
   /** 음식점·소매처럼 손님이 주로 일반 소비자인 업종인지 */
   consumerFacing: boolean | null;

@@ -143,6 +143,8 @@ export function smallBusinessRate(bizType: string, address: string): number | nu
 
 const wait = (days: number) => (days < 0 ? "지난 기한" : days === 0 ? "오늘까지" : `${days}일 남음`);
 
+const owed = (income: ReturnType<typeof calculateIncome>) => income.finalTax + income.ruralTax;
+
 export function buildSavings(book: Book, today: string): Saving[] {
   const list: Saving[] = [];
   const year = book.period.year;
@@ -152,7 +154,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
   const purchases = book.entries.filter((entry) => inYear(entry, year) && entry.direction === "purchase");
   const inScope = purchases.filter((entry) => inPeriod(entry, book.period));
   const answerGain = (patch: Partial<Answers>) =>
-    income.finalTax - calculateIncome({ ...book, answers: { ...answers, ...patch } }).finalTax;
+    owed(income) - owed(calculateIncome({ ...book, answers: { ...answers, ...patch } }));
   const general = profile.taxpayer === "general";
   const simple = profile.taxpayer === "simplified" ? simpleVat(book) : null;
   const vatChange = (changed: Book) => {
@@ -164,7 +166,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
   const purchaseGain = (rows: Entry[], patch: Partial<Entry>) => {
     const targets = new Set(rows);
     const changed = { ...book, entries: book.entries.map(e => targets.has(e) ? { ...e, ...patch } : e) };
-    return income.finalTax - calculateIncome(changed).finalTax
+    return owed(income) - owed(calculateIncome(changed))
       - vatChange(changed);
   };
 
@@ -310,7 +312,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
         id: "hometown",
         title: "고향사랑기부 10만원",
         why: "지방소득세까지 합치면 거의 전액을 돌려받고, 답례품도 받아요.",
-        amount: income.finalTax - calculateIncome({ ...book, entries: [...book.entries, gift] }).finalTax,
+        amount: owed(income) - owed(calculateIncome({ ...book, entries: [...book.entries, gift] })),
         state: "todo",
         action: { type: "guide" },
         steps: [`12월 31일까지예요 (${wait(left)}). '고향사랑e음'에서 기부하고 영수증을 올려 주세요.`, "10만원을 넘는 금액은 세액공제 대신 비용으로 들어가요."],
@@ -393,6 +395,20 @@ export function buildSavings(book: Book, today: string): Saving[] {
       });
     }
 
+    if (answers.faithful == null && year <= 2029) {
+      list.push({
+        id: "faithful",
+        title: "사업자도 월세·의료비·교육비 공제",
+        why: "2년 넘게 사업하며 장부와 사업용 계좌를 성실하게 쓴 사업자는 월세의 15~17%, 의료비와 교육비의 15%를 세금에서 빼요. 쓴 돈이 없어도 표준공제가 7만원에서 12만원이 돼요.",
+        amount: answerGain({ faithful: true }),
+        state: "check",
+        action: { type: "answer", key: "faithful" },
+        steps: ["카드·현금영수증 가맹점이고, 장부로 신고하고, 사업용 계좌를 신고해 거래의 3분의 2 이상에 써야 해요.", "매출이 지난 3년 평균의 절반을 넘고 세금 체납이 없어야 해요. 성실신고확인서를 낸 사업자도 돼요.",
+          `월세는 종합소득금액 7천만원 이하인 무주택 세대만, 한 해 ${year < 2027 ? "1,000" : "1,400"}만원까지예요.`, "표시 금액은 표준공제만 늘 때예요. 쓴 돈을 적으면 다시 계산해요."],
+        basis: [basis(SPECIAL, "제122조의3"), basis(INCOME, "제59조의4")],
+      });
+    }
+
     list.push(...reductions(book, income.tax, income.finalTax, year));
 
     list.push({
@@ -437,7 +453,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
   const vatEfile = simple ? (simple.exempt ? 0 : simple.filingCredit) : vat.lines["19"]!.vat;
   if (vatEfile || income.credits.efile) {
     const paper = { ...book, answers: { ...answers, selfFiling: false } };
-    const saved = calculateIncome(paper).finalTax - income.finalTax
+    const saved = owed(calculateIncome(paper)) - owed(income)
       + vatChange(paper);
     const applied = [vatEfile && `부가세 ${won(vatEfile)}`, income.credits.efile && `소득세 ${won(income.credits.efile)}`].filter(Boolean);
 

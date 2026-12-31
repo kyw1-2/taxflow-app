@@ -523,10 +523,15 @@ async function income(book: Book, { add }: Draft): Promise<void> {
   one.ring(193, 309);
   const rows: [number, number][] = [
     [440, r.income], [462, r.deductions.total], [484, r.base], [529, r.tax], [573, r.credits.total], [595, r.finalTax], [639, r.finalTax],
-    [722, r.finalTax], [744, r.prepaid], [766, r.payable], [855, r.payable],
+    [722, r.finalTax], [744, r.prepaid], [766, r.finalTax - r.prepaid], [855, r.finalTax - r.prepaid],
   ];
   for (const [y, value] of rows) one.money(546, y, value, { size: 9, zero: y !== 744 });
   one.text(546, 506, `${Math.round(r.rate * 100)}%`, { size: 9, align: "right" });
+  if (r.ruralTax) {
+    one.money(789, 484, r.credits.care + r.credits.rent, { size: 9 });
+    one.text(789, 506, "20%", { size: 9, align: "right" });
+    for (const y of [529, 595, 639, 722, 766, 855]) one.money(789, y, r.ruralTax, { size: 9 });
+  }
   one.text(550, 982, profile.owner, { size: 9, width: 140, wrap: true });
 
   const two = await add(1);
@@ -591,10 +596,16 @@ async function income(book: Book, { add }: Draft): Promise<void> {
   four.money(511, 478, retirement);
   four.money(679, 478, r.credits.pensionAccount - savingCredit);
   four.money(679, 721, r.credits.standard);
-  if (r.credits.efile) {
-    four.text(60, 928, "전자신고 세액공제(제104조의8)");
-    four.money(679, 928, r.credits.efile);
-  }
+  const special: [string, number, number | null, string][] = [["전자신고 세액공제(제104조의8)", r.credits.efile, null, ""],
+    ["의료비·교육비 세액공제(제122조의3)", r.credits.care, r.credits.careBase, "15%"],
+    ["월세 세액공제(제122조의3)", r.credits.rent, r.credits.rentBase, r.income <= 45_000_000 ? "17%" : "15%"]];
+  special.filter(([, credit]) => credit).forEach(([label, credit, base, rate], index) => {
+    const y = 928 + index * 20;
+    four.text(60, y, label, { width: 285 });
+    four.money(511, y, base ?? 0);
+    four.text(556, y, rate, { align: "center" });
+    four.money(679, y, credit);
+  });
   four.money(679, 988, r.credits.total);
 }
 

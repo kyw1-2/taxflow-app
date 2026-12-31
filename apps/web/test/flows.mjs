@@ -1527,6 +1527,15 @@ export async function smooth({ page, base, state, seed, today, api, look }) {
   await page.goto(`${base}/settings#newborn`);
   await page.getByLabel(/태어나거나 입양한 아이/).selectOption({ label: "첫째" }).catch(() => page.getByRole("button", { name: "첫째" }).click());
   await look("settings-money");
+
+  // 성실사업자라고 답한 뒤에만 월세·의료비·교육비 칸이 나온다.
+  assert.equal(await page.getByLabel("사는 집 월세 (무주택)").count(), 0);
+  await page.locator("#faithful select").selectOption("true");
+  await page.getByLabel("사는 집 월세 (무주택)").fill("6000000");
+  await page.keyboard.press("Tab");
+  await page.waitForFunction(async () => (await (await fetch("/api/state")).json()).business.answers.rentPaid === 6_000_000);
+  await page.locator("#faithful").scrollIntoViewIfNeeded();
+  await look("settings-faithful", page.locator("#faithful"));
 }
 
 /** 잘못 누른 답은 알림의 되돌리기 한 번으로 원래 질문으로 돌아간다. */

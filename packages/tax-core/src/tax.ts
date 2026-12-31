@@ -277,8 +277,10 @@ export interface IncomeReturn {
   /** 세율에서 빼는 누진공제 */
   minus: number;
   tax: number;
-  credits: { child: number; birth: number; marriage: number; political: number; hometown: number; pensionAccount: number; pensionRate: number; standard: number; efile: number; total: number };
+  credits: { child: number; birth: number; marriage: number; political: number; hometown: number; pensionAccount: number; pensionRate: number; standard: number; efile: number; care: number; rent: number; careBase: number; rentBase: number; total: number };
   finalTax: number;
+  /** 농어촌특별세. 조특법 제122조의3 공제액의 20% */
+  ruralTax: number;
   prepaid: number;
   payable: number;
   /** 자료가 있는 달 */
@@ -299,6 +301,29 @@ function entertainCap(revenue: number, months: number) {
     : sales <= 50_000_000_000 ? 30_000_000 + Math.floor((sales - 10_000_000_000) * 20 / 10_000)
       : 110_000_000 + Math.floor((sales - 50_000_000_000) * 3 / 10_000);
   return 3_000_000 * months + variable;
+}
+
+/**
+ * 성실사업자의 의료비·교육비·월세 세액공제 (조세특례제한법 제122조의3).
+ * 의료비 문턱은 총급여 대신 사업소득금액의 3%이고, 월세 한도와 소득 기준은 종합소득금액으로 본다.
+ */
+function livingCredit(answers: Book["answers"], income: number, businessIncome: number, family: number, year: number) {
+  const none = { care: 0, rent: 0, careBase: 0, rentBase: 0, review: [] as string[] };
+  if (!answers.faithful || year > 2029) return none;
+  const self = answers.medicalSelf ?? 0, others = answers.medicalFamily ?? 0;
+  const floor = businessIncome * 3 / 100;
+  const medical = Math.floor(Math.min(7_000_000, Math.max(0, others - floor)) + Math.max(0, self - Math.max(0, floor - others)));
+  const seats = Math.max(1, family);
+  const education = Math.min(answers.educationChild ?? 0, 3_000_000 * seats) + Math.min(answers.educationUniv ?? 0, 9_000_000 * seats);
+  const paid = answers.rentPaid ?? 0;
+  const rentBase = income > (year < 2024 ? 60_000_000 : 70_000_000) ? 0 : Math.min(paid, year < 2024 ? 7_500_000 : year < 2027 ? 10_000_000 : 14_000_000);
+  const review: string[] = [];
+  if (self || others || education || paid) review.push("성실사업자 요건은 2년 넘게 사업, 카드·현금영수증 가맹, 장부 신고, 사업용 계좌 3분의 2 이상 사용, 지난 3년 평균의 절반을 넘는 매출, 세금 체납 없음이에요. 나중에 소득을 20% 이상 줄여 신고한 것이 드러나면 공제를 돌려줘야 해요.");
+  if (paid && !rentBase) review.push("종합소득금액이 7천만원을 넘어 월세 공제는 뺐어요.");
+  if (rentBase) review.push("월세는 집이 없는 세대가 사는 집에 낸 것만 돼요. 전입 주소와 계약서를 확인해 주세요."
+    + (income > 45_000_000 && year >= 2027 ? " 청년이면 공제율이 15%가 아니라 17%예요." : ""));
+  if (others || education) review.push("가족 의료비는 700만원, 교육비는 한 명당 초중고 이하 300만원·대학생 900만원까지로 셈했어요. 본인 교육비는 한도가 없어요. 난임·미숙아 의료비는 20~30%라 따로 확인해 주세요.");
+  return { care: Math.floor((medical + education) * 15 / 100), rent: Math.floor(rentBase * (income <= 45_000_000 ? 17 : 15) / 100), careBase: medical + education, rentBase, review };
 }
 
 export function calculateIncome(book: Book, year: number = book.period.year): IncomeReturn {
@@ -403,13 +428,38 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
   const marriage = take(claimed && !taken ? 500_000 : 0);
   const political = take(gifted.political * 100 / 110);
   const hometown = take(gifted.hometown * 100 / 110);
-  const standard = take(70_000);
-  // 전자신고 공제(조특법 제104조의8)도 최저한세 아래로는 못 내린다.
-  const efile = answers.selfFiling === false ? 0 : take(Math.min(incomeFilingCredit(year), Math.max(0, tax - minimumTax(incomeTaxOn(beforeUmbrella)))));
-  // 소득세법 제61조③: 전체 공제 초과액만큼 연금계좌 공제를 받지 않은 것으로 본다.
-  const pensionAccount = take(pensionCreditBase(answers.pensionSavings ?? 0, answers.retirementPension ?? 0) * Math.round(pensionRate * 100) / 100);
-  const credits = { child, birth, marriage, political, hometown, pensionAccount, pensionRate, standard, efile,
-    total: child + birth + marriage + political + hometown + pensionAccount + standard + efile };
+  // 조특법 제122조의3과 전자신고 공제(제104조의8)는 최저한세 아래로 못 내린다. 넘으면 조문이 앞선 전자신고부터 빠진다.
+  const minimumRoom = Math.max(0, tax - minimumTax(incomeTaxOn(beforeUmbrella)));
+  const filing = answers.selfFiling === false ? 0 : incomeFilingCredit(year);
+  const pensionWanted = Math.floor(pensionCreditBase(answers.pensionSavings ?? 0, answers.retirementPension ?? 0) * Math.round(pensionRate * 100) / 100);
+  const living = livingCredit(answers, income, income + carriedLoss, people - 1, year);
+  const finish = (claim: boolean) => {
+    let rest = left, room = minimumRoom;
+    const use = (value: number, limited = false) => {
+      const used = Math.max(0, Math.min(rest, limited ? room : rest, value));
+      rest -= used;
+      if (limited) room -= used;
+      return used;
+    };
+    const care = claim ? use(living.care, true) : 0;
+    const rent = claim ? use(living.rent, true) : 0;
+    // 소득세법 제59조의4⑨2: 성실사업자는 12만원, 위 공제를 신청하면 표준세액공제는 없다.
+    const standard = claim ? 0 : use(answers.faithful ? 120_000 : 70_000);
+    const efile = use(filing, true);
+    // 소득세법 제61조③: 전체 공제 초과액만큼 연금계좌 공제를 받지 않은 것으로 본다.
+    const pensionAccount = use(pensionWanted);
+    // 농어촌특별세법 제5조①1. 제122조의3은 같은 법 시행령 제4조의 비과세 목록에 없다.
+    const ruralTax = Math.floor((care + rent) * 20 / 100);
+    return { care, rent, standard, efile, pensionAccount, ruralTax, owed: rest + ruralTax };
+  };
+  const plain = finish(false);
+  const claimed122 = living.care + living.rent > 0 ? finish(true) : plain;
+  const { care, rent, standard, efile, pensionAccount, ruralTax } = claimed122.owed < plain.owed ? claimed122 : plain;
+  if (answers.faithful) review.push(...living.review, care + rent
+    ? `월세·의료비·교육비 공제 ${(care + rent).toLocaleString("ko-KR")}원에는 농어촌특별세 20%(${ruralTax.toLocaleString("ko-KR")}원)가 붙어요. 그래도 표준세액공제보다 유리해서 골랐어요.`
+    : "성실사업자 표준세액공제 12만원을 적용했어요.");
+  const credits = { child, birth, marriage, political, hometown, pensionAccount, pensionRate, standard, efile, care, rent, careBase: living.careBase, rentBase: living.rentBase,
+    total: child + birth + marriage + political + hometown + pensionAccount + standard + efile + care + rent };
   const finalTax = tax - credits.total;
   if (yellowUmbrella < umbrellaPaid && finalTax > 0) review.push(umbrellaNote(umbrellaPaid, yellowUmbrella));
   const prepaid = answers.incomePrepaid ?? 0;
@@ -433,8 +483,9 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
     tax,
     credits,
     finalTax,
+    ruralTax,
     prepaid,
-    payable: finalTax - prepaid,
+    payable: finalTax + ruralTax - prepaid,
     months: [...new Set(entries.map((entry) => Number(entry.date.slice(5, 7))))].sort((a, b) => a - b),
   };
 }
