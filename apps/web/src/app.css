@@ -299,7 +299,8 @@ select, .choice-text {
 .filters { display: grid; gap: 12px; }
 .filters .search { background-color: var(--card); }
 .find { display: flex; flex-wrap: wrap; gap: 8px; }
-.find .search { flex: 1 1 12rem; min-width: 0; }
+.find .search { flex: 99 1 12rem; min-width: 0; }
+.find .year { flex: 1 0 auto; }
 .find .year { min-height: 52px; margin: 0; background-color: var(--card); border-radius: 14px; }
 .day-step { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: -8px; }
 .chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -24px; padding: 2px 24px; }
@@ -329,6 +330,8 @@ select, .choice-text {
 .row-main { flex: 1; min-width: 0; display: grid; }
 .row-main b, .row-side b { font-weight: 600; font-size: 1.0625rem; }
 .row-main span, .row-side span:not(.tag) { color: var(--sub); }
+/* 이름 가운데서 꺾이지 않고 통째로 다음 줄로 간다. */
+.whole { display: inline-block; }
 .row-side { display: grid; justify-items: end; text-align: right; font-variant-numeric: tabular-nums; max-width: 54%; }
 .plus { color: var(--accent-ink); }
 .rows .bad { color: var(--bad); }

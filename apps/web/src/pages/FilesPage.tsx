@@ -513,7 +513,7 @@ const EntryRow = memo(function EntryRow({ entry, year, inCash, deductible, choos
   return <li>
     <button type="button" className={isIncluded(entry) ? "off" : undefined} onClick={() => choose(entry)}>
       <Tile look={entry.use === "personal" ? PERSONAL_USE : ACCOUNT_LOOK[entry.account]} />
-      <span className="row-main"><b>{entry.merchant}</b><span>{when} · {label}</span></span>
+      <span className="row-main"><b>{entry.merchant}</b><span>{when} · <span className="whole">{label}</span></span></span>
       <span className="row-side">
         <b className={plus ? "plus" : undefined}>{plus ? "+" : ""}{won(entry.total)}</b>
         {needsReview(entry) ? <span className="tag warn">{isSaleOverlap(entry) ? "중복 확인" : entry.check ? "원본 확인" : "용도 확인"}</span>
@@ -635,7 +635,7 @@ function PersonalItems() {
               <li key={row.id}>
                 <button type="button" onClick={() => row.check ? start(row) : setOpen({ type: "pay", id: row.id })}>
                   <Tile look={PAY_LOOK} />
-                  <span className="row-main"><b>{row.payer || PAY_KIND[row.kind]}</b><span>{PAY_KIND[row.kind]} · {row.dateMissing ? "귀속일 미확인" : monthOf(row.date)}</span></span>
+                  <span className="row-main"><b>{row.payer || PAY_KIND[row.kind]}</b><span>{PAY_KIND[row.kind]} · <span className="whole">{row.dateMissing ? "귀속일 미확인" : monthOf(row.date)}</span></span></span>
                   <span className="row-side"><b>{won(row.gross)}</b>{row.check ? <span className="tag warn">원본 확인</span> : !row.date.startsWith(String(book.year)) ? <span>다른 연도 · 제외</span> : <span>낸 소득세 {won(row.tax)}</span>}</span>
                 </button>
               </li>
