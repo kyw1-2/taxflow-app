@@ -554,6 +554,8 @@ mark { background: var(--accent-wash-2); color: inherit; font-weight: 600; borde
 .danger-ask { display: grid; gap: 10px; padding: 18px; border-radius: 20px; background: var(--bad-wash); }
 .danger-ask .quiet { background: var(--card); }
 .card > .button:not(.wide), .card > .text-link { justify-self: start; }
+.hero > .text-link.filed { justify-self: center; margin-block: -6px; }
+.hero > p > .text-link { margin-block: -10px; }
 .results { display: grid; gap: 4px; margin-bottom: -10px; }
 .results li > * { display: grid; gap: 4px; }
 .results span, .results small { color: var(--sub); font-size: 1rem; }

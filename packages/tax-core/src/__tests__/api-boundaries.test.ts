@@ -23,7 +23,7 @@ const routes = [
   ["GET",404,"article"],
   ["GET",401,"documents/:id/file bundle.zip backup.zip forms.pdf forms/:id export.xlsx"],
   ["POST",401,"mode set-aside documents documents/:id/flip documents/:id/sure entries items materials/:id/skip undo demo clear restore"],
-  ["PATCH",401,"entries/:id answers vat-filing-date profile period personal pays/:id items/:id"],
+  ["PATCH",401,"entries/:id answers vat-filing-date filed profile period personal pays/:id items/:id"],
   ["DELETE",401,"documents/:id entries/:id pays/:id items/:id"],
   ["PUT",404,"hometax"],
   ["POST",404,"hometax/receive efile efile-income"],
@@ -40,7 +40,7 @@ it("공유 서버 전체 경로의 세션과 외부 Origin", async () => {
     if (method!=="GET") expect((await app.inject({method,url,headers:{origin:"https://other.invalid"}})).statusCode,url).toBe(403);
     n++;
   }
-  expect(n).toBe(44);
+  expect(n).toBe(45);
 });
 const client = (n:number) => (method:"POST"|"GET"|"PATCH"|"DELETE",route:string,payload?:object,headers:Record<string,string>={}) =>
   app.inject({method,url:"/api/"+route,headers:{cookie:"tf_box="+String(n).repeat(48),...headers},payload});

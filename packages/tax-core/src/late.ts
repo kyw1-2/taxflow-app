@@ -2,7 +2,7 @@ import { bookkeepingDuty } from "./bookkeeping";
 import { calculateIncome, calculateVat, incomeDue, vatStatus, type IncomeReturn, type VatReturn } from "./tax";
 import { inPeriod } from "./ledger";
 import { annualRange, simpleVat } from "./annual";
-import { type Book, vatPeriod } from "./model";
+import { type Book, isFiled, vatPeriod } from "./model";
 import type { PersonalReturn } from "./personal";
 
 /** 기한이 지난 뒤 이만큼 안에 신고하면 무신고가산세를 깎는다 (국세기본법 제48조②2). 1주일은 2027년에 신고하는 것부터다 (제22143호 부칙 제6조). */
@@ -54,6 +54,7 @@ export const lateIncome = (book: Book, income: IncomeReturn, today: string) =>
 
 /** 사업자 장부에서 고른 기간의 신고가 늦었는지. 낼 세금이 없는 사업장현황신고에는 무신고가산세가 없다. */
 export function lateBusiness(book: Book, id: string, today: string): Late | null {
+  if (isFiled(book, id)) return null;
   if (id === "vat") return lateVat(calculateVat(book), vatPeriod(book).due, today);
   if (id === "vat-simple") return lateSimpleVat(simpleVat(book), annualRange(book).due, today);
   return id === "income" ? lateIncome(book, calculateIncome(book), today) : null;

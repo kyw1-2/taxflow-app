@@ -1,6 +1,6 @@
 import { annualRange, exemptStatus, simpleVat } from "./annual";
 import { inYear } from "./ledger";
-import { closedBefore, filingDay, vatKey, vatPeriod, type Book } from "./model";
+import { closedBefore, filingDay, isFiled, vatKey, vatPeriod, type Book } from "./model";
 import { certifiedDuty } from "./bookkeeping";
 import { calculateIncome, calculateVat, incomeDue } from "./tax";
 
@@ -47,7 +47,7 @@ export function businessFilings(book: Book, today?: string): Filing[] {
     amount: book.entries.some(entry => inYear(entry, income.year)) ? income.payable : null, form: "income", note: null, review: income.review });
   // 1월에 상반기를 골라 보는 사람에게는 고른 부가세를 그대로 보여 준다.
   const last = profile.taxpayer === "general" ? vatPeriod(book, { ...period, half: 2 }).due : list[0]!.due;
-  if (today && Number(today.slice(0, 4)) > period.year && today > last) list.reverse();
+  if (today && Number(today.slice(0, 4)) > period.year && list[0]!.id !== "income" && (today > last || isFiled(book, list[0]!.id))) list.reverse();
   return list;
 }
 

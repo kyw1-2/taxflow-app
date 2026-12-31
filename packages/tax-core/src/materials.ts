@@ -16,7 +16,7 @@ export interface Material {
   skippable: boolean;
 }
 
-import { appliedOf, periodRange, vatKey, vatPeriod } from "./model";
+import { appliedOf, isFiled, periodRange, vatKey, vatPeriod } from "./model";
 import { yearPays } from "./personal";
 import { profileReady } from "./ledger";
 
@@ -40,12 +40,12 @@ function item(id: string, title: string, why: string, how: string, state: Materi
 export function businessMaterialScope(book: Book, today: string) {
   // 해가 바뀌고 부가세 기한도 지나면 남은 신고는 종합소득세라 한 해 자료가 필요하다.
   const vat = vatPeriod(book);
-  const now = today <= vat.due || Number(today.slice(0,4)) === book.period.year;
+  const now = Number(today.slice(0,4)) === book.period.year || (today <= vat.due && !isFiled(book, "vat"));
   const { start, end } = book.profile.taxpayer === "general" && now ? vat :
     { start: book.period.year + "-01-01", end: book.period.year + "-12-31" };
   const filed = now && book.vatFilingDates?.[materialPeriod(book)];
   const from = book.profile.openDate > start ? book.profile.openDate : start;
-  if (from > today || from > end || (filed && filed <= today)) return null;
+  if (from > today || from > end || (filed && filed <= today && !isFiled(book, "vat"))) return null;
   // 확인 중인 자료는 다시 요구하지 않고, 준비 완료로도 표시하지 않는다.
   const rows = book.entries.filter(e => e.date >= from && e.date <= end && e.date <= today && e.use !== "personal");
   const justOpened = !rows.length && book.profile.openDate?.slice(0,7) === today.slice(0,7);
@@ -56,7 +56,7 @@ export function businessMaterialScope(book: Book, today: string) {
  * 카드 매출은 매월 15일경 직전 달까지, 판매(결제)대행 매출은 17일경 직전 분기까지 (홈택스 이용정보 부가가치세 문답, 2026. 6. 2.). */
 export function lateSales(book: Book, today: string): string | null {
   const scope = businessMaterialScope(book,today), end = scope?.end;
-  if (!end || today <= end) return null;
+  if (!end || today <= end || isFiled(book, "vat")) return null;
   // 계산서만 발급하는 곳에는 카드 매출을 말하지 않는다.
   const sales = scope.rows.filter(e => e.direction === "sale");
   if (sales.length && sales.every(e => annualEvidence(e,book).endsWith("invoice"))) return null;

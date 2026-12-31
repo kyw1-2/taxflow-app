@@ -18,6 +18,7 @@ import { isIncluded,
   addManual, businessMaterials, personalMaterials, materialPeriod,
   changeAnswers, changeProfile,
   annualRange,
+  markFiled,
   vatPeriod,
   createBook,
   selectPersonalYear,
@@ -563,6 +564,10 @@ export async function buildServer(): Promise<FastifyInstance> {
       if (body.date) business.vatFilingDates[key] = body.date;
       else delete business.vatFilingDates[key];
     })));
+  app.patch("/api/filed", (request, reply) => undoable(request, reply, scoped("business", ({ business }) => {
+    const { id, done } = parse(z.object({ id: z.enum(["vat", "vat-simple", "exempt-status", "income"]), done: z.boolean() }), request.body);
+    markFiled(business, id, done);
+  })));
   app.patch("/api/profile", (request, reply) =>
     change(request, reply, scoped("business", ({ business }) => {
       const patch = clean(parse(profileSchema, request.body));

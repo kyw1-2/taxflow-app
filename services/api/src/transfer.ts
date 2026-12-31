@@ -172,7 +172,7 @@ const businessSchema = z.looseObject({
   version:z.literal(2).optional(), demo:z.boolean().optional(), materialSkips,
   profile: z.object({taxpayer:z.enum(["general","exempt","simplified"]).optional()}).catchall(z.string()),
   answers:businessAnswers, pastAnswers:z.record(z.string(),businessAnswers).optional(),
-  pastVat:z.record(z.string(),value).optional(), vatFilingDates:z.record(z.string(),z.iso.date()).optional(), tenants:tenantsSchema.optional(),
+  pastVat:z.record(z.string(),value).optional(), vatFilingDates:z.record(z.string(),z.iso.date()).optional(), filed:z.array(z.string().max(20)).max(200).optional(), tenants:tenantsSchema.optional(),
   learned: z.record(z.string(), z.looseObject({})),
   entries: z.array(z.looseObject({
     ...line, merchant: z.string(), direction: z.enum(["sale", "purchase"]), evidence: z.enum(Object.keys(EVIDENCE_LABEL)),
@@ -195,7 +195,7 @@ export const hasBookData = (book: Book | PersonalBook) =>
   Object.values(book.pastAnswers ?? {}).some(a=>Object.values(a).some(v=>v!=null)) ||
   Object.keys(book.materialSkips ?? {}).length ||
   ("entries" in book ? book.entries.length || Object.entries(book.profile).some(([k,v])=>k==="taxpayer" ? v!=="general" : !!v) ||
-    Object.keys(book.vatFilingDates ?? {}).length || !!book.tenants?.length || Object.values(book.pastVat ?? {}).some(v=>v!=null) || Object.keys(book.learned).length :
+    Object.keys(book.vatFilingDates ?? {}).length || !!book.filed?.length || !!book.tenants?.length || Object.values(book.pastVat ?? {}).some(v=>v!=null) || Object.keys(book.learned).length :
     book.items.length || book.pays.length || Object.values(book.person).some(Boolean) ||
     Object.values(book.pastEmployers ?? {}).some(p=>p.company || p.companyNo));
 

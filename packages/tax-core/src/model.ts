@@ -266,6 +266,8 @@ export interface Book {
   pastAnswers?: Record<number, Answers>;
   pastVat?: Record<string, number | null>;
   vatFilingDates?: Record<string, string>;
+  /** 사용자가 '신고했어요'를 누른 신고. 금액 계산에는 쓰지 않는다. */
+  filed?: string[];
   /** 부동산 임대업자의 세입자. 보증금 이자와 부동산임대공급가액명세서에 쓴다. */
   tenants?: Tenant[];
   profile: Profile;
@@ -366,6 +368,16 @@ const workdays = new Map<string, string>();
 
 export function vatKey(type: Profile["taxpayer"], { year, half }: Period) {
   return year + "-" + (type === "general" ? half : type);
+}
+
+const filedKey = ({ profile, period }: Pick<Book, "profile" | "period">, id: string) => id === "income" ? `${period.year}-income` : vatKey(profile.taxpayer, period);
+export const isFiled = (book: Book, id: string) => !!book.filed?.includes(filedKey(book, id));
+
+/** 신고를 마쳤다고 적는다. 상반기 부가세를 마치면 하반기 장부로 넘어간다. */
+export function markFiled(book: Book, id: string, done: boolean) {
+  const key = filedKey(book, id), rest = (book.filed ?? []).filter(item => item !== key);
+  book.filed = done ? [...rest, key] : rest;
+  if (done && id === "vat" && book.period.half === 1 && !book.profile.closeDate) selectPeriod(book, { year: book.period.year, half: 2 });
 }
 
 export function updateProfile(book: Book, patch: Partial<Profile>) {
