@@ -637,7 +637,7 @@ mark { background: var(--accent-wash-2); color: inherit; font-weight: 600; borde
   .field input[type="date"] { padding-inline: 6px; }
   .sheet-body .segmented { grid-auto-flow: row; }
   .grid.tight:has(input[type="tel"]) { grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr)); }
-  .grid.tight .field:has(input:is([type="date"], [type="tel"])) { grid-column: 1 / -1; }
+  .grid.tight .field:is(#bizNo, :has(input:is([type="date"], [type="tel"]))) { grid-column: 1 / -1; }
   .toast { flex-wrap: wrap; }
   .toast [data-content] { flex: 1 1 6rem; }
 }
