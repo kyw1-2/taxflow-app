@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 import { type Filing, businessFilings, businessForms, createDemoBook } from "@taxflow/tax-core";
 import { BusinessHome } from "../src/pages/BusinessHome";
 import { FormsPage } from "../src/pages/FormsPage";
+import { SettingsPage } from "../src/pages/SettingsPage";
 
 const today = "2025-12-31";
 const business = createDemoBook(today);
@@ -32,6 +33,14 @@ it("일반과세자 홈은 반기 내역과 두 신고일을 유지한다", () =
   expect(html).toContain('selected="">2025년 하반기</option>');
   expect(html).toContain("쓴 돈에서 공제되는 부가세");
   expect(html.match(/\.ics"/g)).toHaveLength(2);
+});
+
+it("설정의 빈 금액 칸은 숫자가 아닌 값을 보여 주지 않는다", () => {
+  business.profile.taxpayer = "general";
+  delete business.answers.carriedLoss;
+  const html = renderToStaticMarkup(<MemoryRouter><SettingsPage /></MemoryRouter>);
+  expect(html).toContain("이월결손금");
+  expect(html).not.toContain("NaN");
 });
 
 it("간이과세자 홈은 첫 신고의 기간·금액·안내와 다음 신고를 순서대로 보여 준다", () => {

@@ -318,6 +318,7 @@ select, .choice-text {
 /* 긴 달을 내려도 어느 달인지 보인다. */
 .card.month > header { position: sticky; top: 68px; z-index: 1; margin: -12px -24px 0; padding: 12px 24px 8px; background: var(--card); }
 .card.month { overflow: clip; }
+.field .saved { font-style: normal; color: var(--good); margin-left: 4px; }
 .found { color: var(--sub); padding-inline: 4px; font-variant-numeric: tabular-nums; }
 .card.continue { gap: 8px; }
 .card.continue .note { text-align: center; }

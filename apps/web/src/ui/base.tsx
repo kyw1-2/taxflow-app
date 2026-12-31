@@ -142,15 +142,17 @@ export function Field({ id, label, value, onSave, type = "text", hint, money, wi
   const hintId = useId();
   const draft = useRef(0);
   const dirty = useRef(false);
+  const [saved, setSaved] = useState(false);
   useEffect(() => { if (!dirty.current) { setText(value); setError(""); } }, [value]);
   return (
     <label id={id} className={wide ? "field wide" : "field"}>
-      <span>{label}</span>
+      <span>{label}{saved && <em className="saved" aria-hidden> 저장했어요</em>}</span>
       <input
         type={type} value={text} inputMode={money ? "numeric" : undefined} placeholder={placeholder ?? (money ? "0" : undefined)}
         onChange={(event) => {
           draft.current++;
           dirty.current = true;
+          setSaved(false);
           setText(money && event.target.value ? comma(toNumber(event.target.value)) : event.target.value);
         }}
         onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
@@ -164,6 +166,7 @@ export function Field({ id, label, value, onSave, type = "text", hint, money, wi
             const ok = (await onSave(text)) !== false;
             if (version !== draft.current) return;
             dirty.current = !ok;
+            setSaved(ok);
             setError(ok ? "" : "저장하지 못했어요. 값을 확인한 뒤 다시 시도해 주세요.");
           }
         }}
