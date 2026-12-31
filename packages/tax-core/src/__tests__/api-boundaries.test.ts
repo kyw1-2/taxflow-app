@@ -68,3 +68,12 @@ it("다른 방문자와 다른 장부의 원본·수정 경로 분리", async ()
     expect.soft((await a("GET",route,undefined,{"x-taxflow-mode":"personal"})).statusCode,route).toBe(409);
   }
 });
+it("비정상 입력과 요청 크기 제한", async () => {
+  const c=client(3);
+  await c("POST","mode",{mode:"business"});
+  expect((await c("PATCH","answers",{vatPrepaid:-1})).statusCode).toBe(400);
+  expect((await c("PATCH","profile",{name:"x".repeat(1024*1024)})).statusCode).toBe(413);
+  expect((await c("GET","documents/..%2Fworkspace.json/file")).statusCode).toBe(404);
+  expect.soft((await c("GET","law?q=test&q=again")).statusCode).toBe(400);
+  expect.soft((await c("POST","mode",{mode:"business"},{host:"localhost",origin:"https://localhost"})).statusCode).toBe(403);
+});

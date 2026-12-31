@@ -157,8 +157,8 @@ export async function buildServer(): Promise<FastifyInstance> {
     }
     const { origin } = request.headers;
     if (origin && request.method !== "GET" && request.method !== "HEAD") {
-      const from = URL.canParse(origin) ? new URL(origin).host : "";
-      if (from !== host) return reply.code(403).send({ message: "허용되지 않은 요청이에요." });
+      const target = `${request.protocol}://${host}`;
+      if (!URL.canParse(target) || origin !== new URL(target).origin) return reply.code(403).send({ message: "허용되지 않은 요청이에요." });
     }
   });
 
@@ -693,7 +693,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   });
 
   app.get("/api/law", async (request) => {
-    const { q = "" } = request.query as { q?: string };
+    const { q = "" } = parse(z.object({ q: z.string().optional() }), request.query);
     const query = q.trim().slice(0, 100);
     if (!query) return { law: [], qa: [] };
     const legal = legalWords(query);
