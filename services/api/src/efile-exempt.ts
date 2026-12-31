@@ -12,10 +12,15 @@ function needsSchedule(code: string) {
       671900,671901,671902,671903,701101,701102,701103,701104,701301,451102,451103,451105,940306].includes(n);
 }
 
+// Ⅱ.1.1 항목 28 미등록업종코드. 검토표 업종은 별도로 확인한다.
+function allowsUnregistered(code:string) {
+  return /^(94\d{4}|52208[012]|52398[45]|525200|70110[1-4]|701301|73000[0-8]|671201|45110[23]|809007|851903|851912|95000[012])$/.test(code);
+}
+
 const method = z.enum(["02","03"]);
 export const exemptInput = z.object({
   ownerIdNo: z.string().max(20).regex(/^[\d -]*$/), hometaxId: z.string().trim().max(20).regex(/^[!-~]*$/),
-  scope: z.enum(["single","multiple","joint"]),
+  unregistered: z.boolean(), scope: z.enum(["single","multiple","joint"]),
   industries: z.object({
     primary: z.int(),
     others: z.array(z.object({
@@ -72,7 +77,9 @@ export function exemptFiling(book: Book, input: z.infer<typeof exemptInput> = {}
   if (today > range.due) return stop("2월 10일 정기 신고 기한이 지났어요. 홈택스에서 확인해 주세요.");
   if (needsSchedule(p.industryCode)) return stop("이 업종은 수입금액 검토표가 필요해요. 홈택스에서 함께 작성해 주세요.");
   const no = digits(p.bizNo);
-  if (!isBizNo(no) || !/^(80|89|9\d)$/.test(no.slice(3,5))) missing.push({key:"bizNo",label:"면세 개인사업자 등록번호"});
+  if (input.unregistered && p.bizNo?.trim()) return stop("등록번호가 있는 장부예요. 미등록 여부를 확인해 주세요.");
+  if (!input.unregistered && (!isBizNo(no) || !/^(80|89|9\d)$/.test(no.slice(3,5))))
+    missing.push({key:"bizNo",label:!no && allowsUnregistered(p.industryCode) ? "사업자등록번호 또는 미등록 개인 선택" : "면세 개인사업자 등록번호"});
   for (const [key,label] of [["name","상호"],["owner","대표자명"],["bizType","업태"],["bizItem","종목"]] as const)
     if (!p[key]?.trim()) missing.push({key,label});
   if (!/^\d{6}$/.test(p.industryCode)) missing.push({key:"industryCode",label:"업종코드 6자리"});
@@ -115,6 +122,7 @@ export function exemptFiling(book: Book, input: z.infer<typeof exemptInput> = {}
     ...(input.industries?.others ?? [])];
   if (new Set(items.map(i=>i.code)).size !== items.length) return stop("같은 업종코드는 한 줄로 합쳐 주세요.");
   if (items.some(i=>needsSchedule(i.code))) return stop("검토표가 필요한 업종이 있어요. 홈택스에서 함께 작성해 주세요.");
+  if (input.unregistered && items.some(i=>!allowsUnregistered(i.code))) return stop("미등록 개인으로 신고할 수 있는 업종코드를 확인해 주세요.");
   if (items.reduce((sum,i)=>sum+BigInt(i.amount),0n) !== BigInt(s.total))
     return stop("업종별 수입금액의 합이 장부와 달라요.");
   try {
@@ -154,8 +162,8 @@ export function exemptFiling(book: Book, input: z.infer<typeof exemptInput> = {}
     }
     // Ⅱ.1.1 47~56은 삭제 항목(개정 이력). 70~74 뒤의 29칸은 공백.
     const head = Buffer.concat([
-      ascii("11C102400"),field("등록번호",no,13),ascii("1"+year+"0001"),field("아이디",input.hometaxId,20),
-      ascii(stamp.slice(0,6)+"10"),money(partners.length ? partners.length-1 : 0,4),ascii("1"+id+"Y"),blank(60),
+      ascii("11C102400"),field("납세자 번호",input.unregistered ? id : no,13),ascii("1"+year+"0001"),field("아이디",input.hometaxId,20),
+      ascii(stamp.slice(0,6)+"10"),money(partners.length ? partners.length-1 : 0,4),ascii((input.unregistered ? "2":"1")+id+"Y"),blank(60),
       field("상호",p.name,60),field("성명",p.owner.replace(/\s/g,""),30),field("주소",p.address ?? "",70),phone(p.phone,12),
       blank(82),phone(p.mobile,14),field("이메일",p.email ?? "",50),industry,code,
       ascii(compact(range.start)+compact(end)+compact(p.openDate)),field("폐업일",compact(input.closedOn ?? ""),8),ascii("9000"+stamp),

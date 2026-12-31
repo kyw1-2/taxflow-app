@@ -136,3 +136,18 @@ it("두 업종과 공동사업자 수입을 각각 대조하고 12·16 레코드
   expect((await post({scope:"multiple",industries})).rawPayload.length).toBe(1406);
   expect((await post({scope:"joint"})).json().missing[0].key).toBe("partners");
 });
+
+it("미등록 개인은 명시한 경우에만 지정 업종과 대표자 번호로 신고한다",async()=>{
+  const b=sample();
+  Object.assign(b.profile,{bizNo:"",industryCode:"940926",bizType:"서비스업",bizItem:"소프트웨어프리랜서"});
+  save(b);
+  expect((await post()).json().missing[0].key).toBe("bizNo");
+  const r=await post({unregistered:true});
+  expect(r.statusCode).toBe(200);
+  expect(r.rawPayload.toString("ascii",9,23)).toBe(input.ownerIdNo+"1");
+  expect(r.rawPayload.toString("ascii",63,78)).toBe("2"+input.ownerIdNo+"Y");
+  expect(Number(r.rawPayload.toString("ascii",602,617))).toBe(19998);
+  b.profile.industryCode="523511";save(b);
+  expect((await post({unregistered:true})).statusCode).toBe(422);
+  save();expect((await post({unregistered:true})).statusCode).toBe(422);
+});
