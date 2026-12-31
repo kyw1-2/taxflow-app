@@ -16,6 +16,7 @@ from .penalties import CODES, NO_FILING, late_payment, no_filing, relief_percent
 ASSETS = {"buildings": "건물_구축물", "machinery": "기계장치", "vehicles": "차량운반구", "other": "기타감가상각"}
 RATE_CODE = {"2/102": "2", "4/104": "4", "6/106": "6", "8/108": "8", "9/109": "F"}
 EFILING_CREDIT = 5000
+CARD_ROUNDING = 5000  # 홈택스 변환이 카드·현금영수증 발행분 세액에 봐주는 끝수
 E_INVOICE_CREDIT = 200  # 한 건에 200원(설명서 8125줄)
 CLUBS = {"552201", "552202", "552203", "552204", "552206"}  # 과세유흥장소(설명서 3107줄)
 
@@ -436,9 +437,11 @@ class Filing:
         path, kinds = "$.sales.card_cash", ("card", "cash_receipt", "prepaid")
         parts = {n: [cc.get(n, {}).get(k, 0) for k in kinds] for n in ("gross", "exempt", "tips")}
         want = sum(parts["gross"]) - cc.get("invoiced_gross", 0)
-        if cc["supply"] + cc["tax"] != want:
+        # 신고서의 세액은 공급가액 합계 × 10%라 전표마다 끊은 세액의 합계와 몇 원씩 다르다. 집계표에는 실제 발행금액을 적는다.
+        slack = max(CARD_ROUNDING, abs(want) // 5000)
+        if abs(cc["supply"] + cc["tax"] - want) > slack:
             self.err("CARD_SALES_MISMATCH", "카드·현금영수증 매출의 공급가액+세액이 발행금액과 다릅니다.", path, got=cc["supply"] + cc["tax"], expected=want,
-                     fix="supply + tax = gross 합계 - invoiced_gross 가 되어야 합니다.")
+                     fix=f"supply + tax 와 gross 합계 - invoiced_gross 의 차이가 {slack:,}원 이하여야 합니다.")
         col = [sum(parts[n][k] for n in parts) for k in range(3)]
         f = {"전체발행금액_합계": sum(col), "신용카드등발행금액_합계": col[0], "현금영수증발행금액_합계": col[1], "직불․기명식선불전자지급수단_합계": col[2]}
         for n, name in (("gross", "과세매출분"), ("exempt", "면세매출분"), ("tips", "봉사료")):

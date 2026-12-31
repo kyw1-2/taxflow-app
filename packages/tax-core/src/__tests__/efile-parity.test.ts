@@ -33,15 +33,16 @@ function ledgers() {
     Object.assign(b.answers, { selfFiling: random(4) !== 0, consumerFacing: random(3) !== 0,
       vatPrepaid: i < 4 ? 0 : random(2) ? random(200_000) : 0 });
     const add = (direction: Entry["direction"], evidence: Entry["evidence"], total: number, account: Entry["account"], when = date) => {
-      const vat = Math.trunc(total / 11);
+      const vat = Math.round(total / 11);
       b.entries.push({ id: String(b.entries.length), docIds: [], date: when, direction, evidence, use: "business",
         account, total, vat, supply: total - vat, reason: "", merchant: "합성상점", merchantNo: "0000000000",
         registered: evidence === "card", electronic: evidence === "tax_invoice" ? !!random(2) : undefined });
     };
     if (i >= 2) {
       const target = [47_999_999, 48_000_000, 48_000_001][Math.floor(i / 2) - 1] ?? 1_000_000 + random(95_000_000);
-      const card = 11 * (1 + random(Math.floor(target / 22)));
-      const cash = 11 * (1 + random(Math.floor(target / 33)));
+      // 영수증 금액은 11로 나누어떨어지지 않는다. 신고서 세액과 전표 세액의 합계가 몇 원씩 달라도 파일을 만든다.
+      const card = 1 + random(Math.floor(target / 2));
+      const cash = 1 + random(Math.floor(target / 3));
       add("sale", "card", card, "sales", simple ? "2026-05-03" : date);
       add("sale", "cash_receipt", cash, "sales");
       add("sale", "etc", target - card - cash, "sales");
