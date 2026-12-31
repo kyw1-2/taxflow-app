@@ -284,6 +284,9 @@ export function buildSavings(book: Book, today: string): Saving[] {
     });
   }
 
+  // 전액 감면으로 세금이 0원이 된 뒤에도 뺄 수 있어야 한다.
+  if (income.finalTax > 0 || income.relief) list.push(...reductions(book, income, year));
+
   if (income.finalTax > 0) {
     const yearEnd = `${year}-12-31`;
     const left = daysUntil(yearEnd, today);
@@ -426,8 +429,6 @@ export function buildSavings(book: Book, today: string): Saving[] {
       });
     }
 
-    list.push(...reductions(book, income, year));
-
     if (bookkeepingDuty(book, year).kind !== "double") list.push({
       id: "bookkeeping",
       title: "복식부기로 신고하면 세금 20% 공제",
@@ -497,10 +498,11 @@ export function buildSavings(book: Book, today: string): Saving[] {
 function reductions(book: Book, income: ReturnType<typeof calculateIncome>, year: number): Saving[] {
   const { profile, answers } = book;
   const cost = (relief: ReliefKind | null) => { const r = calculateIncome({ ...book, answers: { ...answers, relief } }, year); return r.finalTax + r.ruralTax; };
-  const without = answers.relief ? cost(null) : income.finalTax + income.ruralTax;
+  const chosen = income.relief?.kind;
+  const without = chosen ? cost(null) : owed(income);
   return [startupOffer(profile, year, income.revenue), smallOffer(profile, year)].flatMap((offer): Saving[] => {
-    if (!offer || (answers.relief && answers.relief !== offer.kind)) return [];
-    const applied = answers.relief === offer.kind, percent = offer.rate * 100;
+    if (!offer || (chosen && chosen !== offer.kind)) return [];
+    const applied = chosen === offer.kind, percent = offer.rate * 100;
     const amount = without - cost(offer.kind);
     if (offer.kind === "startup") return [{
       id: "startup",

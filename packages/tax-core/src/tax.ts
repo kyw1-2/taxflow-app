@@ -555,7 +555,6 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   const wanted = offer ? Math.min(Math.floor((tax - wageShare) * Math.round(offer.rate * 100) / 100), offer.kind === "small" ? 100_000_000 : Infinity) : 0;
   const reliefAmount = offer && offer.rate < 1 ? Math.min(wanted, minimumRoom) : wanted;
   const relief = offer ? { kind: offer.kind, rate: offer.rate, amount: reliefAmount } : null;
-  if (answers.relief && !offer) review.push("고른 세액감면은 지금 업종·개업일·주소로는 대상이 아니라 넣지 않았어요.");
   if (offer && !offer.sure) review.push("창업 감면 비율은 동네에 따라 달라요. 과밀억제권역으로 보고 낮은 비율로 셈했으니, 아니라면 더 받을 수 있어요.");
   if (reliefAmount < wanted) review.push(`세액감면 ${wanted.toLocaleString("ko-KR")}원 중 ${reliefAmount.toLocaleString("ko-KR")}원만 넣었어요. 감면을 받아도 원래 세금의 35%(3천만원이 넘는 부분은 45%)는 내야 해요.`);
   let left = tax - reliefAmount;

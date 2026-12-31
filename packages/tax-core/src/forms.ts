@@ -448,6 +448,7 @@ export function businessForms(book: Book): FormView[] {
     if (annual) {
       if (income.gifts.revenue) form.notes.push(`재고를 직접 쓰거나 남에게 준 ${won(income.gifts.revenue)}도 매출에 넣었어요. (소득세법 제25조②)`);
       form.notes.push(...income.review.map(reason => `검토 필요: ${reason}`));
+      if (book.answers.relief && !income.relief) form.notes.push("고른 세액감면은 지금 업종·개업일·주소로는 대상이 아니라 넣지 않았어요.");
       if (income.relief?.amount) form.notes.push("세액감면은 신고할 때 '세액감면신청서'를 같이 내야 받아요. 기한 안에 장부로 신고해야 하고, 기한이 지나 신고하면 못 받아요.");
       const duty = bookkeepingDuty(book, year);
       if (duty.kind === "simple" && duty.note) form.notes.push(duty.note);

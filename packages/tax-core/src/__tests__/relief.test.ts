@@ -82,5 +82,13 @@ it("고른 감면은 신고서와 절세 화면에 들어가고, 대상이 아�
   book.profile.bizItem = "커피전문점";
   const off = calculateIncome(book, 2026);
   expect(off.relief).toBeNull();
-  expect(off.review.join()).toContain("대상이 아니라");
+  expect(businessForms(book).find(f => f.id === "income")!.notes.join()).toContain("대상이 아니라");
+});
+
+it("전액 감면으로 세금이 0원이 되어도 다시 뺄 수 있다", () => {
+  const book = shop({ address: "대전광역시 유성구", birth: "1998-01-01" });
+  const before = calculateIncome(book, 2026).finalTax;
+  book.answers.relief = "startup";
+  expect(calculateIncome(book, 2026).finalTax).toBe(0);
+  expect(buildSavings(book, "2026-12-31").find(s => s.id === "startup")).toMatchObject({ state: "done", amount: before });
 });
