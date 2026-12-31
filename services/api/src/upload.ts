@@ -229,7 +229,7 @@ async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode, 
   const sha256 = createHash("sha256").update(file.buffer).digest("hex");
   const current = await loadWorkspace(visitor);
   const changed = {docId:null,name,status:"failed" as const,message:"장부가 바뀌어 저장하지 않았어요. 원래 장부에 다시 올려 주세요."};
-  if (current.mode !== mode) return changed;
+  if (action.cancelled || current.mode !== mode) return changed;
   const { demo, docs } = current[mode];
   const findPrior = (rows: IndexedDoc[]) => rows.find(doc=>doc.sha256===sha256 && doc.status!=="failed");
   const full = {docId:null,name,status:"failed" as const,message:"올릴 수 있는 파일 수를 넘었어요."};
@@ -266,7 +266,7 @@ async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode, 
     const tables = (tableOnly || file.byName) && read?.kind === "table"
       ? transactionTables(read, name, mode === "personal" ? "" : workspace.business.profile.bizNo, file) : undefined;
     if (tables && !tables.some(t => t.rows.some(r => mode === "business" || r.direction === "purchase"))) return "ignored" as const;
-    if (workspace.mode !== mode || (workspace[mode].demo && !demo)) return "changed" as const;
+    if (action.cancelled || workspace.mode !== mode || (workspace[mode].demo && !demo)) return "changed" as const;
     // 읽기에 성공하기 전에 예시나 직전 작업의 복원본을 지우지 않는다.
     if (workspace[mode].demo) {
       if (!read) return {id:null,...failure(problem)};

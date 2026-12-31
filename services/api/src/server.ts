@@ -180,6 +180,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   // 같은 묶음의 저장이 끝날 때마다 만료를 연장한다. 이전 타이머가 새 작업을 지우지 않게 한다.
   const undoing = new Map<string | null, NodeJS.Timeout>();
   app.addHook("onClose", () => undoing.forEach(timer => clearTimeout(timer)));
+  const uploading = new Map<UndoAction, string | null>();
   const actionFor = (visitor: string | null): UndoAction => {
     const id = randomUUID();
     return { id, saved() {
@@ -203,14 +204,19 @@ export async function buildServer(): Promise<FastifyInstance> {
     const visitor = visitorOf(request, reply);
     const action = remember ? actionFor(visitor) : undefined;
     if (action) reply.header("X-TaxFlow-Undo", action.id);
+    let replaced = false;
     const save = () => withWorkspace(visitor, async (workspace, before) => {
       checkMode(request, workspace);
       const { mode, business, personal } = workspace;
       await work(workspace, before);
-      if (!SHARED && (mode !== workspace.mode || business !== workspace.business || personal !== workspace.personal)) cancelPendingEfile();
+      replaced = mode !== workspace.mode || business !== workspace.business || personal !== workspace.personal;
       refreshTables(workspace);
       return view(workspace);
-    }, action);
+    }, action, () => {
+      if (!replaced) return;
+      if (!SHARED) cancelPendingEfile();
+      for (const [pending, owner] of uploading) if (owner === visitor) pending.cancelled = true;
+    });
     const replace = ["/api/mode", "/api/clear", "/api/demo", "/api/restore", "/api/undo"].includes(request.routeOptions.url ?? "");
     return !SHARED && replace ? downloadTask(save) : save();
   };
@@ -233,6 +239,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     const mode = selectedMode(checkMode(request, await loadWorkspace(visitor)));
     const action = actionFor(visitor);
     const results: UploadResult[] = [];
+    uploading.set(action, visitor);
     // 한 요청은 한 번에 한 파일만 읽어 다른 방문자의 처리 공간을 남긴다.
     try {
       let password: string | undefined;
@@ -260,7 +267,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       if (!results.length) throw error;
       results.push({ docId: null, name: "남은 파일", status: "failed",
         message: (error as FastifyError).code === "FST_FILES_LIMIT" ? "한 번에 50개까지 올릴 수 있어요." : "나머지 파일을 받지 못했어요." });
-    }
+    } finally { uploading.delete(action); }
     if (results.length === 0) throw new UserError("올린 파일이 없어요.");
     return { results, state: view(await loadWorkspace(visitor)) };
   });

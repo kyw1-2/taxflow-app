@@ -192,10 +192,10 @@ export function loadWorkspace(visitor: string | null) {
   return queued(visitor, () => readWorkspace(visitor));
 }
 
-export interface UndoAction { id: string; saved(): void }
+export interface UndoAction { id: string; cancelled?: boolean; saved(): void }
 
 /** 같은 장부를 동시에 고치지 않도록 한 줄로 세운다. 되돌릴 장부는 이번 변경에만 넘기고 비운다. */
-export function withWorkspace<T>(visitor: string | null, work: (workspace: Workspace, before: Workspace["before"]) => Promise<T> | T, action?: UndoAction): Promise<T> {
+export function withWorkspace<T>(visitor: string | null, work: (workspace: Workspace, before: Workspace["before"]) => Promise<T> | T, action?: UndoAction, committed?: () => void): Promise<T> {
   return queued(visitor, async () => {
     const workspace = await readWorkspace(visitor);
     const before = originalIds(workspace);
@@ -211,6 +211,7 @@ export function withWorkspace<T>(visitor: string | null, work: (workspace: Works
           : undo;
       }
       await saveWorkspace(visitor, workspace);
+      committed?.();
       action?.saved();
       await cleanup(visitor, originalIds(workspace)).catch(() => undefined);
       return result;

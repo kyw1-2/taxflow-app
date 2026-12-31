@@ -73,3 +73,27 @@ it("파일 없이 직접 입력한 상호와 개인 답변을 예시로 덮지 �
     expect.soft((await app.inject("/api/state")).json()[mode].demo).toBe(false);
   }
 });
+
+it("읽는 중 비운 장부에 이전 업로드가 되살아나지 않는다", async () => {
+  await post("mode",{mode:"business"});
+  await post("clear",{mode:"business"});
+  const reader = await import("../../../../services/api/src/read");
+  const read = reader.readDocument;
+  let entered!: () => void, resume!: () => void;
+  const started = new Promise<void>(resolve=>{entered=resolve;});
+  const wait = new Promise<void>(resolve=>{resume=resolve;});
+  const spy = vi.spyOn(reader,"readDocument").mockImplementationOnce(async (...args) => {
+    entered();
+    await wait;
+    return read(...args);
+  });
+  try {
+    const pending = upload("documents","late.csv",csv(444444)).then(r=>r.json());
+    await started;
+    expect((await post("clear",{mode:"business"})).statusCode).toBe(200);
+    resume();
+    const result = await pending;
+    expect(result.results[0].status).toBe("failed");
+    expect(result.state.business.docs).toEqual([]);
+  } finally { resume(); spy.mockRestore(); }
+});
