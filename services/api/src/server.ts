@@ -564,10 +564,14 @@ export async function buildServer(): Promise<FastifyInstance> {
       if (body.date) business.vatFilingDates[key] = body.date;
       else delete business.vatFilingDates[key];
     })));
-  app.patch("/api/filed", (request, reply) => undoable(request, reply, scoped("business", ({ business }) => {
-    const { id, done } = parse(z.object({ id: z.enum(["vat", "vat-simple", "exempt-status", "income"]), done: z.boolean() }), request.body);
-    markFiled(business, id, done);
-  })));
+  app.patch("/api/filed", (request, reply) => undoable(request, reply, (ws, before) => {
+    const { id, done } = parse(z.object({ id: z.enum(["vat", "vat-simple", "exempt-status", "income", "personal"]), done: z.boolean() }), request.body);
+    return scoped(id === "personal" ? "personal" : "business", ({ business, personal }) => {
+      if (id !== "personal") return markFiled(business, id, done);
+      const rest = (personal.filed ?? []).filter(year => year !== personal.year);
+      personal.filed = done ? [...rest, personal.year] : rest;
+    })(ws, before);
+  }));
   app.patch("/api/profile", (request, reply) =>
     change(request, reply, scoped("business", ({ business }) => {
       const patch = clean(parse(profileSchema, request.body));

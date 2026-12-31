@@ -182,7 +182,7 @@ const businessSchema = z.looseObject({
 const personalSchema = z.looseObject({
   version:z.literal(2).optional(), demo:z.boolean().optional(), materialSkips,
   year, docs, person: z.record(z.string(),z.string()), answers:personalAnswers,
-  pastAnswers:z.record(z.string(),personalAnswers).optional(),
+  pastAnswers:z.record(z.string(),personalAnswers).optional(), filed:z.array(year).max(50).optional(),
   pays: z.array(z.looseObject({ ...line, kind:z.enum(["yearly","freelance","payslip"]), payer:z.string(), payerNo:z.string().optional(), gross: amount, tax: amount, settledTax:amount.optional(), pension:amount, health:amount, employment:amount })).max(20_000),
   items: z.array(z.looseObject({ ...line, name: z.string(), category: z.enum(DEDUCT_CATEGORIES), amount })).max(200_000),
 });
@@ -196,7 +196,7 @@ export const hasBookData = (book: Book | PersonalBook) =>
   Object.keys(book.materialSkips ?? {}).length ||
   ("entries" in book ? book.entries.length || Object.entries(book.profile).some(([k,v])=>k==="taxpayer" ? v!=="general" : !!v) ||
     Object.keys(book.vatFilingDates ?? {}).length || !!book.filed?.length || !!book.tenants?.length || Object.values(book.pastVat ?? {}).some(v=>v!=null) || Object.keys(book.learned).length :
-    book.items.length || book.pays.length || Object.values(book.person).some(Boolean) ||
+    book.items.length || book.pays.length || !!book.filed?.length || Object.values(book.person).some(Boolean) ||
     Object.values(book.pastEmployers ?? {}).some(p=>p.company || p.companyNo));
 
 /** 백업이나 예전 `.data` 폴더를 묶은 ZIP에서 장부를 읽는다. 끝까지 읽히고 계산까지 돼야 돌려준다. */

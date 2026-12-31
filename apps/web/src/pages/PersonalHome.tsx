@@ -75,6 +75,10 @@ export function PersonalHome() {
   const asking = questions.some(q => q.key === "freelanceCode" || q.key === "bigFreelance");
   // 2025년 단순경비율 신고만 파일로 넘길 수 있다. 답할 것이 남았으면 질문이 먼저다.
   const file = may && !box.shared && !result.freelanceGuess && result.simpleOk && result.year === 2025;
+  // 종합소득세는 5월에 열린다. 신고했다고 적으면 남은 날과 늦은 신고 안내를 거둔다.
+  const filed = !!book.filed?.includes(book.year), late = filed ? null : latePersonal(result, today);
+  const canMark = result.ready && !filed && today >= `${book.year + 1}-05-01` && (settled ? settled.stage !== "wait" : may && (today <= incomeDue(book.year) || !!late));
+  const mark = (done: boolean) => void act("PATCH", "/api/filed", { id: "personal", done }, { undo: done ? "신고한 것으로 적었어요" : "되돌렸어요" });
   const family = questions.find(q => q.group === "family");
   const asks = questions.filter(q => !q.group || q === family).map(q => q === family
     ? { id: "family", card: <FamilyCard /> } : toAsk(q));
@@ -89,18 +93,18 @@ export function PersonalHome() {
             <h1><small>{pending && "확인 전 자료 제외 · "}{left !== null ? "더 돌려받을 소득세" : result.paidUnknown ? "예상 1년 소득세" : back ? "예상 환급액" : "예상 추가 납부액"}</small><b><Rolling value={left ?? (result.paidUnknown ? result.finalTax : Math.abs(result.refund))} /></b>원</h1>
             {result.paidUnknown && left === null && <p className="hero-note">월급에서 이미 뗀 세금을 빼기 전이에요. <Link className="text-link" to="/settings#withheld">뗀 세금 적기</Link></p>}
             <ReviewNotice />
-            <p className="hero-due">
+            {filed ? <p>신고했어요. 지방소득세는 따로예요. <button type="button" className="text-link" onClick={() => mark(false)}>되돌리기</button></p> : <p className="hero-due">
               {settled ? settled.stage === "file" ? <><Left date={settled.due} today={today} /><Deadline date={settled.due} kind="settled" /></>
                 : settled.stage === "wait" ? "5월에 홈택스에서 직접 신고해요" : <Deadline date={settled.due} kind="settled" />
                 : may ? <><Left date={incomeDue(result.year)} today={today} /><Deadline date={incomeDue(result.year)} kind="income" /></> : `${result.year + 1}년 1~2월 회사 연말정산 기준`}
               <span>지방소득세는 따로예요</span>
-            </p>
+            </p>}
             {bare && <p className="hero-note">카드·의료비·보험료 공제를 넣기 전이에요. 간소화 PDF를 올리면 줄어들 수 있어요.</p>}
             {settled && <p className="hero-note">{left === null
               ? <>회사 연말정산에서 이미 돌려받은 돈이 섞여 있어요. 원천징수영수증의 결정세액을 적으면 더 돌려받을 돈만 보여 드려요. <Link className="text-link" to="/files">급여 자료 확인</Link></>
               : left ? "회사 연말정산에서 빠진 공제가 있어요. 홈택스에서 직접 신고하면 돌려받아요."
               : "지금 자료로는 회사가 정한 세금보다 줄어들지 않아요. 빠뜨린 영수증이 있으면 올려 주세요."}</p>}
-            <LateNote late={latePersonal(result, today)} refund={back} />
+            <LateNote late={late} refund={back} />
             {result.freelanceGuess && <p className="hero-note">{freelanceTaxName(result.year, book.answers.freelanceCode)} 수입은 통장에 받은 돈으로 어림했어요. 신고하려면 사업소득 원천징수영수증을 올려 주세요.</p>}
             {result.payMonths < 12 && <p className="hero-note">급여 {result.payMonths}개월치를 1년으로 환산했어요. <Link className="text-link" to="/settings#gross">실제 연봉 입력</Link></p>}
             {result.freelance > 0 && !asking && (!result.simpleOk || result.year !== RATE_NOTICE.year || !book.answers.freelanceCode || book.answers.bigFreelance === null) &&
@@ -135,7 +139,8 @@ export function PersonalHome() {
         ) : (
           <><h1 className="hero-wait">소득 자료가 있어야<br />세금을 예상할 수 있어요</h1><ReviewNotice /><IncomeCorrection /></>
         )}
-        <Link to="/forms" className={clsx("button big wide", (!result.ready || pending || questions.length > 0) && "weak")}>{file && result.ready ? "신고 파일 만들기" : "신고서 보기"}</Link>
+        <Link to="/forms" className={clsx("button big wide", (!result.ready || pending || questions.length > 0) && "weak")}>{file && result.ready && !filed ? "신고 파일 만들기" : "신고서 보기"}</Link>
+        {canMark && <button type="button" className="text-link filed" onClick={() => mark(true)}>신고했어요</button>}
       </section>
       <Questions key={`questions-${book.year}`} asks={asks} title="남은 질문" />
       <HomeUploads key={book.year} />
