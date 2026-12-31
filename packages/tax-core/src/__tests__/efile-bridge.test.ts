@@ -96,3 +96,18 @@ it.skipIf(!executable)("종합소득세는 중간예납 단추를 누르지 않�
   expect(events).toEqual(["open-general", "menu", "income"]);
   expect(bridge.uploadStep()).toBe("attached");
 }, 18_000);
+
+it.skipIf(!executable)("첨부를 기다리던 중 장부가 바뀌면 이전 파일을 넣지 않는다",async()=>{
+  vi.stubEnv("TAXFLOW_NO_AUTOSTART","1");
+  vi.stubEnv("TAXFLOW_SHARED","0");
+  const app=await (await import("../../../../services/api/src/server")).buildServer();
+  try {
+    events.length=0;
+    await app.inject({method:"POST",url:"/api/mode",payload:{mode:"business"}});
+    await bridge.uploadToHometax(file,site,75);
+    expect((await app.inject({method:"PATCH",url:"/api/answers",payload:{vatPrepaid:314}})).statusCode).toBe(200);
+    expect(bridge.uploadStep()).toBe("idle");
+    await sleep(400);
+    expect(events).not.toContain("vat");
+  } finally { await app.close(); }
+},12000);

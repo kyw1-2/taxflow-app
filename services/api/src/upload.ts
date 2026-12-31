@@ -195,7 +195,9 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
       entryCount: parts.reduce((n, part) => n + part.entryCount, 0),
     };
   }
-  const entries: Entry[] = tables.flatMap((table, sheet) => entriesFromTable(business, table.rows.filter(row => !row.bank || row.bank === "cost" && row.merchant !== business.profile.owner), docId).map(entry => {
+  const ownerTransfer = (row: TableRow) => row.bank === "cost" && row.merchant === business.profile.owner;
+  const bankCost = (row: TableRow) => row.bank === "cost" && !ownerTransfer(row);
+  const entries: Entry[] = tables.flatMap((table, sheet) => entriesFromTable(business, table.rows.filter(row => !row.bank || bankCost(row)), docId).map(entry => {
     if (entry.sales) entry.sales.sheet = sheet;
     if (entry.check === REFUND_CHECK) delete entry.check;
     if (table.unsure) entry.check ??= "매출·매입 방향이 불분명해요. 원본의 거래처와 거래 구분을 확인해 주세요.";
@@ -206,17 +208,19 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
   const skipped = tables.reduce((acc, table) => acc + table.skipped, 0);
   const voided = tables.reduce((acc, table) => acc + (table.voided ?? 0), 0);
   const summary = [
-    tables.map(table => table.deposits ? `통장에서 비용 ${table.rows.filter(row => row.bank === "cost").length}건을 찾았어요` : table.title).join(", "),
+    tables.map(table => table.deposits ? `통장에서 비용 ${table.rows.filter(bankCost).length}건을 찾았어요` : table.title).join(", "),
     duplicates ? `이미 있던 ${duplicates}건은 한 번만 셈했어요` : "",
     skipped ? `읽지 못한 ${skipped}줄은 뺐어요` : "",
     voided ? `취소된 결제 ${voided}건은 넣지 않았어요` : "",
   ].filter(Boolean).join(" · ");
   const banks = tables.filter(table => table.deposits);
+  const bankRows = banks.flatMap(table => table.rows);
+  const excluded = bankRows.filter(ownerTransfer);
   return {
     type: "table", status: "done", summary, message: summary, issue,
-    fields: banks.length ? bankFields(banks.flatMap(table => table.rows), {
+    fields: banks.length ? [...bankFields(bankRows.filter(row => !ownerTransfer(row)), {
       count: banks.reduce((sum, table) => sum + table.deposits!.count, 0), total: banks.reduce((sum, table) => sum + table.deposits!.total, 0),
-    }) : [],
+    }), ...excluded.length ? [{ label: "대표자와 이름이 같은 이체 (비용에서 제외)", value: `${excluded.length}건` }] : []] : [],
     entryCount: added.length,
     duplicateCount: duplicates,
     rowIds: duplicates ? rowIds : undefined,
@@ -227,9 +231,9 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
 async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode, action: UndoAction): Promise<UploadResult | null> {
   const name = file.name.normalize("NFC").replace(/[\\/\u0000-\u001f]/g, " ").slice(0, 160) || "이름 없는 파일";
   const sha256 = createHash("sha256").update(file.buffer).digest("hex");
-  const current = await loadWorkspace(visitor);
+  const current = await loadWorkspace(visitor, action);
   const changed = {docId:null,name,status:"failed" as const,message:"장부가 바뀌어 저장하지 않았어요. 원래 장부에 다시 올려 주세요."};
-  if (current.mode !== mode) return changed;
+  if (action.cancelled || current.mode !== mode) return changed;
   const { demo, docs } = current[mode];
   const findPrior = (rows: IndexedDoc[]) => rows.find(doc=>doc.sha256===sha256 && doc.status!=="failed");
   const full = {docId:null,name,status:"failed" as const,message:"올릴 수 있는 파일 수를 넘었어요."};
@@ -266,7 +270,7 @@ async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode, 
     const tables = (tableOnly || file.byName) && read?.kind === "table"
       ? transactionTables(read, name, mode === "personal" ? "" : workspace.business.profile.bizNo, file) : undefined;
     if (tables && !tables.some(t => t.rows.some(r => mode === "business" || r.direction === "purchase"))) return "ignored" as const;
-    if (workspace.mode !== mode || (workspace[mode].demo && !demo)) return "changed" as const;
+    if (action.cancelled || workspace.mode !== mode || (workspace[mode].demo && !demo)) return "changed" as const;
     // 읽기에 성공하기 전에 예시나 직전 작업의 복원본을 지우지 않는다.
     if (workspace[mode].demo) {
       if (!read) return {id:null,...failure(problem)};

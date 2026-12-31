@@ -4,7 +4,7 @@ import {
   type DeductItem, type Pay, type PersonalBook, type PersonalReturn, RATE_NOTICE, calculatePersonal, childCutoff, incomeDue, itemStatus,
   personalQuestions, splitWageDeduction, yearPays,
 } from "@taxflow/tax-core";
-import { EfileError, fit } from "./efile";
+import { EfileError, fit, efileStamp } from "./efile";
 import { DATA_DIR, todayKst } from "./store";
 
 /**
@@ -85,7 +85,7 @@ export async function saveIncomeSettings(input: IncomeSettings) {
 
 /** 저장한 값과 만든 파일을 모두 지운다. 둘 다 주민등록번호가 들어 있다. */
 export async function forgetIncomeEfile() {
-  await Promise.all([rm(SETTINGS, { force: true }), rm(EFILE_DIR, { recursive: true, force: true })]);
+  await Promise.all([rm(SETTINGS, { force: true }), rm(EFILE_DIR + ".stamp", { force: true }), rm(EFILE_DIR, { recursive: true, force: true })]);
 }
 
 // ─── 만들 수 있는지 ─────────────────────────────────────────────
@@ -495,15 +495,21 @@ export function compareIncome(bytes: Buffer, r: PersonalReturn): string | null {
 }
 
 export async function buildIncomeEfile(book: PersonalBook, today = todayKst()) {
-  const { filename, bytes, notes, payable } = incomeFile(book, await readSettings(), today);
+  const settings = await readSettings();
+  const { filename, bytes, notes, payable } = incomeFile(book, settings, today);
   await mkdir(EFILE_DIR, { recursive: true, mode: 0o700 });
   // 주민등록번호가 든 파일을 쌓아 두지 않는다. 방금 만든 것만 남긴다.
   for (const old of await readdir(EFILE_DIR)) await rm(path.join(EFILE_DIR, old), { force: true });
   const file = path.join(EFILE_DIR, filename);
-  await writeFile(file, bytes, { mode: 0o600 });
+  await writeFile(file, bytes, { mode: 0o600, flush: true });
+  await writeFile(EFILE_DIR + ".stamp", efileStamp(filename, book, settings, bytes), { mode: 0o600, flush: true });
   return { filename, path: file, payable, notes };
 }
 
-export async function readIncomeEfile(name: string) {
-  return FILE_NAME.test(name) ? readFile(path.join(EFILE_DIR, name)).catch(() => null) : null;
+export async function readIncomeEfile(name: string, book: PersonalBook) {
+  if (!FILE_NAME.test(name)) return null;
+  const stamp = await readFile(EFILE_DIR + ".stamp", "utf8").catch(() => null);
+  if (!stamp) return null;
+  const bytes = await readFile(path.join(EFILE_DIR, name)).catch(() => null);
+  return bytes && stamp === efileStamp(name, book, await readSettings(), bytes) ? bytes : null;
 }

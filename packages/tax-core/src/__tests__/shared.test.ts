@@ -51,6 +51,8 @@ it("보관함 용량과 동시 개설 상한", async () => {
   await writeFile(path.join(originals,"large"),"");
   await truncate(path.join(originals,"large"),128*1024*1024);
   await expect(store.saveOriginal(id,"next",Buffer.from("test"))).rejects.toThrow(/용량/);
+  const manual = store.newVisitorId();
+  await store.withWorkspace(manual, ws => { ws.business.answers.vatPrepaid = 123; });
   const count = (await readdir(visitors)).length;
   for (let i=count;i<499;i++) await mkdir(path.join(visitors,store.newVisitorId()));
   const result = await Promise.allSettled([1,2].map(() => store.withWorkspace(store.newVisitorId(),ws => { ws.mode = "business"; })));
@@ -61,5 +63,6 @@ it("보관함 용량과 동시 개설 상한", async () => {
   await Promise.all(names.map(name => utimes(path.join(visitors,name),idle,idle)));
   await store.withWorkspace(store.newVisitorId(),ws => { ws.mode = "business"; });
   expect(await readdir(visitors)).toContain(id);
+  expect((await store.loadWorkspace(manual)).business.answers.vatPrepaid).toBe(123);
   expect((await readdir(visitors)).length).toBeLessThan(10);
 });

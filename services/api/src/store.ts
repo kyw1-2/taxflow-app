@@ -20,6 +20,7 @@ const EMPTY_TTL = 60 * 60 * 1000;
 const MAX_TOTAL_BYTES = 16 * 1024 * 1024 * 1024;
 const MAX_ORIGINALS_BYTES = 128 * 1024 * 1024;
 const MAX_STATE_BYTES = 8 * 1024 * 1024;
+export class WorkspaceError extends Error {}
 export class CapacityError extends Error {}
 
 export type Mode = "business" | "personal";
@@ -72,9 +73,18 @@ async function reclaimEmpty(names: string[]) {
     const dir = dirOf(name);
     const info = await stat(dir).catch(() => null);
     if (!info || queues.has(name) || Date.now() - info.mtimeMs < EMPTY_TTL) continue;
-    if ((await readdir(uploadsDir(name)).catch(() => [])).length) continue;
-    await rm(dir, { recursive: true, force: true });
-    removed += 1;
+    const empty = await queued(name, async () => {
+      const files = await readdir(dir);
+      if (files.some(file => file !== "workspace.json" && file !== "originals")) return false;
+      if (files.includes("originals") && (await readdir(uploadsDir(name))).length) return false;
+      if (files.includes("workspace.json")) {
+        const ws = JSON.parse(await readFile(stateFile(name), "utf8"));
+        if (!isDeepStrictEqual(ws, { ...fresh(), mode: ws.mode })) return false;
+      }
+      await rm(dir, { recursive: true, force: true });
+      return true;
+    }).catch(() => false);
+    if (empty) removed += 1;
   }
   return removed;
 }
@@ -110,14 +120,15 @@ async function readWorkspace(visitor: string | null): Promise<Workspace> {
   if (raw === null) return fresh();
   try {
     const parsed = JSON.parse(raw) as Workspace;
-    if (parsed.version !== 2 || !Array.isArray(parsed.business?.docs) || !Array.isArray(parsed.personal?.docs)) throw new Error("unknown version");
+    if (parsed.version !== 2 || (parsed.mode != null && parsed.mode !== "personal" && parsed.mode !== "business") ||
+        !Array.isArray(parsed.business?.docs) || !Array.isArray(parsed.business?.entries) ||
+        !Array.isArray(parsed.personal?.docs) || !Array.isArray(parsed.personal?.pays) || !Array.isArray(parsed.personal?.items)) {
+      throw new Error("unknown workspace");
+    }
     refreshLearned(parsed.business);
     return parsed;
-  } catch (error) {
-    // 읽지 못한 장부를 덮어쓰지 않도록 옆으로 옮겨 둔다. 원본 파일도 cleanup이 남겨 둔다.
-    await rename(file, `${file}.broken-${Date.now()}`);
-    console.error("장부 파일을 읽지 못해 옆에 보관했습니다.", error);
-    return fresh();
+  } catch {
+    throw new WorkspaceError("장부를 읽지 못해 저장을 멈췄어요. 원본을 그대로 두었어요. 장부 파일과 백업을 확인해 주세요.");
   }
 }
 
@@ -158,6 +169,7 @@ export async function saveWorkspace(visitor: string | null, workspace: Workspace
   try {
     await writeFile(temp, data, { encoding: "utf8", mode: 0o600, flush: true });
     await rename(temp, file);
+    revision++;
   } finally {
     await rm(temp, { force: true }).catch(() => undefined);
   }
@@ -177,15 +189,26 @@ function queued<T>(visitor: string | null, action: () => Promise<T>): Promise<T>
   return run;
 }
 
-export function loadWorkspace(visitor: string | null) {
-  return queued(visitor, () => readWorkspace(visitor));
+// 한 요청 안의 읽기 전용 조회만 재사용한다. 저장 전에는 항상 디스크에서 다시 읽는다.
+let revision = 0;
+const snapshots = new WeakMap<UndoAction, { visitor: string | null; revision: number; workspace: Workspace }>();
+export function loadWorkspace(visitor: string | null, request?: UndoAction) {
+  return queued(visitor, async () => {
+    const saved = request && snapshots.get(request);
+    if (saved && saved.visitor === visitor && saved.revision === revision) return saved.workspace;
+    const workspace = await readWorkspace(visitor);
+    if (request) snapshots.set(request, { visitor, revision, workspace });
+    return workspace;
+  });
 }
 
-export interface UndoAction { id: string; saved(): void }
+export interface UndoAction { id: string; cancelled?: boolean; saved(): void }
 
 /** 같은 장부를 동시에 고치지 않도록 한 줄로 세운다. 되돌릴 장부는 이번 변경에만 넘기고 비운다. */
-export function withWorkspace<T>(visitor: string | null, work: (workspace: Workspace, before: Workspace["before"]) => Promise<T> | T, action?: UndoAction): Promise<T> {
+export function withWorkspace<T>(visitor: string | null, work: (workspace: Workspace, before: Workspace["before"]) => Promise<T> | T, action?: UndoAction, committed?: () => void): Promise<T> {
   return queued(visitor, async () => {
+    const snapshot = action && snapshots.has(action);
+    if (action) snapshots.delete(action);
     const workspace = await readWorkspace(visitor);
     const before = originalIds(workspace);
     const undo = workspace.before;
@@ -200,6 +223,8 @@ export function withWorkspace<T>(visitor: string | null, work: (workspace: Works
           : undo;
       }
       await saveWorkspace(visitor, workspace);
+      if (snapshot && action) snapshots.set(action, { visitor, revision, workspace });
+      committed?.();
       action?.saved();
       await cleanup(visitor, originalIds(workspace)).catch(() => undefined);
       return result;

@@ -134,3 +134,26 @@ it("사실과 다르거나 아직 만들 수 없는 신고는 이유를 말하�
   expect(incomeBlock(book, "2027-05-10")).toContain("업데이트");
   expect(encodeKsc("가A").bytes).toEqual(Buffer.from([0xb0, 0xa1, 0x41]));
 });
+
+it("개인 신고 파일은 재시작 후에도 같은 장부에서만 받는다", async () => {
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { vi } = await import("vitest");
+  const dir = await mkdtemp(process.cwd()+"/.income-test-");
+  vi.stubEnv("TAXFLOW_DATA_DIR", dir);
+  try {
+    vi.resetModules();
+    const api = await import("../../../../services/api/src/efile-income");
+    pay(book,"freelance",20_000_000,600_000,"123456789","합성");
+    await api.saveIncomeSettings(settings);
+    const { filename } = await api.buildIncomeEfile(book,LATE);
+    vi.resetModules();
+    const again = await import("../../../../services/api/src/efile-income");
+    expect((await again.readIncomeEfile(filename,book))?.length).toBeGreaterThan(0);
+    book.pays[0]!.gross += 10000;
+    expect((await again.readIncomeEfile(filename,book)) === null).toBe(true);
+  } finally {
+    await rm(dir,{recursive:true,force:true});
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  }
+});
