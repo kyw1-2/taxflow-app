@@ -270,7 +270,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
     });
   }
 
-  if (general && answers.consumerFacing && vat.lines["20"]!.vat > 0) {
+  if (general && vat.lines["20"]!.vat > 0) {
     const { rate, cap } = cardIssueRule(year);
     list.push({
       id: "card-issue",

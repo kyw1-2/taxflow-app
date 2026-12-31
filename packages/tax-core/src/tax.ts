@@ -124,10 +124,23 @@ const creditHeld = "카드 매출 공제를 아직 안 넣었어요.";
 export const consumerReview = `${creditHeld} 손님이 주로 소비자인지 알려 주세요.`;
 
 /** 제46조①·②, 시행령 제88조②·③. 사업장 하나의 연간 한도를 반기별로 배분한다. */
+/**
+ * 등록증만으로 소비자 상대 업종(부가가치세법 시행령 제73조①, 시행규칙 제53조)임이 분명한지.
+ * 도매·제조·중개가 섞이면 카드로 받아도 대상이 아닐 수 있어 false 로 두고 묻는다.
+ */
+export function consumerTrade(book: Book): boolean {
+  const { bizType, bizItem, industryCode } = book.profile;
+  if (/도매|제조|중개/.test(bizItem)) return false;
+  if (["525101", "525102", "552101", "522071", "551002", "551007"].includes(industryCode)) return true;
+  // '도매 및 소매업', '도소매'는 표준산업분류의 큰 이름이라 업태에 있으면 종목으로 가린다. '음식료품'은 음식점이 아니다.
+  const text = `${/도매|도소매/.test(bizType) ? "" : bizType}/${bizItem}`.replace(/[\sㆍ·,]/g, "").replace(/음식료품/g, "");
+  return /소매|음식|한식점|제과점|(?<!스터디|키즈|만화|보드게임|애견|고양이|PC|피씨)카페|커피전문점|숙박|미용|이용업|세탁|목욕|욕탕/.test(text);
+}
+
 function issueCredit(book: Book, slips: Entry[], limit: number, review: string[], notes: string[] = []): Money2 {
   const { year, half } = book.period;
   if (book.profile.taxpayer !== "general" || !slips.length || book.answers.consumerFacing === false) return only(0);
-  if (!book.answers.consumerFacing) {
+  if (!book.answers.consumerFacing && !consumerTrade(book)) {
     // 답을 바꿔도 공제액이 0원이면 질문하지 않는다. 먼저 풀어야 하는 거래 보류만 남긴다.
     if (limit <= 0) return only(0);
     const reasons: string[] = [];

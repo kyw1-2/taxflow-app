@@ -472,7 +472,7 @@ print(json.dumps([c for c in (f"{n:06d}" for n in range(1000000)) if is_rental(c
 }, 20_000);
 
 it("아직 넣지 못한 공제가 있으면 파일을 만들지 않는다", async () => {
-  await expect(build(demo(book => { book.answers.consumerFacing = null; }))).rejects.toThrow("아직 확인할 내용이 있어요");
+  await expect(build(demo(book => { Object.assign(book.profile, { industryCode: "514000", bizType: "도매 및 소매업", bizItem: "의류" }); book.answers.consumerFacing = null; }))).rejects.toThrow("아직 확인할 내용이 있어요");
   await expect(build(demo(book => { book.vatFilingDates = { "2026-2": "2026-12-31" }; }))).rejects.toThrow("아직 확인할 내용이 있어요");
 });
 

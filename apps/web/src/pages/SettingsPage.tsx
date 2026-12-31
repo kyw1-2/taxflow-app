@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { ChevronRight, Download, Upload } from "lucide-react";
 import { Link } from "react-router-dom";
-import { type Answers, type PersonalAnswers, type Profile, childCutoff, FREELANCE_CODES, freelanceTaxName, industries, letsProperty, sector, vatKey, periodLabel, yearPays } from "@taxflow/tax-core";
+import { type Answers, type PersonalAnswers, type Profile, childCutoff, consumerTrade, FREELANCE_CODES, freelanceTaxName, industries, letsProperty, sector, vatKey, periodLabel, yearPays } from "@taxflow/tax-core";
 import { fileUrl, useBox, useUndo } from "../lib/box";
 import { useUpload } from "../lib/upload";
 import { comma, personalYears, toNumber } from "../lib/format";
@@ -137,7 +137,7 @@ function BusinessSettings() {
         <p className="note">전자신고 공제는 직접 신고할 때만 적용하세요.</p>
         <div className="grid" key={periodLabel(period)}>
           <Choice label="직접 전자신고 예정" value={String(answers.selfFiling !== false)} options={YES} onChange={(value) => answer({ selfFiling: value === "true" })} />
-          {profile.taxpayer !== "exempt" && <Choice id="consumerFacing" label="카드 공제 대상 업종·직전 연도 공급가액 10억원 이하" value={answers.consumerFacing === null ? null : String(answers.consumerFacing)} options={YES} onChange={(value) => answer({ consumerFacing: value === "true" })} />}
+          {profile.taxpayer !== "exempt" && <Choice id="consumerFacing" label="카드 공제 대상 업종·직전 연도 공급가액 10억원 이하" value={answers.consumerFacing === null && !consumerTrade(box.business) ? null : String(answers.consumerFacing ?? true)} options={YES} onChange={(value) => answer({ consumerFacing: value === "true" })} />}
           {profile.taxpayer !== "exempt" && <Choice id="vehicle" wide label="업무에 쓰는 차" value={answers.vehicle} options={[["passenger", "일반 승용차"], ["deductible", "경차·화물차·9인승 이상"]]} onChange={(vehicle) => answer({ vehicle: vehicle as Answers["vehicle"] })} />}
           {simple && answers.simpleIndustry && !industry.rate && !industry.mixed &&
             <Choice wide label="직접 고른 업종" value={answers.simpleIndustry} options={Object.entries(industries)}

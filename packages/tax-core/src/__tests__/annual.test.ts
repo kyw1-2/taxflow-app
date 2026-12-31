@@ -393,3 +393,18 @@ it("종이로 발급했거나 늦게 전송한 세금계산서는 의무발급 �
   b.entries[0]!.supply = 79_999_999;
   expect(told()).toEqual([]);
 });
+
+it("등록증의 업종이 분명하면 카드 매출 공제 대상을 묻지 않는다", () => {
+  const ask = (bizType: string, bizItem: string, answer: boolean | null = null) => {
+    const b = store("general");
+    Object.assign(b.profile, { bizType, bizItem, industryCode: "" });
+    b.answers.consumerFacing = answer;
+    b.entries = [row(11_000_000, { date: "2026-08-04", supply: 10_000_000, vat: 1_000_000, evidence: "card" })];
+    return [calculateVat(b).lines["20"]!.vat, buildQuestions(b).some(q => q.id === "answer:consumerFacing")];
+  };
+  for (const [type, item] of [["음식점업", "커피전문점"], ["숙박 및 음식점업", "한식"], ["도매 및 소매업", "의류 소매업"], ["서비스업", "미용업"], ["소매업", "전자상거래"]])
+    expect(ask(type!, item!), `${type}/${item}`).toEqual([143_000, false]);
+  for (const [type, item] of [["도매 및 소매업", "의류 도매업"], ["도매 및 소매업", "의류"], ["제조업", "음식료품"], ["도매업", "음식료품"], ["소매업", "휴대폰 도매"], ["서비스업", "스터디카페"], ["서비스업", "소프트웨어"]])
+    expect(ask(type!, item!), `${type}/${item}`).toEqual([0, true]);
+  expect(ask("음식점업", "한식", false)).toEqual([0, false]); // 직접 고른 답이 먼저다
+});

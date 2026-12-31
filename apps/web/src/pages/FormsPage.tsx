@@ -265,6 +265,7 @@ function Detail({ forms, form, stamp, blanks, hasReport }: { forms: FormView[]; 
           <h1>{form.title}</h1>
           {!form.result && (form.id === "income-simple" || form.id === "deduction") && <IncomeCorrection />}
           {form.result && <p className="form-result">{pending ? "확인 전 자료 제외 · 예상 " : form.estimateOnly ? "예상 " : ""}{form.result.label} <b>{won(form.result.amount)}</b></p>}
+          {form.result && form.missing.some(item => item.key === "sales") && !box.business.entries.length && <p className="note">자료를 올리면 계산돼요. 판 것도 산 것도 없었다면 0원으로 신고해요.</p>}
           {kind === "exempt-status" && <p>부가세는 없고 종합소득세는 따로 신고해요.</p>}
           <p className="note"><Deadline date={form.due} kind={kind} /></p>
           {!canSend && <FilingPath form={form} hasFile={false} />}

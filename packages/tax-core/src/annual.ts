@@ -3,7 +3,7 @@ import { inYear } from "./ledger";
 import { needsCheck, SALES_INCLUDED } from "./sales";
 import { appliedOf, filingDay, type Book, type Entry } from "./model";
 import { cardIssueRule, vatFilingCredit } from "./rates";
-import { calculateVat, consumerReview, eInvoiceDuty, eligiblePurchase, lateInvoices, sentInTime } from "./tax";
+import { calculateVat, consumerReview, consumerTrade, eInvoiceDuty, eligiblePurchase, lateInvoices, sentInTime } from "./tax";
 
 export const industries = {
   "15": "소매·재생재료 수집 판매·음식점",
@@ -71,8 +71,7 @@ function reference(b: Book, year: number) {
 
 function issueRules(book: Book) {
   const year = book.period.year;
-  const retail = ["525101", "525102", "552101", "522071", "551002", "551007"].includes(book.profile.industryCode) || /소매(?!중개)|음식|한식점|카페|커피전문점|숙박|미용업|세탁업/.test(activity(book));
-  const consumer = book.answers.consumerFacing ?? (retail ? true : null);
+  const consumer = book.answers.consumerFacing ?? (consumerTrade(book) ? true : null);
   return { consumer, halves: [reference(book, year - 2), reference(book, year - 1)] };
 }
 
