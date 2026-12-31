@@ -1366,7 +1366,7 @@ export async function efile({ page, base, state, seed, look }) {
 
     await card.getByRole("button", { name: "저장한 주민등록번호와 파일 지우기" }).click();
     await card.getByLabel("대표자 주민등록번호").waitFor();
-    Date.now = now;
+    Date.now = () => Date.UTC(book.period.year, 11, 15, 3);
     await page.reload();
     await card.getByText(`1월 1일부터 만들 수 있어요`).waitFor();
     await look("efile-early", card);

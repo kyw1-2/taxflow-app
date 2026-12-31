@@ -1,3 +1,4 @@
+import { annualEvidence } from "./annual";
 import type { Book } from "./model";
 import type { PersonalBook } from "./personal";
 
@@ -50,8 +51,11 @@ export function businessMaterialScope(book: Book, today: string) {
 /** 신고 기간이 막 끝나면 홈택스의 마지막 달 매출이 아직 덜 들어와 있다. 다 나오기 전까지만 알린다.
  * 카드 매출은 매월 15일경 직전 달까지, 판매(결제)대행 매출은 17일경 직전 분기까지 (홈택스 이용정보 부가가치세 문답, 2026. 6. 2.). */
 export function lateSales(book: Book, today: string): string | null {
-  const end = businessMaterialScope(book,today)?.end;
+  const scope = businessMaterialScope(book,today), end = scope?.end;
   if (!end || today <= end) return null;
+  // 계산서만 발급하는 곳에는 카드 매출을 말하지 않는다.
+  const sales = scope.rows.filter(e => e.direction === "sale");
+  if (sales.length && sales.every(e => annualEvidence(e,book).endsWith("invoice"))) return null;
   const last = Number(end.slice(5,7)), next = last % 12 + 1;
   const month = `${Number(end.slice(0,4)) + (next === 1 ? 1 : 0)}-${String(next).padStart(2,"0")}`;
   if (today >= `${month}-17`) return null;

@@ -56,6 +56,8 @@ test("홈택스에 마지막 달 매출이 다 나오기 전에는 한 번 더 �
   book.profile.taxpayer = "exempt";
   expect(lateSales(book, "2026-07-02")).toBeNull();
   expect(lateSales(book, "2027-01-03")).toMatch(/^12월 카드 매출은/);
+  for (const entry of book.entries) if (entry.direction === "sale") Object.assign(entry, { evidence: "invoice", electronic: true, sales: undefined });
+  expect(lateSales(book, "2027-01-03")).toBeNull();
 });
 
 test("아무것도 올리지 않은 장부에도 지난해 종합소득세 기한을 알린다", () => {

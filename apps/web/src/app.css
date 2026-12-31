@@ -431,6 +431,7 @@ mark { background: var(--accent-wash-2); color: inherit; font-weight: 600; borde
 .form-side > .ready { padding: 0 24px; color: var(--sub); }
 .industry-codes { display: grid; gap: 8px; }
 .industry-codes .chip:not([aria-pressed="true"]) { background: var(--wash); }
+.industry-codes .chip { max-width: 100%; padding-block: 8px; text-align: start; }
 .form-side header .button { justify-self: start; }
 .form-detail { display: grid; grid-template-columns: minmax(0, 540px) minmax(0, 1fr); gap: 16px; align-items: start; }
 .form-side { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
