@@ -35,10 +35,9 @@ import { isIncluded,
   removePersonalDoc,
 } from "@taxflow/tax-core";
 import { version } from "../package.json";
-import { renderExcel } from "./excel";
 import { exemptFiling, exemptInput } from "./efile-exempt";
 import { EfileError, buildEfile, efileView, forgetEfile, readEfile, saveEfileSettings } from "./efile";
-import { type FormId, FORM_FILES, renderAllForms, renderForm } from "./forms-pdf";
+import type { FormId } from "./forms-pdf";
 import { downloadTask, HometaxError, hometaxView, keepLocked, loadHometax, receive, setHometax } from "./hometax";
 import { BANKS, buildIncomeEfile, forgetIncomeEfile, incomeView, readIncomeEfile, saveIncomeSettings } from "./efile-income";
 import { BridgeError, HOMETAX_INCOME, cancelPendingEfile, closeHometax, forgetHometaxWindow, uploadStep, uploadToHometax } from "./hometax-bridge";
@@ -632,6 +631,8 @@ export async function buildServer(): Promise<FastifyInstance> {
     const book = workspace[mode];
     // 기존 ZIP 스트림의 32비트 오프셋 범위를 지킨다.
     if (book.docs.reduce((n, d) => n + d.size, 0) > 3 * 1024 ** 3) throw new UserError("원본이 너무 많아 한 파일로 묶지 못했어요.", 413);
+    const { renderExcel } = await import("./excel");
+    const { renderAllForms } = await import("./forms-pdf");
     const excel = await renderExcel(workspace);
     const reports = [{ name: excel.name, data: excel.buffer }];
     const forms = await renderAllForms(workspace);
@@ -689,6 +690,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   });
 
   app.get("/api/forms.pdf", async (request, reply) => {
+    const { renderAllForms } = await import("./forms-pdf");
     const all = await renderAllForms(checkMode(request, await loadWorkspace(visitorOf(request, reply))));
     if (!all) throw new UserError("아직 만들 신고서가 없어요.", 404);
     const download = (request.query as { download?: string }).download === "1";
@@ -702,6 +704,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   });
   app.get("/api/forms/:id", async (request, reply) => {
     const id = idOf(request).replace(/\.pdf$/, "") as FormId;
+    const { FORM_FILES, renderForm } = await import("./forms-pdf");
     if (!Object.hasOwn(FORM_FILES, id)) throw new UserError("없는 서식이에요.", 404);
     const workspace = checkMode(request, await loadWorkspace(visitorOf(request, reply)));
     const { name, bytes } = await renderForm(id, workspace);
@@ -715,6 +718,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       .send(Buffer.from(bytes));
   });
   app.get("/api/export.xlsx", async (request, reply) => {
+    const { renderExcel } = await import("./excel");
     const { name, buffer } = await renderExcel(checkMode(request, await loadWorkspace(visitorOf(request, reply))));
     return reply
       .header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
