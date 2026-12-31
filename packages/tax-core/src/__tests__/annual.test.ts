@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { sector } from "../annual";
-import { letsProperty, changeAnswers, buildSavings, settlePeriod, entriesFromTable, parseTable, addEntries, businessForms, exemptStatus, changeProfile, ledgerLines, buildQuestions, businessFilings, businessMaterials, calculateIncome, createBook, extractDocument,
+import { calculateVat, letsProperty, changeAnswers, buildSavings, settlePeriod, entriesFromTable, parseTable, addEntries, businessForms, exemptStatus, changeProfile, ledgerLines, buildQuestions, businessFilings, businessMaterials, calculateIncome, createBook, extractDocument,
   ingestExtraction, removeDoc, selectPeriod, simpleVat, type Book, type Entry } from "../index";
 
 function store(taxpayer: Book["profile"]["taxpayer"] = "simplified", year = 2026) {
@@ -376,4 +376,20 @@ it("간이과세자가 늦게 발급한 세금계산서는 납부가 면제돼�
   b.entries.push(row(60_000_000, { id: "sale", date: "2026-08-04" }));
   const v = simpleVat(b);
   expect(v.payable).toBe(v.output - v.credits + 10_000);
+});
+
+it("종이로 발급했거나 늦게 전송한 세금계산서는 의무발급 대상일 때만 가산세를 알려 준다", () => {
+  const b = store("general");
+  const bill = (id: string, patch: Partial<Entry>) => row(11_000_000, { id, date: "2026-08-04", supply: 10_000_000, vat: 1_000_000, evidence: "tax_invoice", ...patch });
+  b.entries = [row(88_000_000, { id: "last", date: "2025-03-02", supply: 80_000_000, vat: 8_000_000 }), bill("paper", { electronic: false }),
+    bill("tardy", { electronic: true, issuedOn: "2026-08-04", sentOn: "2026-08-06" }), bill("ok", { electronic: true, issuedOn: "2026-08-07", sentOn: "2026-08-10" }),
+    bill("spring", { date: "2026-06-04", electronic: false })];
+  const told = () => calculateVat(b).notes.filter(n => n.includes("세무서 통지")).map(n => n.match(/가산세 ([\d,]+)원/)![1]);
+  expect(told()).toEqual(["100,000", "30,000"]);
+  expect(calculateVat(b).lines["29"]!.vat).toBe(0);
+  selectPeriod(b, { year: 2026, half: 1 }); // 의무는 다음 해 7월부터
+  expect(told()).toEqual([]);
+  selectPeriod(b, { year: 2026, half: 2 });
+  b.entries[0]!.supply = 79_999_999;
+  expect(told()).toEqual([]);
 });

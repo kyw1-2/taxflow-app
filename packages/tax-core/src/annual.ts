@@ -3,7 +3,7 @@ import { inYear } from "./ledger";
 import { needsCheck, SALES_INCLUDED } from "./sales";
 import { appliedOf, filingDay, type Book, type Entry } from "./model";
 import { cardIssueRule, vatFilingCredit } from "./rates";
-import { calculateVat, consumerReview, eligiblePurchase, lateInvoices, sentInTime } from "./tax";
+import { calculateVat, consumerReview, eInvoiceDuty, eligiblePurchase, lateInvoices, sentInTime } from "./tax";
 
 export const industries = {
   "15": "소매·재생재료 수집 판매·음식점",
@@ -154,6 +154,7 @@ export function simpleVat(book: Book) {
   // 제68조의2①: 늦게 발급한 가산세(제60조②1)는 일반과세자와 같다. 납부의무 면제(제69조①)는 제63조② 세액만이라 가산세는 남는다.
   const late = blocked.length ? { vat: 0, count: 0, supply: 0 } : lateInvoices(book, mine, due).issued;
   if (late.vat) notes.push(`작성일의 다음 달 10일이 지나서 발급한 세금계산서 ${late.count}장의 가산세 ${late.vat.toLocaleString("ko-KR")}원을 넣었어요.`);
+  if (!blocked.length) notes.push(...eInvoiceDuty(book, mine, due));
   const room = exempt ? 0 : Math.max(0, output - purchaseCredit - filingCredit);
   const invoiceCredit = Math.min(room, 1_000_000, sent * 200);
   if (!blocked.length && invoiceCredit) notes.push(`전자세금계산서 ${sent}장의 발급 공제 ${invoiceCredit.toLocaleString("ko-KR")}원을 넣었어요. 발급세액공제신고서도 함께 내요. 신고 파일로 내면 들어 있어요.`);

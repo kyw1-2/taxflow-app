@@ -172,11 +172,33 @@ function issueCredit(book: Book, slips: Entry[], limit: number, review: string[]
   return only(credit, issued);
 }
 
+/**
+ * 종이로 발급했거나 다음 날을 넘겨 전송한 세금계산서의 가산세 안내 (부가가치세법 제60조②2가·3, 제32조②③, 시행령 제68조①②).
+ * 한 해 공급가액이 8천만원을 넘긴 다음 해 7월부터 의무지만, 세무서 통지를 받아야 시작돼서(제68조④) 세액에 넣지 않고 알리기만 한다.
+ */
+export function eInvoiceDuty(book: Book, sales: Entry[], due: string): string[] {
+  const yearly = new Map<number, number>();
+  for (const e of book.entries) if (e.direction === "sale" && !isIncluded(e)) {
+    const year = Number(e.date.slice(0, 4));
+    yearly.set(year, (yearly.get(year) ?? 0) + e.supply);
+  }
+  const first = [...yearly].filter(([, supply]) => supply >= 80_000_000).map(([year]) => year).sort((a, b) => a - b)[0];
+  if (first === undefined) return [];
+  const bound = sales.filter(e => e.evidence === "tax_invoice" && e.supply > 0 && e.date >= `${first + 1}-07-01`);
+  const paper = bound.filter(e => e.electronic === false);
+  const tardy = bound.filter(e => e.electronic && e.issuedOn && e.sentOn && e.sentOn > nextWorkday(e.issuedOn) && e.sentOn <= due && !issuedLate(e, due));
+  return ([[paper, "종이로 발급한", 10], [tardy, "발급하고 다음 날을 넘겨 국세청에 보낸", 3]] as const).flatMap(([rows, what, perMille]) => {
+    const fine = Math.floor(sum(rows).supply * perMille / 1000);
+    return fine ? [`${what} 세금계산서가 ${rows.length}장 있어요. 전자세금계산서를 꼭 발급하라는 세무서 통지를 받았다면 가산세 ${fine.toLocaleString("ko-KR")}원을 홈택스에서 더해 주세요.`] : [];
+  });
+}
+
+const nextWorkday = (date: string) => filingDay(new Date(Date.parse(date) + 86_400_000).toISOString().slice(0, 10));
+
 /** 발급한 다음 날까지 전송한 전자세금계산서 장수. 발급일과 전송일을 모두 아는 것만 센다. */
 export function sentInTime(sales: Entry[]): number {
-  const nextDay = (date: string) => filingDay(new Date(Date.parse(date) + 86_400_000).toISOString().slice(0, 10));
   return sales.filter(e => e.evidence === "tax_invoice" && e.electronic && e.issuedOn && e.sentOn
-    && e.issuedOn <= "2027-12-31" && e.sentOn <= nextDay(e.issuedOn)).length;
+    && e.issuedOn <= "2027-12-31" && e.sentOn <= nextWorkday(e.issuedOn)).length;
 }
 
 /**
@@ -202,12 +224,13 @@ function eInvoiceCredit(book: Book, sales: Entry[], limit: number, notes: string
  * 늦게 발급하거나 받은 세금계산서의 가산세 (부가가치세법 제34조③, 제60조②1·⑦1, 시행령 제75조3·제108조⑤).
  * 발급일을 아는 것만 센다. 확정신고기한이 지난 뒤 발급된 것은 이 신고서에서 다루지 않는다.
  */
+function issuedLate(e: Entry, due: string): boolean {
+  if (!e.issuedOn || e.supply <= 0 || e.issuedOn > due) return false;
+  const [year, month] = [Number(e.date.slice(0, 4)), Number(e.date.slice(5, 7))];
+  return e.issuedOn > filingDay(month === 12 ? `${year + 1}-01-10` : `${year}-${String(month + 1).padStart(2, "0")}-10`);
+}
 export function lateInvoices(book: Book, invoices: Entry[], due: string) {
-  const late = invoices.filter(e => {
-    if (!e.issuedOn || e.supply <= 0 || e.issuedOn > due) return false;
-    const [year, month] = [Number(e.date.slice(0, 4)), Number(e.date.slice(5, 7))];
-    return e.issuedOn > filingDay(month === 12 ? `${year + 1}-01-10` : `${year}-${String(month + 1).padStart(2, "0")}-10`);
-  });
+  const late = invoices.filter(e => issuedLate(e, due));
   const fine = (rows: Entry[], perMille: number): Money2 => {
     const { supply, count } = sum(rows);
     return { supply, vat: Math.floor(supply * perMille / 1000), count };
@@ -315,6 +338,7 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   const payable = net - line21.vat - line24.vat + line29.vat;
   for (const [{ count, vat }, what] of [[fines.issued, "발급한"], [fines.received, "발급받은"]] as const)
     if (vat) notes.push(`작성일의 다음 달 10일이 지나서 ${what} 세금계산서 ${count}장의 가산세 ${vat.toLocaleString("ko-KR")}원을 넣었어요.`);
+  if (book.profile.taxpayer === "general") notes.push(...eInvoiceDuty(book, sales, due));
 
   return {
     period,
