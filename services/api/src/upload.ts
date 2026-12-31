@@ -195,7 +195,9 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
       entryCount: parts.reduce((n, part) => n + part.entryCount, 0),
     };
   }
-  const entries: Entry[] = tables.flatMap((table, sheet) => entriesFromTable(business, table.rows.filter(row => !row.bank || row.bank === "cost" && row.merchant !== business.profile.owner), docId).map(entry => {
+  const ownerTransfer = (row: TableRow) => row.bank === "cost" && row.merchant === business.profile.owner;
+  const bankCost = (row: TableRow) => row.bank === "cost" && !ownerTransfer(row);
+  const entries: Entry[] = tables.flatMap((table, sheet) => entriesFromTable(business, table.rows.filter(row => !row.bank || bankCost(row)), docId).map(entry => {
     if (entry.sales) entry.sales.sheet = sheet;
     if (entry.check === REFUND_CHECK) delete entry.check;
     if (table.unsure) entry.check ??= "매출·매입 방향이 불분명해요. 원본의 거래처와 거래 구분을 확인해 주세요.";
@@ -206,17 +208,19 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
   const skipped = tables.reduce((acc, table) => acc + table.skipped, 0);
   const voided = tables.reduce((acc, table) => acc + (table.voided ?? 0), 0);
   const summary = [
-    tables.map(table => table.deposits ? `통장에서 비용 ${table.rows.filter(row => row.bank === "cost").length}건을 찾았어요` : table.title).join(", "),
+    tables.map(table => table.deposits ? `통장에서 비용 ${table.rows.filter(bankCost).length}건을 찾았어요` : table.title).join(", "),
     duplicates ? `이미 있던 ${duplicates}건은 한 번만 셈했어요` : "",
     skipped ? `읽지 못한 ${skipped}줄은 뺐어요` : "",
     voided ? `취소된 결제 ${voided}건은 넣지 않았어요` : "",
   ].filter(Boolean).join(" · ");
   const banks = tables.filter(table => table.deposits);
+  const bankRows = banks.flatMap(table => table.rows);
+  const excluded = bankRows.filter(ownerTransfer);
   return {
     type: "table", status: "done", summary, message: summary, issue,
-    fields: banks.length ? bankFields(banks.flatMap(table => table.rows), {
+    fields: banks.length ? [...bankFields(bankRows.filter(row => !ownerTransfer(row)), {
       count: banks.reduce((sum, table) => sum + table.deposits!.count, 0), total: banks.reduce((sum, table) => sum + table.deposits!.total, 0),
-    }) : [],
+    }), ...excluded.length ? [{ label: "대표자와 이름이 같은 이체 (비용에서 제외)", value: `${excluded.length}건` }] : []] : [],
     entryCount: added.length,
     duplicateCount: duplicates,
     rowIds: duplicates ? rowIds : undefined,

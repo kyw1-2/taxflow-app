@@ -232,3 +232,15 @@ it("정산표가 있는 시트는 제외하고 같은 파일의 정상 매출만
   expect(reply.state.business.entries).toHaveLength(1);
   expect(reply.results[0].message).toContain("부가세");
 });
+
+it("통장에서 대표자 이름으로 빠진 이체는 비용 안내에서도 뺀다", async () => {
+  await mode("business");
+  await app.inject({method:"POST",url:"/api/clear",payload:{mode:"business"}});
+  await app.inject({method:"PATCH",url:"/api/profile",payload:{owner:"합성대표"}});
+  const result = await upload("거래일시,적요,기재내용,찾으신금액,맡기신금액,잔액,거래점\n"+
+    "2025.07.01,월세,합성대표,11000,0,0,가\n2025.07.02,월세,합성임대인,33000,0,0,가");
+  const {docs,entries} = result.json().state.business;
+  expect(entries.map((e:{total:number})=>e.total)).toEqual([33000]);
+  expect(docs[0].message).toContain("비용 1건");
+  expect(docs[0].fields).toContainEqual({label:"비용으로 본 이체",value:"1건 33,000원"});
+});
