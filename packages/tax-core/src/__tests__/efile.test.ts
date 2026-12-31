@@ -388,6 +388,13 @@ it("면세 매출이 섞이면 함께 쓴 비용의 부가세가 줄 수 있다�
   expect(warned(taxed)).toContain(`${Math.floor(input / 2).toLocaleString("ko-KR")}원 늘어요`);
 });
 
+it("부동산 임대업이면 보증금 이자를 매출에 더해야 한다고 알린다", () => {
+  const book = demo(next => { next.profile.industryCode = "701201"; });
+  // 1억원 × 3.1% × 184일 ÷ 365일 = 1,562,739원의 10%
+  expect(calculateVat(book).review.find(line => line.startsWith("세입자에게 받은 보증금"))).toContain("부가세 156,273원쯤");
+  expect(calculateVat(demo()).review.some(line => line.includes("보증금"))).toBe(false);
+});
+
 it("아직 넣지 못한 공제가 있으면 파일을 만들지 않는다", async () => {
   await expect(build(demo(book => { book.answers.consumerFacing = null; }))).rejects.toThrow("아직 확인할 내용이 있어요");
   await expect(build(demo(book => { book.vatFilingDates = { "2026-2": "2026-12-31" }; }))).rejects.toThrow("아직 확인할 내용이 있어요");
