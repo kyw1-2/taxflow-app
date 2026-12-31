@@ -251,3 +251,26 @@ it("867 전자 매입만 있을 때는 매출과 D 없이 매입 C·E",async()=>
   expect(rows[2]!.slice(52,79)).toBe("0".repeat(27));
   expect(rows[3]!.slice(52,79)).toBe("0000010000010"+"00000000000300");
 });
+
+it("1282 단일 원화 채널 5칸으로 검토표와 채널을 쓰고 합계 대조",async()=>{
+  const b=sample();
+  Object.assign(b.profile,{industryCode:"940306",bizType:"서비스",bizItem:"미디어"});
+  b.entries=[line("card",12500),line("card",34000)];save(b);
+  const creator={name:"모의채널",url:"https://example.invalid/a",opened:"2026-03-15",platform:"001",withheld:1500};
+  const scope="creator-krw-per-entry-no-cash";
+  const r=await post({scope,creator});
+  expect(r.statusCode).toBe(200);
+  const [head,row,base,ch,end]=r.rawPayload.toString("latin1").split("\r\n");
+  expect([head!.length,row!.length,base!.length,ch!.length,end]).toEqual([1000,200,200,1300,""]);
+  expect(head!.slice(902,905)).toBe("Y01");
+  expect(base!.slice(0,9)).toBe("17C333300");
+  expect(base!.slice(9,89)).toBe(row!.slice(18,98));
+  expect(base!.slice(89)).toBe("940306 0000002"+"46500".padStart(15,"0")+"1500".padStart(13,"0")+"0".repeat(35)+" ".repeat(34));
+  expect(ch!.slice(0,15)).toBe("18C333300000001");
+  expect(new TextDecoder("euc-kr").decode(Buffer.from(ch!.slice(15,515),"latin1")).trim()).toBe(creator.name);
+  expect(ch!.slice(515,1015).trim()).toBe(creator.url);
+  expect(ch!.slice(1015)).toBe("20260315001"+" ".repeat(274));
+  expect((await post({scope,creator:{...creator,withheld:undefined}})).statusCode).toBe(422);
+  b.entries[0]!.sales={source:"매출표",month:true};save(b);
+  expect((await post({scope,creator})).statusCode).toBe(422);
+});
