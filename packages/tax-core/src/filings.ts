@@ -47,6 +47,14 @@ export function businessFilings(book: Book, today?: string): Filing[] {
   return list;
 }
 
+/** 예정고지는 4월·10월, 간이과세자 예정부과는 7월, 소득세 중간예납은 11월에 온다. 오기 전에는 묻지 않는다. */
+export function noticeAhead(book: Book, key: string, today: string): boolean {
+  const { year, half } = book.period;
+  const month = key === "incomePrepaid" ? "11" : key !== "vatPrepaid" ? null
+    : book.profile.taxpayer === "simplified" ? "07" : half === 1 ? "04" : "10";
+  return month !== null && today < `${year}-${month}-01`;
+}
+
 /** 올해 장부를 보는 동안 놓치기 쉬운 지난해 종합소득세의 기한. 지난해 거래가 있거나, 아직 아무것도 올리지 않은 지난해 이전 개업자에게만 알린다. */
 export function lastYearIncomeDue(book: Book, today: string): string | null {
   const last = Number(today.slice(0, 4)) - 1, due = incomeDue(last);

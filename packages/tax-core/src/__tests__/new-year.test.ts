@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { bundleHint, businessFilings, businessMaterialScope, createBook, createDemoBook, lastYearIncomeDue, lateSales, selectPeriod, settlePeriod } from "../index";
+import { bundleHint, businessFilings, businessMaterialScope, createBook, createDemoBook, lastYearIncomeDue, lateSales, noticeAhead, selectPeriod, settlePeriod } from "../index";
 
 const ids = (type: "general" | "simplified" | "exempt", today: string) => {
   const book = createDemoBook("2026-12-31");
@@ -72,4 +72,15 @@ test("지난해 부가세 기한이 지나면 종합소득세에 쓸 한 해 자
   expect(businessMaterialScope(book, "2027-01-26")).toMatchObject({ from: "2026-01-01", end: "2026-12-31" });
   selectPeriod(book, { year: 2026, half: 1 });
   expect(businessMaterialScope(book, "2026-08-10")).toMatchObject({ from: "2026-01-01", end: "2026-06-30" });
+});
+
+test("아직 오지 않은 고지서의 금액은 묻지 않는다", () => {
+  const book = createBook("2027-02-01");
+  expect(noticeAhead(book, "vatPrepaid", "2027-03-31")).toBe(true);
+  expect(noticeAhead(book, "vatPrepaid", "2027-04-01")).toBe(false);
+  expect(noticeAhead(book, "incomePrepaid", "2027-10-31")).toBe(true);
+  expect(noticeAhead(book, "incomePrepaid", "2028-05-01")).toBe(false);
+  expect(noticeAhead(book, "yellowUmbrella", "2027-02-01")).toBe(false);
+  book.profile.taxpayer = "simplified";
+  expect(noticeAhead(book, "vatPrepaid", "2027-06-30")).toBe(true);
 });

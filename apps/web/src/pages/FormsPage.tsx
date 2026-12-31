@@ -2,7 +2,7 @@ import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronRight, Copy, Download, ExternalLink, FileArchive, FileSpreadsheet, Plus, Printer } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
-import { type FormView, type Missing, businessFilings, businessForms, businessMaterials, calculatePersonal, materialPeriod, needsCheck, periodLabel, periodRange, personalForms, personalMaterials } from "@taxflow/tax-core";
+import { type FormView, type Missing, businessFilings, businessForms, businessMaterials, calculatePersonal, materialPeriod, needsCheck, noticeAhead, periodLabel, periodRange, personalForms, personalMaterials } from "@taxflow/tax-core";
 import { type Box, fileUrl, useBox } from "../lib/box";
 import { comma, won } from "../lib/format";
 import { Deadline } from "../ui/deadline";
@@ -351,7 +351,8 @@ export function FormsPage() {
     setStamp(String(Date.now()));
   }, [box]);
   if (!form) return <div className="page"><p className="nothing">이 기간에 해당하는 신고서가 없어요. <Link className="text-link" to="/settings">신고 기간 확인</Link></p><Downloads forms={forms} /></div>;
-  const fields = form.missing.filter(item => item.kind !== "review" && item.kind !== "upload");
+  const fields = form.missing.filter(item => item.kind !== "review" && item.kind !== "upload" &&
+    !(box.mode === "business" && item.kind === "answer" && box.business.answers[item.key as "vatPrepaid"] == null && noticeAhead(box.business, item.key, box.today)));
   // 부가세 신고 파일에는 업종코드가 꼭 필요하다. 신고할 때가 되면 설정까지 가지 않고 여기서 묻는다.
   if (form.id === "vat" && !box.shared && box.today > periodRange(box.business.period).end && !/^\d{6}$/.test(box.business.profile.industryCode.replace(/\D/g, "")))
     fields.push({ kind: "profile", key: "industryCode", label: "업종코드" });
