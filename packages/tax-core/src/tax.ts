@@ -1,7 +1,7 @@
 import type { AccountCode, Book, Entry, Period } from "./model";
 import { filingDay, periodRange, selectPeriod } from "./model";
 import { inPeriod, inYear } from "./ledger";
-import { SALES_INCLUDED } from "./sales";
+import { isIncluded, PAID_INVOICE } from "./sales";
 import { giftAdjustment, giftIncome } from "./gift";
 import { parseDate } from "./parse";
 import {
@@ -10,7 +10,7 @@ import {
   vatFilingCredit,
   bracketOf,
   cardIssueRule,
-  childCredit,
+  birthCredit, childCredit,
   incomeTaxOn,
   pensionCreditBase,
   yellowUmbrellaCap,
@@ -30,6 +30,7 @@ export function vatStatus(entry: Entry, book: Pick<Book, "answers" | "profile">)
 }
 
 export function eligiblePurchase(entry: Entry, book: Pick<Book, "answers" | "profile">): VatStatus {
+  if (isIncluded(entry)) return { ok: false, why: entry.check! };
   if (entry.check) return { ok: false, why: "원본 확인 전까지 계산에서 제외해요." };
   if (entry.direction === "sale") return { ok: false, why: "" };
   if (entry.use === "personal") return { ok: false, why: "개인 지출은 공제되지 않아요." };
@@ -108,7 +109,7 @@ function issueCredit(book: Book, slips: Entry[], limit: number, review: string[]
     return only(0);
   }
   const prior = year - 1;
-  const priorSales = book.entries.filter(e => e.direction === "sale" && e.date.startsWith(`${prior}-`) && e.check !== SALES_INCLUDED);
+  const priorSales = book.entries.filter(e => e.direction === "sale" && e.date.startsWith(`${prior}-`) && !isIncluded(e));
   const priorGifts = ([1, 2] as const).map(h => giftAdjustment(book, { year: prior, half: h }));
   if (priorSales.some(e => e.check || (isSlip(e) && (e.vat === 0 || mixedSlip(e)))) || priorGifts.some(g => g.review.length)) {
     review.push(`발행공제 보류: ${prior}년 매출·증여를 검토한 뒤 사업장별 공급가액 10억원 기준을 확인해 주세요.`);
@@ -126,7 +127,7 @@ function issueCredit(book: Book, slips: Entry[], limit: number, review: string[]
   if (half === 2) {
     const first = { year, half: 1 } as const;
     const { start, end } = periodRange(first);
-    const rows = book.entries.filter(e => e.date >= start && e.date <= end && e.check !== SALES_INCLUDED);
+    const rows = book.entries.filter(e => e.date >= start && e.date <= end && !isIncluded(e));
     if (rows.some(e => e.check || (e.direction === "sale" && isSlip(e) && mixedSlip(e))) || giftAdjustment(book, first).review.length) {
       review.push(`발행공제 보류: ${year}년 1기 미확정 거래를 검토하고 이미 사용한 공제액을 확인해 주세요.`);
       return only(0);
@@ -156,6 +157,9 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   const isAsset = (entry: Entry) => entry.account === "asset";
 
   const { review, ...gifts } = giftAdjustment(book, period);
+  const range = periodRange(period);
+  const paid = book.entries.filter(e => e.check === PAID_INVOICE && e.date >= range.start && e.date <= range.end).length;
+  if (paid) review.push(`세금계산서와 가게·금액이 같은 카드 결제 ${paid}건은 한 번만 셈했어요. 따로 산 거래라면 거래를 눌러 알려 주세요.`);
   const slips = sales.filter(isSlip);
   const taxableSlips = slips.filter(e => e.vat !== 0);
   if (slips.length !== taxableSlips.length) {
@@ -251,7 +255,7 @@ export interface IncomeReturn {
   /** 세율에서 빼는 누진공제 */
   minus: number;
   tax: number;
-  credits: { child: number; pensionAccount: number; pensionRate: number; standard: number; efile: number; total: number };
+  credits: { child: number; birth: number; marriage: number; pensionAccount: number; pensionRate: number; standard: number; efile: number; total: number };
   finalTax: number;
   prepaid: number;
   payable: number;
@@ -339,11 +343,17 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
     return used;
   };
   const child = take(childCredit(Math.min(answers.children ?? 0, people - 1), year));
+  // 출산·입양(소득세법 제59조의2③)과 혼인(조특법 제92조)은 종합소득이 있으면 사업자도 받는다.
+  const birth = take(birthCredit(answers.newborn ?? 0, year));
+  const claimed = answers.married === true && year >= 2024 && year <= 2026;
+  const taken = claimed && [2024, 2025, 2026].find(y => y !== year && book.pastAnswers?.[y]?.married);
+  if (taken) review.push(`혼인공제 보류: ${taken}년에도 선택했어요. 혼인신고한 해에만 남겨 주세요.`);
+  const marriage = take(claimed && !taken ? 500_000 : 0);
   const standard = take(70_000);
   const efile = answers.selfFiling === false ? 0 : take(incomeFilingCredit(year));
   // 소득세법 제61조③: 전체 공제 초과액만큼 연금계좌 공제를 받지 않은 것으로 본다.
   const pensionAccount = take(pensionCreditBase(answers.pensionSavings ?? 0, answers.retirementPension ?? 0) * Math.round(pensionRate * 100) / 100);
-  const credits = { child, pensionAccount, pensionRate, standard, efile, total: child + pensionAccount + standard + efile };
+  const credits = { child, birth, marriage, pensionAccount, pensionRate, standard, efile, total: child + birth + marriage + pensionAccount + standard + efile };
   const finalTax = tax - credits.total;
   const prepaid = answers.incomePrepaid ?? 0;
   return {

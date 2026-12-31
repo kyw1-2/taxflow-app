@@ -1,6 +1,6 @@
 import { cardUse, isSalesReport, salesTable, settlementWarning, type SalesInfo } from "./sales";
 import type { Direction, Evidence } from "./model";
-import { formatBizNo, isBizNo, parseDate, parseWon } from "./parse";
+import { bareDate, formatBizNo, isBizNo, parseDate, parseWon } from "./parse";
 
 export type Cell = string | number | Date | boolean | null | undefined;
 
@@ -53,6 +53,8 @@ type Column =
   | "card"
   | "deduct"
   | "status"
+  | "voidAmount"
+  | "voidDate"
   | "item"
   | "supplierNo"
   | "buyerNo"
@@ -63,23 +65,30 @@ const COLUMNS: [Column, RegExp][] = [
   ["buyerNo", /^공급받는자(사업자)?(등록)?번호$/],
   ["date", /^(작성일자|작성일|승인일시|승인일자|승인일|거래일시|거래일자|거래일|이용일시|이용일자|이용일|사용일시|사용일자|사용일|매출일자|매출일시|매입일시|매입일자|결제일시|결제일자|일자|날짜)$/],
   ["bizNo", /^(가맹점사업자|(가맹점|거래처)?(사업자등록번호|사업자번호|등록번호))$/],
-  ["merchant", /^(가맹점명?|가맹점상호|상호1?|공급사업자|이용가맹점\(매출표보기\)|상호명|상호\(법인명\)|이용하신곳|이용가맹점(명)?|사용처|거래처명?|업체명|이용처|내용|판매처)$/],
+  ["merchant", /^(가맹점명?|가맹점이름|가맹점상호|상호1?|공급사업자|이용가맹점\(매출표보기\)|상호명|상호\(법인명\)|이용하신곳|이용가맹점(명)?|사용처명?|거래처명?|업체명|이용처|내용|판매처)$/],
   ["supply", /^(공급가액|공급가|공급금액|과세금액)$/],
   ["vat", /^(세액|세금\(VAT\)|부가세|부가가치세|부가세액)$/],
   ["currency", /^(이용|거래|승인|현지|결제|사용|해외이용)?통화(코드|명|구분)?$/],
   ["won", /^(원화(환산|이용|결제|청구|승인)?(금액|액)?|((이용|승인|결제|청구|거래|사용)?금액|원화환산금액)\((원화?|KRW|₩)\)|KRW)$/i],
-  ["foreign", /^((외화|현지|해외|미화)(이용|승인)?(금액|액)|.*금액\(([A-Z]{3}|외화|현지통화|달러)\))$/i],
-  ["total", /^(합계금액|합계|총금액|총액|승인금액|이용금액|거래금액|사용금액|매출금액|결제금액|금액|이용금액\(원\)|승인금액\(원\)|매입금액|국내이용금액.*)$/],
+  ["foreign", /^((외화|현지|해외|미화)(이용|승인)?(금액|액)|.*금액\(((?:US)?[$€¥]|[A-Z]{3}|외화|현지통화|달러)\))$/i],
+  ["total", /^(합계금액|합계|총금액|총액|승인금액|이용금액|거래금액|사용금액|매출금액|결제금액|금액|이용액|사용액|결제액|승인액|이용금액\(원\)|승인금액\(원\)|매입금액|국내이용금액.*)$/],
   ["original", /^(원|당초)승인번호$/],
   ["approval", /^승인(번호|No\.?)$/i],
   ["card", /^(카드번호|이용카드|카드No\.?|카드)$/i],
   ["deduct", /^(공제여부결정|공제여부|공제구분|공제)$/],
-  ["status", /^(승인구분|거래구분|거래종류|거래상태|구분|상태|취소여부|매출구분|거래유형|승인상태)$/],
+  ["status", /^(승인구분|거래구분|거래종류|거래상태|구분|상태|취소여부|매출구분|거래유형|승인상태|승인여부|매입구분|매입상태|전표상태|결제상태|처리상태|취소상태|취소구분)$/],
+  ["voidAmount", /^(승인|부분|매출)?취소(금액|액)(\(원\))?$/],
+  ["voidDate", /^(승인|매출)?취소(일자|일시|일)$/],
   ["purpose", /^(용도|발행용도|발급용도|거래용도|용도구분)$/],
   ["item", /^(품목명?|업종|업종명|가맹점유형|비고|적요|메모)$/],
 ];
 
 const key = (cell: Cell) => String(cell ?? "").replace(/[\s\r\n]+/g, "").replace(/^[①-⑳]/, "");
+
+/** "이용일자/시간", "가맹점명(이용처)"처럼 덧붙인 설명을 뗀 제목. 괄호 안이 다른 나라 돈이면 떼지 않는다. */
+const plainTitle = (text: string) => text.replace(/\/(?:시간|시각)$/, "").replace(/\((?!(?:US)?[$€¥]|[A-Z]{3}\)|외화|현지|달러)[^)]*\)$/, "");
+const columnOf = (text: string) => COLUMNS.find(([, pattern]) => pattern.test(text)) ??
+  (plainTitle(text) === text ? undefined : COLUMNS.find(([, pattern]) => pattern.test(plainTitle(text))));
 
 interface Header {
   index: number;
@@ -94,7 +103,7 @@ function findHeader(rows: Cell[][]): Header | null {
     const columns = new Map<Column, number[]>();
     row.forEach((cell, column) => {
       const text = key(cell);
-      const hit = COLUMNS.find(([, pattern]) => pattern.test(text));
+      const hit = columnOf(text);
       if (hit) columns.set(hit[0], [...(columns.get(hit[0]) ?? []), column]);
     });
     const dates = columns.get("date");
@@ -160,7 +169,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
   const issues = new Set<string>();
   let explained = 0;
   function dateOf(cell: Cell) {
-    const text = String(cell ?? "").trim();
+    const text = bareDate(cell);
     const md = text.match(shortDate);
     if (!md) return parseDate(cell);
     if (years.size === 1) return parseDate([...years][0] + "." + md[1] + "." + md[3] + (md[4] ?? ""));
@@ -168,19 +177,20 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
     return null;
   }
   let skipped = 0;
+  const voids: { row: TableRow; amount: number; date: string; cancelled: boolean }[] = [];
   for (const row of body) {
     if (!row || row.every((cell) => key(cell) === "")) continue;
     const date = dateOf(at(row, "date"));
     if (!date) {
       if (!/합계|소계|총계/.test(row.map(key).join(""))) {
         skipped++;
-        if (shortDate.test(String(at(row, "date")).trim()) && years.size !== 1) explained++;
+        if (shortDate.test(bareDate(at(row, "date"))) && years.size !== 1) explained++;
       }
       continue;
     }
     const currency = key(at(row, "currency")).toUpperCase();
     const foreign = currency ? !/^(KRW|원화?|대한민국원|₩|410)$/.test(currency)
-      : !!key(at(row, "foreign")) || /해외(이용|사용|승인|거래)|외화내역/.test(label);
+      : !/^[-0.,]*$/.test(key(at(row, "foreign"))) || /해외(이용|사용|승인|거래)|외화내역/.test(label);
     const headerRow = rows[header.index]!;
     const billedWon = (columns.get("won") ?? []).every(i => /^결제금액/.test(key(headerRow[i])));
     const purchaseTotal = (columns.get("total") ?? []).some(i => key(headerRow[i]) === "이용금액");
@@ -222,7 +232,11 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
       return /^(미취소|취소아님|취소불가)$/.test(value) ? "" : value;
     }).join(" ");
     if (/거절|실패|한도초과/.test(status)) continue;
-    if (/취소|반품|환불/.test(status) && total > 0) {
+    // 원래 결제 줄에 취소금액이나 취소일만 덧붙이는 카드사가 있다. 결제와 취소를 두 줄로 나눠 적는다.
+    const voidDate = parseDate(at(row, "voidDate"));
+    const voided = total > 0 ? Math.abs(parseWon(at(row, "voidAmount")) ?? 0) || (voidDate ? total : 0) : 0;
+    const cancelled = /취소|반품|환불/.test(status);
+    if (cancelled && total > 0 && !voided) {
       supply = -supply;
       vat = -vat;
       total = -total;
@@ -278,6 +292,16 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
       vatBlocked: /불공제|선택불가|공제불가/.test(deduct) ? "홈택스에서 공제 대상이 아니라고 표시된 거래예요." : undefined,
       debit: isDebit || undefined,
     });
+    if (voided) voids.push({ row: result[result.length - 1]!, amount: Math.min(voided, total), date: voidDate && voidDate >= date ? voidDate : date, cancelled });
+  }
+  for (const { row, amount, date, cancelled } of voids) {
+    const vat = amount === row.total ? row.vat : Math.round(row.vat * amount / row.total);
+    const refund: TableRow = { ...row, date, supply: vat - amount, vat: vat && -vat, total: -amount, originalApprovalNo: row.approvalNo, partialRefund: amount < row.total || undefined };
+    // 취소 줄이 따로 있는 파일이면 원래 결제가 이미 한 줄 있다. 그때는 취소만 남긴다.
+    const paid = cancelled && result.some(other => other !== row && other.total === row.total && !!row.approvalNo &&
+      [row.approvalNo, row.originalApprovalNo].includes(other.approvalNo));
+    if (paid) Object.assign(row, refund);
+    else result.splice(result.indexOf(row) + 1, 0, refund);
   }
   if (!result.length && !issues.size) return null;
   reconcileCards(result);

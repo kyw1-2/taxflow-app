@@ -276,7 +276,9 @@ export function settlementWarning(label: string, header: string): TableResult | 
 export const SALES_OVERLAP = "같은 달의 다른 매출 자료에 들어 있을 수 있어요. 따로 판 돈이면 확인해 주세요.";
 export const SALES_INCLUDED = "다른 매출 자료에 이미 들어 있어 한 번만 셈했어요.";
 /** 겹치는 것이 분명해 뺀 줄은 사용자가 할 일이 아니다. */
-export const needsCheck = (row: { check?: string }) => !!row.check && row.check !== SALES_INCLUDED;
+export const PAID_INVOICE = "같은 곳의 세금계산서로 이미 넣은 금액이라 한 번만 셈했어요.";
+export const isIncluded = (row: { check?: string }) => row.check === SALES_INCLUDED || row.check === PAID_INVOICE;
+export const needsCheck = (row: { check?: string }) => !!row.check && !isIncluded(row);
 
 const priority: Record<SalesInfo["source"], number> = {
   "홈택스": 0, "여신금융협회": 1, "매출표": 2, "포스": 3, "토스페이먼츠": 5, "배달의민족": 5, "쿠팡이츠": 5, "스마트스토어": 5,

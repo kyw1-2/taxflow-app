@@ -4,7 +4,7 @@ import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promise
 import path from "node:path";
 import {
   type Book, type Entry, annualRange, businessForms, calculateVat, cardSlips, eligiblePurchase, exemptInvoices, groupInvoices, inScope,
-  type InvoiceParty, SALES_INCLUDED, periodRange, simpleVat, vatStatus,
+  type InvoiceParty, isIncluded, periodRange, simpleVat, vatStatus,
 } from "@taxflow/tax-core";
 import { DATA_DIR, REPO_ROOT, todayKst } from "./store";
 
@@ -91,7 +91,7 @@ export function efileBlock(book: Book, today = todayKst()): string | null {
   const key = `${book.period.year}-${general ? book.period.half : "simplified"}`;
   const due = [form.due, book.vatFilingDates?.[key] ?? ""].sort().at(-1)!;
   if (today > due) return `신고 기한(${day(due)})이 지났어요. 기한후신고는 가산세를 계산해야 해서 홈택스에서 직접 해 주세요.`;
-  const rows = book.entries.filter(entry => entry.date >= start && entry.date <= end && entry.use !== "personal" && entry.check !== SALES_INCLUDED);
+  const rows = book.entries.filter(entry => entry.date >= start && entry.date <= end && entry.use !== "personal" && !isIncluded(entry));
   // HEAD 17·18은 공란 허용. 세금계산서 표지와 계산서 제출자 레코드에만 별도 요건이 있다.
   const taxTable = rows.some(e => e.evidence === "tax_invoice");
   const invoiceTable = rows.some(e => e.evidence === "invoice" && e.direction === "purchase");

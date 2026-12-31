@@ -51,6 +51,7 @@ function ActionArea({ saving, box }: { saving: Saving; box: Box }) {
   if (action.type !== "answer") return null;
 
   if (action.key === "extra") return <button type="button" className="button" onClick={() => navigate("/settings#elder")}>해당하는 것 고르기</button>;
+  if (action.key === "life") return <button type="button" className="button" onClick={() => navigate("/settings#newborn")}>해당하는 것 고르기</button>;
   if (action.key.startsWith("item:")) {
     const category = action.key.slice(5) as DeductCategory;
     const now = box.personal.items.find((item) => item.source === "manual" && item.date.startsWith(String(box.personal.year)) && item.category === category)?.amount;

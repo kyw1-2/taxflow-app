@@ -86,6 +86,10 @@ function BusinessSettings() {
           <Count label="나와 공제받는 가족 중 장애인 · 중증환자" value={answers.disabled ?? null} onChange={(disabled) => answer({ disabled })} />
           <Choice label="배우자 없이 자녀 양육" value={answers.single == null ? null : String(answers.single)} options={YES} onChange={(value) => answer({ single: value === "true" })} />
           <Choice label="배우자가 있는 여성 · 가족을 부양하는 여성 세대주" value={answers.woman == null ? null : String(answers.woman)} options={YES} onChange={(value) => answer({ woman: value === "true" })} />
+          {period.year >= 2024 && period.year <= 2026 && <>
+            <Choice id="newborn" label={`${period.year}년에 태어나거나 입양한 아이`} value={answers.newborn == null ? null : String(answers.newborn)} options={[["0", "없음"], ["1", "첫째"], ["2", "둘째"], ["3", "셋째 이상"]]} onChange={(value) => answer({ newborn: Number(value) })} />
+            <Choice id="married" label={`${period.year}년 혼인신고 · 생애 첫 혼인공제`} value={answers.married == null ? null : String(answers.married)} options={YES} onChange={(value) => answer({ married: value === "true" })} />
+          </>}
           {MONEY.filter(({ key }) => general || key !== "vatPrepaid").map(({ key, label }) => <Field key={key} id={key} label={label} money value={answers[key] === null ? "" : comma(answers[key] as number)} onSave={(value) => act("PATCH", "/api/answers", { [key]: toNumber(value) })} />)}
           <Choice label="직접 전자신고 예정" value={String(answers.selfFiling !== false)} options={YES} onChange={(value) => answer({ selfFiling: value === "true" })} />
           {profile.taxpayer !== "exempt" && <Choice id="consumerFacing" label="카드 공제 대상 업종·직전 연도 공급가액 10억원 이하" value={answers.consumerFacing === null ? null : String(answers.consumerFacing)} options={YES} onChange={(value) => answer({ consumerFacing: value === "true" })} />}

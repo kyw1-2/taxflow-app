@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { randomBytes } from "node:crypto";
 import { constants, lstat, mkdir, open, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { type Book, type PersonalBook, createBook, createPersonalBook } from "@taxflow/tax-core";
+import { type Book, type PersonalBook, createBook, createPersonalBook, refreshLearned } from "@taxflow/tax-core";
 
 export const REPO_ROOT = process.env.TAXFLOW_ROOT
   ? path.resolve(process.env.TAXFLOW_ROOT)
@@ -111,6 +111,7 @@ async function readWorkspace(visitor: string | null): Promise<Workspace> {
   try {
     const parsed = JSON.parse(raw) as Workspace;
     if (parsed.version !== 2 || !Array.isArray(parsed.business?.docs) || !Array.isArray(parsed.personal?.docs)) throw new Error("unknown version");
+    refreshLearned(parsed.business);
     return parsed;
   } catch (error) {
     // 읽지 못한 장부를 덮어쓰지 않도록 옆으로 옮겨 둔다. 원본 파일도 cleanup이 남겨 둔다.

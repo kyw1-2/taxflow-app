@@ -138,7 +138,7 @@ const value = z.number().int().nonnegative().nullable();
 const yes = z.boolean().nullable();
 const businessAnswers = z.looseObject({
   simpleVatPaid: value, simpleIndustry: z.enum(["15", "20", "25", "30", "40"]), taxpayerChanged: z.boolean(),
-  selfFiling:yes,children:value,dependents:value,elder:value,disabled:value,single:yes,woman:yes,pensionSavings:value,retirementPension:value,
+  selfFiling:yes,children:value,dependents:value,elder:value,disabled:value,single:yes,woman:yes,newborn:value,married:yes,pensionSavings:value,retirementPension:value,
   yellowUmbrella:value,nationalPension:value,healthInsurance:value,incomePrepaid:value,vatPrepaid:value,
   consumerFacing:yes,vehicle:z.enum(["passenger","deductible"]).nullable(),
 }).partial();

@@ -175,6 +175,9 @@ export interface Answers {
   disabled?: number | null;
   single?: boolean | null;
   woman?: boolean | null;
+  /** 올해 태어나거나 입양한 아이가 몇째인지, 올해 혼인신고했는지 */
+  newborn?: number | null;
+  married?: boolean | null;
   pensionSavings: number | null;
   retirementPension: number | null;
   yellowUmbrella: number | null;

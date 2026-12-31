@@ -119,10 +119,10 @@ export function amountsIn(line: string): number[] {
 
 const LABELS = {
   total:
-    /합계금액|총합계|합계|총액|총금액|결제금액|결제대상금액|승인금액|받을금액|받은금액|판매금액|판매합계|거래금액|청구금액|이용금액|사용금액|매출금액|납부금액|총결제|TOTAL/i,
+    /합계금액|총합계|합계|총액|총금액|결제금액|결제대상금액|승인금액|받을금액|받은금액|판매금액|판매합계|거래금액|청구금액|이용금액|사용금액|매출금액|납부금액|총결제|TOTAL|^일?금(?=[\d,]+원)/i,
   supply:
     /공급가액|공급가|과세물품가액|과세물품|과세금액|과세매출|과세공급|부가세과세|과세합계|물품가액|순매출/,
-  vat: /부가가치세|부가세(?!과세)|세액|VAT|V\.A\.T/i,
+  vat: /부가가치세|부가세(?!과세)|세액|VAT|V\.A\.T|^세금(?!계산서|포함)/i,
   free: /면세물품|면세금액|면세매출|면세합계|비과세/,
   tip: /봉사료/,
 };
@@ -161,6 +161,8 @@ function sliceAfter(line: string, label: RegExp): string {
   return end >= map.length ? "" : line.slice(map[end]);
 }
 
+export const FOREIGN_RECEIPT = "외화로 적힌 영수증이에요. 원화 금액이 나오는 카드 이용내역을 올려 주세요.";
+
 interface Money {
   supply: number;
   vat: number;
@@ -196,6 +198,15 @@ export function reconcileMoney(lines: string[]): Money {
   const vat = labelled(lines, LABELS.vat, /포함|합계금액/);
   const free = labelled(lines, LABELS.free) ?? 0;
   const tip = labelled(lines, LABELS.tip) ?? 0;
+  // 카드 전표는 '판매금액 + 부가세 + 봉사료 = 합계'로 찍힌다. 판매금액을 또 하나의 합계로 보지 않는다.
+  if (supply === null && vat !== null && vat > 0) {
+    const totalLine = (line: string) => LABELS.total.test(compact(line)) && !ignoreTotal.test(compact(line));
+    const amountOf = (line: string) => totalLine(line) ? amountsIn(sliceAfter(line, LABELS.total)) : [];
+    const [low, high, more] = [...new Set(lines.flatMap(amountOf))].sort((a, b) => a - b);
+    if (low && high && more === undefined && low + vat + free + tip === high) {
+      return reconcileMoney(lines.map((line) => amountOf(line)[0] === low ? `공급가액 ${low}` : line));
+    }
+  }
   const every = lines.filter((line) => !/번호|카드No|포인트|마일리지|잔액|거스름|전화|TEL|일시|일자|단말/i.test(compact(line)))
     .flatMap(amountsIn).filter((value) => value >= 100);
   const conflict = "공급가액·부가세와 합계가 맞지 않아요. 원본과 비교해 주세요.";
@@ -247,7 +258,7 @@ export function reconcileMoney(lines: string[]): Money {
 const NAME_LABEL =
   /(?:가맹점명|가맹점|상호명|상호|업체명|매장명|점포명|판매자|업소명|사업장명|요양기관명칭|요양기관명|의료기관명)\s*[:)\]]?\s*(.+)$/;
 const NOT_NAME =
-  /영수증|매출전표|신용카드|체크카드|현금|승인|전표|고객용|가맹점용|재발행|사업자|대표|주소|전화|TEL|일시|날짜|금액|합계|단말|카드|주문|테이블|환영|감사|\bNO\b|번호|^[^\p{L}]*$|^\d/iu;
+  /^일?금\s*[\d,]|영수증|귀하|귀중|매출전표|신용카드|체크카드|현금|승인|전표|고객용|가맹점용|재발행|사업자|대표|주소|전화|TEL|일시|날짜|금액|합계|단말|카드|주문|테이블|환영|감사|\bNO\b|번호|^[^\p{L}]*$|^\d/iu;
 
 function cleanName(raw: string): string {
   return raw
@@ -606,6 +617,7 @@ export function extractDocument(pages: string[][]): Extraction {
   const taxYear = years.size === 1 ? [...years][0] : undefined;
   const money: Money =
     lines.length > 0 ? reconcileMoney(lines) : { supply: 0, vat: 0, total: 0, check: "글자를 찾지 못했어요." };
+  if (!money.total && /(?:\$|€|£)\s?\d|\d\s?(?:USD|EUR|JPY)|(?:USD|EUR|JPY)\s?\d/i.test(text)) money.check = FOREIGN_RECEIPT;
   const personalCash = /소득공제/.test(packed) && !/지출증빙/.test(packed);
   const evidence: Evidence =
     type === "card_receipt"

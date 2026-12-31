@@ -7,7 +7,7 @@ import {
   type DeductCategory, type DeductItem, type Doc, type Entry, type Pay,
   ACCOUNTS, DEDUCT_CATEGORIES, DEDUCT_LABEL, DOC_LABEL, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, itemLabel, itemStatus, unconfirmedCulture, vatStatus,
   giftDecision, GIFT_SOURCE, RENTAL_CASE,
-  isSaleOverlap, needsCheck, REFUND_CHECK, SALES_INCLUDED,
+  isIncluded, isSaleOverlap, needsCheck, PAID_INVOICE, REFUND_CHECK, SALES_INCLUDED,
 } from "@taxflow/tax-core";
 import { useUpload } from "../lib/upload";
 import { useBox, useUndo } from "../lib/box";
@@ -252,6 +252,7 @@ function EntrySheet({ entry, onClose, remaining }: { entry: Entry; onClose: () =
       <p className="sheet-amount">{won(entry.total)}</p>
       <p className="note">{entry.check === SALES_INCLUDED && inHomeCash(entry, homeCashMonths(book.entries))
         ? `${monthOf(entry.date)} 홈택스 현금영수증 합계에 들어 있어 다시 더하지 않았어요.` : entry.check ?? entry.reason}</p>
+      {entry.check === PAID_INVOICE && <button type="button" className="button weak" onClick={() => void patch({ confirm: true })}>따로 산 거래예요</button>}
       {!sale && (
         <>
           <Segmented label="누가 쓴 돈인가요" value={entry.use === "ask" ? null : entry.use} onChange={(use) => void patch({ use })} options={[{ value: "business", label: "업무용" }, { value: "personal", label: "개인용" }]} />
@@ -261,7 +262,7 @@ function EntrySheet({ entry, onClose, remaining }: { entry: Entry; onClose: () =
               {EXPENSE_ACCOUNTS.map((code) => <option key={code} value={code}>{ACCOUNTS[code].label}</option>)}
             </select>
           </label>
-          {status && <p className={clsx("vat-line", status.ok && "ok")}>
+          {status && !isIncluded(entry) && <p className={clsx("vat-line", status.ok && "ok")}>
             {otherYear ? <Link className="text-link" to="/settings#period">다른 연도예요. 신고 연도 변경</Link> : status.ok ? `매입세액 ${won(entry.vat)} 공제 추정` : status.why}
             {!otherYear && status.why.startsWith("차 종류") && <Link className="text-link" to="/settings#vehicle"> 차 종류 고르기</Link>}
           </p>}
@@ -497,7 +498,7 @@ const EntryRow = memo(function EntryRow({ entry, year, inCash, deductible, choos
   const when = entry.dateMissing ? "날짜 미확인" : entry.sales?.month ? "월 합계" : day(entry.date);
   const label = entry.use === "personal" ? "개인용" : sale && entry.sales ? saleMethod(entry) : ACCOUNTS[entry.account].label;
   return <li>
-    <button type="button" className={entry.check === SALES_INCLUDED ? "off" : undefined} onClick={() => choose(entry)}>
+    <button type="button" className={isIncluded(entry) ? "off" : undefined} onClick={() => choose(entry)}>
       <Tile look={entry.use === "personal" ? PERSONAL_USE : ACCOUNT_LOOK[entry.account]} />
       <span className="row-main"><b>{entry.merchant}</b><span>{when} · {label}</span></span>
       <span className="row-side">

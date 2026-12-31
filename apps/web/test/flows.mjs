@@ -1509,6 +1509,20 @@ export async function smooth({ page, base, state, seed, today, api, look }) {
   const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
   assert.equal(await date.inputValue(), yesterday);
   assert.ok((await api("/api/state")).business.entries.some(e => e.manual && e.total === 31_000 && e.date === yesterday));
-  await page.goto(`${base}/settings`);
+
+  // 세금계산서를 받고 카드로 낸 거래는 한 번만 세고, 따로 산 것이면 바로 되살린다.
+  const { PAID_INVOICE } = await import("@taxflow/tax-core");
+  const source = state.business.entries.find(e => e.direction === "purchase" && !e.check);
+  state.business.entries.push({ ...source, id: "paid", date: yesterday, merchant: "합성 전자", merchantNo: "", sources: undefined, evidence: "card", check: PAID_INVOICE });
+  await seed();
+  await page.goto(`${base}/files`);
+  await page.getByRole("button", { name: /합성 전자/ }).filter({ hasText: "이미 포함" }).click();
+  await look("paid-invoice");
+  await page.getByRole("button", { name: "따로 산 거래예요" }).click();
+  await page.getByRole("button", { name: "따로 산 거래예요" }).waitFor({ state: "detached" });
+  assert.equal((await api("/api/state")).business.entries.find(e => e.id === "paid").check, undefined);
+
+  await page.goto(`${base}/settings#newborn`);
+  await page.getByLabel(/태어나거나 입양한 아이/).selectOption({ label: "첫째" }).catch(() => page.getByRole("button", { name: "첫째" }).click());
   await look("settings-money");
 }

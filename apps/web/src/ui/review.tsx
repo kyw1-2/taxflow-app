@@ -7,6 +7,7 @@ function businessTarget(note: string, changed: boolean): Target | undefined {
   if (/^등록증의 업종/.test(note)) return ["/#questions", "업종 고르기"];
   if (/^업종마다/.test(note)) return ["/settings#bizType", "업태·종목 확인"];
   if (/^개업일|^납부 면제.*개업일/.test(note)) return ["/settings#openDate", "개업일 확인"];
+  if (/^혼인공제/.test(note)) return ["/settings#married", "혼인신고 연도 확인"];
   if (/^상반기 세금계산서가|^납부 면제예요/.test(note)) return ["/forms/vat-simple#vatPrepaid", "7월 세액 확인"];
   if (/^정기 확정신고|^전자신고 공제|확정신고 · 전자신고/.test(note)) return ["/settings#filingDate", "신고일 확인"];
   if (/^카드·현금영수증 발행|^발행공제 보류: 부가가치세법/.test(note)) return ["/settings#consumerFacing", "카드 공제 대상 확인"];
@@ -14,7 +15,7 @@ function businessTarget(note: string, changed: boolean): Target | undefined {
   if (/^해당 연도의 간이과세/.test(note)) return ["/settings#taxpayer", "과세 유형 확인"];
   if (/^확인 중인 거래/.test(note)) return ["/files?show=review", "확인할 거래 보기"];
   if (/^세금계산서 매출|^면세·영세율|^세액이 0원|^발행공제 보류: 카드/.test(note)) return ["/files?show=sale", "매출 확인"];
-  if (/^취소 내역|^계산서의 전자|^전자·종이|^발행공제|^재고 사용| · /.test(note)) return ["/files", "거래·증빙 확인"];
+  if (/^취소 내역|^세금계산서와 가게|^계산서의 전자|^전자·종이|^발행공제|^재고 사용| · /.test(note)) return ["/files", "거래·증빙 확인"];
 }
 
 function personalTarget(note: string, annualPay: boolean): Target | undefined {

@@ -1,3 +1,5 @@
+import { brandKey } from "./accounts";
+
 export const won = (value: number) => `${Math.round(value).toLocaleString("ko-KR")}원`;
 /** 만원으로 떨어지는 금액은 "900만원"처럼 짧게 쓴다. */
 export const short = (value: number) => (value >= 10_000 && value % 10_000 === 0 ? `${(value / 10_000).toLocaleString("ko-KR")}만원` : won(value));
@@ -9,7 +11,7 @@ export function parseWon(raw: unknown): number | null {
   const text = String(raw ?? "").trim().normalize("NFKC");
   const wrapped = text.startsWith("(") && text.endsWith(")");
   const match = (wrapped ? text.slice(1, -1) : text).trim()
-    .match(/^([+−△▲-]?)\s*₩?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.0{1,2})?\s*원?$/);
+    .match(/^([+−△▲-]?)\s*(?:₩|KRW)?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.0{1,2})?\s*(?:원|KRW)?$/i);
   if (!match || (wrapped && match[1])) return null;
   const value = Number(match[2]!.replace(/,/g, ""));
   if (!Number.isSafeInteger(value)) return null;
@@ -22,6 +24,13 @@ export function isRealDate(year: number, month: number, day: number): boolean {
   if (month < 1 || month > 12 || day < 1) return false;
   return day <= new Date(Date.UTC(year, month, 0)).getUTCDate();
 }
+
+/** 카드사마다 날짜 뒤에 붙이는 요일, 마침표, 시각을 뗀다: "2026-07-01(수) 오후 3:20", "20260701152030" */
+export const bareDate = (raw: unknown) => String(raw ?? "").trim()
+  .replace(/\s*(?:\([월화수목금토일](?:요일)?\)|(?<=\s)[월화수목금토일]요일)/, "")
+  .replace(/^(20\d{6})\s?(?:[01]\d|2[0-3])[0-5]\d(?:[0-5]\d)?$/, "$1")
+  .replace(/[ T]+(?:(?:오전|오후|AM|PM)\s*)?(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?$/i, "")
+  .replace(/^(\d{2,4}\s*\.\s*\d{1,2}\s*\.\s*\d{1,2})\s*\.$/, "$1");
 
 /** 셀 하나에서 날짜를 읽는다. 엑셀 날짜 일련번호와 20260701 형식도 받는다. */
 export function parseDate(raw: unknown): string | null {
@@ -38,7 +47,7 @@ export function parseDate(raw: unknown): string | null {
     }
   }
   // 표 셀은 본문처럼 날짜 하나를 임의 선택하지 않는다. 범위·승인번호·잘못된 시각을 제외한다.
-  const date = text.replace(/[ T]+(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?$/, "");
+  const date = bareDate(text);
   if (!/^(?:20\d{6}|(?:20\d\d|\d\d)\s*(?:([./-])\s*\d{1,2}\s*\1\s*\d{1,2}|년\s*\d{1,2}\s*월\s*\d{1,2}\s*일))$/.test(date)) return null;
   return findDates(date)[0] ?? null;
 }
@@ -89,10 +98,14 @@ export function findBizNos(text: string): string[] {
 
 /** 지점명·법인 표기를 떼어 같은 가게를 한 이름으로 묶는다. */
 export function merchantKey(name: string): string {
+  const brand = brandKey(name);
+  if (brand) return brand;
   return name
     .toLowerCase()
     .replace(/\(주\)|㈜|주식회사|\(유\)|유한회사/g, "")
+    // 띄어 쓴 '강남점'만 지점으로 본다. 붙여 쓴 '중국음식점'까지 자르면 다른 가게와 섞인다.
+    .replace(/(?<=\S.*)\s+(?!\S*(?:음식|전문|할인|백화|면세|편의|정육|수리|제과|문구|안경)점$)\S{1,8}점\s*$/u, "")
     .replace(/[^\p{L}\p{N}]/gu, "")
-    .replace(/(?<=.{2})(\d+호?점|[가-힣]{1,6}점)$/u, "")
+    .replace(/(?<=.{2})\d+호?점$/u, "")
     .replace(/\d{3,}$/u, "");
 }

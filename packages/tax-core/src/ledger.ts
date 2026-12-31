@@ -1,5 +1,6 @@
-import { isSalesReport, reconcileSales, SALES_INCLUDED, SALES_OVERLAP } from "./sales";
+import { isIncluded, isSalesReport, PAID_INVOICE, reconcileSales, SALES_OVERLAP } from "./sales";
 import { ACCOUNTS, classify, isVatExcludedMerchant } from "./accounts";
+import { FOREIGN_RECEIPT } from "./extract";
 import type { Extraction } from "./extract";
 import type { AccountCode, Book, Doc, DocField, Entry, Evidence, Period, Profile, Use } from "./model";
 import { filingDay, DOC_LABEL, updateProfile, vatKey, defaultPeriod, periodOf, periodRange, selectPeriod } from "./model";
@@ -41,7 +42,7 @@ interface Draft {
 
 const missingSaleVat = "매출 세액이 비어 있어요. 과세 여부와 부가세를 확인해 주세요.";
 
-const overlapping = (check?: string) => check === SALES_OVERLAP || check === SALES_INCLUDED;
+const overlapping = (check?: string) => check === SALES_OVERLAP || isIncluded({ check });
 
 function grossSale(book: Book, e: Entry) {
   // 결제 합계만 적힌 자료는 부가가치세법 제29조⑦에 따라 부가세가 포함된 금액으로 보고 직접 적은 판 돈과 똑같이 나눈다.
@@ -120,7 +121,49 @@ export function isSame(a: Entry, b: Entry): boolean {
   if (a.merchantNo && b.merchantNo) return digits(a.merchantNo) === digits(b.merchantNo);
   const x = merchantKey(a.merchant);
   const y = merchantKey(b.merchant);
-  return x === y || (x.length >= 2 && y.length >= 2 && (x.includes(y) || y.includes(x)));
+  return x === y || (x.length >= 2 && y.length >= 2 && (x.includes(y) || y.includes(x))) || (a.direction === "purchase" && oneLetterOff(x, y));
+}
+
+/** 사진에서 한 글자를 잘못 읽은 이름. 짧은 이름은 한 글자만 달라도 다른 가게다. */
+function oneLetterOff(x: string, y: string) {
+  if (Math.min(x.length, y.length) < 5 || Math.abs(x.length - y.length) > 1) return false;
+  let i = 0;
+  while (i < x.length && x[i] === y[i]) i += 1;
+  return x.slice(i + (x.length >= y.length ? 1 : 0)) === y.slice(i + (y.length >= x.length ? 1 : 0));
+}
+
+const dayGap = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 86_400_000;
+
+/** 승인일과 매입일처럼 자료마다 날짜가 며칠 달라도 승인번호와 금액이 같으면 같은 결제다. */
+const sameApproval = (a: Entry, b: Entry) => a.direction === "purchase" && b.direction === "purchase" && a.evidence === "card" && b.evidence === "card" &&
+  !!a.approvalNo && !!b.approvalNo && digits(a.approvalNo).length >= 6 && approvalKey(a.approvalNo) === approvalKey(b.approvalNo) &&
+  a.total === b.total && sameCard(a.cardNo, b.cardNo) && dayGap(a.date, b.date) <= 7 && !a.dateMissing && !b.dateMissing;
+
+const sameShop = (a: Entry, b: Entry) => a.merchantNo && b.merchantNo ? digits(a.merchantNo) === digits(b.merchantNo)
+  : merchantKey(a.merchant).length >= 2 && merchantKey(a.merchant) === merchantKey(b.merchant);
+
+/** 세금계산서를 받고 카드로 낸 거래는 자료가 두 장이다. 비용과 매입세액을 두 번 넣지 않게 카드 쪽을 뺀다. */
+function reconcilePurchases(entries: Entry[]) {
+  const ready = entries.filter(e => e.direction === "purchase" && !e.check && e.use !== "personal");
+  const invoices = ready.filter(e => ["tax_invoice", "invoice"].includes(e.evidence) && e.total > 0);
+  if (!invoices.length) return;
+  const cards = new Map<number, Entry[]>();
+  for (const e of ready) if (["card", "cash_receipt"].includes(e.evidence)) cards.set(e.total, [...(cards.get(e.total) ?? []), e]);
+  for (const invoice of invoices.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))) {
+    const refunds = (cards.get(-invoice.total) ?? []).filter(e => sameShop(e, invoice));
+    const paid = (cards.get(invoice.total) ?? []).filter(e => !e.check && !e.separateSale && sameShop(e, invoice) && dayGap(e.date, invoice.date) <= 31 &&
+      !refunds.some(r => r.date >= e.date)).sort((a, b) => dayGap(a.date, invoice.date) - dayGap(b.date, invoice.date))[0];
+    if (paid) paid.check = PAID_INVOICE;
+  }
+}
+
+/** 이름을 묶는 규칙이 바뀌어도 사용자가 고른 분류를 이어 쓴다. */
+export function refreshLearned(book: Book) {
+  for (const e of book.entries) {
+    if (!e.edited || e.direction !== "purchase" || e.use === "ask" || e.check || !e.reason.startsWith("직접 고른")) continue;
+    const key = learnedKey(e);
+    if (key) book.learned[key] ??= { account: e.account, use: e.use };
+  }
 }
 
 const CONFLICT = "같은 거래의 원본마다 공급가액이나 부가세가 달라요. 연결된 원본을 모두 대조해 주세요.";
@@ -187,6 +230,7 @@ export function reconcileLedger(book: Book) {
   };
   match();
   reconcileSales(book.entries);
+  reconcilePurchases(book.entries);
   settleManual(book);
   // 입력 순서에 따라 마지막 한 줄만 빠지지 않도록 같은 해·방향·부호의 거래를 함께 대조한다.
   const sums = new Map<string, number>();
@@ -222,11 +266,14 @@ export function addEntries(book: Book, entries: Entry[]): AddResult {
     if (!before.has(group)) before.set(group, []);
     before.get(group)!.push(row);
   }
+  const approved = new Map<string, Entry[]>();
+  for (const row of book.entries) if (row.approvalNo) approved.set(approvalKey(row.approvalNo), [...(approved.get(approvalKey(row.approvalNo)) ?? []), row]);
   const matched = new Set<string>();
   for (const entry of entries) {
+    const fresh = (other: Entry) => !matched.has(other.id) && !other.docIds.some(id => entry.docIds.includes(id));
     // 한 파일 안의 같은 금액 두 건은 실제로 두 번 산 것일 수 있어 이전 자료하고만 비교한다.
-    const twin = before.get(key(entry))?.find(other => !matched.has(other.id) &&
-      !other.docIds.some(id => entry.docIds.includes(id)) && isSame(other, entry));
+    const twin = before.get(key(entry))?.find(other => fresh(other) && isSame(other, entry)) ??
+      (entry.approvalNo ? approved.get(approvalKey(entry.approvalNo))?.find(other => fresh(other) && sameApproval(other, entry)) : undefined);
     if (twin) {
       matched.add(twin.id);
       rowIds.push(twin.id);
@@ -359,7 +406,7 @@ export function ingestExtraction(book: Book, found: Extraction, docId: string, t
     case "health_statement": return answer("healthInsurance", "건강보험료");
     case "vat_notice": return answer("vatPrepaid", "이미 고지된 부가세");
     case "income_notice": return answer("incomePrepaid", "중간예납 세액");
-    case "unknown": return failed(found, "세금 자료로 보이지 않아요. 글자가 또렷한 사진으로 다시 올려 주세요.");
+    case "unknown": return failed(found, found.check === FOREIGN_RECEIPT ? FOREIGN_RECEIPT : "세금 자료로 보이지 않아요. 글자가 또렷한 사진으로 다시 올려 주세요.");
     case "wage_statement":
     case "year_end_bundle":
       return failed(found, `${label}은 개인용 자료예요. 위에서 '개인'으로 바꿔서 올려 주세요.`);
@@ -493,7 +540,7 @@ export function patchEntry(book: Book, id: string, patch: EntryPatch): { entry: 
     if (!confirm && !Object.keys(fields).length) return { entry, also: 0 };
   }
   if (entry.gift && patch.gift === undefined && Object.keys(fields).length) entry.gift.deducted = false;
-  if (entry.manual || entry.sales || entry.direction === "sale") {
+  if (entry.manual || entry.sales || entry.direction === "sale" || overlapping(entry.check) || entry.separateSale) {
     const changed = ["date","direction","evidence","supply","vat"].some(key => key in fields &&
       fields[key as keyof typeof fields] !== entry[key as keyof Entry]);
     if (entry.sales && confirm && entry.check === REFUND_CHECK) entry.sales = { ...entry.sales, refundConfirmed: true };

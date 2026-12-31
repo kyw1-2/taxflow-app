@@ -166,7 +166,7 @@ export async function renderExcel(workspace: Workspace): Promise<{ name: string;
   const excluded = business.entries.filter(e => e.check && (e.dateMissing || e.date.startsWith(year)));
   const line = (e: typeof excluded[number]) => [e.dateMissing ? "날짜 미상" : e.date, e.direction === "sale" ? "매출" : "매입", e.merchant, e.total, e.check!, sources(e)];
   pending(excluded.filter(needsCheck).map(line));
-  pending(excluded.filter(e => !needsCheck(e)).map(line), "겹쳐서 한 번만 센 매출");
+  pending(excluded.filter(e => !needsCheck(e)).map(line), "겹쳐서 한 번만 센 거래");
   const { start, end } = periodRange(business.period);
   const gifts = business.entries.filter(e => e.gift?.date.startsWith(year));
   if (gifts.length) sheet(book, "재고 사용·증여", [["발생일", 16, DATE], ["원본 파일 이름", 32], ["시가 근거", 36], ["공급가액", 16, MONEY], ["매출세액", 16, MONEY], ["총수입 산입", 16, MONEY], ["판정", 74], ["출처", 62], ...(vat ? [["부가세 기간", 18]] as [string, number][] : [])],

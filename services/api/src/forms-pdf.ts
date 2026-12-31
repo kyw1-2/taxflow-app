@@ -572,6 +572,11 @@ async function income(book: Book, { add }: Draft): Promise<void> {
     four.text(309, 415, Math.min(answers.children ?? 0, r.deductions.people - 1), { align: "center" });
     four.money(679, 415, r.credits.child);
   }
+  if (r.credits.birth) {
+    four.text(309, 435, "1", { align: "center" });
+    four.money(679, 435, r.credits.birth);
+  }
+  if (r.credits.marriage) four.money(679, 908, r.credits.marriage);
   const saving = Math.min(answers.pensionSavings ?? 0, 6_000_000);
   const retirement = Math.min(answers.retirementPension ?? 0, 9_000_000 - saving);
   const savingCredit = Math.min(r.credits.pensionAccount, Math.floor(saving * r.credits.pensionRate));

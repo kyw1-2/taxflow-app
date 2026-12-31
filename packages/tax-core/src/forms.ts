@@ -388,6 +388,8 @@ export function businessForms(book: Book): FormView[] {
       { no: "22", label: "세율", text: `${Math.round(income.rate * 100)}%` },
       { no: "23", label: "산출세액", amount: income.tax, strong: true },
       { no: "", label: "자녀 세액공제", amount: credits.child },
+      { no: "", label: "출산·입양 세액공제", amount: credits.birth },
+      { no: "", label: "혼인 세액공제", amount: credits.marriage },
       { no: "", label: "연금계좌 세액공제", amount: credits.pensionAccount },
       { no: "", label: "표준 세액공제", amount: credits.standard },
       { no: "", label: "전자신고 공제", amount: credits.efile },

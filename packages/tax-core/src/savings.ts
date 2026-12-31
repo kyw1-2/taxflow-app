@@ -338,6 +338,19 @@ export function buildSavings(book: Book, today: string): Saving[] {
       });
     }
 
+    if (year >= 2024 && year <= 2026 && answers.newborn == null && answers.married == null) {
+      list.push({
+        id: "life-event",
+        title: `${year}년에 결혼하거나 아이가 태어났나요?`,
+        why: "혼인신고한 해에 50만원, 태어나거나 입양한 아이는 첫째 30만원, 둘째 50만원, 셋째부터 70만원을 세금에서 빼 줘요.",
+        amount: null,
+        state: "check",
+        action: { type: "answer", key: "life" },
+        steps: ["혼인공제는 평생 한 번이고, 부부가 각자 받을 수 있어요."],
+        basis: [basis(INCOME, "제59조의2"), basis(SPECIAL, "제92조")],
+      });
+    }
+
     if ([answers.elder, answers.disabled, answers.single, answers.woman].every(value => value == null)) {
       list.push({
         id: "family-extra",

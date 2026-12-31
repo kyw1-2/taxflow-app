@@ -1,6 +1,8 @@
 import type { BundleCategory, Extraction } from "./extract";
 import { nextId } from "./ledger";
 import { DOC_LABEL, type Doc, type DocField } from "./model";
+import { REFUND_CHECK } from "./table";
+import { namesAnotherShop } from "./accounts";
 import { merchantKey, short, won } from "./parse";
 import {
   BASIC_DEDUCTION,
@@ -388,14 +390,15 @@ const methodOf = (evidence: string, debit?: boolean): PayMethod | null =>
 export function classifyPersonal(name: string, evidence: string, debit?: boolean, date?: string | null): Pick<DeductItem, "category" | "pay" | "reason" | "sportsCandidate"> {
   const pay = methodOf(evidence, debit);
   const blocked = name.match(NOT_COUNTED)?.[0];
-  if (blocked) return { category: "none", pay: null, reason: `'${blocked}'은 공제에서 빠지는 지출이에요.` };
-  if (pay && SPORTS.test(name)) {
+  if (blocked && !namesAnotherShop(name, blocked)) return { category: "none", pay: null, reason: `'${blocked}'은 공제에서 빠지는 지출이에요.` };
+  const sports = pay && name.match(SPORTS)?.[0];
+  if (sports && !namesAnotherShop(name, sports)) {
     return { category: "usage", pay, sportsCandidate: true, reason: date && date < SPORTS_START
       ? "2025년 7월 1일 전 체육시설 지출은 일반 결제로 계산해요." : sportsReview };
   }
   for (const rule of RULES) {
     const hit = name.match(rule.words)?.[0];
-    if (!hit) continue;
+    if (!hit || namesAnotherShop(name, hit)) continue;
     const special = rule.category === "market" || rule.category === "transit" || rule.category === "culture";
     if (special && !pay) break;
     return { category: rule.category, pay, reason: `'${hit}' → ${DEDUCT_LABEL[rule.category]}` };
@@ -644,7 +647,9 @@ export const itemLabel = (item: Pick<DeductItem, "category" | "pay">) =>
 
 /** 카드 내역 파일은 줄마다 넣지 않고 공제 종류별 합계로 묶는다. */
 export function ingestPersonalTable(book: PersonalBook, table: TableResult, docId: string): PersonalIngest {
-  const pending = table.rows.find((row) => row.check);
+  // 원래 결제가 다른 파일에 있는 취소도 쓴 돈에서 뺀다. 한 줄 때문에 파일 전체를 돌려보내지 않는다.
+  const loose = table.rows.filter((row) => row.check === REFUND_CHECK && row.date.startsWith(String(book.year))).length;
+  const pending = table.rows.find((row) => row.check && row.check !== REFUND_CHECK);
   if (pending || table.skipped) return failDoc("table", `${pending?.check ?? `읽지 못한 행이 ${table.skipped}건 있어요.`} 표 전체를 반영하지 않았어요. 원본을 고쳐 다시 올려 주세요.`);
   const groups = new Map<string, DeductItem & { count: number }>();
   let count = 0;
@@ -667,7 +672,7 @@ export function ingestPersonalTable(book: PersonalBook, table: TableResult, docI
   if (items.length === 0) return failDoc("table", `${book.year}년에 쓴 내역이 없어요.`);
   book.items.push(...items);
   return {
-    doc: okDoc("table", `${book.year}년 지출 ${count}건을 공제 종류별로 나눴어요.`, items.map((item) => ({ label: itemLabel(item), value: won(item.amount) })), items.length),
+    doc: okDoc("table", `${book.year}년 지출 ${count}건을 공제 종류별로 나눴어요.${loose ? ` 원래 결제를 못 찾은 취소 ${loose}건도 뺐어요.` : ""}`, items.map((item) => ({ label: itemLabel(item), value: won(item.amount) })), items.length),
     itemIds: items.map((item) => item.id),
   };
 }
