@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Link, useLocation } from "react-router-dom";
 import clsx from "clsx";
-import { calculatePersonal, freelanceTaxName, incomeDue, personalQuestions, personalSavings, yearPays } from "@taxflow/tax-core";
+import { calculatePersonal, freelanceTaxName, incomeDue, personalQuestions, personalSavings, settledRefund, yearPays } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { personalYears, won } from "../lib/format";
 import { Rolling } from "../ui/base";
@@ -62,6 +62,7 @@ export function PersonalHome() {
   const open = savings.filter((saving) => saving.state !== "done");
   const done = savings.filter((saving) => saving.state === "done");
   const may = result.filing === "income_tax";
+  const settled = settledRefund(book, result, today), left = settled?.amount ?? null;
   const back = result.refund >= 0;
   const multipleJobs = yearPays(book).filter(p => p.kind === "yearly").length > 1;
   const mixed = result.freelance > 0 && result.gross > 0;
@@ -81,13 +82,19 @@ export function PersonalHome() {
         <p>{yearPicker} {may ? "종합소득세" : "연말정산"}</p>
         {result.ready ? (
           <>
-            <h1><small>{pending && "확인 전 자료 제외 · "}{result.paidUnknown ? "예상 1년 소득세" : back ? "예상 환급액" : "예상 추가 납부액"}</small><b><Rolling value={result.paidUnknown ? result.finalTax : Math.abs(result.refund)} /></b>원</h1>
-            {result.paidUnknown && <p className="hero-note">월급에서 이미 뗀 세금을 빼기 전이에요. <Link className="text-link" to="/settings#withheld">뗀 세금 적기</Link></p>}
+            <h1><small>{pending && "확인 전 자료 제외 · "}{left !== null ? "더 돌려받을 소득세" : result.paidUnknown ? "예상 1년 소득세" : back ? "예상 환급액" : "예상 추가 납부액"}</small><b><Rolling value={left ?? (result.paidUnknown ? result.finalTax : Math.abs(result.refund))} /></b>원</h1>
+            {result.paidUnknown && left === null && <p className="hero-note">월급에서 이미 뗀 세금을 빼기 전이에요. <Link className="text-link" to="/settings#withheld">뗀 세금 적기</Link></p>}
             <ReviewNotice />
             <p className="hero-due">
-              {may ? <><Left date={incomeDue(result.year)} today={today} /><Deadline date={incomeDue(result.year)} kind="income" /></> : `${result.year + 1}년 1~2월 회사 연말정산 기준`}
+              {settled ? settled.stage === "file" ? <><Left date={settled.due} today={today} /><Deadline date={settled.due} kind="settled" /></>
+                : settled.stage === "wait" ? "5월에 홈택스에서 직접 신고해요" : <Deadline date={settled.due} kind="settled" />
+                : may ? <><Left date={incomeDue(result.year)} today={today} /><Deadline date={incomeDue(result.year)} kind="income" /></> : `${result.year + 1}년 1~2월 회사 연말정산 기준`}
               <span>지방소득세는 따로예요</span>
             </p>
+            {settled && <p className="hero-note">{left === null
+              ? <>회사 연말정산에서 이미 돌려받은 돈이 섞여 있어요. 원천징수영수증의 결정세액을 적으면 더 돌려받을 돈만 보여 드려요. <Link className="text-link" to="/files">급여 자료 확인</Link></>
+              : left ? "회사 연말정산에서 빠진 공제가 있어요. 홈택스에서 직접 신고하면 돌려받아요."
+              : "지금 자료로는 회사가 정한 세금보다 줄어들지 않아요. 빠뜨린 영수증이 있으면 올려 주세요."}</p>}
             {may && back && result.refund > 0 && today > incomeDue(result.year) && !book.answers.lateFiling && <p className="hero-note">아직 신고하지 않았다면 기한이 지나도 환급 신고를 할 수 있어요.</p>}
             {result.freelanceGuess && <p className="hero-note">{freelanceTaxName(result.year, book.answers.freelanceCode)} 수입은 통장에 받은 돈으로 어림했어요. 신고하려면 사업소득 원천징수영수증을 올려 주세요.</p>}
             {result.payMonths < 12 && <p className="hero-note">급여 {result.payMonths}개월치를 1년으로 환산했어요. <Link className="text-link" to="/settings#gross">실제 연봉 입력</Link></p>}

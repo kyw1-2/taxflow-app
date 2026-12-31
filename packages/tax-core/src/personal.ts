@@ -790,6 +790,23 @@ function freelanceNet({ answers }: PersonalBook, documented: boolean): number {
   return !documented && (answers.job === "freelancer" || answers.job === "both") ? answers.freelanceNet ?? 0 : 0;
 }
 
+/** 회사 연말정산이 끝난 뒤 빠뜨린 공제를 직접 돌려받는 길.
+ * 5월은 종합소득세 근로소득 정기신고, 그 뒤 5년은 경정청구다(국세기본법 제45조의2). */
+export interface SettledRefund {
+  stage: "wait" | "file" | "claim";
+  due: string;
+  /** 회사가 확정한 세금보다 줄어드는 소득세. 결정세액을 모르면 null */
+  amount: number | null;
+}
+
+export function settledRefund(book: PersonalBook, result: PersonalReturn, today: string): SettledRefund | null {
+  const next = book.year + 1, may = incomeDue(book.year), last = `${next + 5}-03-10`;
+  if (result.filing !== "year_end" || today < `${next}-03-01` || today > last) return null;
+  const [pay, ...more] = yearPays(book).filter(row => row.kind === "yearly");
+  const amount = result.ready && !more.length && pay?.settledTax !== undefined ? Math.max(0, pay.settledTax - result.finalTax) : null;
+  return { stage: today < `${next}-05-01` ? "wait" : today <= may ? "file" : "claim", due: today <= may ? may : last, amount };
+}
+
 export function calculatePersonal(book: PersonalBook): PersonalReturn {
   const special = compute(book, true);
   // 특별공제를 하나도 안 받고 표준세액공제(13만원)를 받는 편이 나으면 자동으로 고른다.

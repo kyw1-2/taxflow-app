@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { bundleHint, businessFilings, businessMaterialScope, changeProfile, createBook, createDemoBook, createPersonalBook, lastYearIncomeDue, lateSales, noticeAhead, selectPeriod, settlePeriod } from "../index";
+import { bundleHint, businessFilings, businessMaterialScope, changeProfile, createBook, calculatePersonal, createDemoBook, createDemoPersonal, createPersonalBook, personalForms, settledRefund, lastYearIncomeDue, lateSales, noticeAhead, selectPeriod, settlePeriod } from "../index";
 
 const ids = (type: "general" | "simplified" | "exempt", today: string) => {
   const book = createDemoBook("2026-12-31");
@@ -105,4 +105,23 @@ test("5월 31일이 주말이면 다음 영업일까지 지난해 종합소득�
   expect(createPersonalBook("2026-06-01").year).toBe(2025);
   expect(createPersonalBook("2026-06-02").year).toBe(2026);
   expect(createPersonalBook("2027-06-01").year).toBe(2027);
+});
+
+test("회사 연말정산이 끝나면 더 돌려받을 돈과 직접 신고하는 길을 보여 준다", () => {
+  const book = createDemoPersonal("2026-12-31");
+  const result = calculatePersonal(book);
+  expect(result.filing).toBe("year_end");
+  expect(settledRefund(book, result, "2027-02-28")).toBeNull();
+  // 결정세액을 모르면 회사에서 이미 받은 환급을 또 받을 돈처럼 말하지 않는다.
+  expect(settledRefund(book, result, "2027-03-01")).toEqual({ stage: "wait", due: "2027-05-31", amount: null });
+  book.pays[0]!.settledTax = result.finalTax + 120_000;
+  expect(settledRefund(book, result, "2027-05-01")).toEqual({ stage: "file", due: "2027-05-31", amount: 120_000 });
+  expect(settledRefund(book, result, "2027-06-01")).toEqual({ stage: "claim", due: "2032-03-10", amount: 120_000 });
+  expect(settledRefund(book, result, "2032-03-11")).toBeNull();
+  const [form] = personalForms(book, "2027-05-10");
+  expect(form).toMatchObject({ id: "deduction", settled: "file", due: "2027-05-31", result: { label: "더 돌려받을 소득세", amount: 120_000 } });
+  expect(form!.notes.join()).not.toContain("회사마다 내는 날");
+  expect(personalForms(book, "2027-02-10")[0]).toMatchObject({ due: "2027-02-10", result: { label: expect.not.stringContaining("더 돌려받을") } });
+  book.pays[0]!.settledTax = result.finalTax - 1;
+  expect(settledRefund(book, result, "2027-05-01")!.amount).toBe(0);
 });

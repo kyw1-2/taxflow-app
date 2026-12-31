@@ -945,15 +945,16 @@ const ZOOM: Record<FormId, number> = {
 export async function renderAllForms(workspace: Workspace): Promise<{ name: string; bytes: Uint8Array } | null> {
   if (!workspace.mode) return null;
   const personal = workspace.mode === "personal";
-  const forms = (personal ? personalForms(workspace.personal) : businessForms(workspace.business)).filter(form => !form.estimateOnly);
+  const today = todayKst();
+  const forms = (personal ? personalForms(workspace.personal, today) : businessForms(workspace.business)).filter(form => !form.estimateOnly);
   if (!forms.length) return null;
   const { year, half } = workspace.business.period;
   const name = `${personal ? `${workspace.personal.year}년` : workspace.business.profile.taxpayer === "general" ? `${year}년 ${half}기` : `${year}년`} 신고서 모두`;
-  return renderPages(workspace, forms, name, todayKst());
+  return renderPages(workspace, forms, name, today);
 }
 
 export async function renderForm(id: FormId, workspace: Workspace, today = todayKst()): Promise<{ name: string; bytes: Uint8Array }> {
-  const forms = workspace.mode === "personal" ? personalForms(workspace.personal) : workspace.mode === "business" ? businessForms(workspace.business) : [];
+  const forms = workspace.mode === "personal" ? personalForms(workspace.personal, today) : workspace.mode === "business" ? businessForms(workspace.business) : [];
   const form = forms.find(item => item.id === id && !item.estimateOnly);
   if (!form) {
     throw Object.assign(new Error("현재 장부에 맞는 신고서가 아니에요."), { statusCode: 400 });

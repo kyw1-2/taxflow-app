@@ -126,7 +126,7 @@ export async function renderExcel(workspace: Workspace): Promise<{ name: string;
     if (rows.length) sheet(book, title, [["날짜", 16, DATE], ["종류", 12], ["어디서", 28], ["확인할 금액", 20, MONEY], ["이유", 64], ["원본 파일 이름", 32]], rows);
   };
   if (workspace.mode === "personal") {
-    const forms = personalForms(personal);
+    const forms = personalForms(personal, today);
     exportForms(forms);
     const pays = yearPays(personal);
     const yearly = pays.some(p => p.kind === "yearly");

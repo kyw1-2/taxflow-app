@@ -223,22 +223,27 @@ const routes: Record<string, [string, string]> = {
   deduction: ["편리한 연말정산 → 공제신고서 작성 → 회사에 제출", `${guide}2305&cntntsId=7706`],
 };
 
+/** 회사 연말정산이 끝난 뒤 근로자가 직접 고치는 길. 국세청 보도참고자료 2026-05-14 */
+const settledRoute = (stage: NonNullable<FormView["settled"]>): [string, string] => [
+  `${incomePath} 신고 → 근로소득 신고 → ${stage === "claim" ? "경정청구" : "정기신고"}`, `${nts}na/ntt/selectNttInfo.do?nttSn=1351098`];
+
 /** 신고 파일로 올릴 수 있는 서식에서는 직접 적는 길을 숫자 표 바로 위에 둔다. */
 function FilingPath({ form, hasFile }: { form: FormView; hasFile: boolean }) {
   if (form.estimateOnly) return null;
-  const route = routes[form.id];
+  const route = form.settled ? settledRoute(form.settled) : routes[form.id];
   if (!route) return <p className="note">{form.where}</p>;
   return <><p className="filing-path">
-    <b>홈택스</b> → {route[0]}{form.id === "deduction" && " (회사에서 간편제출을 쓰는 경우)"}{" "}
+    <b>홈택스</b> → {route[0]}{form.id === "deduction" && !form.settled && " (회사에서 간편제출을 쓰는 경우)"}{" "}
     <a className="text-link" href={route[1]} target="_blank" rel="noreferrer">국세청 안내</a>
   </p>
   <a className="button weak" href="https://hometax.go.kr" target="_blank" rel="noreferrer">홈택스 열기<ExternalLink size={18} aria-hidden /></a>
-  {form.id !== "deduction" && <p className="note">{hasFile ? "아래 숫자를 복사해 홈택스 칸에 붙여 넣으세요." : "홈택스는 PDF를 신고서로 받지 않아요. 아래 숫자를 복사해 홈택스 칸에 붙여 넣으세요."}</p>}</>;
+  {form.settled ? <p className="note">{form.settled === "wait" && "5월 1일부터 신고할 수 있어요. "}회사가 낸 연말정산 내역을 불러온 뒤, 아래에서 달라진 공제만 고치세요.</p>
+    : form.id !== "deduction" && <p className="note">{hasFile ? "아래 숫자를 복사해 홈택스 칸에 붙여 넣으세요." : "홈택스는 PDF를 신고서로 받지 않아요. 아래 숫자를 복사해 홈택스 칸에 붙여 넣으세요."}</p>}</>;
 }
 
 function Detail({ forms, form, stamp, blanks, hasReport }: { forms: FormView[]; form: FormView; stamp: string; blanks: Missing[]; hasReport: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const kind = deadlineKind(form.id);
+  const kind = form.settled ? "settled" : deadlineKind(form.id);
   const pending = form.missing.find(item => item.key === "ocr");
   const { box } = useBox();
   const url = fileUrl(box, `/api/forms/${form.id}.pdf`);
@@ -335,7 +340,7 @@ export function FormsPage() {
   const { report } = useUpload();
   const { id } = useParams();
   const forms = useMemo(() => {
-    if (box.mode === "personal") return personalForms(box.personal);
+    if (box.mode === "personal") return personalForms(box.personal, box.today);
     const list = businessForms(box.business);
     if (box.business.profile.taxpayer === "general") return list;
     // 간편장부 등 첨부 서식보다 홈에서 본 신고서를 먼저 연다.

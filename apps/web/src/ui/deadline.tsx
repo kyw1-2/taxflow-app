@@ -2,12 +2,13 @@ import { CalendarPlus } from "lucide-react";
 import { daysUntil, type Filing } from "@taxflow/tax-core";
 import { day, dday } from "../lib/format";
 
-const events: Record<Filing["id"] | "deduction", string> = {
+const events: Record<Filing["id"] | "deduction" | "settled", string> = {
   vat: "부가세 신고 마감",
   "vat-simple": "간이과세자 부가세 신고 마감",
   "exempt-status": "사업장현황신고 마감",
   income: "종합소득세 신고 마감",
   deduction: "연말정산 회사 제출일 확인",
+  settled: "빠뜨린 공제 돌려받기 마감",
 };
 
 /** 마감까지 남은 날. 일주일 안이면 빨갛게 보인다. */

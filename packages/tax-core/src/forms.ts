@@ -5,7 +5,7 @@ import { inPeriod, inYear } from "./ledger";
 import { needsCheck } from "./sales";
 import type { Book, Entry } from "./model";
 import { periodLabel, periodRange } from "./model";
-import { type PersonalBook, bundleIndex, calculatePersonal, itemStatus, personalQuestions } from "./personal";
+import { type PersonalBook, type SettledRefund, bundleIndex, calculatePersonal, itemStatus, personalQuestions, settledRefund } from "./personal";
 import { won } from "./parse";
 import { calculateIncome, calculateVat, incomeDue, vatDue, vatStatus } from "./tax";
 
@@ -48,6 +48,8 @@ export interface FormView {
   /** 어디에 내는지 */
   where: string;
   due: string;
+  /** 회사 연말정산이 끝나 근로자가 홈택스에서 직접 고치는 때 */
+  settled?: SettledRefund["stage"];
   result: { label: string; amount: number } | null;
   lines: FormLine[];
   missing: Missing[];
@@ -424,8 +426,8 @@ export function businessForms(book: Book): FormView[] {
   return forms;
 }
 
-export function personalForms(book: PersonalBook): FormView[] {
-  const result = calculatePersonal(book);
+export function personalForms(book: PersonalBook, today?: string): FormView[] {
+  const result = calculatePersonal(book), settled = today ? settledRefund(book, result, today) : null;
   const { sums, credits, deductions, year } = result;
   const { person } = book;
   const pending = [...book.pays, ...book.items].filter((item) => item.check && (item.dateMissing || item.date.startsWith(`${year}-`))).length;
@@ -468,18 +470,19 @@ export function personalForms(book: PersonalBook): FormView[] {
       id: "deduction",
       title: "소득·세액 공제신고서",
       official: "소득세법 시행규칙 별지 제37호서식(1)",
-      where: "회사에 내거나 홈택스 편리한 연말정산에 입력",
-      due: `${year + 1}-02-10`,
-      result: result.ready ? refund : null,
+      where: settled ? "홈택스 → 세금신고 → 종합소득세 신고 → 근로소득 신고" : "회사에 내거나 홈택스 편리한 연말정산에 입력",
+      due: settled?.due ?? `${year + 1}-02-10`,
+      ...(settled && { settled: settled.stage }),
+      result: settled && settled.amount !== null ? { label: "더 돌려받을 소득세", amount: settled.amount } : result.ready ? refund : null,
       lines: keep(itemLines),
       missing: open,
       notes: [
         ...reviews,
         "기본·추가공제와 자녀·출산·혼인 공제는 신고서 첫 쪽에 금액 대신 인원이나 표시로 들어가요.",
-        ...(credits.standard ? ["표준세액공제를 적용했어요. 특별공제 대신 표준공제를 선택했는지 회사에 알려 주세요."] : []),
+        ...(credits.standard ? [`표준세액공제를 적용했어요. ${settled ? "홈택스에서도 표준공제를 골라 주세요." : "특별공제 대신 표준공제를 선택했는지 회사에 알려 주세요."}`] : []),
         ...(of("pensionSavings") || of("retirementPension") || of("housingSavings") ? ["저축 명세서에는 금융회사와 계좌별 금액을 직접 적어 주세요."] : []),
         ...(of("rent") ? ["월세 명세서에는 계약별 주소와 지급액을 직접 적어 주세요."] : []),
-        "회사마다 내는 날이 달라요. 보통 1월 말~2월 초예요.",
+        ...(settled ? [] : ["회사마다 내는 날이 달라요. 보통 1월 말~2월 초예요."]),
         "주민등록번호는 출력한 뒤 직접 적어 주세요. 업로드 원본에는 남아 있어요.",
       ],
     }];
