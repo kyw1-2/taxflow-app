@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { buildSavings } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { SavingGroups, SavingList } from "../ui/savings";
-import { UploadReportCard } from "../ui/upload";
+import { UploadHero, UploadReportCard } from "../ui/upload";
 
 export function SavingsPage() {
   const { box } = useBox();
@@ -24,12 +24,14 @@ export function SavingsPage() {
       <header className="page-head">
         <h1>{taxpayer === "general" ? "세금" : "소득세"} 줄이는 방법</h1>
         {taxpayer === "simplified" && <p>간이과세자는 영수증에 적힌 부가세를 그대로 빼지 않아요. 업무용 지출은 소득세를 줄일 수 있어요.</p>}
-        <p>여러 공제를 함께 받으면 예상 금액의 합보다 적을 수 있어요.</p>
+        {open.length > 1 && <p>여러 공제를 함께 받으면 예상 금액의 합보다 적을 수 있어요.</p>}
       </header>
       <UploadReportCard />
       {open.length > 0
         ? <SavingGroups key={first} savings={open} openFirst={first} />
-        : <p className="nothing">지금 더 할 일은 없어요. 자료를 올리면 새로 찾아 드려요.</p>}
+        : box.business.entries.length === 0
+          ? <UploadHero title="사업 자료 올리기" hint="쓴 돈과 판 돈을 보고 줄일 수 있는 세금을 찾아 드려요." />
+          : <p className="nothing">지금 더 할 일은 없어요. 자료를 올리면 새로 찾아 드려요.</p>}
       {done.length > 0 && <section className="card"><h2>계산에 넣은 항목</h2><SavingList savings={done} /></section>}
     </div>
   );

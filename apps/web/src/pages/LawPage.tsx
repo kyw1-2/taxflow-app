@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ExternalLink, Search } from "lucide-react";
 import { toast } from "sonner";
-import { call } from "../lib/box";
+import { call, useBox } from "../lib/box";
 import { ArticleSheet, articleTitle, Marked } from "../ui/savings";
 
 interface Law { documentTitle: string; key: string; heading: string; snippet: string }
@@ -9,9 +9,14 @@ interface Answer { id: string; title: string; docNo: string; registeredAt: strin
 
 interface Found { law: Law[]; qa: Answer[]; legal?: string }
 
-const EXAMPLES = ["접대비", "차량 유지비", "월세 세액공제", "인적공제", "간이영수증", "노란우산"];
+// 개인과 사업자가 찾는 말이 다르다. 시험(law-search.test.ts)에서 모두 맞는 조문을 찾는다.
+const EXAMPLES = {
+  personal: ["월세 세액공제", "의료비 세액공제", "신용카드 소득공제", "교육비 세액공제", "연금저축", "부모님 공제"],
+  business: ["접대비", "차량 유지비", "월세 세액공제", "인적공제", "간이영수증", "노란우산"],
+};
 
 export function LawPage() {
+  const mode = useBox().box.mode === "personal" ? "personal" : "business";
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<Found | null>(null);
   const [open, setOpen] = useState<Law | null>(null);
@@ -28,13 +33,13 @@ export function LawPage() {
     <div className="page">
       <header className="page-head"><h1>세법 조문과 국세청 답변 찾기</h1></header>
       <form className="inline-form law-search" onSubmit={event => { event.preventDefault(); search(query); }} role="search">
-        <label className="search"><Search size={20} aria-hidden /><input type="search" aria-label="찾을 말" placeholder="예: 접대비 매입세액" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+        <label className="search"><Search size={20} aria-hidden /><input type="search" aria-label="찾을 말" placeholder={mode === "personal" ? "예: 안경 의료비" : "예: 접대비 매입세액"} value={query} onChange={(event) => setQuery(event.target.value)} /></label>
         <button className="button" type="submit">찾기</button>
       </form>
       {found?.legal && !none && <p role="status">법에 적힌 말로 바꿔 찾았어요: {found.legal}</p>}
       {none && <p role="status">‘{asked}’에 맞는 내용이 없어요. 낱말을 줄이거나 아래 말로 찾아 보세요.</p>}
       {(!found || none) && <div className="chips wrap" role="group" aria-label="자주 찾는 말">
-        {EXAMPLES.map(text => <button type="button" className="chip" key={text} onClick={() => search(text)}>{text}</button>)}
+        {EXAMPLES[mode].map(text => <button type="button" className="chip" key={text} onClick={() => search(text)}>{text}</button>)}
       </div>}
       {found && found.law.length > 0 && (
         <section className="card">

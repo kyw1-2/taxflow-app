@@ -470,7 +470,7 @@ function Entries() {
   const extra = source ? "선택한 파일" : show === "simple_receipt" ? "간이영수증" : show === "asset" ? "장비·비품" : null;
   return (
     <>
-      <div className="filters">
+      {book.entries.length > 0 && <div className="filters">
         <div className="find">
           <label className="search"><Search size={20} aria-hidden /><input type="search" aria-label="거래 찾기" placeholder="거래처, 분류, 금액" value={query} onChange={(event) => { setQuery(event.target.value); setLimit(STEP); }} /></label>
           {monthList.length > 1 && <select className="year" aria-label="볼 달" value={only} onChange={(event) => { setMonth(event.target.value); setLimit(STEP); }}>
@@ -484,7 +484,7 @@ function Entries() {
             <button key={item.value} type="button" className="chip" aria-pressed={!source && show === item.value} onClick={() => { setLimit(STEP); setParams(item.value === "all" ? {} : { show: item.value }, { replace: true }); }}>{item.label}{item.value === "review" && reviews > 0 && <b className="count">{reviews}</b>}</button>
           ))}
         </div>
-      </div>
+      </div>}
       {list.length === 0 && (book.entries.length === 0 ? <p className="nothing">아직 거래가 없어요. 영수증을 올려 주세요.</p>
         : <div className="nothing">
           <p>{word ? `‘${query.trim()}’에 맞는 거래가 없어요.` : show === "review" && !source ? "확인할 거래가 없어요." : "여기에 맞는 거래가 없어요."}</p>
