@@ -760,6 +760,8 @@ export interface PersonalReturn {
   /** 양수면 돌려받을 소득세, 음수면 더 낼 소득세 */
   refund: number;
   ready: boolean;
+  /** 월급에서 뗀 소득세를 아직 모른다. refund는 한 푼도 안 냈다고 본 값이라 ‘더 낼 세금’으로 보여 주면 안 된다. */
+  paidUnknown: boolean;
 }
 
 export function calculatePersonal(book: PersonalBook): PersonalReturn {
@@ -993,6 +995,7 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
     extras, loans: { lease, mortgage },
     base, rate, minus, tax, reduction, credits, bases, pensionRate, rentRate, finalTax, withheld,
     refund: withheld - finalTax, ready: gross > 0 || freelance > 0,
+    paidUnknown: gross > 0 && !wages.length && answers.withheld == null,
   };
 }
 
@@ -1028,7 +1031,7 @@ export function personalQuestions(book: PersonalBook, result = calculatePersonal
   });
   const wage = answers.job === "employee" || answers.job === "both" || hasWage;
   ask(wage && !hasWage, { key: "gross", type: "money", title: `${year}년 세전 연봉은 얼마예요?`, detail: "급여명세서나 원천징수영수증을 올리면 자동으로 채워져요." });
-  ask(result.gross > 0 && !pays.some((pay) => pay.kind !== "freelance"), { key: "withheld", type: "money", title: `${year}년 월급에서 뗀 소득세는요?`, detail: "급여명세서 '소득세'를 1년치 더한 금액이에요. 모르면 0으로 두세요." });
+  ask(result.gross > 0 && !pays.some((pay) => pay.kind !== "freelance"), { key: "withheld", type: "money", title: `${year}년 월급에서 뗀 소득세는요?`, detail: "급여명세서 '소득세'를 1년치 더한 금액이에요. 적으면 돌려받거나 더 낼 돈이 나와요." });
   ask(hasFree && result.simpleOk, {
     key: "freelanceCode", type: "choice", title: "어떤 일을 하세요?", detail: "직업마다 자동으로 인정되는 비용이 달라요.",
     options: FREELANCE_CODES.map((item) => ({ label: item.label, value: item.code })),

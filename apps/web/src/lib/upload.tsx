@@ -65,7 +65,10 @@ async function droppedFiles(transfer: DataTransfer) {
 /** 좋아진 만큼. 예시 자료를 보던 중이면 비교할 값이 없다. */
 function gainOf(before: Box, after: Box): number {
   if (after.mode === "personal") {
-    return before.personal.demo || before.personal.year !== after.personal.year ? 0 : calculatePersonal(after.personal).refund - calculatePersonal(before.personal).refund;
+    if (before.personal.demo || before.personal.year !== after.personal.year) return 0;
+    // 소득이나 이미 낸 세금을 새로 안 것은 절세가 아니다. 같은 소득에서 줄어든 세금만 센다.
+    const [old, now] = [calculatePersonal(before.personal), calculatePersonal(after.personal)];
+    return old.ready && old.gross === now.gross && old.freelance === now.freelance ? old.finalTax - now.finalTax : 0;
   }
   if (before.business.profile.taxpayer !== "general" || after.business.profile.taxpayer !== "general") return 0;
   const { period } = after.business;

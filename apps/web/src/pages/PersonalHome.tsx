@@ -80,7 +80,8 @@ export function PersonalHome() {
         <p>{yearPicker} {may ? "종합소득세" : "연말정산"}</p>
         {result.ready ? (
           <>
-            <h1><small>{pending && "확인 전 자료 제외 · "}{back ? "예상 환급액" : "예상 추가 납부액"}</small><b><Rolling value={Math.abs(result.refund)} /></b>원</h1>
+            <h1><small>{pending && "확인 전 자료 제외 · "}{result.paidUnknown ? "예상 1년 소득세" : back ? "예상 환급액" : "예상 추가 납부액"}</small><b><Rolling value={result.paidUnknown ? result.finalTax : Math.abs(result.refund)} /></b>원</h1>
+            {result.paidUnknown && <p className="hero-note">월급에서 이미 뗀 세금을 빼기 전이에요. <Link className="text-link" to="/settings#withheld">뗀 세금 적기</Link></p>}
             <ReviewNotice />
             <p className="hero-due">
               {may ? <><Left date={incomeDue(result.year)} today={today} /><Deadline date={incomeDue(result.year)} kind="income" /></> : `${result.year + 1}년 1~2월 회사 연말정산 기준`}
