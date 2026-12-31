@@ -413,6 +413,11 @@ const sportsReview = "체육시설은 일반 결제로 계산했어요. 지정 �
 /** 카드로 내도 카드공제에서 빠지는 지출 (조특법 시행령 제121조의2 제6항) */
 const NOT_COUNTED = /보험료|국세|지방세|세무서|구청|시청|전기(?:요금|료)|한국전력|수도|도시가스|가스료|전화료|인터넷이용료|통신|SK텔레콤|SKT|\bKT\b|LG\s?U|관리비|하이패스|도로공사|도로통행료|상품권|면세점|자동차판매|(?:유치원|어린이집|학교|대학원|대학)\s*(?:등록금|수업료|입학금|보육비|공납금)/i;
 
+/** 어린 자녀 것이면 카드공제와 교육비 공제를 함께 받는 학원 (소득세법 제59조의4③1호). 어른이 다니는 곳은 뺀다. */
+const ACADEMY = /학원|교습소|태권도|합기도|검도|발레|피아노|음악교실|미술교실|체육관/;
+const GROWN_UP = /운전|자동차|공무원|고시|편입|취업|간호|요리|미용|컴퓨터|성인/;
+const isAcademy = (name: string) => ACADEMY.test(name) && !GROWN_UP.test(name);
+
 const methodOf = (evidence: string, debit?: boolean): PayMethod | null =>
   evidence === "card" ? (debit ? "debit" : "card") : evidence.startsWith("cash_receipt") ? "cash" : null;
 
@@ -688,9 +693,10 @@ export function ingestPersonalTable(book: PersonalBook, table: TableResult, docI
     count += 1;
     const picked = classifyPersonal(`${row.merchant} ${row.hint}`, row.evidence, row.debit, row.date);
     // 상호별 자격과 지급일이 다르므로 체육시설 후보는 한 행씩 원본과 대조한다.
-    const key = picked.sportsCandidate ? `sports:${count}` : `${picked.category}:${picked.pay}`;
+    const academy = picked.category === "usage" && isAcademy(row.merchant);
+    const key = picked.sportsCandidate ? `sports:${count}` : `${picked.category}:${picked.pay}${academy ? ":academy" : ""}`;
     const group = groups.get(key) ?? {
-      id: nextId("i"), docIds: [docId], ...picked, date: row.date, name: picked.sportsCandidate ? row.merchant : "", amount: 0, source: "receipt" as const, count: 0,
+      id: nextId("i"), docIds: [docId], ...picked, date: row.date, name: picked.sportsCandidate ? row.merchant : academy ? "학원비" : "", amount: 0, source: "receipt" as const, count: 0,
     };
     group.amount += row.total;
     if (!Number.isSafeInteger(group.amount)) return failDoc("table", "개인 지출 합계가 계산 범위를 넘었어요. 금액과 단위를 확인해 주세요.");
@@ -698,7 +704,8 @@ export function ingestPersonalTable(book: PersonalBook, table: TableResult, docI
     if (row.date > group.date) group.date = row.date;
     groups.set(key, group);
   }
-  const items = [...groups.values()].map(({ count, ...item }) => ({ ...item, name: item.name || `${table.rows.every((row) => row.bank) ? "통장 이체" : "카드 내역"} ${count}건` }));
+  const items = [...groups.values()].map(({ count, ...item }) => ({ ...item,
+    name: item.sportsCandidate ? item.name : `${item.name || (table.rows.every((row) => row.bank) ? "통장 이체" : "카드 내역")} ${count}건` }));
   if (items.length === 0) return failDoc("table", `${book.year}년에 쓴 내역이 없어요.`);
   book.items.push(...items);
   return {
@@ -1138,7 +1145,7 @@ export function personalQuestions(book: PersonalBook, result = calculatePersonal
   // 금액이 들어온 뒤에만 묻는다. 표준공제와 한도는 실제 계산과 같은 방법으로 비교한다.
   const housing = answers.noHouse === null && result.gross > 0 && !!(result.sums.rent || result.sums.housingSavings || result.sums.leaseLoan)
     && calculatePersonal({ ...book, answers: { ...answers, noHouse: true } }).finalTax < result.finalTax;
-  ask(housing, { key: "noHouse", type: "choice", title: "집이 없는 세대의 세대주인가요?", detail: "월세, 전세대출, 주택청약 공제를 받을 수 있는지 확인해요.", options: yesNo("네", "아니요") });
+  ask(housing, { key: "noHouse", type: "choice", title: "집이 없는 세대의 세대주인가요?", detail: `월세, 전세대출, 주택청약 공제를 받을 수 있는지 확인해요.${book.year >= 2026 ? " 월세는 다른 시·군·구에 따로 사는 세대주의 배우자도 돼요." : ""}`, options: yesNo("네", "아니요") });
   ask(result.gross > 0 && (result.sums.mortgage ?? 0) > 0 && result.finalTax > 0, {
     key: "mortgage", type: "choice", title: "주택담보대출은 어떤 조건인가요?", detail: "살고 있는 집 한 채를 사면서 빌린 돈만 돼요. 은행 앱의 대출 정보에서 상환기간, 금리, 갚는 방법을 확인해 주세요.",
     options: [
@@ -1233,8 +1240,21 @@ export function personalSavings(book: PersonalBook, today: string): Saving[] {
       push({
         id: "rent", title: "월세 사시나요?", why: `낸 월세의 ${Math.round(result.rentRate * 100)}%를 돌려받아요. 금액은 월 50만원으로 어림했어요.`,
         amount: gain((copy) => { copy.answers.noHouse = true; addItem("rent", 6_000_000)(copy); }), state: "check", action: { type: "answer", key: "item:rent" },
-        steps: ["임대차계약서, 이체 내역, 주민등록등본이 필요해요.", "전입신고가 되어 있어야 해요. 집주인 동의는 필요 없어요."],
+        steps: ["임대차계약서, 이체 내역, 주민등록등본이 필요해요.", "전입신고가 되어 있어야 해요. 집주인 동의는 필요 없어요.",
+          ...(year >= 2026 ? [`서로 다른 시·군·구에 사는 무주택 주말부부는 세대주의 배우자도 따로 받아요. 둘이 합쳐 한 해 ${year < 2027 ? "1,000" : "1,400"}만원까지예요.`] : [])],
         basis: law(basis(SPECIAL, "제95조의2")),
+      });
+    }
+    const lessons = book.items.filter(item => item.category === "usage" && !item.check && item.date.startsWith(String(year)) && isAcademy(item.name)).reduce((sum, item) => sum + item.amount, 0);
+    const typed = book.items.some(item => item.source === "manual" && item.category === "educationChild" && item.date.startsWith(String(year)));
+    if (!typed && (lessons > 0 || (answers.youngerChildren ?? 0) > 0)) {
+      push({
+        id: "academy", title: lessons > 0 ? `어린 자녀 학원비 ${short(lessons)}을 교육비로도 넣기` : "어린 자녀가 학원에 다니나요?",
+        why: `${year >= 2026 ? "취학 전이거나 초등 2학년까지면" : "취학 전이면"} 학원비의 15%를 돌려받아요. 카드공제와 함께 받을 수 있어요.${lessons > 0 ? "" : " 금액은 한 해 120만원으로 어림했어요."}`,
+        amount: gain(addItem("educationChild", lessons || 1_200_000)), state: "check", action: { type: "answer", key: "item:educationChild" },
+        steps: [year >= 2026 ? "초등학생은 9세 미만이거나 2학년까지, 음악·미술·무용 학원과 태권도장 같은 체육시설만 돼요." : "초등학생부터는 학원비가 공제되지 않아요.",
+          "일주일에 한 번 이상, 달마다 내는 수업이어야 해요. 학교 교육비와 합쳐 한 명당 300만원까지예요.", "간소화 자료에 이미 있으면 넣지 마세요. 없으면 학원에서 '교육비 납입증명서'를 받아 회사에 내세요."],
+        basis: law(basis(INCOME, "제59조의4")),
       });
     }
     if (!result.sums.leaseLoan && !result.sums.mortgage && !result.sums.rent) {

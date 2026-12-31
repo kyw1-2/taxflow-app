@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { bundleHint, businessFilings, businessMaterialScope, changeProfile, createBook, calculatePersonal, cardDeduction, createDemoBook, createDemoPersonal, createPersonalBook, personalForms, settledRefund, lastYearIncomeDue, lateSales, noticeAhead, selectPeriod, settlePeriod } from "../index";
+import { ingestPersonalTable, personalSavings, type TableRow, bundleHint, businessFilings, businessMaterialScope, changeProfile, createBook, calculatePersonal, cardDeduction, createDemoBook, createDemoPersonal, createPersonalBook, personalForms, settledRefund, lastYearIncomeDue, lateSales, noticeAhead, selectPeriod, settlePeriod } from "../index";
 
 const ids = (type: "general" | "simplified" | "exempt", today: string) => {
   const book = createDemoBook("2026-12-31");
@@ -148,4 +148,22 @@ test("2027년에 쓴 돈은 바뀐 카드공제와 월세 한도로 계산한다
   expect([run(2026).bases.rent, run(2027).bases.rent]).toEqual([10_000_000, 14_000_000]);
   expect([run(2026).card.usage.transit, run(2027).card.usage.debit]).toEqual([1_000_000, 1_000_000]);
   expect(run(2027).card.usage.transit).toBe(0);
+});
+
+test("카드 내역의 어린이 학원비를 따로 묶어 교육비로도 권하고, 2026년부터는 초등 2학년까지라고 알린다", () => {
+  const year = (value: number) => {
+    const book = createPersonalBook(`${value}-12-31`);
+    Object.assign(book.answers, { job: "employee", gross: 50_000_000, withheld: 3_000_000, youngerChildren: 1 });
+    return book;
+  };
+  const row = (merchant: string, total: number) => ({ date: "2026-05-02", merchant, hint: "", supply: total, vat: 0, total, direction: "purchase", evidence: "card" }) as TableRow;
+  const book = year(2026);
+  ingestPersonalTable(book, { rows: [row("한빛피아노학원", 150_000), row("튼튼태권도", 130_000), row("서울운전학원", 700_000), row("합성마트", 40_000)], skipped: 0 } as never, "d");
+  expect(book.items.map(item => [item.name, item.amount])).toEqual([["학원비 2건", 280_000], ["카드 내역 2건", 740_000]]);
+  const tip = (b: typeof book) => personalSavings(b, "2027-01-05").find(item => item.id === "academy");
+  expect(tip(book)).toMatchObject({ title: "어린 자녀 학원비 28만원을 교육비로도 넣기", amount: 42_000 });
+  expect(tip(book)!.why).toContain("초등 2학년");
+  expect(tip(year(2025))!.why).not.toContain("초등 2학년");
+  book.items.push({ id: "m", docIds: [], date: "2026-12-31", category: "educationChild", pay: null, amount: 280_000, source: "manual", name: "", reason: "" });
+  expect(tip(book)).toBeUndefined();
 });
