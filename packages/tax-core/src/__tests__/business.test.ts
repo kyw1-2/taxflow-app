@@ -163,11 +163,34 @@ describe("절세 추천", () => {
     expect(recurringGaps(book, "2026-12-29")).toMatchObject([{ merchant: "KT 통신요금", months: [11] }]);
   });
   it("창업감면과 중소기업감면은 하나만 권한다", () => {
-    expect(ids.filter((id) => id === "startup" || id === "small-business")).toHaveLength(1);
+    const relief = (bizType: string, bizItem: string, openDate = "2024-03-01", address = "대전광역시 유성구 예시로 12") => {
+      const one = createDemoBook("2026-12-31"); Object.assign(one.profile, { bizType, bizItem, openDate, address });
+      return buildSavings(one, "2026-12-29").filter(({ id }) => id === "startup" || id === "small-business").map(item => item.id);
+    };
+    expect(relief("음식점업", "한식")).toEqual(["startup"]);
+    expect(relief("도매 및 소매업", "전자상거래 소매업")).toEqual(["startup"]);
+    // 조특법 제6조③·제7조①에 없는 업종에는 권하지 않는다.
+    for (const [type, item] of [["음식점업", "커피전문점"], ["부동산업", "비주거용 건물 임대업"], ["서비스업", "세무사업"]]) expect(relief(type!, item!)).toEqual([]);
+    expect(relief("도매 및 소매업", "의류")).toEqual(["small-business"]);
+    expect(relief("음식점업", "한식", "2015-03-01")).toEqual([]);
+    expect(relief("서비스업", "미용실", "2015-03-01")).toEqual([]);
+  });
+  it("매출이 1억400만원 이하면 청년이 아니어도 창업감면이 전액이다", () => {
+    const tip = (scale: number) => {
+      const one = createDemoBook("2026-12-31"); Object.assign(one.profile, { bizItem: "한식", birth: "1970-01-01", openDate: "2024-03-01" });
+      for (const e of one.entries) if (e.direction === "sale") Object.assign(e, { supply: Math.round(e.supply * scale), vat: Math.round(e.vat * scale), total: Math.round(e.supply * scale) + Math.round(e.vat * scale) });
+      const income = calculateIncome(one);
+      return { small: income.revenue <= 104_000_000, amount: buildSavings(one, "2026-12-29").find(({ id }) => id === "startup")!.amount,
+        full: Math.min(income.finalTax, income.ownTax), half: Math.min(income.finalTax, Math.floor(income.ownTax / 2)) };
+    };
+    const [low, high] = [0.4, 4].map(tip);
+    expect(low).toMatchObject({ small: true, amount: low!.full });
+    expect(high).toMatchObject({ small: false, amount: high!.half });
+    expect(low!.full).toBeGreaterThan(low!.half);
   });
   it("절세액은 낼 세금을 넘지 않는다", () => {
     const { finalTax } = calculateIncome(book);
-    for (const id of ["yellow-umbrella", "pension", "startup"]) expect(savings.find((item) => item.id === id)!.amount!).toBeLessThanOrEqual(finalTax);
+    for (const id of ["yellow-umbrella", "pension"]) expect(savings.find((item) => item.id === id)!.amount!).toBeLessThanOrEqual(finalTax);
   });
   it("빈 장부에는 추천이 없다", () => {
     expect(buildSavings(createBook(TODAY), TODAY)).toEqual([]);

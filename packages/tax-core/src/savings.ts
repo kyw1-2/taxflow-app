@@ -1,3 +1,5 @@
+import { smallBusinessFits, startupFits } from "./relief";
+import { letsProperty } from "./rent";
 import { simpleVat, industries, needsConsumerAnswer, sector } from "./annual";
 import { ACCOUNTS, isMeal } from "./accounts";
 import type { Answers, Book, Entry } from "./model";
@@ -298,7 +300,8 @@ export function buildSavings(book: Book, today: string): Saving[] {
     const usable = calculateIncome({ ...book, answers: { ...answers, yellowUmbrella: yellowUmbrellaCap(income.businessIncome, year) } }).deductions.yellowUmbrella;
     const room = Math.max(0, Math.floor((usable - (answers.yellowUmbrella ?? 0)) / 10_000) * 10_000);
     const cut = answerGain({ yellowUmbrella: (answers.yellowUmbrella ?? 0) + room });
-    if (room > 0 && cut > 0 && left >= 0) {
+    // 조특법 제86조의3①: 부동산임대업 소득에서는 빼지 못한다.
+    if (room > 0 && cut > 0 && left >= 0 && !letsProperty(book)) {
       list.push({
         id: "yellow-umbrella",
         title: `노란우산 ${short(room)} 더 넣기`,
@@ -432,7 +435,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
       });
     }
 
-    list.push(...reductions(book, income.ownTax, income.finalTax, year));
+    list.push(...reductions(book, income, year));
 
     list.push({
       id: "bookkeeping",
@@ -500,7 +503,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
 }
 
 /** 창업감면과 중소기업특별감면은 같이 못 받으므로 더 큰 하나만 권한다 (조특법 제127조). */
-function reductions(book: Book, tax: number, finalTax: number, year: number): Saving[] {
+function reductions(book: Book, { ownTax: tax, finalTax, revenue }: ReturnType<typeof calculateIncome>, year: number): Saving[] {
   const { profile } = book;
   if (!profile.openDate && !profile.bizType) return [];
   const found: Saving[] = [];
@@ -508,25 +511,28 @@ function reductions(book: Book, tax: number, finalTax: number, year: number): Sa
   const birthYear = Number(profile.birth.slice(0, 4)) || 0;
   const age = openYear && birthYear ? openYear - birthYear : null;
   const metro = METRO.test(profile.address);
-  if (openYear && openYear <= year && year - openYear <= 4 && openYear <= 2027) {
+  if (openYear && openYear <= year && year - openYear <= 4 && openYear <= 2027 && startupFits(profile)) {
     const young = age !== null && age >= 15 && age <= 34;
     // 과밀억제권역 경계는 주소만으로 확정할 수 없어 가장 낮은 비율로 잡는다.
-    const rate = young ? (metro ? 0.5 : 1) : metro ? 0 : 0.5;
+    // 제6조⑥: 한 해로 환산한 수입이 1억400만원(2024년까지 8천만원) 이하면 나이와 상관없이 청년과 같은 비율이다.
+    const months = openYear === year ? 13 - Number(profile.openDate.slice(5, 7)) : 12;
+    const small = !young && revenue > 0 && revenue * 12 <= (year >= 2025 ? 104_000_000 : 80_000_000) * months;
+    const rate = young || small ? (metro ? 0.5 : 1) : metro ? 0 : 0.5;
     if (rate > 0) {
       found.push({
         id: "startup",
         title: young ? "청년 창업 감면 받기" : "창업 감면 받기",
-        why: `창업하고 5년 동안 소득세의 ${rate * 100}%${metro ? " 이상" : ""}를 깎아 주는 제도예요. 조건이 맞으면 가장 커요.`,
+        why: `${small ? `한 해 매출이 ${year >= 2025 ? "1억400만원" : "8천만원"} 이하라 나이와 상관없어요. ` : ""}창업하고 5년 동안 소득세의 ${rate * 100}%${metro ? " 이상" : ""}를 깎아 주는 제도예요. 조건이 맞으면 가장 커요.`,
         amount: Math.min(finalTax, Math.floor(tax * rate)),
         state: "check",
         action: { type: "guide" },
-        steps: ["음식점·제조·정보통신·전문서비스·통신판매업 등 대상 업종이어야 해요.", "가게를 그대로 넘겨받았거나 같은 업종을 다시 시작한 경우는 안 돼요.", "신고할 때 '세액감면신청서'를 같이 내세요."],
+        steps: ["음식점·제조·정보통신·미용·통신판매업 등 대상 업종이어야 해요. 카페·주점·일반 소매·임대업은 안 돼요.", "가게를 그대로 넘겨받았거나 같은 업종을 다시 시작한 경우는 안 돼요.", "신고할 때 '세액감면신청서'를 같이 내세요."],
         basis: [basis(SPECIAL, "제6조"), basis(`${SPECIAL} 시행령`, "제5조")],
       });
     }
   }
   const rate = smallBusinessRate(profile.bizType, profile.address);
-  if (rate) {
+  if (rate && smallBusinessFits(profile)) {
     found.push({
       id: "small-business",
       title: `중소기업 특별세액감면 ${rate * 100}%`,
@@ -534,7 +540,7 @@ function reductions(book: Book, tax: number, finalTax: number, year: number): Sa
       amount: Math.min(finalTax, Math.floor(tax * rate)),
       state: "check",
       action: { type: "guide" },
-      steps: ["업종 목록에 내 업종이 있는지 확인하세요. 대부분의 도소매·제조·음식점·전문서비스가 들어 있어요.", "신고할 때 '세액감면신청서'를 같이 내세요."],
+      steps: ["업종 목록에 내 업종이 있는지 확인하세요. 도소매·제조·건설·소프트웨어는 들어 있고, 음식점·카페·미용실·임대업은 없어요.", "신고할 때 '세액감면신청서'를 같이 내세요."],
       basis: [basis(SPECIAL, "제7조")],
     });
   }
