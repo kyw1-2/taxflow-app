@@ -487,8 +487,8 @@ export function personalForms(book: PersonalBook): FormView[] {
   const wageOnly = result.gross > 0 && !result.freelance;
   return [{
     id: "income-simple",
-    estimateOnly: !result.simpleOk,
-    title: !result.simpleOk ? "종합소득세 예상 계산" : wageOnly ? "종합소득세 신고서(근로소득 합산)" : "종합소득세 신고서(단순경비율)",
+    estimateOnly: !result.simpleOk || result.freelanceGuess,
+    title: !result.simpleOk || result.freelanceGuess ? "종합소득세 예상 계산" : wageOnly ? "종합소득세 신고서(근로소득 합산)" : "종합소득세 신고서(단순경비율)",
     official: "소득세법 시행규칙 별지 제40호서식(4)",
     where: wageOnly ? "홈택스 → 세금신고 → 종합소득세" : result.simpleOk ? "홈택스 → 세금신고 → 종합소득세 → 모두채움/단순경비율 신고" : "장부 또는 기준경비율로 신고할지 확인해 주세요.",
     due: incomeDue(year),

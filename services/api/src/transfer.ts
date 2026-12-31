@@ -143,7 +143,7 @@ const businessAnswers = z.looseObject({
   consumerFacing:yes,vehicle:z.enum(["passenger","deductible"]).nullable(),
 }).partial();
 const personalAnswers = z.looseObject({
-  selfFiling:yes,job:z.enum(["employee","freelancer","both"]).nullable(),gross:value,withheld:value,
+  selfFiling:yes,job:z.enum(["employee","freelancer","both"]).nullable(),gross:value,withheld:value,freelanceNet:value,
   spouse:yes,olderChildren:value,youngerChildren:value,newborn:value,parents:value,seniors:value,
   disabled:value,married:yes,noHouse:yes,smallCompany:z.enum(["youth","other","no"]).nullable(),
   freelanceCode:z.string().nullable(),bigFreelance:yes,siblings:value,elder:value,single:yes,woman:yes,lateFiling:yes,

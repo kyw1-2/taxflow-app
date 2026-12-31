@@ -122,6 +122,7 @@ export function incomeBlock(book: PersonalBook, today = todayKst(), r = calculat
   if (today < `${year + 1}-05-01`) return `${year + 1}년 5월 1일부터 신고할 수 있어요.`;
   if (r.freelance > 0 && !r.simpleOk) return "단순경비율로 신고할 수 없는 수입이에요. 장부나 기준경비율로 홈택스에서 직접 신고해 주세요.";
   if (r.freelance > 0 && RATE_NOTICE.year !== year) return `${year}년 귀속 경비율이 아직 없어요.`;
+  if (r.freelanceGuess) return "3.3% 소득은 사업소득 원천징수영수증이 있어야 신고 파일에 넣을 수 있어요.";
   const open = personalQuestions(book, r);
   if (open.length) return `남은 질문 ${open.length}개에 답하면 만들 수 있어요.`;
   if (r.gross > 0 && !yearPays(book).some(pay => pay.kind === "yearly"))

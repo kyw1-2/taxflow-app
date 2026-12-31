@@ -55,6 +55,8 @@ export interface PersonalAnswers {
   job: "employee" | "freelancer" | "both" | null;
   gross: number | null;
   withheld: number | null;
+  /** 3.3%를 떼고 통장에 들어온 돈. 원천징수영수증이 없을 때 어림하는 데만 쓴다. */
+  freelanceNet?: number | null;
   spouse: boolean | null;
   olderChildren: number | null;
   youngerChildren: number | null;
@@ -192,7 +194,7 @@ export const DEDUCT_LABEL: Record<DeductCategory, string> = {
 export const DEDUCT_CATEGORIES = Object.keys(DEDUCT_LABEL) as DeductCategory[];
 
 const EMPTY: PersonalAnswers = {
-  job: null, gross: null, withheld: null, spouse: null, olderChildren: null, youngerChildren: null,
+  job: null, gross: null, withheld: null, freelanceNet: null, spouse: null, olderChildren: null, youngerChildren: null,
   newborn: null, parents: null, seniors: null, disabled: null, married: null, noHouse: null,
   smallCompany: null, freelanceCode: null, bigFreelance: null,
   single: null, woman: null, siblings: null, elder: null, mortgage: null,
@@ -215,7 +217,9 @@ function settleIncome(book: PersonalBook, added?: Pay) {
   const pays = yearPays(book);
   const free = pays.filter((item) => item.kind === "freelance");
   const wage = pays.length > free.length || !!book.answers.gross;
-  if (free.length || wage) book.answers.job = free.length && wage ? "both" : free.length ? "freelancer" : "employee";
+  // 3.3% 수입도 있다고 답했으면, 월급 자료만 올렸다고 그 답을 지우지 않는다.
+  const freelance = free.length > 0 || !!book.answers.freelanceNet || (wage && book.answers.job === "both");
+  if (free.length || wage) book.answers.job = freelance && wage ? "both" : freelance ? "freelancer" : "employee";
   const codes = new Set(free.flatMap((item) => item.industry ?? []));
   const [code] = codes;
   if (codes.size === 1 && FREELANCE_CODES.some((item) => item.code === code)) book.answers.freelanceCode ??= code!;
@@ -762,6 +766,13 @@ export interface PersonalReturn {
   ready: boolean;
   /** 월급에서 뗀 소득세를 아직 모른다. refund는 한 푼도 안 냈다고 본 값이라 ‘더 낼 세금’으로 보여 주면 안 된다. */
   paidUnknown: boolean;
+  /** 3.3% 수입을 영수증 없이 통장에 들어온 돈으로 어림했다. */
+  freelanceGuess: boolean;
+}
+
+/** 영수증이 없을 때만 쓰는, 통장에 들어온 3.3% 수입 */
+function freelanceNet({ answers }: PersonalBook, documented: boolean): number {
+  return !documented && (answers.job === "freelancer" || answers.job === "both") ? answers.freelanceNet ?? 0 : 0;
 }
 
 export function calculatePersonal(book: PersonalBook): PersonalReturn {
@@ -797,12 +808,15 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   if (multiple) reviewReasons.add("각 회사가 따로 연말정산했다고 보고 합산 신고를 계산했어요. 이미 합산 정산했다면 이전 회사 급여와 세액을 중복으로 넣지 마세요. 주된 근무지와 공제 배분도 확인해 주세요.");
   else if (yearly.length > 1) reviewReasons.add("근무처별 원천징수영수증에 전 직장 소득이 중복 합산됐는지 확인해 주세요.");
   const free = pays.filter((pay) => pay.kind === "freelance");
-  const freelance = free.reduce((acc, pay) => acc + pay.gross, 0);
+  const net = freelanceNet(book, free.length > 0);
+  // 소득세 3%와 지방소득세 0.3%를 뗀 돈이 통장에 들어온다.
+  const freelance = net ? Math.round(net / 0.967) : free.reduce((acc, pay) => acc + pay.gross, 0);
+  if (net) reviewReasons.add("3.3% 수입을 통장에 받은 돈으로 어림했어요. 신고하려면 사업소득 원천징수영수증을 올려 주세요.");
   const combined = freelance > 0 || multiple;
   const paidAtWork = yearly.length
     ? yearly.reduce((sum, pay) => sum + (combined ? pay.settledTax ?? pay.tax : pay.tax), 0)
     : answers.withheld ?? add("tax");
-  const withheld = paidAtWork + free.reduce((acc, pay) => acc + pay.tax, 0);
+  const withheld = paidAtWork + (net ? Math.floor(freelance * 0.03) : free.reduce((acc, pay) => acc + pay.tax, 0));
 
   const wageIncome = gross - wageDeduction(gross);
   const simpleOk = (multiple && !freelance) || (answers.bigFreelance !== true && freelance < 75_000_000);
@@ -995,7 +1009,7 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
     extras, loans: { lease, mortgage },
     base, rate, minus, tax, reduction, credits, bases, pensionRate, rentRate, finalTax, withheld,
     refund: withheld - finalTax, ready: gross > 0 || freelance > 0,
-    paidUnknown: gross > 0 && !wages.length && answers.withheld == null,
+    paidUnknown: gross > 0 && !wages.length && answers.withheld == null, freelanceGuess: net > 0,
   };
 }
 
@@ -1021,7 +1035,8 @@ export function personalQuestions(book: PersonalBook, result = calculatePersonal
   const pays = yearPays(book);
   const list: PersonalQuestion[] = [];
   const hasWage = pays.some((pay) => pay.kind !== "freelance") || answers.gross !== null;
-  const hasFree = pays.some((pay) => pay.kind === "freelance");
+  const documented = pays.some((pay) => pay.kind === "freelance");
+  const hasFree = documented || result.freelanceGuess;
   const ask = (condition: boolean, question: PersonalQuestion) => {
     if (condition && answers[question.key] == null) list.push(question);
   };
@@ -1032,6 +1047,7 @@ export function personalQuestions(book: PersonalBook, result = calculatePersonal
   const wage = answers.job === "employee" || answers.job === "both" || hasWage;
   ask(wage && !hasWage, { key: "gross", type: "money", title: `${year}년 세전 연봉은 얼마예요?`, detail: "급여명세서나 원천징수영수증을 올리면 자동으로 채워져요." });
   ask(result.gross > 0 && !pays.some((pay) => pay.kind !== "freelance"), { key: "withheld", type: "money", title: `${year}년 월급에서 뗀 소득세는요?`, detail: "급여명세서 '소득세'를 1년치 더한 금액이에요. 적으면 돌려받거나 더 낼 돈이 나와요." });
+  ask(!documented && (answers.job === "both" || (answers.job === "freelancer" && !hasWage)), { key: "freelanceNet", type: "money", title: `${year}년에 3.3% 떼고 받은 돈은요?`, detail: "통장에 들어온 금액을 모두 더해 주세요. 떼기 전 금액과 뗀 세금은 알아서 셈해요." });
   ask(hasFree && result.simpleOk, {
     key: "freelanceCode", type: "choice", title: "어떤 일을 하세요?", detail: "직업마다 자동으로 인정되는 비용이 달라요.",
     options: FREELANCE_CODES.map((item) => ({ label: item.label, value: item.code })),

@@ -35,8 +35,9 @@ export function PersonalHome() {
         <p>{yearPicker} 소득 자료</p>
         <UploadHero title="소득·공제 자료 올리기" hint={book.answers.job === "freelancer"
           ? "3.3% 소득은 사업소득 원천징수영수증을 올려 주세요."
+          : book.answers.job === "both" ? "급여명세서, 원천징수영수증, 3.3% 사업소득 원천징수영수증, 간소화 PDF"
           : "급여명세서, 원천징수영수증, 간소화 PDF, 병원·안경 영수증"} />
-        <Questions key={book.year} asks={questions.filter((item) => item.key === "job" || item.key === "gross").map((item) => toAsk(item))} title="질문" />
+        <Questions key={book.year} asks={questions.filter((item) => item.key === "job" || item.key === "gross" || item.key === "freelanceNet").map((item) => toAsk(item))} title="질문" />
         <IncomeCorrection />
         <HomeUploads empty />
         <p className="empty-help">
@@ -68,7 +69,7 @@ export function PersonalHome() {
   // 바로 아래에서 묻고 있는 내용을 금액 옆에서 또 알리지 않는다.
   const asking = questions.some(q => q.key === "freelanceCode" || q.key === "bigFreelance");
   // 2025년 단순경비율 신고만 파일로 넘길 수 있다. 답할 것이 남았으면 질문이 먼저다.
-  const file = may && !box.shared && result.simpleOk && result.year === 2025;
+  const file = may && !box.shared && !result.freelanceGuess && result.simpleOk && result.year === 2025;
   const family = questions.find(q => q.group === "family");
   const asks = questions.filter(q => !q.group || q === family).map(q => q === family
     ? { id: "family", card: <FamilyCard /> } : toAsk(q));
@@ -88,6 +89,7 @@ export function PersonalHome() {
               <span>지방소득세는 따로예요</span>
             </p>
             {may && back && result.refund > 0 && today > incomeDue(result.year) && !book.answers.lateFiling && <p className="hero-note">아직 신고하지 않았다면 기한이 지나도 환급 신고를 할 수 있어요.</p>}
+            {result.freelanceGuess && <p className="hero-note">3.3% 수입은 통장에 받은 돈으로 어림했어요. 신고하려면 사업소득 원천징수영수증을 올려 주세요.</p>}
             {result.payMonths < 12 && <p className="hero-note">급여 {result.payMonths}개월치를 1년으로 환산했어요. <Link className="text-link" to="/settings#gross">실제 연봉 입력</Link></p>}
             {result.freelance > 0 && !asking && (!result.simpleOk || result.year !== 2025 || !book.answers.freelanceCode || book.answers.bigFreelance === null) &&
               <p className="hero-note">{result.simpleOk ? "2025년 단순경비율로 추정했어요. 업종과 적용 요건을 확인해 주세요." : "단순경비율 대상이 아니어서 사업 경비를 반영하지 않았어요. 장부 확인이 필요해요."} <Link className="text-link" to={result.simpleOk ? "/settings#freelanceCode" : "/files"}>소득 확인</Link></p>}

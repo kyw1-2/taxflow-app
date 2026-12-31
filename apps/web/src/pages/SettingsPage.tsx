@@ -136,7 +136,11 @@ function PersonalSettings() {
     <Choice id={key} label={label} value={answers[key] == null ? null : String(answers[key])} options={YES} onChange={(value) => answer({ [key]: value === "true" })} />;
   const count = (key: "olderChildren" | "youngerChildren" | "parents" | "seniors" | "siblings" | "elder" | "disabled", label: string) =>
     <Count label={label} value={answers[key]} onChange={(value) => answer({ [key]: value })} />;
-  const freelance = pays.some((pay) => pay.kind === "freelance");
+  const documented = pays.some((pay) => pay.kind === "freelance");
+  const net = !documented && (answers.job === "freelancer" || answers.job === "both");
+  // 월급이 없다고 답했으면 월급과 회사 칸은 ‘소득 종류’를 바꿀 때 나온다.
+  const onlyFree = !pays.length && !box.personal.docs.some(doc => doc.type === "payroll" || doc.type === "wage_statement") && answers.job === "freelancer" && answers.gross === null && answers.withheld === null;
+  const freelance = documented || (net && !!answers.freelanceNet);
   const personalHasMortgage = answers.mortgage != null || box.personal.items.some(item => item.category === "mortgage" && item.date.startsWith(`${year}-`));
   return (
     <>
@@ -148,11 +152,12 @@ function PersonalSettings() {
             {answers.job && !pays.length && <Choice id="job" label="소득 종류" value={answers.job}
               options={[["employee","월급"],["freelancer","3.3% 소득"],["both","둘 다"]]}
               onChange={value => answer({job: value as PersonalAnswers["job"]})} />}
-            <Field id="gross" label="연간 총급여 직접 입력" hint="비우면 급여명세서로 추정해요." money value={answers.gross === null ? "" : comma(answers.gross)} onSave={(value) => act("PATCH", "/api/personal", { answers: { gross: value ? toNumber(value) : null } })} />
-            <Field id="withheld" label="한 해 동안 이미 낸 소득세" hint="기납부 소득세 · 지방소득세는 빼고 적어 주세요." money value={answers.withheld === null ? "" : comma(answers.withheld)} onSave={(value) => act("PATCH", "/api/personal", { answers: { withheld: value ? toNumber(value) : null } })} />
+            {!onlyFree && <Field id="gross" label="연간 총급여 직접 입력" hint="비우면 급여명세서로 추정해요." money value={answers.gross === null ? "" : comma(answers.gross)} onSave={(value) => act("PATCH", "/api/personal", { answers: { gross: value ? toNumber(value) : null } })} />}
+            {!onlyFree && <Field id="withheld" label="한 해 동안 이미 낸 소득세" hint="기납부 소득세 · 지방소득세는 빼고 적어 주세요." money value={answers.withheld === null ? "" : comma(answers.withheld)} onSave={(value) => act("PATCH", "/api/personal", { answers: { withheld: value ? toNumber(value) : null } })} />}
           </>}
+          {net && <Field id="freelanceNet" label="3.3% 떼고 통장에 받은 돈" hint="원천징수영수증을 올리면 영수증 금액을 써요." money value={answers.freelanceNet == null ? "" : comma(answers.freelanceNet)} onSave={(value) => act("PATCH", "/api/personal", { answers: { freelanceNet: value ? toNumber(value) : null } })} />}
           {freelance && <Choice label="직접 전자신고 예정" value={String(answers.selfFiling !== false)} options={YES} onChange={(value) => answer({ selfFiling: value === "true" })} />}
-          {text("name", "이름")}{text("company", "회사 이름")}{text("companyNo", "회사 사업자등록번호")}
+          {text("name", "이름")}{!onlyFree && <>{text("company", "회사 이름")}{text("companyNo", "회사 사업자등록번호")}</>}
           {freelance && <>{text("mobile", "휴대전화")}{text("address", "주소")}</>}
         </div>
       </section>
