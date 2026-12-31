@@ -11,6 +11,7 @@ import { IncomeCorrection, ReviewLinks } from "../ui/review";
 import { UploadReportCard } from "../ui/upload";
 import { suggestIndustry } from "../lib/industry";
 import { EfilePanel } from "../ui/efile";
+import { ExemptFilePanel } from "../ui/efile-exempt";
 import { IncomeEfilePanel } from "../ui/efile-income";
 import { useUpload } from "../lib/upload";
 import { copiedCells, saveCells } from "../lib/copyProgress";
@@ -287,6 +288,7 @@ function Detail({ forms, form, stamp, blanks, hasReport }: { forms: FormView[]; 
         <Downloads forms={forms} />
         {canSend && <section className="card by-hand"><h2>직접 적기</h2><FilingPath form={form} hasFile /></section>}
         {form.lines.length > 0 && <Lines key={stamp} form={form} />}
+        {form.id === "exempt-status" && !form.estimateOnly && !box.shared && <ExemptFilePanel />}
         {form.notes.length > 0 && <Notes notes={form.notes} />}
       </div>
       {!form.estimateOnly && <figure className="card form-paper">
