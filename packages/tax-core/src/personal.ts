@@ -919,9 +919,11 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const withheld = paidAtWork + (net ? Math.floor(freelance * cut / 100) : free.reduce((acc, pay) => acc + pay.tax, 0));
 
   const wageIncome = gross - wageDeduction(gross);
-  const simpleOk = (multiple && !freelance) || (answers.bigFreelance !== true && freelance < 75_000_000);
+  // 지난해 영수증이 있으면 묻지 않고도 안다. 적게 올렸을 수 있어 많은 쪽만 믿는다.
+  const lastFree = book.pays.reduce((sum, pay) => pay.kind === "freelance" && !pay.check && !pay.dateMissing && pay.date.startsWith(`${year - 1}-`) ? sum + pay.gross : sum, 0);
+  const simpleOk = (multiple && !freelance) || ((answers.bigFreelance ?? lastFree >= 36_000_000) !== true && freelance < 75_000_000);
   if (freelance > 0) {
-    if (!simpleOk) reviewReasons.add(`${freelance >= 75_000_000 ? `${year}년 수입이 7,500만원 이상이라` : `${year - 1}년 수입이 3,600만원 이상이라`} 단순경비율 대신 기준경비율로 셈했어요. 일하는 데 쓴 돈이 더 많으면 장부로 신고하는 편이 나아요. ${year - 1}년 수입이 4,800만원 이상이면 장부를 쓰지 않은 가산세 20%가 더 붙고, 7,500만원 이상이면 기준경비율의 절반만 인정돼요.`);
+    if (!simpleOk) reviewReasons.add(`${freelance >= 75_000_000 ? `${year}년 수입이 7,500만원 이상이라` : `${year - 1}년 수입이 3,600만원 이상이라`} 단순경비율 대신 기준경비율로 셈했어요. 일하는 데 쓴 돈이 더 많으면 장부로 신고하는 편이 나아요.`);
     else {
       if (!FREELANCE_CODES.some(({ code }) => code === answers.freelanceCode) || answers.bigFreelance == null) reviewReasons.add(`하는 일이나 ${year - 1}년 프리랜서 수입을 아직 답하지 않았어요. 답하면 인정받는 비용이 정해져요.`);
     }
@@ -1132,6 +1134,11 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
     donation: wants ? gift : 0,
   };
   const finalTax = tax - reduction - credits.total;
+  if (freelance > 0 && !simpleOk) {
+    // 소득세법 제81조의5: 산출세액 중 장부 없는 소득 몫의 20%. 지난해 수입 4,800만원 미만은 빼 준다 (시행령 제132조④).
+    const penalty = income > 0 ? Math.floor(tax * freelanceIncome / income * 0.2) : 0;
+    if (penalty > 0) reviewReasons.add(`${year - 1}년 수입이 4,800만원 이상${lastFree >= 48_000_000 ? "이라" : "이면"} 장부를 쓰지 않은 가산세 ${short(penalty)}이 더 붙어요. 여기 세금에는 넣지 않았어요. 7,500만원 이상이면 기준경비율도 절반만 인정돼요.`);
+  }
   if (yellow < yellowPaid && finalTax > 0) reviewReasons.add(umbrellaNote(yellowPaid, yellow));
   const pensionLeft = pensionNote(of("pensionSavings") + of("retirementPension"), pensionCredit, pensionRate);
   if (pensionLeft) reviewReasons.add(pensionLeft);

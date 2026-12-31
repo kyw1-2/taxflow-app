@@ -33,3 +33,23 @@ it("영수증에 업종이 둘이면 수입이 큰 일부터 보여 주고 고�
   expect(question.options!.map(({ value }) => value).slice(0, 2)).toEqual(["940903", "940926"]);
   expect(question.options!.length).toBe(FREELANCE_CODES.length);
 });
+it("지난해 영수증이 있으면 묻지 않고 기준경비율로 셈하고, 장부 없는 가산세를 금액으로 알린다", () => {
+  const book = createPersonalBook("2026-03-01"), year = book.year;
+  Object.assign(book.answers, { job: "freelancer", freelanceCode: "940926" });
+  const pay = { docIds: [], kind: "freelance" as const, payer: "가상회사", tax: 0, pension: 0, health: 0, employment: 0 };
+  book.pays.push({ ...pay, id: "p", date: `${year}-07-01`, gross: 50_000_000 });
+  const asks = () => personalQuestions(book, calculatePersonal(book)).some(item => item.key === "bigFreelance");
+  expect([calculatePersonal(book).simpleOk, asks()]).toEqual([true, true]);
+  book.pays.push({ ...pay, id: "last", date: `${year - 1}-07-01`, gross: 40_000_000 });
+  let r = calculatePersonal(book);
+  expect([r.simpleOk, asks()]).toEqual([false, false]);
+  // 소득이 모두 프리랜서 소득이면 산출세액의 20%다 (소득세법 제81조의5).
+  const won = Math.floor(r.tax * 0.2).toLocaleString("ko-KR");
+  expect(r.reviewReasons.join()).toContain(`${year - 1}년 수입이 4,800만원 이상이면 장부를 쓰지 않은 가산세 ${won}원`);
+  book.pays.at(-1)!.gross = 48_000_000;
+  r = calculatePersonal(book);
+  expect(r.reviewReasons.join()).toContain(`${year - 1}년 수입이 4,800만원 이상이라 장부를`);
+  // 직접 고른 답이 먼저다.
+  book.answers.bigFreelance = false;
+  expect(calculatePersonal(book).simpleOk).toBe(true);
+});
