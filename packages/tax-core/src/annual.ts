@@ -96,7 +96,9 @@ export function simpleVat(book: Book) {
   const { rate, mixed } = sector(book);
   const { end, due } = annualRange(book);
   const { consumer, halves } = issueRules(book);
-  const notes = [`상반기 ${halves[0]}, 하반기 ${halves[1]} (소비자 상대 업종 등 예외 확인).`];
+  // 제36조①: 직전 연도 공급대가가 4,800만원 이상이면 간이과세자도 세금계산서가 원칙이다. 시행령 제73조③: 소비자 상대 업종은 요구받을 때 발급한다.
+  const issuing = halves.flatMap((rule, i) => rule === "세금계산서 원칙" ? [["상반기", "하반기"][i]!] : []);
+  const notes = issuing.length ? [`${issuing.length === 2 ? "올해는" : issuing[0] + "에는"} 세금계산서를 발급하는 간이과세자예요.${consumer ? " 소비자 상대 가게라 사업자 손님이 달라고 할 때 발급하면 돼요." : ""}`] : [];
   const blocked = annualReview(book);
   if (mixed) blocked.push("업종마다 부가가치율이 달라요. 매출을 업종별로 나눠 주세요.");
   else if (!rate) blocked.push("등록증의 업종을 골라 주세요.");
@@ -145,7 +147,7 @@ export function simpleVat(book: Book) {
     perThousand(Math.max(0, issued), Math.round(rule.rate * 1000)));
   const credits = Math.min(output, purchaseCredit + filingCredit + issueCredit);
   const payable = blocked.length ? null : (exempt ? 0 : output - credits) - prepaid;
-  if (payable !== null && exempt) notes.push("납부의무가 면제돼도 신고해야 해요. 이미 낸 세금은 실제 납부액을 확인하세요.");
+  if (payable !== null && exempt) notes.push(`매출이 적어 낼 부가세가 없어요. 신고는 해야 해요.${prepaid || book.answers.vatPrepaid == null ? " 7월에 낸 부가세가 있으면 돌려받아요." : ""}`);
   return { rate, total, notice, invoice: gross(invoiced), slips: gross(slips), issued, output, purchases, purchaseCredit, filingCredit,
     consumerNeeded, issueCredit, credits, prepaid, exempt, payable, notes, review: [...blocked, ...review] };
 }

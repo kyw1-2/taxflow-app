@@ -142,7 +142,7 @@ it("7월 발급 기준 변경과 상반기 예정신고, 전환·겸업은 보�
   const b = store();
   b.entries = [row(48_000_000, { date: "2024-01-01" }), row(30_000_000, { date: "2025-01-01" }),
   row(50_000_000, { evidence: "tax_invoice", supply: 45_454_545, vat: 4_545_455 })];
-  expect(simpleVat(b).notes.join(" ")).toMatch(/상반기.*세금계산서.*하반기.*영수증/);
+  expect(simpleVat(b).notes.join(" ")).toMatch(/상반기에는 세금계산서를 발급하는/);
   expect(simpleVat(b).review.join(" ")).toContain("예정신고");
   b.entries.push(row(80_000_000, { date: "2025-02-01" }));
   expect(simpleVat(b).payable).toBeNull();

@@ -425,7 +425,7 @@ export function businessForms(book: Book): FormView[] {
       ...ask("nationalPension", "올해 낸 국민연금"), ...ask("healthInsurance", "올해 낸 건강보험료"),
       ...ask("yellowUmbrella", "올해 낸 노란우산"), ...ask("pensionSavings", "올해 넣은 연금저축"), ...ask("incomePrepaid", "11월에 낸 중간예납"),
     ],
-    notes: [...(income.wage.gross ? ["홈택스 신고서의 근로소득은 회사가 낸 자료로 '근로소득 불러오기'에서 채워요. 연말정산에서 받은 공제도 거기서 함께 넣어 주세요."] : []), ...(income.carriedLoss ? ["이월결손금은 홈택스 신고서의 '이월결손금명세서'에도 발생한 해별로 적어 주세요."] : []), "이 금액은 국세예요. 개인지방소득세는 공제·감면과 이미 낸 지방세를 확인해 위택스에서 따로 신고해요."],
+    notes: [...(income.wage.gross ? ["홈택스 신고서의 근로소득은 회사가 낸 자료로 '근로소득 불러오기'에서 채워요. 연말정산에서 받은 공제도 거기서 함께 넣어 주세요."] : []), ...(income.carriedLoss ? ["이월결손금은 홈택스 신고서의 '이월결손금명세서'에도 발생한 해별로 적어 주세요."] : []), "이 금액은 소득세예요. 10%쯤인 개인지방소득세는 홈택스 신고를 마치고 위택스로 넘어가 한 번 더 신고해요."],
   });
   for (const form of forms) {
     const annual = form.id === "income" || form.id === "ledger";
