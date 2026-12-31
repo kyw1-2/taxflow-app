@@ -24,6 +24,8 @@ export interface Late {
   cut: number;
   /** 오늘 신고하고 낼 때 붙는 무신고·납부지연가산세 */
   penalty: number;
+  /** 기한을 넘겨 받지 못하게 된 창업·중소기업 감면 */
+  lost?: number;
 }
 
 /**
@@ -48,9 +50,14 @@ export const lateSimpleVat = (vat: ReturnType<typeof simpleVat>, due: string, to
   vat.payable === null ? null : lateFiling(vat.exempt ? 0 : vat.payable - vat.late.vat + vat.filingCredit, due, today);
 
 /** 복식부기 의무자는 낼 세금이 없어도 매출의 0.07%가 무신고가산세다 (제47조의2②1나). */
-export const lateIncome = (book: Book, income: IncomeReturn, today: string) =>
-  lateFiling(income.finalTax - income.prepaid + income.credits.efile, income.due, today,
+export function lateIncome(book: Book, income: IncomeReturn, today: string): Late | null {
+  // 기한 후 신고에는 창업감면(제6조)과 특별세액감면(제7조)이 없다 (조특법 제128조②).
+  const plain = today > income.due && income.relief?.amount ? calculateIncome({ ...book, answers: { ...book.answers, relief: null } }, income.year) : income;
+  const late = lateFiling(plain.finalTax - plain.prepaid + plain.credits.efile, income.due, today,
     bookkeepingDuty(book, income.year).kind === "double" ? Math.floor(income.revenue * 7 / 10_000) : 0);
+  const lost = plain.finalTax - income.finalTax;
+  return late && lost > 0 ? { ...late, lost } : late;
+}
 
 /** 사업자 장부에서 고른 기간의 신고가 늦었는지. 낼 세금이 없는 사업장현황신고에는 무신고가산세가 없다. */
 export function lateBusiness(book: Book, id: string, today: string): Late | null {

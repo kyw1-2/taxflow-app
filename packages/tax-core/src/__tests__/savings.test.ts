@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  bookkeepingDuty, buildSavings, businessFilings, businessForms, certifiedDuty, calculateIncome, calculateVat, createBook, createPersonalBook, personalSavings, type Book, type Entry,
+  bookkeepingDuty, buildSavings, businessFilings, businessForms, certifiedDuty, calculateIncome, calculateVat, createBook, incomeTaxOn, createPersonalBook, personalSavings, type Book, type Entry,
 } from "../index";
 
 const today = "2026-10-01";
@@ -165,4 +165,28 @@ it("고용 세액공제 안내는 급여가 나간 해에만, 지역에 맞는 �
   expect(find(book, "hiring")!.steps!.join()).toContain("창업중소기업 세액감면과는 같은 해에 함께 받을 수 없어요");
   book.profile.bizItem = "유흥주점";
   expect(find(book, "hiring")).toBeUndefined();
+});
+
+it("올해 손실은 지난해 소득세를 돌려받는 데 쓸 수 있다고 신고 기한까지만 알린다", () => {
+  const book = business(10_000_000);
+  book.entries.push(entry(40_000_000, { id: "cost", account: "supplies", vat: 0, total: 40_000_000 }));
+  const card = (today: string) => buildSavings(book, today).find(item => item.id === "loss-back");
+  expect(calculateIncome(book).loss).toBe(30_000_000);
+  expect(card("2026-12-20")).toBeUndefined();
+  expect(card("2027-05-10")).toMatchObject({ amount: null, state: "check" });
+  expect(card("2027-06-10")).toBeUndefined();
+  // 지난해 장부가 있으면 산출세액의 차이만큼, 낸 세금을 한도로 셈한다 (시행령 제149조의2②).
+  book.entries.push(entry(60_000_000, { id: "last", direction: "sale", account: "sales", date: "2025-08-01", vat: 6_000_000, total: 66_000_000 }));
+  const last = calculateIncome(book, 2025);
+  expect(card("2027-05-10")!.amount).toBe(Math.min(last.finalTax, incomeTaxOn(last.base) - incomeTaxOn(last.base - 30_000_000)));
+  book.profile.openDate = "2026-02-01";
+  expect(card("2027-05-10")).toBeUndefined();
+});
+
+it("상가 임대인에게만 임대료를 깎아 준 공제를 알린다", () => {
+  const book = business(80_000_000);
+  expect(find(book, "rent-cut")).toBeUndefined();
+  book.profile.bizType = "부동산업"; book.profile.bizItem = "비주거용 건물 임대업";
+  expect(find(book, "rent-cut")!.hint).toBe("깎아 준 100만원에 70만원");
+  expect(find(book, "loss-back")).toBeUndefined();
 });

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { type Book, buildSavings, businessForms, calculateIncome, createBook } from "../index";
+import { type Book, buildSavings, businessForms, calculateIncome, createBook, lateIncome } from "../index";
 import { regionOf, smallOffer, startupOffer } from "../relief";
 
 function shop(patch: Partial<Book["profile"]> = {}, sales = 200_000_000): Book {
@@ -91,4 +91,14 @@ it("전액 감면으로 세금이 0원이 되어도 다시 뺄 수 있다", () =
   book.answers.relief = "startup";
   expect(calculateIncome(book, 2026).finalTax).toBe(0);
   expect(buildSavings(book, "2026-12-31").find(s => s.id === "startup")).toMatchObject({ state: "done", amount: before });
+});
+
+it("기한을 넘긴 신고에는 감면이 없어 가산세도 감면 전 세금으로 셈한다 (조특법 제128조②)", () => {
+  const book = shop(); taxOf(book, "startup");
+  const on = calculateIncome(book, 2026), off = calculateIncome({ ...book, answers: { ...book.answers, relief: null } }, 2026);
+  expect(on.relief!.amount).toBeGreaterThan(0);
+  expect(lateIncome(book, on, on.due)).toBeNull();
+  const late = lateIncome(book, on, "2027-06-20")!;
+  expect(late.lost).toBe(off.finalTax - on.finalTax);
+  expect(late.penalty).toBe(lateIncome({ ...book, answers: { ...book.answers, relief: null } }, off, "2027-06-20")!.penalty);
 });

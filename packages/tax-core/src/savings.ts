@@ -16,6 +16,7 @@ import {
   dependentLimit,
   basis,
   cardIssueRule,
+  incomeTaxOn,
   pensionRoom,
   yellowUmbrellaCap,
 } from "./rates";
@@ -140,6 +141,11 @@ export function buildQuestions(book: Book): Question[] {
 }
 
 const wait = (days: number) => (days < 0 ? "지난 기한" : days === 0 ? "오늘까지" : `${days}일 남음`);
+
+// 농어촌특별세법 제2조·제5조①1. 비과세 목록(제4조, 시행령 제4조⑦)에 없는 조특법 공제에 붙는다.
+const RURAL = "줄어든 세금의 20%는 농어촌특별세로 내요.";
+/** 조특법 제128조②: 기한 후 신고에는 제6조·제7조·제96조의3이 없다. */
+const ON_TIME = "신고 기한을 넘기면 받을 수 없어요.";
 
 const owed = (income: ReturnType<typeof calculateIncome>) => income.finalTax + income.ruralTax + income.penalty;
 
@@ -303,9 +309,10 @@ export function buildSavings(book: Book, today: string): Saving[] {
         "늘어난 직원을 계속 두면 다음 해와 그다음 해에는 더 많이 빼 줘요.",
         // 제127조④ 단서: 창업 감면(제6조)을 받는 해에는 이 공제를 받지 못한다. 특별세액감면(제7조)과는 함께 된다.
         ...(answers.relief === "startup" || startupOffer(profile, year, income.revenue) ? ["창업중소기업 세액감면과는 같은 해에 함께 받을 수 없어요. 더 많이 줄여 주는 쪽을 고르세요."] : []),
+        RURAL,
         "종합소득세를 신고할 때 통합고용세액공제 신청서, 공제세액계산서, 상시근로자 명세서를 함께 내세요. 장부로 신고할 때만 돼요.",
       ],
-      basis: [basis(SPECIAL, "제29조의8"), basis(`${SPECIAL} 시행령`, "제26조의8"), basis(SPECIAL, "제127조"), basis(SPECIAL, "제128조")],
+      basis: [basis(SPECIAL, "제29조의8"), basis(`${SPECIAL} 시행령`, "제26조의8"), basis(SPECIAL, "제127조"), basis(SPECIAL, "제128조"), basis("농어촌특별세법", "제5조")],
     });
   }
 
@@ -326,6 +333,48 @@ export function buildSavings(book: Book, today: string): Saving[] {
         "나중에 돈을 받으면 그때 부가세를 다시 내요.",
       ],
       basis: [basis(VAT, "제45조"), basis(`${VAT} 시행령`, "제87조"), basis("법인세법 시행령", "제19조의2")],
+    });
+  }
+
+  // 소득세법 제85조의2: 올해 손실로 지난해 소득세를 돌려받는다. 한 해가 끝나 손실이 정해지고, 신고 기한이 지나기 전에만 신청한다.
+  if (income.loss > 0 && !income.simple && !letsProperty(book) && today > `${year}-12-31` && today <= income.due && !profile.openDate?.startsWith(`${year}-`)) {
+    const last = calculateIncome(book, year - 1), share = last.tax > 0 ? last.ownTax / last.tax : 0;
+    const back = Math.min(incomeTaxOn(last.base) - incomeTaxOn(Math.max(0, last.base - income.loss)), Math.floor(last.finalTax * share));
+    if (!last.revenue || back > 0) list.push({
+      id: "loss-back",
+      title: `올해 손실로 ${year - 1}년 세금 돌려받기`,
+      why: `${year}년 손실 ${short(income.loss)}을 지난해 소득에서 빼고, 지난해 낸 소득세를 돌려받는 제도예요.${last.revenue ? " 표시 금액은 여기 있는 지난해 장부로 어림했어요." : ""}`,
+      amount: last.revenue ? back : null,
+      ...(last.revenue ? {} : { hint: "지난해 낸 소득세까지" }),
+      state: "check",
+      action: { type: "guide" },
+      steps: [
+        `${Number(income.due.slice(5, 7))}월 ${Number(income.due.slice(8))}일까지 종합소득세를 신고하면서 결손금소급공제세액환급신청서를 함께 내세요. 지방소득세는 따로 신청하지 않아도 돌려받아요.`,
+        `${year - 1}년 소득세도 기한 안에 신고했어야 해요. 올해는 경비율이 아니라 장부로 신고해야 해요.`,
+        "돌려받는 데 쓴 손실은 다음 해 소득에서 또 빼지 못해요. 앞으로 소득이 훨씬 커질 것 같으면 넘기는 편이 나을 수 있어요.",
+      ],
+      basis: [basis(INCOME, "제85조의2"), basis(`${INCOME} 시행령`, "제149조의2"), basis(INCOME, "제45조"), basis("지방세법", "제101조")],
+    });
+  }
+
+  // 조특법 제96조의3: 2028년까지. 복식부기 의무자는 경비율로 신고하면 받지 못한다(제128조①1).
+  if (letsProperty(book) && income.finalTax > 0 && year >= 2020 && year <= 2028) {
+    const rate = income.income > 100_000_000 ? 50 : 70;
+    list.push({
+      id: "rent-cut",
+      title: "상가 임대료를 깎아 줬다면 세액공제",
+      why: `소상공인 세입자에게 임대료를 깎아 주면, 깎아 준 돈의 ${rate}%를 종합소득세에서 빼 줘요.`,
+      amount: null,
+      hint: `깎아 준 100만원에 ${rate}만원`,
+      state: "check",
+      action: { type: "guide" },
+      steps: [
+        "2021년 6월 30일 전부터 계속 세 들어 장사한 소상공인이어야 해요. 가족처럼 특수한 사이는 빼요.",
+        "그해와 다음 해 6월까지 임대료나 보증금을 깎기 전보다 올리면 안 돼요. 재계약이면 5%까지는 괜찮아요.",
+        RURAL,
+        `신고할 때 세액공제신청서, 임대차계약서, 깎아 주기로 한 약정서, 받은 기록, 소상공인확인서를 함께 내세요. ${ON_TIME}`,
+      ],
+      basis: [basis(SPECIAL, "제96조의3"), basis(`${SPECIAL} 시행령`, "제96조의3"), basis(SPECIAL, "제128조"), basis("농어촌특별세법", "제5조")],
     });
   }
 
@@ -584,7 +633,7 @@ function reductions(book: Book, income: ReturnType<typeof calculateIncome>, year
       state: applied ? "done" : "check",
       action: { type: "answer", key: "relief:startup" },
       steps: ["음식점·제조·정보통신·미용·통신판매업 등 대상 업종이어야 해요. 카페·주점·일반 소매·임대업은 안 돼요.", "가게를 그대로 넘겨받았거나 같은 업종을 다시 시작한 경우는 안 돼요.",
-        ...(offer.young || offer.tiny ? [] : ["만 34세 이하에 창업했다면 더 받아요. 군 복무 기간은 나이에서 빼 줘요."]), "신고할 때 '세액감면신청서'를 같이 내세요."],
+        ...(offer.young || offer.tiny ? [] : ["만 34세 이하에 창업했다면 더 받아요. 군 복무 기간은 나이에서 빼 줘요."]), `신고할 때 '세액감면신청서'를 같이 내세요. ${ON_TIME}`],
       basis: [basis(SPECIAL, "제6조"), basis(`${SPECIAL} 시행령`, "제5조")],
     }];
     return [{
@@ -594,7 +643,7 @@ function reductions(book: Book, income: ReturnType<typeof calculateIncome>, year
       amount,
       state: applied ? "done" : "check",
       action: { type: "answer", key: "relief:small" },
-      steps: ["업종 목록에 내 업종이 있는지 확인하세요. 도소매·제조·건설·소프트웨어는 들어 있고, 음식점·카페·미용실·임대업은 없어요.", "신고할 때 '세액감면신청서'를 같이 내세요."],
+      steps: ["업종 목록에 내 업종이 있는지 확인하세요. 도소매·제조·건설·소프트웨어는 들어 있고, 음식점·카페·미용실·임대업은 없어요.", `신고할 때 '세액감면신청서'를 같이 내세요. ${ON_TIME}`],
       basis: [basis(SPECIAL, "제7조")],
     }];
   }).sort((a, b) => (b.amount ?? 0) - (a.amount ?? 0)).slice(0, 1);
