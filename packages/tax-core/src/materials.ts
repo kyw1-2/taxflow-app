@@ -45,6 +45,20 @@ export function businessMaterialScope(book: Book, today: string) {
   return { from, end, rows, justOpened };
 }
 
+/** 신고 기간이 막 끝나면 홈택스의 마지막 달 매출이 아직 덜 들어와 있다. 다 나오기 전까지만 알린다.
+ * 카드 매출은 매월 15일경 직전 달까지, 판매(결제)대행 매출은 17일경 직전 분기까지 (홈택스 이용정보 부가가치세 문답, 2026. 6. 2.). */
+export function lateSales(book: Book, today: string): string | null {
+  const end = businessMaterialScope(book,today)?.end;
+  if (!end || today <= end) return null;
+  const last = Number(end.slice(5,7)), next = last % 12 + 1;
+  const month = `${Number(end.slice(0,4)) + (next === 1 ? 1 : 0)}-${String(next).padStart(2,"0")}`;
+  if (today >= `${month}-17`) return null;
+  const agency = "배달앱·간편결제처럼 대행사를 거친 매출은";
+  return today < `${month}-15`
+    ? `${last}월 카드 매출은 ${next}월 15일쯤, ${agency} 17일쯤 홈택스에 다 나와요. 그 뒤에 한 번 더 받아 주세요.`
+    : `${agency} ${next}월 17일쯤 홈택스에 다 나와요. 그 뒤에 한 번 더 받아 주세요.`;
+}
+
 export function businessMaterials(book: Book, today: string): Material[] {
   const scope = businessMaterialScope(book,today);
   if (!scope) return [];
@@ -121,9 +135,10 @@ export function personalMaterials(book: PersonalBook, today: string): Material[]
       "지급처에서 받은 사업소득 원천징수영수증을 올리세요.",free ? "done" : "missing"));
   }
   if (wage && book.year < year) {
+    const hint = bundleHint(book.year,today);
     const bundle = book.items.filter(i=>i.source==="hometax" && i.date.startsWith(String(book.year)));
     if (!bundle.some(i=>i.check)) list.push(item("bundle","연말정산 간소화 PDF","공제받을 지출을 한 번에 확인해요.",
-      ["홈택스 → 장려금·연말정산·기부금 → 연말정산간소화에서 PDF를 받으세요.",bundleHint(book.year,today)].filter(Boolean).join(" ") + (bundleHint(book.year,today) ? "." : ""),bundle.length ? "done" : "maybe"));
+      "홈택스 → 장려금·연말정산·기부금 → 연말정산간소화에서 PDF를 받으세요." + (hint ? ` ${hint}.` : ""),bundle.length ? "done" : "maybe"));
   }
   return visible(book,list);
 }

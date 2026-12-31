@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import clsx from "clsx";
-import { buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, lastYearIncomeDue, needsCheck } from "@taxflow/tax-core";
+import { buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, lastYearIncomeDue, lateSales, needsCheck } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { about, comma, day } from "../lib/format";
 import { PeriodPicker } from "../ui/period";
@@ -79,8 +79,8 @@ function Home({ onWrite }: { onWrite: () => void }) {
   const unsold = amount !== null && !book.entries.some(e => e.direction === "sale" && (e.dateMissing || (e.date >= first.start && e.date <= end)));
   const annual = rest.find(f => f.id === "income");
   const incomePending = annual && book.entries.some(e => needsCheck(e) && (e.dateMissing || (e.date >= annual.start && e.date <= annual.end)));
-  // 신고할 때가 됐고 답할 것이 없으면 다음 할 일은 신고 파일이다.
-  const ripe = today > end && amount !== null && !pending && !questions.length;
+  // 신고할 때가 됐고 답할 것이 없으면 다음 할 일은 신고 파일이다. 홈택스에 마지막 달 매출이 덜 나온 때는 재촉하지 않는다.
+  const ripe = today > end && !lateSales(book, today) && amount !== null && !pending && !questions.length;
   const file = ripe && !box.shared && (first.id === "vat" || first.id === "vat-simple");
   const lastDue = lastYearIncomeDue(book, today), last = book.period.year - 1;
   const deadlines = rest.map(f => <div key={f.id}>

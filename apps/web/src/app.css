@@ -167,6 +167,7 @@ div.nothing { display: grid; gap: 14px; justify-items: center; }
 .hometax-state p { flex: 1; min-width: 0; }
 .hometax-state .button { flex: none; background: var(--card); }
 .wanted { display: grid; gap: 10px; }
+.materials > p + .wanted { margin-top: 12px; }
 .wanted ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(9.25rem, 100%), 1fr)); gap: 10px 12px; }
 .wanted li { display: flex; gap: 8px; color: var(--sub); }
 .wanted li svg { margin-top: 2px; color: light-dark(#8b95a1, #7e7e87); }

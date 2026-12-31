@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { bundleHint, businessFilings, createDemoBook, lastYearIncomeDue, selectPeriod, settlePeriod } from "../index";
+import { bundleHint, businessFilings, createDemoBook, lastYearIncomeDue, lateSales, selectPeriod, settlePeriod } from "../index";
 
 const ids = (type: "general" | "simplified" | "exempt", today: string) => {
   const book = createDemoBook("2026-12-31");
@@ -43,4 +43,17 @@ test("간소화 자료가 열리는 날과 확정되는 날을 알린다", () =>
   expect(bundleHint(2026, "2027-01-15")).toBe("1월 20일부터 확정 자료가 나와요");
   expect(bundleHint(2026, "2027-01-20")).toBeUndefined();
   expect(bundleHint(2025, "2027-01-03")).toBeUndefined();
+});
+
+test("홈택스에 마지막 달 매출이 다 나오기 전에는 한 번 더 받으라고 한다", () => {
+  const book = createDemoBook("2026-12-31");
+  expect(lateSales(book, "2026-12-31")).toBeNull();
+  expect(lateSales(book, "2027-01-03")).toBe("12월 카드 매출은 1월 15일쯤, 배달앱·간편결제처럼 대행사를 거친 매출은 17일쯤 홈택스에 다 나와요. 그 뒤에 한 번 더 받아 주세요.");
+  expect(lateSales(book, "2027-01-15")).toMatch(/^배달앱·간편결제처럼 대행사를 거친 매출은 1월 17일쯤/);
+  expect(lateSales(book, "2027-01-17")).toBeNull();
+  selectPeriod(book, { year: 2026, half: 1 });
+  expect(lateSales(book, "2026-07-02")).toMatch(/^6월 카드 매출은 7월 15일쯤/);
+  book.profile.taxpayer = "exempt";
+  expect(lateSales(book, "2026-07-02")).toBeNull();
+  expect(lateSales(book, "2027-01-03")).toMatch(/^12월 카드 매출은/);
 });

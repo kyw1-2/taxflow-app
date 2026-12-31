@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { CheckCircle2, Circle } from "lucide-react";
-import { annualEvidence, bundleHint, businessMaterials, businessMaterialScope, materialPeriod, personalMaterials, yearPays, type Material } from "@taxflow/tax-core";
+import { annualEvidence, bundleHint, businessMaterials, businessMaterialScope, lateSales, materialPeriod, personalMaterials, yearPays, type Material } from "@taxflow/tax-core";
 import { type Box, useBox, useUndo } from "../lib/box";
 import { day } from "../lib/format";
 import { useUpload } from "../lib/upload";
@@ -90,13 +90,15 @@ export function Materials({ standalone = false }: { standalone?: boolean }) {
     if (await act("POST", `/api/materials/${encodeURIComponent(m.id)}/skip`)) undo(`${materialTitle(m)} 항목을 뺐어요`);
     setSaving(false);
   };
-  if (!todo.length && !receive?.list.length) return null;
+  const late = box.mode === "business" ? lateSales(box.business, box.today) : null;
+  if (!todo.length && !receive?.list.length) return late && <p>{late}</p>;
   if (receive && allReceived(box)) {
     const got = receive.list.filter(item => item.done);
-    return <p className="wanted-all"><CheckCircle2 size={20} aria-hidden />{receive.period} · {got.length === 1 ? got[0]!.title : `자료 ${got.length}가지`} 받음</p>;
+    return <><p className="wanted-all"><CheckCircle2 size={20} aria-hidden />{receive.period} · {got.length === 1 ? got[0]!.title : `자료 ${got.length}가지`} 받음</p>{late && <p>{late}</p>}</>;
   }
   return <section className={standalone ? "card materials" : "materials"} aria-label="신고 자료">
     <h2>받을 자료</h2>
+    {late && <p>{late}</p>}
     {receive?.period && <div className="wanted"><p className="note">{receive.period}{box.mode === "business" && receive.list.some(m => !m.done) && " · 해당하는 것만 받으세요"}</p>
       {!!receive.list.length && <WantedList list={receive.list} />}</div>}
     {todo.map(m => <details key={m.id} className="more" id={`material-${m.id}`} open={hash === `#material-${m.id}`}>
