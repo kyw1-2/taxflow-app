@@ -375,7 +375,8 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
     review.push("기업업무추진비는 중소기업 한도와 일반 매출 기준으로 추정했어요. 기업 구분·특수관계인 매출·적격증빙을 확인해 주세요.");
   if (yellowUmbrella && (book.profile.industryCode === "701201" || /부동산임대/.test((book.profile.bizType + book.profile.bizItem).replace(/\s/g, ""))))
     review.push("노란우산은 임대소득을 빼기 전 추정액이에요. 가입 시기와 부동산임대 소득 제외·안분을 확인해 주세요.");
-  const deductionTotal = Math.min(income, basic + extra + pension + yellowUmbrella);
+  // 신고서의 소득공제 합계는 각 줄을 더한 값이다. 소득보다 커도 자르지 않고 과세표준만 0원이 된다.
+  const deductionTotal = basic + extra + pension + yellowUmbrella;
   const base = Math.max(0, income - deductionTotal);
   const { rate, minus } = bracketOf(base);
   const tax = incomeTaxOn(base);

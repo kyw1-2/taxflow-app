@@ -76,7 +76,8 @@ it("지어낸 장부 60개 · 감가상각, 이월결손금, 기부금이 든 �
     expect(line(ledger, "13") - line(ledger, "18") + line(ledger, "20"), label).toBe(line(ledger, "22"));
     expect(line(ledger, "41") - line(ledger, "16"), label).toBe(line(ledger, "18"));
     expect(Math.max(0, line(ledger, "22")) - r.carriedLoss, label).toBe(line(income, "19"));
-    expect(line(income, "19") - line(income, "20"), label).toBe(line(income, "21"));
+    expect(Math.max(0, line(income, "19") - line(income, "20")), label).toBe(line(income, "21"));
+    expect(r.deductions.basic + r.deductions.extra + r.deductions.pension + r.deductions.yellowUmbrella, label).toBe(line(income, "20"));
     expect(line(income, "23") - line(income, "25"), label).toBe(line(income, "31"));
     expect(line(income, "31") - line(income, "32"), label).toBe(line(income, "37"));
     expect([businessFilings(b).find(f => f.id === "income")?.amount, income.result?.amount], label).toEqual([line(income, "37"), Math.abs(line(income, "37"))]);

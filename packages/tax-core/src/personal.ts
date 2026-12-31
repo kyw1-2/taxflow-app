@@ -899,7 +899,8 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const others = Math.min(25_000_000, capped);
   // 소득세법 제51조의3③: 종합소득금액을 넘는 부분부터 연금보험료 미공제로 처리한다.
   const pension = Math.min(pensionPaid, Math.max(0, income - basic - extra - health - others));
-  const total = Math.min(income, basic + extra + pension + health + others);
+  // 신고서의 소득공제 합계는 각 줄을 더한 값이다. 소득보다 커도 자르지 않고 과세표준만 0원이 된다.
+  const total = basic + extra + pension + health + others;
   const base = Math.max(0, income - total);
   const { rate, minus } = bracketOf(base);
   const tax = incomeTaxOn(base);

@@ -263,7 +263,7 @@ function members(book: PersonalBook, r: PersonalReturn, settings: IncomeSettings
     if (row.role === "sibling" && !row.disabled && row.age > 20 && row.age < 60) throw new EfileError(`${row.name} 님은 나이가 맞지 않아 형제자매 공제를 받을 수 없어요. ${settingsHint}`);
   }
   const same = (what: string, found: number, used: number) => {
-    if (found !== used) throw new EfileError(`${what}이 주민등록번호로는 ${found}명인데 계산에는 ${used}명이에요. ${settingsHint}`);
+    if (found !== used) throw new EfileError(`${what} 수가 주민등록번호로는 ${found}명인데 계산에는 ${used}명이에요. ${settingsHint}`);
   };
   const cutoff = childCutoff(year);
   same(`${cutoff}년까지 태어난 자녀`, list.filter(row => row.role === "child" && row.born <= cutoff).length, answers.olderChildren ?? 0);
