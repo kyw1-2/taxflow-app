@@ -18,6 +18,7 @@ export * from "./rates";
 export * from "./personal";
 export * from "./materials";
 export * from "./filings";
+export * from "./late";
 export * from "./annual";
 export * from "./law-text";
 export * from "./offices";

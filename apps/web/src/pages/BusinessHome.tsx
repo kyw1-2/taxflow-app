@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import clsx from "clsx";
-import { buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, depositsToAsk, lastYearIncomeDue, lateSales, needsCheck } from "@taxflow/tax-core";
+import { buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, depositsToAsk, lastYearIncomeDue, lateIncome, lateSales, lateSimpleVat, lateVat, type IncomeReturn, needsCheck, simpleVat } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { about, comma, day } from "../lib/format";
 import { PeriodPicker } from "../ui/period";
@@ -10,6 +10,7 @@ import { Rolling } from "../ui/base";
 import { HomeUploads } from "../ui/hometax";
 import { Backing } from "../ui/materials";
 import { Deadline, Left } from "../ui/deadline";
+import { LateNote } from "../ui/late";
 import { type Ask, Questions, said } from "../ui/questions";
 import { savingHint } from "../ui/savings";
 import { savingLook, Tile } from "../ui/tile";
@@ -83,6 +84,11 @@ function Home({ onWrite }: { onWrite: () => void }) {
   const pending = book.entries.some(e => needsCheck(e) && (e.dateMissing || (e.date >= first.start && e.date <= end)));
   // 쓴 돈만 올린 장부의 환급액을 확정된 돈처럼 보이지 않는다.
   const unsold = amount !== null && !book.entries.some(e => e.direction === "sale" && (e.dateMissing || (e.date >= first.start && e.date <= end)));
+  // 소득세를 신고할 때는 소득세 셈을 먼저 보여 준다. 끝난 부가세는 접어 둔다.
+  const taxed = first.id === "income", past = taxed ? rest.find(f => f.id !== "income") : undefined;
+  const lateOf = (f: typeof first | undefined) => !f ? null : f.id === "vat" ? lateVat(vat!, f.due, today)
+    : f.id === "vat-simple" ? lateSimpleVat(simpleVat(book), f.due, today) : f.id === "income" && f.amount !== null ? lateIncome(book, income, today) : null;
+  const late = lateOf(first), pastLate = lateOf(past);
   const annual = rest.find(f => f.id === "income");
   const incomePending = annual && book.entries.some(e => needsCheck(e) && (e.dateMissing || (e.date >= annual.start && e.date <= annual.end)));
   // 신고할 때가 됐고 답할 것이 없으면 다음 할 일은 신고 파일이다. 홈택스에 마지막 달 매출이 덜 나온 때는 재촉하지 않는다.
@@ -103,12 +109,23 @@ function Home({ onWrite }: { onWrite: () => void }) {
       ? act("PATCH", `/api/entries/${question.entryId}`, ENTRY_ANSWER[value]!, { undo: said(question.options, value) })
       : act("PATCH", "/api/answers", { [question.answerKey!]: value === "true" ? true : value === "false" ? false : value }, { undo: said(question.options, value) }),
   }))];
+  const vatFacts = vat && <dl className="facts">
+    <div><dt>판 돈에 붙은 부가세</dt><dd>{comma(vat.outputVat)}원</dd></div>
+    {vat.gifts.count > 0 && <div><dt>그중 재고 사용·증여 매출세액</dt><dd>{comma(vat.gifts.vat)}원</dd></div>}
+    <div><dt>쓴 돈에서 공제되는 부가세</dt><dd>{less(vat.inputVat)}</dd></div>
+    <div><dt>전자신고 공제 <Link className="text-link" to="/settings">{day(vat.filingDate)} 신고 기준</Link></dt><dd>{less(vat.lines["57"]!.vat)}</dd></div>
+    {vat.lines["58"]!.vat > 0 && <div><dt>전자세금계산서 발급 공제</dt><dd>{less(vat.lines["58"]!.vat)}</dd></div>}
+    <div><dt>카드 매출 공제</dt><dd>{less(vat.lines["20"]!.vat)}</dd></div>
+    <div><dt>미리 낸 부가세 (예정고지)</dt><dd>{less(vat.lines["24"]!.vat)}</dd></div>
+    {vat.lines["29"]!.vat > 0 && <div><dt>늦은 세금계산서 가산세</dt><dd>{comma(vat.lines["29"]!.vat)}원</dd></div>}
+    <div className="sum"><dt>{vat.payable >= 0 ? "예상 납부액" : "예상 환급액"}</dt><dd>{comma(Math.abs(vat.payable))}원</dd></div>
+  </dl>;
   return (
     <div className="page home">
       <div className="col">
       <UploadReportCard />
       <section className="card hero">
-        <p><PeriodPicker /> {first.title.replace(/^[상하]반기 /, "")} <span>{day(start)}~{day(end)}</span></p>
+        <p><PeriodPicker whole={taxed} /> {first.title.replace(/^[상하]반기 /, "")} <span>{day(start)}~{day(end)}</span></p>
         {amount === null ? <h1 className="hero-wait">{first.id === "income" ? "거래 자료를 올려 주세요" : first.id === "exempt-status" ? "부가세 없이 수입만 신고해요" : "부가세 계산에 확인이 필요해요"}</h1> :
           <h1><small>{pending && "확인 전 거래 제외 · "}{amount >= 0 ? "예상 납부액" : "예상 환급액"}</small>
             {first.id === "income" ? about(Math.abs(amount)) : <><b><Rolling value={Math.abs(amount)} /></b>원</>}
@@ -118,6 +135,7 @@ function Home({ onWrite }: { onWrite: () => void }) {
         {amount === null && <ReviewLinks reasons={first.review} />}
         <ReviewNotice />
         <p className="hero-due"><Left date={due} today={today} /><Deadline date={due} kind={first.id} /></p>
+        <LateNote late={late} refund={(amount ?? 0) < 0} />
         {!vat && rest.length > 0 && <dl className="facts">{deadlines}</dl>}
         {lastYear}
         <Link to={(!vat || first.id === "income") && first.form ? `/forms/${first.form}` : "/forms"} className={clsx("button big wide", !ripe && "weak")}>{file ? "신고 파일 만들기" : "신고서 보기"}</Link>
@@ -126,25 +144,20 @@ function Home({ onWrite }: { onWrite: () => void }) {
       <HomeUploads><CashButton onClick={onWrite} /></HomeUploads>
       </div>
       <div className="col">
-      {(vat || annual?.amount != null || income.gifts.revenue > 0) && <section className="card"><h2>이렇게 계산했어요</h2>
-        {vat && <dl className="facts">
-          <div><dt>판 돈에 붙은 부가세</dt><dd>{comma(vat.outputVat)}원</dd></div>
-          {vat.gifts.count > 0 && <div><dt>그중 재고 사용·증여 매출세액</dt><dd>{comma(vat.gifts.vat)}원</dd></div>}
-          <div><dt>쓴 돈에서 공제되는 부가세</dt><dd>{less(vat.inputVat)}</dd></div>
-          <div><dt>전자신고 공제 <Link className="text-link" to="/settings">{day(vat.filingDate)} 신고 기준</Link></dt><dd>{less(vat.lines["57"]!.vat)}</dd></div>
-          {vat.lines["58"]!.vat > 0 && <div><dt>전자세금계산서 발급 공제</dt><dd>{less(vat.lines["58"]!.vat)}</dd></div>}
-          <div><dt>카드 매출 공제</dt><dd>{less(vat.lines["20"]!.vat)}</dd></div>
-          <div><dt>미리 낸 부가세 (예정고지)</dt><dd>{less(vat.lines["24"]!.vat)}</dd></div>
-          {vat.lines["29"]!.vat > 0 && <div><dt>늦은 세금계산서 가산세</dt><dd>{comma(vat.lines["29"]!.vat)}원</dd></div>}
-          <div className="sum"><dt>{vat.payable >= 0 ? "예상 납부액" : "예상 환급액"}</dt><dd>{comma(Math.abs(vat.payable))}원</dd></div>
-        </dl>}
+      {(vat || annual?.amount != null || income.gifts.revenue > 0 || (taxed && amount !== null)) && <section className="card"><h2>이렇게 계산했어요</h2>
+        {taxed && amount !== null && <IncomeFacts income={income} />}
+        {!past && vatFacts}
         {(annual?.amount != null || income.gifts.revenue > 0 || (vat && rest.length > 0)) && <>
         {vat && <h3>다른 신고</h3>}
         <dl className="facts">
         {annual?.amount != null && <div><dt>{income.year}년 소득세 예상{incomePending && " (확인 전 거래 제외)"}</dt><dd>{annual.amount >= 0 ? "" : "환급 "}{about(Math.abs(annual.amount))}</dd></div>}
         {income.gifts.revenue > 0 && <div><dt>재고 사용·증여 총수입 산입</dt><dd>{comma(income.gifts.revenue)}원</dd></div>}
         {vat && deadlines}
-      </dl></>}</section>}
+      </dl>
+      {past && vat && <details className="breakdown"><summary>{past.title} {vat.payable >= 0 ? "" : "환급 "}{comma(Math.abs(vat.payable))}원</summary>{vatFacts}</details>}
+      {/* 부가세 기한을 막 놓친 사람에게만 알린다. 한 달이 지나면 대부분 이미 신고한 사람이다. */}
+      {past && pastLate && pastLate.cut >= 50 && <LateNote late={pastLate} refund={(past.amount ?? 0) < 0} />}
+      </>}</section>}
 
       {savings.length > 0 && (
         <section className="card">
@@ -166,4 +179,23 @@ function Home({ onWrite }: { onWrite: () => void }) {
       </div>
     </div>
   );
+}
+
+function IncomeFacts({ income }: { income: IncomeReturn }) {
+  const { wage, credits, relief, payable } = income;
+  const added = income.ruralTax + income.penalty;
+  return <dl className="facts">
+    <div><dt>1년 매출</dt><dd>{comma(income.revenue)}원</dd></div>
+    <div><dt>{income.simple ? "업종 비율로 뺀 비용" : "쓴 돈 (비용)"}</dt><dd>{less(income.expenseTotal)}</dd></div>
+    {income.carriedLoss > 0 && <div><dt>지난 손실</dt><dd>{less(income.carriedLoss)}</dd></div>}
+    {wage.gross > 0 && <div><dt>직장 월급에서 더한 소득</dt><dd>{comma(wage.income - wage.offset)}원</dd></div>}
+    <div><dt>소득공제</dt><dd>{less(income.deductions.total)}</dd></div>
+    <div><dt>세율을 적용할 소득 <small>과세표준</small></dt><dd>{comma(income.base)}원</dd></div>
+    <div><dt>세율로 계산한 세금 <small>산출세액</small></dt><dd>{comma(income.tax)}원</dd></div>
+    {relief && relief.amount > 0 && <div><dt>세액감면</dt><dd>{less(relief.amount)}</dd></div>}
+    <div><dt>세액공제</dt><dd>{less(credits.total)}</dd></div>
+    {added > 0 && <div><dt>{income.penalty ? "가산세" : "농어촌특별세"}</dt><dd>{comma(added)}원</dd></div>}
+    <div><dt>미리 낸 소득세</dt><dd>{less(income.prepaid)}</dd></div>
+    <div className="sum"><dt>{payable >= 0 ? "예상 납부액" : "예상 환급액"}</dt><dd>{comma(Math.abs(payable))}원</dd></div>
+  </dl>;
 }
