@@ -77,10 +77,15 @@ export function bankTable(rows: Cell[][], fileName: string): TableResult | null 
     const [amount, now, value] = [money(body[index]!, "amount"), money(body[index]!, "balance"), body[index + step] ? money(body[index + step]!, "balance") : null];
     return !amount || now === null || value === null ? 0 : now - value === amount ? 1 : value - now === amount ? -1 : 0;
   };
-  const days = signed || split ? [] : body.flatMap(row => parseDate(at(row, "date")) ?? []);
+  const dates = body.map(row => parseDate(at(row, "date")));
+  const days = dates.flatMap(date => date ?? []);
   const linked = (step: number) => body.filter((_, i) => flow(i, step)).length;
   const older = !days.length ? 0 : days[0]! < days.at(-1)! ? -1 : days[0]! > days.at(-1)! ? 1 : Math.sign(linked(1) - linked(-1));
   const byBalance = (index: number, amount: number): number | null => older && flow(index, older) ? flow(index, older) * amount : null;
+  // 가장 오래된 거래는 앞 잔액이 없다. 그 한 줄 때문에 나머지를 버리지 않게 까닭을 따로 알린다.
+  const opening = older < 0 ? dates.findIndex(Boolean) : older > 0 ? dates.lastIndexOf(days.at(-1)!) : -1;
+  const unclear = (row: Cell[]) => split ? at(row, "out") === "?" && at(row, "in") === "?" : !!money(row, "amount");
+  let issue: string | undefined;
   const result: TableRow[] = [];
   const deposits: BankFlow = { count: 0, total: 0 };
   let skipped = 0;
@@ -101,7 +106,11 @@ export function bankTable(rows: Cell[][], fileName: string): TableResult | null 
       if (change && !/합계|소계|총계|이월|누계/.test(row.map(key).join(""))) skipped += 1;
       continue;
     }
-    if (change === null || !Number.isSafeInteger(change)) { skipped += 1; continue; }
+    if (change === null || !Number.isSafeInteger(change)) {
+      skipped += 1;
+      if (index === opening && unclear(row)) issue = `${date} 첫 거래는 앞 잔액이 없어 입금인지 출금인지 알 수 없어서 뺐어요. 쓴 돈이면 하루 앞부터 다시 받아 올려 주세요.`;
+      continue;
+    }
     if (change > 0) { deposits.count += 1; deposits.total += change; }
     if (change >= 0) continue;
     const words = [...texts(row, "who"), ...texts(row, "memo"), ...texts(row, "kind")];
@@ -116,7 +125,7 @@ export function bankTable(rows: Cell[][], fileName: string): TableResult | null 
     });
   }
   if (!result.length && !deposits.count) return null;
-  return { title: `통장 출금 ${result.length}건`, rows: result, skipped, unsure: false, deposits };
+  return { title: `통장 출금 ${result.length}건`, rows: result, skipped, explained: issue ? 1 : 0, issue, unsure: false, deposits };
 }
 
 /**

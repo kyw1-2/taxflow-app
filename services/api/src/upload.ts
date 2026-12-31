@@ -205,7 +205,7 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
     return entry;
   }));
   const { added, duplicates, rowIds } = addEntries(business, entries);
-  const skipped = tables.reduce((acc, table) => acc + table.skipped, 0);
+  const skipped = tables.reduce((acc, table) => acc + table.skipped - (table.explained ?? 0), 0);
   const voided = tables.reduce((acc, table) => acc + (table.voided ?? 0), 0);
   const summary = [
     tables.map(table => table.deposits ? `통장에서 비용 ${table.rows.filter(bankCost).length}건을 찾았어요` : table.title).join(", "),
@@ -321,7 +321,7 @@ async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode, 
       settlePeriod(workspace.business, todayKst());
     }
     if (workspace.mode === "personal" && doc.entryCount > 0 && settlePersonalYear(workspace.personal, todayKst())) {
-      doc.message = `${outcome.summary ? `${outcome.summary} ` : ""}${workspace.personal.year}년 자료라 소득 연도를 ${workspace.personal.year}년으로 맞췄어요.`;
+      doc.message = `${[outcome.summary, outcome.issue].filter(Boolean).map(text => text + " ").join("")}${workspace.personal.year}년 자료라 소득 연도를 ${workspace.personal.year}년으로 맞췄어요.`;
     }
     await saveOriginal(visitor, docId, file.buffer);
     if (read?.kind === "pages" && read.preview) {

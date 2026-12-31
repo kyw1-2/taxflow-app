@@ -97,6 +97,21 @@ it("같은 날 거래도 앞 거래의 잔액으로만 방향을 정한다", () 
   for (const table of [read(rows), read([rows[0]!, ...rows.slice(1).reverse()])]) expect([table.rows.map(r => r.total), table.deposits?.total, table.skipped]).toEqual([[5_000], 45_000, 1]);
 });
 
+it("방향을 알 수 없는 첫 거래는 까닭을 말하고, 중간에 못 읽은 줄과 구분한다", () => {
+  const rows = [["거래일", "내용", "거래금액", "잔액"], ["2026-06-29", "물솔인쇄", 45_000, 95_000], ["2026-06-30", "은파택배", 5_000, 90_000], ["2026-07-01", "달빛손님", 7_000, 97_000]];
+  for (const body of [rows, [rows[0]!, ...rows.slice(1).reverse(), ["합계", "", 57_000, ""]]]) {
+    const table = read(body);
+    expect([table.rows.length, table.skipped, table.explained]).toEqual([1, 1, 1]);
+    expect(table.issue).toContain("2026-06-29 첫 거래");
+  }
+  const gap = read([...rows, ["2026-07-02", "모름", 3_000, 50_000]]);
+  expect([gap.skipped, gap.explained]).toEqual([2, 1]);
+  const line = (day: string, text: string, amount: string, left: string) => `2026-07-${day} ${text} ${amount} ${left}`;
+  const pdf = read(bankPages([["입출금 거래내역 잔액", line("01", "물솔인쇄", "30,000", "130,000"), line("02", "은파택배", "7,000", "123,000"),
+    line("03", "달빛손님", "20,000", "143,000"), line("04", "물솔인쇄", "3,000", "140,000")]])!);
+  expect([pdf.rows.map(r => r.total), pdf.skipped, pdf.explained]).toEqual([[7_000, 3_000], 1, 1]);
+});
+
 it("PDF에서 카드결제대금이 들어온 줄을 출금으로 읽지 않는다", () => {
   const line = (day: string, text: string, out: string, into: string, left: string) => `2026-07-${day} ${text} ${out} ${into} ${left}`;
   const rows = bankPages([["입출금 거래내역 잔액", line("01", "카드결제대금", "0", "30,000", "130,000"), line("02", "은파택배", "7,000", "0", "123,000"),

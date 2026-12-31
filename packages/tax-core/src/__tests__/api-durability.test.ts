@@ -136,3 +136,12 @@ it("홈택스에서 자동으로 받은 거래도 이전 신고 파일 선택을
     expect(cancel).toHaveBeenCalledOnce();
   } finally { receive.mockRestore(); cancel.mockRestore(); }
 });
+
+it("방향 표시가 없는 통장도 첫 거래만 빼고 개인 장부에 넣는다", async () => {
+  await post("mode",{mode:"personal"});
+  const res = await upload("documents","통장.csv","거래일,내용,거래금액,잔액\n2025-06-01,물솔인쇄,45000,995000\n2025-06-02,은파의원,20000,975000\n2025-06-03,달빛손님,7000,982000");
+  const doc = (await app.inject("/api/state")).json().personal.docs.at(-1);
+  expect([res.statusCode,doc.status,doc.entryCount]).toEqual([200,"check",1]);
+  expect(doc.message).toContain("2025-06-01 첫 거래");
+  await post("mode",{mode:"business"});
+});
