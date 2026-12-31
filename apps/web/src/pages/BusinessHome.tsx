@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import clsx from "clsx";
-import { buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, lastYearIncomeDue, lateSales, needsCheck } from "@taxflow/tax-core";
+import { buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, depositsToAsk, lastYearIncomeDue, lateSales, needsCheck } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { about, comma, day } from "../lib/format";
 import { PeriodPicker } from "../ui/period";
@@ -92,12 +92,17 @@ function Home({ onWrite }: { onWrite: () => void }) {
     <dt>{vat && f.id === "income" ? "소득세 신고" : f.form ? <Link className="text-link" to={`/forms/${f.form}`}>{f.title}</Link> : f.title}</dt>
     <dd>{f.due < today ? `${day(f.due)} 마감` : <Deadline date={f.due} kind={f.id} />}</dd>
   </div>);
-  const asks: Ask[] = questions.map((question) => ({
+  const deposits: Ask[] = depositsToAsk(book, book.period).map(({ id, name }) => ({
+    id: `deposit-${id}`, title: `${name || "이름을 안 적은 세입자"}에게 받은 보증금은 얼마예요?`, type: "money",
+    detail: "부가세에 보증금의 이자를 더해야 해요. 세입자가 아니면 나중에 답하기를 눌러 주세요.",
+    answer: (value) => act("PATCH", `/api/tenants/${encodeURIComponent(id)}`, { deposit: Number(value) }, { undo: "보증금을 적었어요" }),
+  }));
+  const asks: Ask[] = [...deposits, ...questions.map((question): Ask => ({
     id: question.id, title: question.title, detail: question.detail, type: "choice", options: question.options,
     answer: (value) => question.kind === "entry"
       ? act("PATCH", `/api/entries/${question.entryId}`, ENTRY_ANSWER[value]!, { undo: said(question.options, value) })
       : act("PATCH", "/api/answers", { [question.answerKey!]: value === "true" ? true : value === "false" ? false : value }, { undo: said(question.options, value) }),
-  }));
+  }))];
   return (
     <div className="page home">
       <div className="col">

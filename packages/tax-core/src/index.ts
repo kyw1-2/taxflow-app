@@ -9,7 +9,7 @@ export * from "./ledger";
 export * from "./tax";
 export { assetCost } from "./assets";
 export * from "./gift";
-export { type Let, lettings, letsProperty, suggestedTenants } from "./rent";
+export { depositsToAsk, type Let, lettings, letsProperty, suggestedTenants } from "./rent";
 export * from "./savings";
 export * from "./forms";
 export * from "./demo";

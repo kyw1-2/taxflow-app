@@ -60,6 +60,13 @@ export function suggestedTenants(book: Book, period: Period): Tenant[] {
   return [...found.values()];
 }
 
+/** 보증금을 물어볼 세입자. 이자율을 확인하지 못한 해에는 묻지 않는다. */
+export function depositsToAsk(book: Book, period: Period): Tenant[] {
+  if (!letsProperty(book) || book.profile.taxpayer === "exempt" || !DEPOSIT_RATE[period.year]) return [];
+  const here = new Set(lettings(book, period).filter(t => t.deposit === null).map(t => t.id));
+  return [...(book.tenants ?? []).filter(t => here.has(t.id)), ...suggestedTenants(book, period)];
+}
+
 export function depositInterest(book: Book, period: Period) {
   const none = { supply: 0, vat: 0, count: 0, ask: "" };
   if (!letsProperty(book)) return none;
