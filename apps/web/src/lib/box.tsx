@@ -38,6 +38,8 @@ export async function call<T>(method: string, url: string, body?: unknown, mode?
   const data = (await response.json().catch(() => null)) as (T & { message?: string }) | null;
   if (!data) throw new ConnectionError("저장 결과를 받지 못했어요. 연결 상태를 확인해 주세요.");
   if (!response.ok) throw new ApiError(data.message ?? "처리하지 못했어요. 잠시 뒤 다시 해 주세요.", response.status);
+  const also = response.headers.get("X-TaxFlow-Also");
+  if (also) toast.success(`같은 거래처 ${also}건도 똑같이 바꿨어요`);
   const action = response.headers.get("X-TaxFlow-Undo");
   if (action && typeof data === "object") {
     const state = "state" in data ? data.state : data;

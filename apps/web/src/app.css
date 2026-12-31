@@ -81,7 +81,7 @@ svg { flex: none; }
 .page-head h1 { font-size: 1.75rem; }
 .page-head p, .note { color: var(--sub); }
 .card { background: var(--card); border-radius: var(--r-l); padding: 24px; }
-.card:not(.rows, .notes) { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.card:not(.rows) { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
 .block { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
 .nothing { color: var(--sub); padding: 36px 0; text-align: center; }
 
@@ -198,6 +198,7 @@ svg { flex: none; }
 .hero h1 small { display: block; font-size: 1.0625rem; font-weight: 500; letter-spacing: -0.01em; color: var(--sub); }
 .hero .hero-wait { font-size: 1.75rem; }
 .hero .button.wide { margin-top: 8px; }
+.hero-note .text-link { margin-bottom: -10px; }
 .hero-due { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; color: var(--sub); }
 .hero-due:has(.deadline) { margin-block: -10px; }
 .hero-due .badge { margin-right: 4px; }
@@ -206,7 +207,7 @@ svg { flex: none; }
 .page > p .year { background-color: var(--card); }
 .facts small, .field span small { display: block; font-weight: 400; font-size: 1rem; color: var(--sub); }
 .facts .text-link { margin-block: -10px; }
-.hero-note { padding: 14px 16px; border-radius: var(--r-m); background: var(--wash); color: var(--body); }
+.hero-note { display: grid; justify-items: start; padding: 14px 16px; border-radius: var(--r-m); background: var(--wash); color: var(--body); }
 .facts { display: grid; gap: 14px; }
 .facts div, .read div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
 .facts dt { color: var(--sub); }
@@ -289,6 +290,10 @@ select, .choice-text {
 .entry-kind { display: grid; grid-template-columns: 2fr 3fr; gap: 10px; }
 .filters { display: grid; gap: 12px; }
 .filters .search { background-color: var(--card); }
+.find { display: flex; flex-wrap: wrap; gap: 8px; }
+.find .search { flex: 1 1 12rem; min-width: 0; }
+.find .year { min-height: 52px; margin: 0; background-color: var(--card); border-radius: 14px; }
+.day-step { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: -8px; }
 .chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -24px; padding: 2px 24px; }
 .chips.wrap { flex-wrap: wrap; overflow: visible; margin: 0; padding: 0; }
 .chip .count { margin-left: 6px; }
@@ -467,7 +472,9 @@ select, .choice-text {
   .lines td:empty { display: none; }
  }
 }
-.notes { display: grid; gap: 8px; color: var(--sub); }
+.notes ul { display: grid; gap: 14px; color: var(--body); }
+.notes h2 { font-size: 1.125rem; }
+.notes li { display: grid; gap: 8px; justify-items: start; }
 
 @media print {
   :root:has(.filing-page) { color-scheme: light; background: white; color: black; }
@@ -541,8 +548,10 @@ select, .choice-text {
   .grid:not(.tight) { gap: 10px; }
   .grid.tight { grid-template-columns: repeat(auto-fill, minmax(min(9.5rem, 100%), 1fr)); gap: 16px 10px; }
   @container (width >= 16rem) {
-    .grid:not(.tight) .field:has(select) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
-    .grid:not(.tight) .field:has(select) > span { flex: 1 1 8rem; }
+    .grid:not(.tight) .field:has(select, input[inputmode="numeric"]) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+    .grid:not(.tight) .field:has(select, input[inputmode="numeric"]) > span { flex: 1 1 8rem; }
+    .grid:not(.tight) .field input[inputmode="numeric"] { flex: 0 1 9.5rem; width: 9.5rem; text-align: right; }
+    .grid:not(.tight) .field small { flex-basis: 100%; }
     .grid:not(.tight) .field select { width: auto; min-width: 104px; max-width: 100%; margin-left: auto; }
     .grid:not(.tight) .field.long select { width: 100%; }
   }

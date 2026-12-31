@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { Link, useLocation } from "react-router-dom";
+import clsx from "clsx";
 import { calculatePersonal, incomeDue, personalQuestions, personalSavings, yearPays } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { personalYears, won } from "../lib/format";
@@ -63,6 +64,10 @@ export function PersonalHome() {
   const multipleJobs = yearPays(book).filter(p => p.kind === "yearly").length > 1;
   const mixed = result.freelance > 0 && result.gross > 0;
   const pending = [...book.pays, ...book.items].some(row => row.check && (row.dateMissing || row.date.startsWith(`${book.year}-`)));
+  // 바로 아래에서 묻고 있는 내용을 금액 옆에서 또 알리지 않는다.
+  const asking = questions.some(q => q.key === "freelanceCode" || q.key === "bigFreelance");
+  // 2025년 단순경비율 신고만 파일로 넘길 수 있다. 답할 것이 남았으면 질문이 먼저다.
+  const file = may && !box.shared && result.simpleOk && result.year === 2025;
   const family = questions.find(q => q.group === "family");
   const asks = questions.filter(q => !q.group || q === family).map(q => q === family
     ? { id: "family", card: <FamilyCard /> } : toAsk(q));
@@ -78,11 +83,11 @@ export function PersonalHome() {
             <ReviewNotice />
             <p className="hero-due">
               {may ? <><Left date={incomeDue(result.year)} today={today} /><Deadline date={incomeDue(result.year)} kind="income" /></> : `${result.year + 1}년 1~2월 회사 연말정산 기준`}
-              {" · "}지방소득세 별도
+              <span>지방소득세는 따로예요</span>
             </p>
-            {may && back && result.refund > 0 && today > incomeDue(result.year) && !book.answers.lateFiling && <p className="hero-note">아직 신고하지 않았다면 기한이 지나도 환급 신고를 할 수 있어요. <Link className="text-link" to="/forms">신고 파일 만들기</Link></p>}
+            {may && back && result.refund > 0 && today > incomeDue(result.year) && !book.answers.lateFiling && <p className="hero-note">아직 신고하지 않았다면 기한이 지나도 환급 신고를 할 수 있어요.</p>}
             {result.payMonths < 12 && <p className="hero-note">급여 {result.payMonths}개월치를 1년으로 환산했어요. <Link className="text-link" to="/settings#gross">실제 연봉 입력</Link></p>}
-            {result.freelance > 0 && (!result.simpleOk || result.year !== 2025 || !book.answers.freelanceCode || book.answers.bigFreelance === null) &&
+            {result.freelance > 0 && !asking && (!result.simpleOk || result.year !== 2025 || !book.answers.freelanceCode || book.answers.bigFreelance === null) &&
               <p className="hero-note">{result.simpleOk ? "2025년 단순경비율로 추정했어요. 업종과 적용 요건을 확인해 주세요." : "단순경비율 대상이 아니어서 사업 경비를 반영하지 않았어요. 장부 확인이 필요해요."} <Link className="text-link" to={result.simpleOk ? "/settings#freelanceCode" : "/files"}>소득 확인</Link></p>}
             {(multipleJobs || mixed) && <p className="hero-note">
               {multipleJobs && "전 직장 급여를 두 번 더하지 않았는지 확인하세요. "}
@@ -112,7 +117,7 @@ export function PersonalHome() {
         ) : (
           <><h1 className="hero-wait">소득 자료가 있어야<br />세금을 예상할 수 있어요</h1><ReviewNotice /><IncomeCorrection /></>
         )}
-        <Link to="/forms" className="button big weak wide">신고서 보기</Link>
+        <Link to="/forms" className={clsx("button big wide", (!result.ready || pending || questions.length > 0) && "weak")}>{file && result.ready ? "신고 파일 만들기" : "신고서 보기"}</Link>
       </section>
       <Questions key={`questions-${book.year}`} asks={asks} title="남은 질문" />
       <HomeUploads key={book.year} />

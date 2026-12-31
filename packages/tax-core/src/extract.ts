@@ -43,6 +43,8 @@ export interface PayInfo {
   gross: number;
   tax: number;
   settledTax?: number;
+  /** 사업소득 원천징수영수증의 업종구분 여섯 자리 */
+  industry?: string;
   /** 근로소득 원천징수영수증의 근무기간 마지막 날. 이직한 해에 지금 회사를 가린다. */
   until?: string;
   pension: number;
@@ -477,7 +479,9 @@ function extractPay(source: string[], type: DocType): PayInfo {
     const all = lines.flatMap(amountsIn);
     const total = Math.max(gross, ...all.filter((value) => all.some((tax) => value >= 1000 && Math.abs(tax - value * 0.03) <= 10)), 0);
     const tax = all.find((value) => total > 0 && Math.abs(value - total * 0.03) <= 10) ?? pick(/소득세/, /지방/);
-    return { ...base, gross: total, tax, pension: 0, health: 0, employment: 0 };
+    // 940909처럼 생년월일과 모양이 같은 코드가 있다. 업종 칸 바로 뒤에 하나만 적힌 값만 믿는다.
+    const codes = new Set([...text.matchAll(/업종\s*(?:구분|코드)[^\d\n]{0,12}(9\d{5})(?![\d,]|\s*[-–~*])/g)].map(m => m[1]!));
+    return { ...base, ...(codes.size === 1 && { industry: [...codes][0] }), gross: total, tax, pension: 0, health: 0, employment: 0 };
   }
   if (type === "wage_statement") {
     const gross = lines.filter((line) => /총급여/.test(compact(line)))

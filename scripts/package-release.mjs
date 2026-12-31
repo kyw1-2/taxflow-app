@@ -154,7 +154,18 @@ if ! node -e 'const [a, b] = process.versions.node.split(".").map(Number); proce
 fi
 echo "TaxFlow $APP_DIR"
 echo "http://\${HOST}:\${PORT} 에서 열려요. 끝낼 때는 이 창에서 Control+C를 누르세요."
-${openBrowser ? `if command -v open >/dev/null 2>&1; then
+${openBrowser ? `# 이미 켜져 있으면 오류 대신 그 화면을 연다.
+if command -v open >/dev/null 2>&1; then
+  RUNNING="$(curl -fs --max-time 2 "http://\${HOST}:\${PORT}/api/health" 2>/dev/null || true)"
+  case "$RUNNING" in
+    *'"version":"${version}"'*)
+      echo "이미 켜져 있어서 그 화면을 열어요."
+      open "http://\${HOST}:\${PORT}"
+      exit 0 ;;
+    *'"lawDocuments"'*)
+      echo "다른 버전의 TaxFlow가 켜져 있어요. 그 창에서 Control+C로 끈 뒤 다시 열어 주세요." >&2
+      exit 1 ;;
+  esac
   (for _ in $(seq 40); do curl -fs "http://\${HOST}:\${PORT}/api/health" >/dev/null 2>&1 && { open "http://\${HOST}:\${PORT}"; break; }; sleep 0.25; done) &
 fi
 ` : ""}exec node "$APP_DIR/server.cjs"

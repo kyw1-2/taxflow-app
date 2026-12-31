@@ -336,6 +336,14 @@ export function CashEntry({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (saved.count && !busy) entry.current?.querySelector<HTMLInputElement>("[name=total]")?.focus();
   }, [saved.count, busy]);
+  // 며칠치 매출을 이어 적을 때 달력을 다시 열지 않는다. 오늘 뒤로는 넘어가지 않는다.
+  const step = (days: number) => {
+    const date = entry.current!.querySelector<HTMLInputElement>("[name=date]")!;
+    if (!date.value) date.value = box.today;
+    else if (days > 0) date.stepUp();
+    else date.stepDown();
+    entry.current!.querySelector<HTMLInputElement>("[name=total]")!.focus();
+  };
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy) return;
@@ -367,7 +375,11 @@ export function CashEntry({ onClose }: { onClose: () => void }) {
         </select></label>
       </div>
       <label className="field"><span>거래일</span><input type="date" name="date" required defaultValue={box.today} max={box.today} /></label>
-      <label className="field"><span>거래처 (선택)</span><input name="merchant" maxLength={120} autoComplete="off" /></label>
+      <div className="day-step">
+        <button type="button" className="button quiet" onClick={() => step(-1)}>하루 전</button>
+        <button type="button" className="button quiet" onClick={() => step(1)}>다음 날</button>
+      </div>
+      <label className="field"><span>거래처 (선택)</span><input name="merchant" maxLength={120} autoComplete="off" placeholder="예: 하루 현금 매출" /></label>
       <button type="submit" className="button big" disabled={busy}>저장</button>
       {saved.count > 0 && <p role="status" className="vat-line ok">{won(saved.total)} 저장했어요 · 총 {saved.count}건</p>}
       {saved.count > 0 && overlaps > 0 && <p role="status" className="alert">올린 매출과 겹칠 수 있는 {overlaps}건은 계산에서 뺐어요. <Link className="text-link" to="/files?show=review" onClick={onClose}>확인할 거래 보기</Link></p>}
@@ -385,6 +397,7 @@ function Entries() {
   const { business: book } = box;
   const [params, setParams] = useSearchParams();
   const [query, setQuery] = useState("");
+  const [month, setMonth] = useState("");
   const [limit, setLimit] = useState(STEP);
   const [openId, setOpenId] = useState<string | null>(null);
   const general = book.profile.taxpayer === "general";
@@ -408,9 +421,13 @@ function Entries() {
       })
       .sort((a, b) => b.date.localeCompare(a.date));
   }, [book, show, source]);
+  // 고른 달의 거래가 걸러져 없어지면 전체로 돌아간다.
+  const monthList = useMemo(() => [...new Set(ordered.filter(e => !e.dateMissing).map(e => e.date.slice(0, 7)))], [ordered]);
+  const only = monthList.includes(month) ? month : "";
   const word = query.trim().toLowerCase().replaceAll(",", "");
-  const list = useMemo(() => !word ? ordered : ordered.filter(entry =>
-    `${entry.merchant} ${ACCOUNTS[entry.account].label} ${entry.total}`.toLowerCase().includes(word)), [ordered, word]);
+  const list = useMemo(() => !word && !only ? ordered : ordered.filter(entry =>
+    (!only || (!entry.dateMissing && entry.date.startsWith(only))) &&
+    `${entry.merchant} ${ACCOUNTS[entry.account].label} ${entry.total}`.toLowerCase().includes(word)), [ordered, word, only]);
   const open = openId && book.entries.find((entry) => entry.id === openId);
   const { start, sheet } = useReviews(list, book.docs);
   const more = useCallback(() => setLimit(n => n + STEP), []);
@@ -449,7 +466,13 @@ function Entries() {
   return (
     <>
       <div className="filters">
-        <label className="search"><Search size={20} aria-hidden /><input type="search" aria-label="거래 찾기" placeholder="거래처, 분류, 금액" value={query} onChange={(event) => { setQuery(event.target.value); setLimit(STEP); }} /></label>
+        <div className="find">
+          <label className="search"><Search size={20} aria-hidden /><input type="search" aria-label="거래 찾기" placeholder="거래처, 분류, 금액" value={query} onChange={(event) => { setQuery(event.target.value); setLimit(STEP); }} /></label>
+          {monthList.length > 1 && <select className="year" aria-label="볼 달" value={only} onChange={(event) => { setMonth(event.target.value); setLimit(STEP); }}>
+            <option value="">모든 달</option>
+            {monthList.map(value => <option key={value} value={value}>{monthOf(value)}</option>)}
+          </select>}
+        </div>
         <div className="chips wrap" role="group" aria-label="골라 보기">
           {extra && <button type="button" className="chip" aria-pressed>{extra}</button>}
           {filters.map((item) => (

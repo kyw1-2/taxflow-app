@@ -1,5 +1,5 @@
-import { expect, it } from "vitest";
-import { calculatePersonal, createPersonalBook, extractDocument, personalForms, personalQuestions, type DeductCategory, type PersonalBook } from "../index";
+import { describe, expect, it } from "vitest";
+import { calculatePersonal, createPersonalBook, extractDocument, ingestPersonal, personalForms, personalQuestions, settlePersonalYear, type DeductCategory, type PersonalBook } from "../index";
 
 function employee(gross: number, year = 2025) {
   const book = createPersonalBook(`${year}-12-31`);
@@ -83,4 +83,42 @@ it("간소화 자료의 주택대출과 장애인전용 보험료를 일반 항�
   expect(read("장기주택저당차입금 이자상환액")).toContain('"mortgage"');
   expect(read("장애인전용보장성보험")).toContain("insuranceDisabled");
   expect(read("보장성보험")).not.toContain("insuranceDisabled");
+});
+
+describe("올린 자료로 연도와 업종을 채운다", () => {
+  const today = "2026-12-31";
+  const put = (book: ReturnType<typeof createPersonalBook>, lines: string[], id: string) =>
+    ingestPersonal(book, extractDocument([lines]), id, today);
+  const slip = (year: number, code: string, pay = "20,000,000 3 600,000 60,000 660,000") =>
+    ["거주자의 사업소득 원천징수영수증", `업종구분 ${code}`, "법인명(상호) 예시미디어", `${year} 07 ${pay}`];
+  it("빈 장부에 지난해 소득 자료만 있으면 그 해로 옮긴다", () => {
+    const book = createPersonalBook(today);
+    expect(book.year).toBe(2026);
+    put(book, slip(2025, "940926"), "a");
+    expect(settlePersonalYear(book, today)).toBe(true);
+    expect(book).toMatchObject({ year: 2025, answers: { job: "freelancer", freelanceCode: "940926" } });
+    expect(personalQuestions(book).some(q => q.key === "job" || q.key === "freelanceCode")).toBe(false);
+  });
+  it("직접 고른 연도, 자료나 답이 있는 연도는 옮기지 않는다", () => {
+    const chosen = { ...createPersonalBook(today), autoYear: false };
+    const answered = createPersonalBook(today);
+    answered.answers.spouse = false;
+    const filled = createPersonalBook(today);
+    put(filled, slip(2026, "940926"), "a");
+    for (const book of [chosen, answered, filled]) {
+      put(book, slip(2025, "940926"), "b");
+      expect(settlePersonalYear(book, today)).toBe(false);
+      expect(book.year).toBe(2026);
+    }
+  });
+  it("업종이 서로 다른 영수증이 섞이면 다시 묻고, 생일이나 금액은 업종으로 읽지 않는다", () => {
+    const book = createPersonalBook(today);
+    put(book, slip(2026, "940926"), "a");
+    expect(book.answers.freelanceCode).toBe("940926");
+    put(book, slip(2026, "940903", "10,000,000 3 300,000 30,000 330,000"), "b");
+    expect(book.answers.freelanceCode).toBeNull();
+    for (const text of ["업종구분 940909-1234567", "주민등록번호 940909-*******", "업종구분 940,909"]) {
+      expect(extractDocument([["거주자의 사업소득 원천징수영수증", text, "2026 07 1,000,000 3 30,000 3,000 33,000"]]).pay?.industry).toBeUndefined();
+    }
+  });
 });

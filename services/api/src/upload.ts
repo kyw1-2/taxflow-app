@@ -18,6 +18,7 @@ import {
   REFUND_CHECK,
   settleManual,
   settlePeriod,
+  settlePersonalYear,
   needsCheck,
   SALES_INCLUDED,
 } from "@taxflow/tax-core";
@@ -295,6 +296,9 @@ async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode, 
     refreshTables(workspace);
     if (workspace.mode === "business" && doc.entryCount > 0 && workspace.business.entries.some(e => !e.check && e.docIds.includes(docId))) {
       settlePeriod(workspace.business, todayKst());
+    }
+    if (workspace.mode === "personal" && doc.entryCount > 0 && settlePersonalYear(workspace.personal, todayKst())) {
+      doc.message = `${outcome.summary ? `${outcome.summary} ` : ""}${workspace.personal.year}년 자료라 소득 연도를 ${workspace.personal.year}년으로 맞췄어요.`;
     }
     await saveOriginal(visitor, docId, file.buffer);
     if (read?.kind === "pages" && read.preview) {

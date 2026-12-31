@@ -20,6 +20,7 @@ import {
   selectPersonalYear,
   selectPeriod,
   settlePeriod,
+  settlePersonalYear,
   createDemoBook,
   createDemoPersonal,
   createPersonalBook,
@@ -441,7 +442,9 @@ export async function buildServer(): Promise<FastifyInstance> {
           throw new UserError("매입일 이후 실제 사용·증여일을 입력해 주세요.");
         }
       }
-      if (!patchEntry(business, idOf(request), patch)) throw new UserError("이미 지워진 거래예요.", 404);
+      const done = patchEntry(business, idOf(request), patch);
+      if (!done) throw new UserError("이미 지워진 거래예요.", 404);
+      if (done.also) reply.header("X-TaxFlow-Also", done.also);
       if (patch.confirm) settlePeriod(business, todayKst());
     }));
   app.delete("/api/entries/:id", (request, reply) =>
@@ -478,7 +481,10 @@ export async function buildServer(): Promise<FastifyInstance> {
     undoable(request, reply, ({ personal,mode }) => {
       if (mode !== "personal") throw new UserError("개인 장부에서 답해 주세요.",409);
       const patch = parse(personalSchema, request.body);
-      if (patch.year) selectPersonalYear(personal, patch.year);
+      if (patch.year) {
+        selectPersonalYear(personal, patch.year);
+        personal.autoYear = false;
+      }
       if (patch.person?.company !== undefined || patch.person?.companyNo !== undefined) {
         for (const pay of personal.pays) if (pay.date.startsWith(personal.year + "-")) delete pay.employerSource;
       }
@@ -500,6 +506,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       if (confirm) {
         delete pay.check;
         delete pay.dateMissing;
+        settlePersonalYear(personal, todayKst());
       }
     }));
   app.delete("/api/pays/:id", (request, reply) =>

@@ -262,13 +262,13 @@ function Detail({ forms, form, stamp, missing, hasReport }: { forms: FormView[];
           </section>
         )}
         {!form.estimateOnly && <div className="form-actions">
-          <button type="button" className="button big" onClick={print}><Printer size={20} aria-hidden /> 서식 인쇄</button>
+          <button type="button" className={hasFile || hasIncomeFile ? "button big quiet" : "button big"} onClick={print}><Printer size={20} aria-hidden /> 서식 인쇄</button>
           <a className="button big quiet" href={`${url}?download=1`}><Download size={20} aria-hidden /> PDF 받기</a>
           <a className="button big quiet only-small" href={url} target="_blank" rel="noreferrer">서식 보기</a>
         </div>}
         <Downloads forms={forms} />
         {form.lines.length > 0 && <Lines key={stamp} form={form} />}
-        {form.notes.length > 0 && <ul className="card notes" tabIndex={-1}>{form.notes.map((note) => <li key={note}>{note} <ReviewLinks reasons={[note]} /></li>)}</ul>}
+        {form.notes.length > 0 && <Notes notes={form.notes} />}
       </div>
       {!form.estimateOnly && <figure className="card form-paper">
         <iframe ref={frame} key={stamp} src={`${url}?v=${stamp}#toolbar=0&navpanes=0&view=FitH`} title={`${form.title} 공식 서식`} />
@@ -276,6 +276,20 @@ function Detail({ forms, form, stamp, missing, hasReport }: { forms: FormView[];
       </figure>}
     </div>
   );
+}
+
+/** 확인할 것을 먼저, 알아 둘 것을 뒤에. 바로 고칠 수 있으면 버튼을 글 아래에 둔다. */
+function Notes({ notes }: { notes: string[] }) {
+  const mark = "검토 필요: ";
+  const checks = notes.filter(note => note.startsWith(mark));
+  const rest = notes.filter(note => !note.startsWith(mark));
+  const list = (title: string, rows: string[]) => rows.length > 0 && <>
+    <h2>{title}</h2>
+    <ul>{rows.map(note => <li key={note}><p>{note.replace(mark, "")}</p><ReviewLinks reasons={[note]} /></li>)}</ul>
+  </>;
+  return <section className="card notes" tabIndex={-1} aria-label="계산 근거">
+    {list("확인할 점", checks)}{list("알아 두세요", rest)}
+  </section>;
 }
 
 function Downloads({ forms }: { forms: FormView[] }) {

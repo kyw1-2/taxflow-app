@@ -27,6 +27,8 @@ export interface PersonalBook {
   version: 2;
   demo: boolean;
   year: number;
+  /** 직접 고른 연도는 false. 그 밖에는 올린 자료의 연도를 따른다. */
+  autoYear?: boolean;
   person: Person;
   answers: PersonalAnswers;
   pastAnswers?: Record<number, PersonalAnswers>;
@@ -93,6 +95,8 @@ export interface Pay {
   manualFields?: PayField[];
   /** 직장 연말정산이 끝난 뒤의 결정 소득세. 5월 합산 신고에 사용한다. */
   settledTax?: number;
+  /** 3.3% 영수증에 적힌 업종구분 */
+  industry?: string;
   /** 근무기간 마지막 날 */
   until?: string;
   /** 이 자료로 신고서의 회사와 번호를 자동으로 채웠다. */
@@ -202,6 +206,39 @@ export function selectPersonalYear(book: PersonalBook, year: number) {
   book.pastEmployers[book.year] = { company, companyNo };
   Object.assign(book.person, book.pastEmployers[year] ?? { company: "", companyNo: "" });
   book.year = year;
+}
+
+/** 올린 소득 자료로 알 수 있는 답은 묻지 않는다. */
+function settleIncome(book: PersonalBook, added?: Pay) {
+  const pays = yearPays(book);
+  const free = pays.filter((item) => item.kind === "freelance");
+  const wage = pays.length > free.length || !!book.answers.gross;
+  if (free.length || wage) book.answers.job = free.length && wage ? "both" : free.length ? "freelancer" : "employee";
+  const codes = new Set(free.flatMap((item) => item.industry ?? []));
+  const [code] = codes;
+  if (codes.size === 1 && FREELANCE_CODES.some((item) => item.code === code)) book.answers.freelanceCode ??= code!;
+  // 새 영수증의 업종이 앞의 것과 다르면 하나로 정하지 않고 다시 묻는다.
+  else if (codes.size > 1 && added && free.includes(added) && codes.has(book.answers.freelanceCode ?? "")) book.answers.freelanceCode = null;
+}
+
+/** 고른 연도에 아무 자료도 답도 없으면 올린 자료의 연도로 옮긴다. 바뀌면 true */
+export function settlePersonalYear(book: PersonalBook, today: string): boolean {
+  if (book.autoYear === false) return false;
+  const rows = [...book.pays, ...book.items];
+  const { job, selfFiling: _selfFiling, ...answers } = book.answers;
+  if (rows.some((row) => row.date.startsWith(`${book.year}-`)) || Object.values(answers).some((value) => value != null)) return false;
+  const years = (list: (Pay | DeductItem)[]) => list.filter((row) => !row.check && !row.dateMissing)
+    .map((row) => Number(row.date.slice(0, 4))).filter((year) => year >= 2020 && year <= Number(today.slice(0, 4)));
+  // 영수증보다 소득 자료의 연도가 신고할 연도를 더 잘 말해 준다.
+  const income = years(book.pays);
+  const found = income.length ? income : years(book.items);
+  if (!found.length) return false;
+  const year = Math.max(...found);
+  selectPersonalYear(book, year);
+  book.answers.job ??= job;
+  settleIncome(book);
+  updateEmployer(book, year);
+  return true;
 }
 
 export const yearPays = (book: PersonalBook) =>
@@ -505,10 +542,7 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
     const pay: Pay = { id: nextId("p"), docIds: [docId], kind, date, check, dateMissing: !found.date || undefined, ...found.pay };
     book.pays.push(pay);
     if (!check && kind !== "freelance" && date.startsWith(String(book.year))) updateEmployer(book, book.year);
-    const current = yearPays(book);
-    const free = current.some((item) => item.kind === "freelance");
-    const wage = current.some((item) => item.kind !== "freelance") || !!book.answers.gross;
-    if (free || wage) book.answers.job = free && wage ? "both" : free ? "freelancer" : "employee";
+    settleIncome(book, pay);
     const doc = okDoc(found.type, `${kind === "freelance" ? "3.3% 소득" : kind === "yearly" ? "총급여" : "급여"} ${won(pay.gross)}, 뗀 소득세 ${won(pay.tax)}`, [
         { label: "귀속일", value: found.date ?? "미확인" },
         { label: "받은 돈", value: won(pay.gross) },
