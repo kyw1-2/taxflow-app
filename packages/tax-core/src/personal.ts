@@ -310,7 +310,7 @@ const sportsTooEarly = (item: DeductItem) => item.category === "culture" &&
 const sportsReview = "체육시설은 일반 결제로 계산했어요. 지정 수영장·체력단련장의 시설이용분만 원본과 대조한 뒤 문화체육으로 바꿔 주세요. 개인강습비·입회금은 제외해요.";
 
 /** 카드로 내도 카드공제에서 빠지는 지출 (조특법 시행령 제121조의2 제6항) */
-const NOT_COUNTED = /보험료|국세|지방세|세무서|구청|시청|전기요금|한국전력|수도|도시가스|통신|SK텔레콤|SKT|\bKT\b|LG\s?U|관리비|하이패스|도로공사|상품권|면세점|자동차판매/i;
+const NOT_COUNTED = /보험료|국세|지방세|세무서|구청|시청|전기(?:요금|료)|한국전력|수도|도시가스|가스료|전화료|인터넷이용료|통신|SK텔레콤|SKT|\bKT\b|LG\s?U|관리비|하이패스|도로공사|도로통행료|상품권|면세점|자동차판매|(?:유치원|어린이집|학교|대학원|대학)\s*(?:등록금|수업료|입학금|보육비|공납금)/i;
 
 const methodOf = (evidence: string, debit?: boolean): PayMethod | null =>
   evidence === "card" ? (debit ? "debit" : "card") : evidence.startsWith("cash_receipt") ? "cash" : null;
@@ -648,6 +648,7 @@ export interface PersonalReturn {
   /** 단순경비율을 쓸 수 있는지 */
   simpleOk: boolean;
   income: number;
+  pensionPaid: number;
   people: number;
   sums: Partial<Record<DeductCategory, number>>;
   card: CardDeduction;
@@ -664,7 +665,7 @@ export interface PersonalReturn {
     education: number; donation: number; political: number; hometown: number; rent: number; standard: number; efile: number; total: number;
   };
   /** 신고서의 공제대상금액 칸. 세금이 0이 되어 공제액이 잘려도 대상금액은 그대로 적는다. */
-  bases: { insurance: number; medical: number; education: number; rent: number };
+  bases: { insurance: number; medical: number; education: number; rent: number; donation: number };
   pensionRate: number;
   rentRate: number;
   finalTax: number;
@@ -700,16 +701,22 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
     if (answers.gross != null && (add("pension") || add("health") || add("employment")))
       reviewReasons.add("급여명세서의 보험료는 연환산했어요. 연간 원천징수영수증과 대조해 주세요.");
   }
-  if (yearly.length > 1) reviewReasons.add("근무처별 원천징수영수증에 전 직장 소득이 중복 합산됐는지 확인해 주세요.");
+  // 제73조②·제137조의2·제138조: 별도 정산한 두 근무지는 합산 신고. 월 명세서 수로 판단하지 않는다.
+  const employerIds = new Set(yearly.map(p => p.payerNo?.replace(/\D/g, "")).filter(Boolean));
+  const employerNames = new Set(yearly.map(p => p.payer.replace(/\s/g, "")).filter(Boolean));
+  const multiple = employerIds.size > 1 || (!employerIds.size && employerNames.size > 1);
+  if (multiple) reviewReasons.add("각 회사가 따로 연말정산했다고 보고 합산 신고를 계산했어요. 이미 합산 정산했다면 이전 회사 급여와 세액을 중복으로 넣지 마세요. 주된 근무지와 공제 배분도 확인해 주세요.");
+  else if (yearly.length > 1) reviewReasons.add("근무처별 원천징수영수증에 전 직장 소득이 중복 합산됐는지 확인해 주세요.");
   const free = pays.filter((pay) => pay.kind === "freelance");
   const freelance = free.reduce((acc, pay) => acc + pay.gross, 0);
+  const combined = freelance > 0 || multiple;
   const paidAtWork = yearly.length
-    ? yearly.reduce((sum, pay) => sum + (freelance > 0 ? pay.settledTax ?? pay.tax : pay.tax), 0)
+    ? yearly.reduce((sum, pay) => sum + (combined ? pay.settledTax ?? pay.tax : pay.tax), 0)
     : answers.withheld ?? add("tax");
   const withheld = paidAtWork + free.reduce((acc, pay) => acc + pay.tax, 0);
 
   const wageIncome = gross - wageDeduction(gross);
-  const simpleOk = answers.bigFreelance !== true && freelance < 75_000_000;
+  const simpleOk = (multiple && !freelance) || (answers.bigFreelance !== true && freelance < 75_000_000);
   if (freelance > 0) {
     if (!simpleOk) reviewReasons.add(freelance >= 75_000_000
       ? "해당 연도 수입으로 단순경비율 대상에서 제외했어요. 장부 또는 기준경비율을 확인해 주세요."
@@ -718,12 +725,12 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
       if (!FREELANCE_CODES.some(({ code }) => code === answers.freelanceCode) || answers.bigFreelance == null) reviewReasons.add("업종과 직전 연도 수입을 확인하기 전까지 단순경비율 적용은 추정이에요.");
       if (year !== RATE_NOTICE.year) reviewReasons.add(`${year}년 귀속 경비율 대신 ${RATE_NOTICE.year}년 경비율로 추정했어요.`);
     }
-    if (gross > 0 && (!yearly.length ? answers.withheld == null : yearly.some((pay) => pay.settledTax == null))) reviewReasons.add("합산 신고의 기납부세액은 연말정산한 근로소득 결정세액과 대조해 주세요.");
   }
+  if (combined && gross > 0 && (!yearly.length ? answers.withheld == null : yearly.some((pay) => pay.settledTax == null))) reviewReasons.add("합산 신고의 기납부세액은 연말정산한 근로소득 결정세액과 대조해 주세요.");
   const freelanceExpense = simpleOk ? simpleExpense(freelance, answers.freelanceCode) : 0;
   const freelanceIncome = freelance - freelanceExpense;
   const income = wageIncome + freelanceIncome;
-  const filing = freelance > 0 || (!gross && (answers.job === "freelancer" || answers.job === "both")) ? "income_tax" : "year_end";
+  const filing = combined || (!gross && (answers.job === "freelancer" || answers.job === "both")) ? "income_tax" : "year_end";
 
   const sums: Partial<Record<DeductCategory, number>> = {};
   const usage: CardUsage = { card: 0, debit: 0, cash: 0, culture: 0, market: 0, transit: 0 };
@@ -752,7 +759,7 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const people = 1 + (answers.spouse ? 1 : 0) + kids + (answers.parents ?? 0);
   const basic = people * BASIC_DEDUCTION;
   const extra = Math.min(answers.seniors ?? 0, answers.parents ?? 0) * 1_000_000 + Math.min(answers.disabled ?? 0, people) * 2_000_000;
-  const pension = Math.max(add("pension"), of("publicPension"));
+  const pensionPaid = Math.max(add("pension"), of("publicPension"));
   const hasWage = gross > 0;
   // 소득세법 제52조, 조특법 제87조·제126조의2: 근로소득에서만 차감한다.
   const health = itemized && hasWage ? Math.min(wageIncome, Math.max(add("health") + add("employment"), of("healthInsurance"))) : 0;
@@ -762,6 +769,8 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const yellow = freelance > 0 ? Math.min(freelanceIncome, of("yellowUmbrella"), yellowUmbrellaCap(freelanceIncome, year)) : 0;
   // 그 밖의 소득공제는 합쳐서 연 2,500만원까지 (조특법 제132조의2)
   const others = Math.min(25_000_000, housing + (hasWage ? card.deduction : 0) + yellow);
+  // 소득세법 제51조의3③: 종합소득금액을 넘는 부분부터 연금보험료 미공제로 처리한다.
+  const pension = Math.min(pensionPaid, Math.max(0, income - basic - extra - health - others));
   const total = Math.min(income, basic + extra + pension + health + others);
   const base = Math.max(0, income - total);
   const { rate, minus } = bracketOf(base);
@@ -809,12 +818,19 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const familyOver = Math.min(7_000_000, Math.max(0, family - floor));
   const selfOver = Math.max(0, self - Math.max(0, floor - family));
   const medical = takeSpecial((familyOver + selfOver) * 15 / 100);
+  if (refunded && of("medicalFamily") && (of("medicalSelf") || of("glasses")))
+    reviewReasons.add("실손보험금은 본인 의료비부터 차감한 추정이에요. 실제 보전받은 사람별로 확인해 주세요.");
+  if (of("glasses") > 500_000) reviewReasons.add("시력보정용 안경·렌즈는 대상자 한 명당 연 50만원까지예요. 구입자별 금액을 확인해 주세요.");
+  if (of("medicalFamily") || book.items.some(i => i.source === "hometax" && i.category === "medicalSelf" && i.date.startsWith(String(year)) && !i.check))
+    reviewReasons.add("의료비는 나이·소득 제한 없이 실제 부담한 금액 기준이에요. 맞벌이 중복과 일반 가족 700만원 한도, 본인·65세 이상 등 한도 예외를 확인해 주세요.");
 
   const seats = Math.max(1, kids);
   const educationBase = of("educationSelf")
     + Math.min(of("educationChild") + Math.min(of("uniform"), 500_000 * seats), 3_000_000 * seats)
     + Math.min(of("educationUniv"), 9_000_000 * seats);
   const education = takeSpecial(educationBase * 15 / 100);
+  if (of("educationChild") || of("educationUniv") || of("uniform"))
+    reviewReasons.add(`가족 교육비는 인원별 지출을 몰라 추정했어요. ${year === 2025 ? "소득 요건과 " : ""}학생별 한도(취학 전·초중고 300만원, 대학생 900만원), 교복은 중고생별 50만원과 중복 신청을 확인해 주세요.`);
   const rentOk = answers.noHouse === true && gross <= (year < 2024 ? 70_000_000 : 80_000_000) && income <= (year < 2024 ? 60_000_000 : 70_000_000);
   const rentBase = Math.min(of("rent"), year < 2024 ? 7_500_000 : 10_000_000);
   const rentRate = gross <= 55_000_000 && income <= 45_000_000 ? 0.17 : 0.15;
@@ -828,8 +844,12 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const homeSum = Math.min(of("hometown"), !onlyWage ? 100_000 : year < 2025 ? 5_000_000 : 20_000_000);
   const hometown = take(tenth(homeSum) + Math.min(Math.max(0, homeSum - 100_000), 100_000) * (year >= 2026 ? 0.4 : 0.15)
     + Math.max(0, homeSum - 200_000) * 0.15);
+  if (year >= 2025 && homeSum > (year === 2025 ? 100_000 : 200_000))
+    reviewReasons.add("고향사랑기부금은 일반지역 기준이에요. 특별재난지역에 기부했다면 선포일과 우대 기간을 확인해 주세요.");
+  if (year === 2026 && combined && (older || homeSum > 100_000))
+    reviewReasons.add("제40호(4) 인쇄본과 2026년 귀속 기준이 달라요. 자녀는 2016년생까지, 고향사랑기부금 10만원 초과 20만원 이하 구간은 40%로 계산했어요. 신고 시 최신 서식을 확인해 주세요.");
   const standard = itemized && hasWage ? 0 : take(hasWage ? 130_000 : 70_000);
-  const efile = freelance > 0 && answers.selfFiling !== false ? take(incomeFilingCredit(year)) : 0;
+  const efile = combined && answers.selfFiling !== false ? take(incomeFilingCredit(year)) : 0;
   // 제61조②의 공제군 한도를 먼저 적용하고, ③의 전체 초과액만큼 연금계좌 미공제로 본다.
   const pensionRequested = Math.floor(pensionCreditBase(of("pensionSavings"), of("retirementPension")) * Math.round(pensionRate * 100) / 100);
   const donationRoom = Math.max(0, tax - child - birth - pensionRequested - insurance - medical - education - political - hometown - standard);
@@ -846,11 +866,12 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
     medical: wants ? Math.floor(familyOver + selfOver) : 0,
     education: wants ? educationBase : 0,
     rent: wants && rentOk ? rentBase : 0,
+    donation: wants ? gift : 0,
   };
   const finalTax = tax - reduction - credits.total;
   return {
     year, wageTax, reviewReasons: [...reviewReasons], filing, gross, payMonths: yearly.length || answers.gross !== null || months === 0 ? 12 : months,
-    wageIncome, freelance, freelanceExpense, freelanceIncome, simpleOk, income, people, sums, card,
+    wageIncome, freelance, freelanceExpense, freelanceIncome, simpleOk, income, pensionPaid, people, sums, card,
     deductions: { basic, extra, pension, health, housing, card: hasWage ? card.deduction : 0, yellowUmbrella: yellow, total },
     base, rate, minus, tax, reduction, credits, bases, pensionRate, rentRate, finalTax, withheld,
     refund: withheld - finalTax, ready: gross > 0 || freelance > 0,

@@ -44,6 +44,21 @@ describe("부가가치세법 제46조 발행공제", () => {
     expect(calculateVat(book).lines["3"]).toEqual({ count: 2, supply: 20_010, vat: 2_001 });
   });
 
+  it.each([2025, 2026])("%i 별지21 (1)·(4)는 각 줄 합계에 세율을 곱하고 (10)은 기재 세액을 합한다", year => {
+    const book = shop(year);
+    book.answers.selfFiling = false;
+    for (const day of [10, 11]) {
+      const date = `${year}-08-${day}`;
+      sale(book, date, 10_005, { evidence: "tax_invoice" });
+      sale(book, date, 10_005, { evidence: "etc" });
+      sale(book, date, 10_005, { evidence: "tax_invoice", direction: "purchase", account: "goods" });
+    }
+    const r = calculateVat(book);
+    expect(r.lines["1"]!.vat).toBe(2_001);
+    expect(r.lines["4"]!.vat).toBe(2_001);
+    expect(r).toMatchObject({ outputVat: 4_002, inputVat: 2_000, payable: 2_002 });
+  });
+
   it("직전 연도의 면세 계산서는 제외하되 영세율 세금계산서는 과세공급가액에 합산한다", () => {
     const book = shop();
     sale(book, "2025-01-01", 1_000_000_000);

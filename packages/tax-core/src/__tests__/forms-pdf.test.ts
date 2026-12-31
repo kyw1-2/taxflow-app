@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
-import { PDFFont } from "pdf-lib";
+import { PDFFont, PDFPage } from "pdf-lib";
 import { renderForm, renderAllForms } from "../../../../services/api/src/forms-pdf";
 import type { Workspace } from "../../../../services/api/src/store";
 import { addManual, settleManual, businessForms, createBook, createPersonalBook, personalForms, type Entry, type FormId } from "../index";
@@ -139,9 +139,39 @@ it("공제신고서의 연금·보험료와 합산 신고서의 감면·공제·
   p.pays.push({ ...pay, id: "f", kind: "freelance", gross: 4000000, tax: 120000 });
   const simple = personalForms(p)[0]!;
   const [one, two, three] = await read(simple.id, state);
-  for (const [no, page, y] of [[13, one, 311], [35, one, 817], [36, one, 833], [48, one, 1322], [60, two, 747], [63, two, 841], [100, three, 559]] as const) {
+  expect.soft(three!.at(559, 724)).toBe("");
+  expect.soft(three!.at(581, 724)).toBe("2000000"); // 제30조 청년 감면 연간 한도
+  for (const [no, page, y] of [[13, one, 311], [35, one, 817], [36, one, 833], [48, one, 1322], [60, two, 747], [63, two, 841], [101, three, 581]] as const) {
     expect.soft(page!.at(y, 724), `${no}번`).toBe(String(simple.lines.find(l => l.no === String(no))?.amount));
   }
+});
+
+it("제40호(4) 두 회사 근로만 있으면 비사업자이고 (41)은 기부금 지출이 아닌 공제대상액", async () => {
+  const state = fresh();
+  state.mode = "personal";
+  const p = state.personal;
+  for (const payer of ["가상갑", "가상을"]) p.pays.push({ id: payer, payer, date, kind: "yearly", gross: 50_000_000,
+    settledTax: 2_000_000, tax: 3_000_000, docIds: [], pension: 0, health: 0, employment: 0 });
+  p.items.push({ id: "d", category: "donation", docIds: [], date, amount: 30_000_000, name: "합성", source: "manual", pay: null, reason: "" });
+  const spy = vi.spyOn(PDFPage.prototype, "drawEllipse");
+  try {
+    const [one, two] = await read("income-simple", state);
+    // (1억 - 1,475만) × 30% = 25,575,000. 150만원 + 15,575,000 × 30%.
+    expect.soft(one!.at(1045, 627, 724)).toBe("25575000");
+    expect.soft(one!.at(1045, 724)).toBe("6172500");
+    expect.soft(two!.at(747, 724)).toBe("4000000");
+    expect(spy.mock.calls.slice(0, 2).map(([o]) => Math.round((841 - o!.y!) * 1.7))).toEqual([210, 210]);
+  } finally { spy.mockRestore(); }
+});
+
+it("제37호의 국민연금 납입액과 실제 공제액을 구분한다", async () => {
+  const state = fresh();
+  state.mode = "personal";
+  state.personal.answers.gross = 6_000_000;
+  state.personal.items.push({ id: "p", category: "publicPension", docIds: [], date, amount: 700_000, name: "합성", source: "manual", pay: null, reason: "" });
+  const [, second] = await read("deduction", state);
+  expect(second!.at(257, 636, 744)).toBe("700000");
+  expect(second!.at(257, 842)).toBe("600000");
 });
 
 it("공제신고서의 붙여 쓴 사업자번호와 12자리 지출, 기부금별 공제를 원본 칸에서 읽을 수 있다", async () => {
@@ -191,6 +221,7 @@ it("제40호(4) 지급처별 급여·결정세액과 4천만원 초과율을 일
   for (let i=0; i<7; i++) {
     const y = 193 + 20*(i%6);
     const at = pages[2 + Math.floor(i/6)]!.at;
+    expect(at(y,90,150)).toBe("51"); // 별지 제40호(4) 6쪽 15.가.1) 국내 원천징수 근로소득
     expect(at(y,204,286)).toBe("회사"+(i+1));
     expect(+at(y,406,532)).toBe((i+1)*1_000_000);
     expect(+at(y,740,828)).toBe((i+1)*10);

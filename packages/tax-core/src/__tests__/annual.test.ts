@@ -13,6 +13,40 @@ function row(total: number, patch: Partial<Entry> = {}): Entry {
     reason: "", direction: "sale", evidence: "etc", supply: total, vat: 0, total, ...patch };
 }
 
+it.each([[11_000_000_000, 68_000_000], [51_000_000_000, 146_300_000]])("매출 %i원의 기업업무추진비는 100억·500억 초과분을 구간별로 계산한다", (sales, cap) => {
+  const b = store("general");
+  b.entries = [row(sales * 11 / 10, { supply: sales, vat: sales / 10, evidence: "tax_invoice" }),
+    row(150_000_000, { direction: "purchase", account: "entertain", evidence: "card" })];
+  expect(calculateIncome(b).expenseTotal).toBe(cap);
+  expect(businessFilings(b).find(f => f.id === "income")!.review.join()).toContain("중소기업");
+});
+
+it("소득 300만원에서 기본공제와 노란우산을 빼고 국민연금 50만원만 공제한다", () => {
+  const b = store("exempt");
+  b.entries = [row(3_000_000, { evidence: "invoice" })];
+  b.answers.nationalPension = 900_000;
+  b.answers.yellowUmbrella = 1_000_000;
+  expect(calculateIncome(b).deductions).toMatchObject({ pension: 500_000, total: 3_000_000 });
+});
+
+it("사업장 계산에서 자동 안분·이월할 수 없는 금액을 신고별로 구분한다", () => {
+  const b = store("general");
+  b.profile.bizType = "음식점업";
+  b.entries = [row(1_100_000, { supply: 1_000_000, vat: 100_000 }), row(1_000_000, { evidence: "invoice" }),
+    row(1_090_000, { direction: "purchase", account: "goods", evidence: "invoice" }),
+    row(2_200_000, { direction: "purchase", account: "goods", evidence: "tax_invoice", supply: 2_000_000, vat: 200_000 })];
+  selectPeriod(b, { year: 2026, half: 1 });
+  const [vat, income] = businessFilings(b);
+  // 전액 공통이면 불공제 20만 × 1/2. 원재료 적격분은 별도 심사 전 자동 반영하지 않는다.
+  expect(vat!.review.join()).toContain("공통매입");
+  expect(vat!.review.join()).toContain("의제매입");
+  expect(income!.review.join()).toContain("결손금");
+  b.profile.bizType = "부동산임대업";
+  b.entries = [row(11_000_000, { supply: 10_000_000, vat: 1_000_000 })];
+  b.answers.yellowUmbrella = 2_000_000;
+  expect(businessFilings(b)[1]!.review.join()).toContain("노란우산");
+});
+
 it.each([["소매업", 15], ["소화물 전문 운송업", 20], ["숙박업", 25], ["정보통신업", 30], ["부동산임대업", 40],
 ["인물사진 촬영업", 30], ["전문·과학 및 기술서비스업", 40]] as const)("업종별 연간 공급대가 %s", (name, rate) => {
   const b = store();
@@ -64,6 +98,30 @@ it("매입 → 전자신고 → 발행 공제, 이미 낸 금액까지만 환급
   expect(calculateIncome(b)).toMatchObject({ revenue: 50_000_000, expenseTotal: 44_040_000 });
   b.entries.push(row(154_000_000, { ...buy, supply: 140_000_000, vat: 14_000_000 }));
   expect(simpleVat(b)).toMatchObject({ credits: 750_000, filingCredit: 0, issueCredit: 0, payable: -500_000 });
+});
+
+it("간이 발행공제 잔여세액이 없으면 소비자 상대 여부로 보류하지 않는다", () => {
+  const b = store();
+  b.profile.bizType = "정보통신업";
+  b.entries = [row(55_000_000, { evidence: "card" }), row(330_000_000, {
+    direction: "purchase", evidence: "tax_invoice", account: "asset", supply: 300_000_000, vat: 30_000_000,
+  })];
+  // 55,000,000 × 30% × 10% = 330,000,000 × 0.5% = 1,650,000
+  expect(simpleVat(b)).toMatchObject({ payable: 0, purchaseCredit: 1_650_000, issueCredit: 0 });
+  expect(buildQuestions(b).some(q => q.answerKey === "consumerFacing")).toBe(false);
+  b.entries.pop();
+  expect(simpleVat(b).payable).toBeNull();
+  expect(buildQuestions(b).some(q => q.answerKey === "consumerFacing")).toBe(true);
+});
+
+it("간이 예정신고 세액 미확인은 발행공제 잔여세액 0원이 아니다", () => {
+  const b = store();
+  b.profile.bizType = "정보통신업";
+  b.entries = [row(55_000_000, { evidence: "card" }),
+    row(11_000_000, { evidence: "tax_invoice", supply: 10_000_000, vat: 1_000_000 })];
+  // 6,600만 × 30% × 10% = 198만. (26) 확인 전에도 발행공제 대상 여부가 필요하다.
+  expect(simpleVat(b).review.join()).toContain("예정신고");
+  expect(buildQuestions(b).some(q => q.answerKey === "consumerFacing")).toBe(true);
 });
 
 it("예정부과 고지는 반기를 바꿔도 한 번만, 원본 삭제 시 해제", () => {

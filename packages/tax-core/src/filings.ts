@@ -41,6 +41,6 @@ export function businessFilings(book: Book): Filing[] {
       note: "부가세 없이 수입금액을 신고해요.", review: exemptStatus(book).review });
   }
   list.push({ id: "income", title: "종합소득세", start: `${income.year}-01-01`, end: `${income.year}-12-31`, due: incomeDue(income.year),
-    amount: book.entries.some(entry => inYear(entry, income.year)) ? income.payable : null, form: "income", note: null, review: [] });
+    amount: book.entries.some(entry => inYear(entry, income.year)) ? income.payable : null, form: "income", note: null, review: income.review });
   return list;
 }

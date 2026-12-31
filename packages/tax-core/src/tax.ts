@@ -161,16 +161,22 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   if (slips.length !== taxableSlips.length) {
     review.push("세액이 0원인 카드·현금영수증 매출은 과세분(3)과 발행공제에서 제외했어요. 면세·영세율 여부와 신고서 반영 위치를 확인해 주세요.");
   }
-  const line1 = sum(sales.filter((entry) => entry.evidence === "tax_invoice" && entry.vat !== 0));
-  const line3 = sum(taxableSlips);
+  // 별지 제21호 2쪽 3.가: 과세매출은 각 줄 금액 × 세율. 매입은 3.마에 따라 기재 세액 합산.
+  const taxableSales = (rows: Entry[], no: string, extra = only(0)) => {
+    const line = plus(sum(rows), extra);
+    if (rows.some(mixedSlip)) {
+      review.push(no === "3"
+        ? "발행공제 보류: 카드·현금영수증의 과세분과 면세분, 부가세를 원본과 대조해 주세요. (3) 세액은 전표 합계로 추정했어요."
+        : `(${no}) 매출의 과세 구분과 세액을 확인해 주세요. 기재 세액 합계로 추정했어요.`);
+    } else {
+      line.vat = Math.trunc(line.supply / 10);
+    }
+    return line;
+  };
+  const line1 = taxableSales(sales.filter((entry) => entry.evidence === "tax_invoice" && entry.vat !== 0), "1");
+  const line3 = taxableSales(taxableSlips, "3");
   const mixed = taxableSlips.some(mixedSlip);
-  if (mixed) {
-    review.push("발행공제 보류: 카드·현금영수증의 과세분과 면세분, 부가세를 원본과 대조해 주세요. (3) 세액은 전표 합계로 추정했어요.");
-  } else {
-    // 별지 제21호서식 2쪽: 개별 전표의 끝수 오차를 누적하지 않고 (3) 금액에 세율을 곱한다.
-    line3.vat = Math.trunc(line3.supply / 10);
-  }
-  const line4 = plus(sum(sales.filter((entry) => entry.evidence === "simple_receipt" || entry.evidence === "etc")), gifts);
+  const line4 = taxableSales(sales.filter((entry) => entry.evidence === "simple_receipt" || entry.evidence === "etc"), "4", gifts);
   const line5 = sum(sales.filter((entry) => entry.evidence === "tax_invoice" && entry.vat === 0));
   const line9 = plus(line1, line3, line4, line5);
 
@@ -183,6 +189,12 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   const line17 = sum(invoices.filter((entry) => !vatStatus(entry, book).ok && entry.vat !== 0));
   const line18: Money2 = { supply: line16.supply - line17.supply, vat: line16.vat - line17.vat, count: 0 };
   const net = line9.vat - line18.vat;
+  if (book.profile.taxpayer === "general") {
+    if (line18.vat && sales.some(e => e.evidence === "invoice"))
+      review.push("면세 매출이 있어요. 과세 전용 매입으로 추정했으니 면세 전용 불공제와 공통매입세액 안분을 확인해 주세요.");
+    if (line9.supply && buys.some(e => e.evidence === "invoice" && e.account === "goods" && e.use === "business"))
+      review.push("면세 상품 매입이 있어요. 과세 음식·제품 등의 원재료라면 의제매입 공제율·한도와 증명서류를 확인해 주세요. 공제액은 반영하지 않았어요.");
+  }
 
   const active = line9.supply !== 0 || line16.supply !== 0;
   const { due, end } = periodRange(period);
@@ -222,6 +234,7 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
 
 export interface IncomeReturn {
   year: number;
+  review: string[];
   revenue: number;
   gifts: { revenue: number; review: string[] };
   /** 분류별 비용 */
@@ -253,9 +266,14 @@ export const costOf = (entry: Entry, book: Pick<Book, "answers" | "profile">) =>
   entry.manual && !entry.docIds.length && entry.direction === "purchase" && entry.evidence === "etc" ? 0 :
     book.profile.taxpayer === "general" && vatStatus(entry, book).ok ? entry.supply : entry.total;
 
-/** 중소기업 기업업무추진비 기본한도 연 3,600만원 + 수입금액 0.3% (소득세법 제35조) */
-const entertainCap = (revenue: number, months: number) =>
-  Math.floor((36_000_000 * months) / 12 + Math.min(revenue, 10_000_000_000) * 0.003);
+/** 소득세법 제35조③: 중소기업 기본한도 + 특수관계인 거래가 없는 단일 사업장 매출 기준. */
+function entertainCap(revenue: number, months: number) {
+  const sales = Math.max(0, revenue);
+  const variable = sales <= 10_000_000_000 ? Math.floor(sales * 30 / 10_000)
+    : sales <= 50_000_000_000 ? 30_000_000 + Math.floor((sales - 10_000_000_000) * 20 / 10_000)
+      : 110_000_000 + Math.floor((sales - 50_000_000_000) * 3 / 10_000);
+  return 3_000_000 * months + variable;
+}
 
 export function calculateIncome(book: Book, year: number = book.period.year): IncomeReturn {
   if (year !== book.period.year) {
@@ -293,8 +311,16 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
   const { answers } = book;
   const people = 1 + (answers.dependents ?? answers.children ?? 0);
   const basic = people * BASIC_DEDUCTION;
-  const pension = answers.nationalPension ?? 0;
   const yellowUmbrella = Math.min(income, answers.yellowUmbrella ?? 0, yellowUmbrellaCap(income, year));
+  // 소득세법 제51조의3③: 인적공제·조특법 소득공제 차감 후 남은 금액까지만 적용.
+  const pension = Math.min(answers.nationalPension ?? 0, Math.max(0, income - basic - yellowUmbrella));
+  const review = [...gifts.review];
+  if (revenue < expenseTotal) review.push("장부상 결손금은 과세소득 0원으로 계산했어요. 다른 소득과의 통산 및 이월 여부를 확인해 주세요.");
+  if (assets) review.push(`고정자산 취득액 ${assets.toLocaleString("ko-KR")}원은 비용에서 뺐어요. 감가상각비를 확인해 주세요.`);
+  if ((expenses.entertain ?? 0) > 1_000_000 * opened)
+    review.push("기업업무추진비는 중소기업 한도와 일반 매출 기준으로 추정했어요. 기업 구분·특수관계인 매출·적격증빙을 확인해 주세요.");
+  if (yellowUmbrella && (book.profile.industryCode === "701201" || /부동산임대/.test((book.profile.bizType + book.profile.bizItem).replace(/\s/g, ""))))
+    review.push("노란우산은 임대소득을 빼기 전 추정액이에요. 가입 시기와 부동산임대 소득 제외·안분을 확인해 주세요.");
   const deductionTotal = Math.min(income, basic + pension + yellowUmbrella);
   const base = Math.max(0, income - deductionTotal);
   const { rate, minus } = bracketOf(base);
@@ -317,6 +343,7 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
   const prepaid = answers.incomePrepaid ?? 0;
   return {
     year,
+    review,
     revenue,
     gifts,
     expenses,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  calculatePersonal, createPersonalBook, extractDocument, ingestPersonal, ingestPersonalTable, itemStatus, selectPersonalYear,
+  calculatePersonal, createPersonalBook, extractDocument, ingestPersonal, ingestPersonalTable, itemStatus, personalForms, selectPersonalYear,
   type DeductCategory, type PayMethod, type PersonalBook, type TableRow,
 } from "../index";
 
@@ -22,6 +22,68 @@ function spend(book: PersonalBook, category: DeductCategory, amount: number, pay
   book.items.push({ id: String(book.items.length), docIds: [], date: `${book.year}-12-31`, category, pay, amount,
     source: "manual", name: "예시", reason: "" });
 }
+
+it.each([2025, 2026])("%i 두 회사가 따로 정산한 급여는 합산 신고에서 결정세액을 한 번씩 차감한다", year => {
+  const b = employee(0, year);
+  for (const [payer, settledTax] of [["가상갑", 100_000], ["가상을", 200_000]] as const) {
+    b.pays.push({ id: payer, payer, kind: "yearly", date: `${year}-12-31`, gross: 20_000_000,
+      settledTax, tax: 400_000, docIds: [], pension: 0, health: 0, employment: 0 });
+  }
+  // 4천만 - 1,125만 - 150만 = 2,725만. 2827500 - 684000 - 130000 - 10000.
+  const r = calculatePersonal(b);
+  expect(r).toMatchObject({ filing: "income_tax", base: 27_250_000, tax: 2_827_500, finalTax: 2_003_500,
+    withheld: 300_000, refund: -1_703_500 });
+  expect(r.reviewReasons.join()).toContain("합산 정산");
+  expect(personalForms(b)[0]!.id).toBe("income-simple");
+  b.answers.selfFiling = false;
+  expect(calculatePersonal(b).refund).toBe(-1_713_500);
+  b.pays[1]!.payer = "가상갑";
+  expect(calculatePersonal(b).filing).toBe("year_end");
+});
+
+it("2026년 귀속 고향사랑 중간구간과 자녀 나이는 제40호 인쇄 문구와 구별한다", () => {
+  const b = employee(0, 2026);
+  for (const payer of ["합성가", "합성나"]) b.pays.push({ id: payer, payer, kind: "yearly", date: "2026-12-31",
+    gross: 30_000_000, tax: 0, settledTax: 0, employment: 0, health: 0, pension: 0, docIds: [] });
+  b.answers.olderChildren = 1;
+  spend(b, "hometown", 300_000);
+  // 일반지역: 100,000 × 100 / 110 + 40,000 + 15,000
+  const r = calculatePersonal(b);
+  expect(r.credits).toMatchObject({ hometown: 145_909, child: 250_000 });
+  expect(r.reviewReasons.join()).toContain("특별재난지역");
+  const form = personalForms(b)[0]!;
+  expect(form.notes.join()).toContain("제40호");
+  expect(form.notes.join()).not.toContain("10만원까지만 세액공제");
+});
+
+it("개별 수혜자가 없는 의료·교육 합계의 한도와 실손 배분은 추정으로 표시한다", () => {
+  const b = employee(60_000_000);
+  spend(b, "medicalFamily", 10_000_000);
+  spend(b, "medicalSelf", 2_000_000);
+  spend(b, "medicalRefund", 1_000_000);
+  spend(b, "educationChild", 4_000_000);
+  // 실손을 본인에서 차감했을 때 700만 + 100만, 가족에서 차감했을 때 700만 + 200만.
+  const r = calculatePersonal(b);
+  expect(r.bases).toMatchObject({ medical: 8_000_000, education: 3_000_000 });
+  expect(r.reviewReasons.join()).toMatch(/실손/);
+  expect(r.reviewReasons.join()).toMatch(/교육비/);
+});
+
+it("학교 등록금과 전기료·도로통행료는 카드 문턱을 넘겨도 공제하지 않는다", () => {
+  const b = employee(40_000_000);
+  spend(b, "usage", 10_000_000, "card");
+  const rows = ["가상대학교 등록금", "전기료", "도로통행료", "동네상점"].map(merchant => ({ ...row("2025-11-02"), merchant }));
+  ingestPersonalTable(b, { title: "", rows, skipped: 0, unsure: false }, "table");
+  expect(calculatePersonal(b).card.deduction).toBe(16_500);
+});
+
+it("공적연금은 인적공제 및 특별소득공제 후 잔액만 적용한다", () => {
+  // 총급여 600만 - 근로공제 390만 - 본인 150만 - 건강보험 20만 = 40만
+  const b = employee(6_000_000);
+  spend(b, "publicPension", 700_000);
+  spend(b, "healthInsurance", 200_000);
+  expect(calculatePersonal(b).deductions).toMatchObject({ pension: 400_000, total: 2_100_000 });
+});
 
 describe("소득세법 제61조: 근로소득분 한도와 총세액 한도", () => {
   it("근로·인적용역 합산 시 네 공제의 합계만 안분세액으로 제한한다", () => {
