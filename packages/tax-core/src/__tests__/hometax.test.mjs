@@ -78,16 +78,17 @@ it.runIf(supported)("카드사에서 받은 이용내역도 넣고, 홈택스와
   await download("excel.csv", "카드 이용내역\n이용일,카드번호,가맹점,이용금액\n2026-08-11,9410-****-****-1234,합성문구,11000\n2026-08-12,9410-****-****-1234,합성식당,33000\n", "https://www.shinhancard.com/a");
   expect((await until(got => got.results.length)).results.map(r => r.name)).toEqual(["excel.csv"]);
   expect(await count()).toBe(before + 2);
-  // 카드사에서 받았어도 거래 내역이 아니면 넣지 않는다. 은행 파일은 카드 내역일 때만 본다.
+  // 카드사에서 받았어도 거래 내역이 아니면 넣지 않는다. 은행 파일은 이름이 카드·거래내역일 때만 본다.
   await download("가맹점 안내.csv", "구분,내용\n안내,합성\n", "https://card.kbcard.com/a");
   await download("약관.pdf", "%PDF-1.4", "https://www.samsungcard.com/a");
-  await download("거래내역.csv", "이용일,가맹점,이용금액\n2026-08-13,합성은행,44000\n", "https://www.ibk.co.kr/a");
+  await download("환율조회.csv", "이용일,가맹점,이용금액\n2026-08-13,합성은행,44000\n", "https://www.ibk.co.kr/a");
+  await download("거래내역.csv", "거래일,적요,출금액,입금액,잔액\n2026-08-13,합성상가 월세,440000,0,1000000\n2026-08-14,합성손님,0,50000,1050000\n", "https://www.ibk.co.kr/a");
   await download("카드이용내역.csv", "이용일,가맹점,이용금액\n2026-08-14,합성서점,55000\n", "https://www.ibk.co.kr/a");
   const names = [];
-  await until(got => names.push(...got.results.map(r => r.name)) && names.includes("카드이용내역.csv"));
+  await until(got => names.push(...got.results.map(r => r.name)) && ["거래내역.csv", "카드이용내역.csv"].every(name => names.includes(name)));
   names.push(...(await take()).results.map(r => r.name));
-  expect(names).toEqual(["카드이용내역.csv"]);
-  expect(await count()).toBe(before + 3);
+  expect(names.sort()).toEqual(["거래내역.csv", "카드이용내역.csv"]);
+  expect(await count()).toBe(before + 4);
 }, 20000);
 
 it.runIf(supported)("암호가 걸린 파일은 맞는 암호를 받을 때까지 기억했다가 한 번만 넣는다", async () => {

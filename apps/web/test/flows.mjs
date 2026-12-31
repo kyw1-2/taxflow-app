@@ -693,7 +693,7 @@ export async function hometax({ page, base, state, today, seed, api, look, downl
   await page.locator("#questions").getByText(/합성잡화점/).waitFor({ state: "detached" });
   assert.equal((await api("/api/state")).business.docs.length, kept + 2);
   await button("개인").click();
-  await panel.getByRole("status").filter({ hasText: /PDF나 카드사 엑셀을 내려받으면/ }).waitFor();
+  await panel.getByRole("status").filter({ hasText: /PDF나 카드사·은행 엑셀을 내려받으면/ }).waitFor();
   assert.equal(await report.count(), 0);
   const { PDFDocument } = await import("pdf-lib");
   const pdf = await PDFDocument.create();
@@ -718,7 +718,7 @@ export async function hometax({ page, base, state, today, seed, api, look, downl
   assert.deepEqual((await api("/api/state")).hometax, { on: false, folder: other });
   await nav("홈");
   await button("홈택스에서 받기").click();
-  await panel.getByRole("status").filter({ hasText: /PDF나 카드사 엑셀을 내려받으면/ }).waitFor();
+  await panel.getByRole("status").filter({ hasText: /PDF나 카드사·은행 엑셀을 내려받으면/ }).waitFor();
   await page.reload();
   await page.waitForResponse(receive);
   await button("끄기").click();
