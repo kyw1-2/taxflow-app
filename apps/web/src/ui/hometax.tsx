@@ -20,7 +20,7 @@ export function HometaxFolder({ settings = false }: { settings?: boolean }) {
   if (!hometax || (!settings && !hometax.problem)) return null;
   const { on, problem, folder, busy, configure } = hometax;
   return <section className={settings ? "card hometax-folder" : "block hometax-folder"}>
-    {settings && <h2>홈택스·카드사 파일을 받는 폴더</h2>}
+    {settings && <h2>홈택스·카드사·은행 파일을 받는 폴더</h2>}
     {problem && <p role="alert">{problem}</p>}
     <form className="inline-form" onSubmit={event => {
       event.preventDefault();

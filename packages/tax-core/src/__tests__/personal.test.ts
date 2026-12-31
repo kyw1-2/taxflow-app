@@ -84,6 +84,12 @@ describe("직장인", () => {
     expect(late).not.toContain("pension");
     expect(late).not.toContain("hometown");
   });
+  it("체크카드로 바꾸라는 말은 쓸 날이 남았을 때만 한다", () => {
+    const ids = (today: string) => personalSavings(createDemoPersonal(today), today).map((item) => item.id);
+    expect(ids(TODAY)).toContain("card-switch");
+    expect(ids("2026-12-31")).not.toContain("card-switch");
+    expect(ids("2026-12-31")).toContain("pension");
+  });
 });
 
 describe("프리랜서", () => {

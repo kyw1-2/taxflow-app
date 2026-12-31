@@ -1131,11 +1131,11 @@ export function personalSavings(book: PersonalBook, today: string): Saving[] {
         steps: ["카드 내역이나 간소화 자료를 아직 안 올렸다면 먼저 올려 주세요.", "25%까지는 혜택 좋은 신용카드로, 그다음부터는 체크카드로 쓰면 유리해요."],
         basis: law(basis(SPECIAL, "제126조의2")),
       });
-    } else if (result.finalTax > 0 && inTime && card.deduction < card.limit) {
+    } else if (result.finalTax > 0 && left >= 14 && card.deduction < card.limit) { // 연말 며칠 앞에서는 바꿀 지출이 거의 없다.
       push({
-        id: "card-switch", title: "지금부터는 체크카드·현금영수증으로", why: "연봉 25%를 이미 넘겼어요. 이제 체크카드는 30%, 신용카드는 15%만 공제돼요.",
+        id: "card-switch", title: "지금부터는 체크카드·현금영수증으로", why: "연봉 25%를 이미 넘겼어요. 체크카드는 30%, 신용카드는 15%만 공제돼요. 금액은 100만원을 체크카드로 쓴 경우예요.",
         amount: gain(addItem("usage", 1_000_000, "debit")), state: "todo", action: { type: "guide" },
-        steps: ["100만원을 체크카드로 썼을 때 줄어드는 세금이에요.", "전통시장과 대중교통은 40%라 더 좋아요."],
+        steps: ["카드로 낼 일이 남았다면 체크카드나 현금영수증을 쓰세요.", "전통시장과 대중교통은 40%라 더 좋아요."],
         basis: law(basis(SPECIAL, "제126조의2")), deadline: yearEnd,
       });
     }

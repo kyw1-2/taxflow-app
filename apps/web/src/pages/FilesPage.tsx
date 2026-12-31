@@ -615,16 +615,17 @@ function PersonalItems() {
       <button type="button" onClick={() => row.check ? start(row) : setOpen({ type: "item", id: row.id })}>
         <Tile look={deductLook(row.category)} />
         <span className="row-main"><b>{row.category === "none" ? row.name : itemLabel(row)}</b><span>{row.source === "receipt" ? `${row.name} · ${row.dateMissing ? "날짜 미확인" : day(row.date)}` : row.name}</span></span>
-        <span className="row-side"><b>{won(row.amount)}</b>{row.check ? <span className="tag warn">원본 확인</span> : <span className={status.ok ? "ok" : undefined}>{status.ok ? "계산에 포함" : "계산에서 제외"}</span>}</span>
+        <span className="row-side"><b>{won(row.amount)}</b>{row.check ? <span className="tag warn">원본 확인</span> : !status.ok && <span>계산에서 제외</span>}</span>
       </button>
     </li>;
   }), [items, statuses, start]);
+  const counted = items.filter(row => statuses.get(row)!.ok).length;
   return (
     <>
-      <div className="chips wrap" role="group" aria-label="골라 보기">
+      {(review || rows.some(row => row.check)) && <div className="chips wrap" role="group" aria-label="골라 보기">
         <button type="button" className="chip" aria-pressed={!review} onClick={() => setParams({})}>전체</button>
         <button type="button" className="chip" aria-pressed={review} onClick={() => setParams({ show: "review" })}>원본 확인</button>
-      </div>
+      </div>}
       {review && !pays.length && !items.length && <p className="nothing">확인할 자료가 없어요.</p>}
       {pays.length > 0 && (
         <section className="card month">
@@ -643,7 +644,7 @@ function PersonalItems() {
         </section>
       )}
       {(!review || items.length > 0) && <section className="card month">
-        <h2>공제받을 것</h2>
+        <header><h2>공제받을 것</h2>{items.length > 0 && <p>{counted === items.length ? `${items.length}가지 모두 계산에 넣었어요` : `${items.length}가지 중 ${counted}가지를 계산에 넣었어요`}</p>}</header>
         {book.items.length === 0 && <p className="nothing">간소화 PDF나 영수증을 올리면 여기에 정리돼요.</p>}
         <ul className="rows">{deductions}</ul>
         <button type="button" className="button quiet wide" onClick={() => setOpen("write")}><Plus size={18} aria-hidden /> 금액 직접 적기</button>
