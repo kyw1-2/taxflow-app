@@ -678,9 +678,15 @@ export function ingestPersonalTable(book: PersonalBook, table: TableResult, docI
   };
 }
 
+const CARD_TOO: DeductCategory[] = ["usage", "medicalSelf", "medicalFamily", "glasses", "uniform"];
+
+/** 결제수단을 물어볼지. 다른 공제에서는 무엇으로 냈든 계산이 같고, 간소화 의료비는 여러 번 낸 돈의 합계라 하나를 고를 수 없다. */
+export const asksPay = (item: DeductItem) => item.category === "usage" || item.category === "culture" ||
+  (CARD_TOO.includes(item.category) && (item.source !== "hometax" || !!item.pay));
+
 /** 안경·교복의 별도 공제와 간소화 카드 사용액이 겹치지 않게 한다. */
 export function countCardPayment(item: DeductItem, book: PersonalBook): boolean {
-  if (!item.pay || !["usage", "medicalSelf", "medicalFamily", "glasses", "uniform"].includes(item.category)) return false;
+  if (!item.pay || !CARD_TOO.includes(item.category)) return false;
   return item.category === "usage" || !book.items.some((other) => other.source === "hometax" && !other.check &&
     other.category === "usage" && other.pay === item.pay && other.date.startsWith(String(book.year)));
 }
