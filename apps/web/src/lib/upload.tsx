@@ -1,7 +1,7 @@
 import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { type Box, call, ConnectionError, useBox } from "./box";
-import { gainOf } from "./gain";
+import { addGain, gainOf } from "./gain";
 import { useHometax } from "./hometax";
 
 export interface UploadResult {
@@ -143,7 +143,7 @@ export function UploadProvider({ children }: { children: ReactNode }) {
             const { results: rows, state } = await call<{ results: UploadResult[]; state: Box }>("POST", "/api/documents", form, mode);
             if (!rows.length || state.mode !== mode) throw new ConnectionError();
             publish(state);
-            gain += gainOf(before, state);
+            gain = addGain(gain, before, state);
             record(file, rows);
           } catch (error) {
             connected = !(error instanceof ConnectionError);

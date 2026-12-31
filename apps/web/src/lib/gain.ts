@@ -13,3 +13,12 @@ export function gainOf(before: Box, after: Box): number {
   const { period } = after.business;
   return before.business.demo ? 0 : calculateVat(before.business, period).payable - calculateVat(after.business, period).payable;
 }
+
+/** 파일을 이어서 올릴 때의 합. 도중에 소득이 바뀌면 앞에서 센 만큼은 더는 맞지 않아 다시 센다. */
+export function addGain(total: number, before: Box, after: Box): number {
+  if (after.mode === "personal") {
+    const [old, now] = [calculatePersonal(before.personal), calculatePersonal(after.personal)];
+    if (before.personal.year !== after.personal.year || old.gross !== now.gross || old.freelance !== now.freelance) return 0;
+  }
+  return total + gainOf(before, after);
+}

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { type Entry, type Pay, createBook, createDemoPersonal, createPersonalBook } from "@taxflow/tax-core";
 import type { Box } from "../src/lib/box";
-import { gainOf } from "../src/lib/gain";
+import { addGain, gainOf } from "../src/lib/gain";
 
 const today = "2026-02-10";
 const box = (mode: "personal" | "business", change: (b: Box) => void = () => {}): Box => {
@@ -34,6 +34,14 @@ it("소득이나 이미 낸 세금을 새로 안 것은 절세로 세지 않는�
   const more = box("personal", b => b.personal.pays.push(pay(30_000_000, 5_000_000)));
   const paid = box("personal", b => b.personal.pays.push(pay(60_000_000, 9_000_000)));
   expect([gainOf(empty, known), gainOf(known, more), gainOf(more, known), gainOf(known, paid)]).toEqual([0, 0, 0, 0]);
+});
+
+it("이어서 올리다 소득이 바뀌면 앞에서 센 절세액을 버린다", () => {
+  const known = box("personal", b => b.personal.pays.push(pay(60_000_000, 5_000_000)));
+  const gift = box("personal", b => { b.personal = structuredClone(known.personal); donated(b, 1_000_000); });
+  const more = box("personal", b => { b.personal = structuredClone(gift.personal); b.personal.pays.push(pay(30_000_000, 0)); });
+  const total = [known, gift, more].reduce((sum, _, i, all) => i ? addGain(sum, all[i - 1]!, all[i]!) : 0, 0);
+  expect([addGain(0, known, gift), addGain(addGain(0, box("personal"), known), known, gift), total]).toEqual([20_000, 20_000, 0]);
 });
 
 it("예시 자료나 다른 연도와는 견주지 않는다", () => {
