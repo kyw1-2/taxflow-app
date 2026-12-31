@@ -377,7 +377,7 @@ export const isFiled = (book: Book, id: string) => !!book.filed?.includes(filedK
 export function markFiled(book: Book, id: string, done: boolean) {
   const key = filedKey(book, id), rest = (book.filed ?? []).filter(item => item !== key);
   book.filed = done ? [...rest, key] : rest;
-  if (done && id === "vat" && book.period.half === 1 && !book.profile.closeDate) selectPeriod(book, { year: book.period.year, half: 2 });
+  if (done && id === "vat" && book.period.half === 1 && !book.profile.closeDate) selectPeriod(book, { year: book.period.year, half: 2 }, book.autoPeriod !== false);
 }
 
 export function updateProfile(book: Book, patch: Partial<Profile>) {

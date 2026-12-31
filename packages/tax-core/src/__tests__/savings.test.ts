@@ -160,6 +160,9 @@ it("고용 세액공제 안내는 급여가 나간 해에만, 지역에 맞는 �
   expect(find(book, "hiring")!.hint).toBe("한 명에 700만원부터");
   book.profile.address = "경기도 수원시";
   expect(find(book, "hiring")!.why).toContain("한 명에 400만원, 34세까지의 정규직이나 60세부터의 직원이면 700만원");
+  expect(find(book, "hiring")!.steps!.join()).not.toContain("창업중소기업");
+  book.answers.relief = "startup";
+  expect(find(book, "hiring")!.steps!.join()).toContain("창업중소기업 세액감면과는 같은 해에 함께 받을 수 없어요");
   book.profile.bizItem = "유흥주점";
   expect(find(book, "hiring")).toBeUndefined();
 });

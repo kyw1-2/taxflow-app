@@ -301,9 +301,11 @@ export function buildSavings(book: Book, today: string): Saving[] {
         "1년 이상 일하기로 계약하고 월급에서 세금이나 4대보험을 낸 직원만 세요. 사장님의 배우자와 가족은 빼요.",
         "한 달에 60시간보다 적게 일하는 직원도 빼요.",
         "늘어난 직원을 계속 두면 다음 해와 그다음 해에는 더 많이 빼 줘요.",
+        // 제127조④ 단서: 창업 감면(제6조)을 받는 해에는 이 공제를 받지 못한다. 특별세액감면(제7조)과는 함께 된다.
+        ...(answers.relief === "startup" || startupOffer(profile, year, income.revenue) ? ["창업중소기업 세액감면과는 같은 해에 함께 받을 수 없어요. 더 많이 줄여 주는 쪽을 고르세요."] : []),
         "종합소득세를 신고할 때 통합고용세액공제 신청서, 공제세액계산서, 상시근로자 명세서를 함께 내세요. 장부로 신고할 때만 돼요.",
       ],
-      basis: [basis(SPECIAL, "제29조의8"), basis(`${SPECIAL} 시행령`, "제26조의8"), basis(SPECIAL, "제128조")],
+      basis: [basis(SPECIAL, "제29조의8"), basis(`${SPECIAL} 시행령`, "제26조의8"), basis(SPECIAL, "제127조"), basis(SPECIAL, "제128조")],
     });
   }
 

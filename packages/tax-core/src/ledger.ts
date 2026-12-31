@@ -806,6 +806,12 @@ export function settlePeriod(book: Book, today?: string): boolean {
   // 기존 장부에서 직접 선택 여부를 알 수 없으면 표시 중인 거래를 우선한다.
   if (book.autoPeriod === undefined && ready.some(entry => inPeriod(entry, book.period))) return false;
   const due = today ? defaultPeriod(today) : null;
+  // 신고를 마친 반기로는 돌아가지 않는다. 하반기를 마쳤으면 그해 소득세가 남아 그대로 둔다.
+  if (due && book.profile.taxpayer === "general" && book.filed?.includes(vatKey("general", due))) {
+    if (due.half === 2 || (book.period.year === due.year && book.period.half === 2)) return false;
+    selectPeriod(book, { year: due.year, half: 2 }, true);
+    return true;
+  }
   const year = Number(today?.slice(0, 4));
   const deadline = book.profile.taxpayer === "exempt" ? "-02-10" : "-01-25";
   const current = today && book.profile.taxpayer !== "general"
