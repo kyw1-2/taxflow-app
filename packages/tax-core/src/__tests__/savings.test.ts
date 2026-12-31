@@ -141,3 +141,12 @@ it("매출이 큰 사업자에게 성실신고확인서와 6월 말 기한을 �
   expect(businessFilings(book).find(item => item.id === "income")!.due).toBe("2027-06-30");
   expect(businessFilings(shop("음식점업", 700_000_000, "한식")).find(item => item.id === "income")!.due).toBe("2027-05-31");
 });
+
+it("못 받은 외상값 안내는 세금계산서로 파는 일반과세자에게만", () => {
+  const book = business();
+  expect(find(book, "bad-debt")).toBeUndefined();
+  book.entries[0]!.evidence = "tax_invoice";
+  expect(find(book, "bad-debt")).toMatchObject({ amount: null, state: "check" });
+  book.profile.taxpayer = "simplified";
+  expect(find(book, "bad-debt")).toBeUndefined();
+});

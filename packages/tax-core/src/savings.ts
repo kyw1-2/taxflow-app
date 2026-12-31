@@ -285,6 +285,26 @@ export function buildSavings(book: Book, today: string): Saving[] {
     });
   }
 
+  // 외상으로 파는 가게만. 카드와 현금영수증 매출은 못 받을 일이 드물다.
+  if (general && book.entries.some((entry) => entry.direction === "sale" && entry.evidence === "tax_invoice" && !entry.check && entry.vat > 0)) {
+    list.push({
+      id: "bad-debt",
+      title: "못 받은 외상값의 부가세 돌려받기",
+      why: "세금계산서를 끊고 끝내 못 받은 돈은, 이미 낸 부가세를 매출세액에서 빼 줘요. 받을 돈의 110분의 10이에요.",
+      amount: null,
+      hint: "못 받은 110만원에 10만원",
+      state: "check",
+      action: { type: "guide" },
+      steps: [
+        "거래처가 파산·폐업했거나 부도 뒤 6개월이 지났다면 돼요. 받을 날이 2년 넘게 지난 중소기업의 외상값도 돼요. 가족처럼 특수한 사이의 거래는 빼요.",
+        "물건을 넘긴 지 10년 안에 확정된 것만 돼요.",
+        "홈택스 부가세 신고에서 (8) 대손세액 가감에 적고, 대손세액 공제신고서와 못 받은 것을 보여 주는 서류를 함께 내세요.",
+        "나중에 돈을 받으면 그때 부가세를 다시 내요.",
+      ],
+      basis: [basis(VAT, "제45조"), basis(`${VAT} 시행령`, "제87조"), basis("법인세법 시행령", "제19조의2")],
+    });
+  }
+
   // 전액 감면으로 세금이 0원이 된 뒤에도 뺄 수 있어야 한다.
   if (income.finalTax > 0 || income.relief) list.push(...reductions(book, income, year));
   list.push(...simpleRate(book, income, year));
