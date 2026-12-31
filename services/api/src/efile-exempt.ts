@@ -44,6 +44,11 @@ function field(label: string, value: string, width: number) {
   if (bytes.length > width) throw new EfileError(label+"이 신고서 칸보다 길어요. "+width+"바이트 안으로 적어 주세요.");
   return Buffer.concat([bytes, blank(width-bytes.length)]);
 }
+function korean(label:string, value:string, width:number) {
+  if (/(?!\p{Script=Hangul})\p{L}/u.test(value.normalize("NFC")))
+    throw new EfileError(label+"의 외국 문자를 한글 발음으로 적어 주세요.");
+  return field(label,value,width);
+}
 function money(n: number, width = 15) {
   const sign = n < 0 ? "-" : "";
   const s = sign + String(Math.abs(n)).padStart(width-sign.length,"0");
@@ -115,7 +120,6 @@ export function exemptFiling(book: Book, input: z.infer<typeof exemptInput> = {}
     return input[key];
   });
   if (missing.length || !input.hometaxId) return stop(null);
-  if (/[a-z]/i.test(p.name)) return stop("상호의 영문을 한글 발음으로 적어 주세요.");
   if (!Number.isSafeInteger(s.total)) return stop("수입금액의 자릿수를 확인해 주세요.");
   const stamp = compact(today), partners = input.partners ?? [];
   const items = [{code:p.industryCode,type:p.bizType,item:p.bizItem,amount:input.industries?.primary ?? s.total},
@@ -150,7 +154,7 @@ export function exemptFiling(book: Book, input: z.infer<typeof exemptInput> = {}
           return stop("공동사업자 지분율과 개인별 수입금액을 확인해 주세요.");
         sum += share;
         jointHeads.push(Buffer.concat([ascii("12C102400"),seq,field("납세자번호",key,13),ascii("1Y"),
-          field("공동사업자 성명",partner.name,60),money(total),money(share,7),ascii((index?"2":"1")+(registered?"1":"2")),blank(16)]));
+          korean("공동사업자 성명·상호",registered ? partner.name : partner.name.replace(/\s/g,""),60),money(total),money(share,7),ascii((index?"2":"1")+(registered?"1":"2")),blank(16)]));
         for (const [k,item] of industries.entries()) {
           const amount = partner.amounts[k]!;
           totals[k] = totals[k]! + BigInt(amount);
@@ -164,7 +168,7 @@ export function exemptFiling(book: Book, input: z.infer<typeof exemptInput> = {}
     const head = Buffer.concat([
       ascii("11C102400"),field("납세자 번호",input.unregistered ? id : no,13),ascii("1"+year+"0001"),field("아이디",input.hometaxId,20),
       ascii(stamp.slice(0,6)+"10"),money(partners.length ? partners.length-1 : 0,4),ascii((input.unregistered ? "2":"1")+id+"Y"),blank(60),
-      field("상호",p.name,60),field("성명",p.owner.replace(/\s/g,""),30),field("주소",p.address ?? "",70),phone(p.phone,12),
+      korean("상호",p.name,60),korean("성명",p.owner.replace(/\s/g,""),30),korean("주소",p.address ?? "",70),phone(p.phone,12),
       blank(82),phone(p.mobile,14),field("이메일",p.email ?? "",50),industry,code,
       ascii(compact(range.start)+compact(end)+compact(p.openDate)),field("폐업일",compact(input.closedOn ?? ""),8),ascii("9000"+stamp),
       money(s.total),money(s.total),money(0),money(s.total),money(s.card,13),money(s.invoice,13),money(s.other,13),

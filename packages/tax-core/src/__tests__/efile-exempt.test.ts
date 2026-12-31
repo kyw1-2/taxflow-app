@@ -151,3 +151,17 @@ it("미등록 개인은 명시한 경우에만 지정 업종과 대표자 번호
   expect((await post({unregistered:true})).statusCode).toBe(422);
   save();expect((await post({unregistered:true})).statusCode).toBe(422);
 });
+
+it("한글로 적을 성명과 소재지는 외국 문자를 임의로 바꾸지 않는다",async()=>{
+  for(const patch of [{owner:"JAMES"},{address:"가상시 예시로 APT"},{name:"書店"}]){
+    const b=sample();Object.assign(b.profile,patch);save(b);
+    const res=await post();
+    expect(res.statusCode).toBe(422);
+    expect(res.json().block).toContain("한글");
+  }
+  const b=sample();b.profile.owner="가 나";b.profile.email="test@example.invalid";save(b);
+  const r=await post();
+  expect(r.statusCode).toBe(200);
+  expect(r.rawPayload.toString("ascii",406,426)).toBe("test@example.invalid");
+  expect(r.rawPayload.subarray(198,202)).toEqual(Buffer.from("b0a1b3aa","hex"));
+});
