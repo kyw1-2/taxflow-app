@@ -277,13 +277,13 @@ export interface IncomeReturn {
   carriedLoss: number;
   /** 정치자금·고향사랑기부금 중 세액공제로 돌린 금액 */
   gifted: { political: number; hometown: number };
-  deductions: { basic: number; extra: number; extras: { elder: number; disabled: number; single: boolean; woman: boolean }; pension: number; yellowUmbrella: number; insurance: number; total: number; people: number };
+  deductions: { basic: number; extra: number; extras: { elder: number; disabled: number; single: boolean; woman: boolean }; pension: number; yellowUmbrella: number; insurance: number; housing: number; card: number; total: number; people: number };
   base: number;
   rate: number;
   /** 세율에서 빼는 누진공제 */
   minus: number;
   tax: number;
-  credits: { wage: number; child: number; birth: number; marriage: number; political: number; hometown: number; pensionAccount: number; pensionRate: number; standard: number; efile: number; care: number; rent: number; careBase: number; rentBase: number; total: number };
+  credits: { wage: number; work: number; child: number; birth: number; marriage: number; political: number; hometown: number; pensionAccount: number; pensionRate: number; standard: number; efile: number; care: number; rent: number; careBase: number; rentBase: number; total: number };
   finalTax: number;
   /** 농어촌특별세. 조특법 제122조의3 공제액의 20% */
   ruralTax: number;
@@ -339,7 +339,7 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
   }
   const plain = computeIncome(book, year, false);
   if (!book.answers.wageGross) return plain;
-  // 월급에서 뗀 건강·고용보험료를 빼거나, 빼지 않고 표준세액공제 13만원을 받는다 (소득세법 제59조의4⑨1).
+  // 특별소득공제(건강·고용보험, 주택자금)와 특별세액공제·월세를 받거나, 받지 않고 표준세액공제 13만원을 받는다 (소득세법 제59조의4⑨1).
   const insured = computeIncome(book, year, true);
   return insured.finalTax + insured.ruralTax <= plain.finalTax + plain.ruralTax ? insured : plain;
 }
@@ -377,7 +377,7 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
     expenses.tax = (expenses.tax ?? 0) + book.answers.simpleVatPaid;
   }
   // 지역가입자 건강보험료도 사업자 본인의 필요경비다 (소득세법 시행령 제55조 제1항 제11호의3)
-  const gross = book.answers.wageGross ?? 0, atWork = (key: "wagePension" | "wageHealth" | "wageEmployment" | "wageTax") => gross ? book.answers[key] ?? 0 : 0;
+  const gross = book.answers.wageGross ?? 0, atWork = (key: "wagePension" | "wageHealth" | "wageEmployment" | "wageTax" | "wageCard" | "wageHousing" | "wageCredits") => gross ? book.answers[key] ?? 0 : 0;
   const ownHealth = Math.max(0, (book.answers.healthInsurance ?? 0) - (fromBundle(book, "healthInsurance", year) ? atWork("wageHealth") : 0));
   if (ownHealth) expenses.insurance = (expenses.insurance ?? 0) + ownHealth;
   const opening = parseDate(book.profile.openDate);
@@ -419,13 +419,20 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   const pensionPaid = fromBundle(book, "nationalPension", year) ? Math.max(answers.nationalPension ?? 0, atWork("wagePension")) : (answers.nationalPension ?? 0) + atWork("wagePension");
   // 소득세법 제52조①: 직장에서 낸 건강·고용보험료는 근로소득에서만 뺀다.
   const insurance = insured ? Math.min(wageIncome, atWork("wageHealth") + atWork("wageEmployment")) : 0;
+  const housing = insured ? Math.min(wageIncome - insurance, atWork("wageHousing")) : 0;
+  // 카드 공제는 표준세액공제와 함께 받는다. 모두 근로소득금액까지만이다 (조특법 제126조의2①).
+  const card = Math.min(wageIncome - insurance - housing, atWork("wageCard"));
+  const paidAtWork = insurance + housing + card;
   // 최저한세는 노란우산을 빼기 전 과세표준으로 센다. 국민연금이 다 들어갈 자리가 없으면 그 과세표준은 0원이다.
-  const beforeUmbrella = Math.max(0, income - basic - extra - insurance - pensionPaid);
+  const beforeUmbrella = Math.max(0, income - basic - extra - paidAtWork - pensionPaid);
   const yellowUmbrella = umbrellaWithinMinimum(beforeUmbrella, umbrellaPaid, share);
   // 소득세법 제51조의3③: 인적공제·조특법 소득공제 차감 후 남은 금액까지만 적용.
-  const pension = Math.min(pensionPaid, Math.max(0, income - basic - extra - insurance - yellowUmbrella));
+  const pension = Math.min(pensionPaid, Math.max(0, income - basic - extra - paidAtWork - yellowUmbrella));
   const review = [...gifts.review];
-  if (gross) review.push("직장에서 연말정산한 카드·의료비·보험·교육비·월세 공제는 아직 안 뺐어요. 받은 공제가 있으면 실제 세금은 이보다 적어요.");
+  if (gross && [answers.wageCard, answers.wageHousing, answers.wageCredits].every(value => value == null))
+    review.push("직장에서 연말정산한 카드·주택자금·보험·의료비·교육비·월세 공제는 아직 안 뺐어요. 설정의 '직장 월급'에 적으면 세금이 줄어요.");
+  if (atWork("wageCredits") && income > 45_000_000)
+    review.push(`직장에서 월세 공제를 받았다면 확인해 주세요. 사업소득까지 합친 소득이 4,500만원을 넘으면 공제율이 17%가 아니라 15%${income > 70_000_000 ? "이고, 7천만원을 넘으면 받을 수 없어요" : "예요"}.`);
   if (gross && answers.wageTax == null) review.push("직장에서 낸 소득세를 몰라 빼지 않았어요. 원천징수영수증을 올리거나 설정에 결정세액을 적어 주세요.");
   if (offset) review.push(`사업 손실 ${offset.toLocaleString("ko-KR")}원을 월급에서 뺐어요. 장부로 신고할 때만 되고, 남은 손실은 15년 동안 빠져요.`);
   else if (profit < 0) review.push("장부상 결손금은 과세소득 0원으로 계산했어요. 다른 소득과의 통산 및 이월 여부를 확인해 주세요. 남은 손실은 다음 해 설정의 '이월결손금'에 적으면 15년 동안 빠져요.");
@@ -439,7 +446,7 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   if (yellowUmbrella && rental)
     review.push("노란우산은 임대소득을 빼기 전 추정액이에요. 가입 시기와 부동산임대 소득 제외·안분을 확인해 주세요.");
   // 신고서의 소득공제 합계는 각 줄을 더한 값이다. 소득보다 커도 자르지 않고 과세표준만 0원이 된다.
-  const deductionTotal = basic + extra + insurance + pension + yellowUmbrella;
+  const deductionTotal = basic + extra + paidAtWork + pension + yellowUmbrella;
   const base = Math.max(0, income - deductionTotal);
   const { rate, minus } = bracketOf(base);
   const tax = incomeTaxOn(base);
@@ -452,7 +459,8 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
     return used;
   };
   // 근로소득세액공제는 산출세액 중 근로소득의 몫으로 셈한다 (소득세법 제59조①).
-  const wage = wageIncome ? take(wageCredit(Number(BigInt(tax) * BigInt(wageIncome) / BigInt(income)), gross)) : 0;
+  const wageShare = wageIncome ? Number(BigInt(tax) * BigInt(wageIncome) / BigInt(income)) : 0;
+  const wage = wageShare ? take(wageCredit(wageShare, gross)) : 0;
   const child = take(childCredit(Math.min(answers.children ?? 0, people - 1), year));
   // 출산·입양(소득세법 제59조의2③)과 혼인(조특법 제92조)은 종합소득이 있으면 사업자도 받는다.
   const birth = take(birthCredit(answers.newborn ?? 0, year));
@@ -460,6 +468,8 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   const taken = claimed && [2024, 2025, 2026].find(y => y !== year && book.pastAnswers?.[y]?.married);
   if (taken) review.push(`혼인공제 보류: ${taken}년에도 선택했어요. 혼인신고한 해에만 남겨 주세요.`);
   const marriage = take(claimed && !taken ? 500_000 : 0);
+  // 보험·의료비·교육비·월세 공제는 산출세액 중 근로소득의 몫까지만이다 (소득세법 제61조①). 기부금도 그 안에서만 셈했다.
+  const work = insured ? take(Math.min(wageShare, atWork("wageCredits"))) : 0;
   const political = take(gifted.political * 100 / 110);
   const hometown = take(gifted.hometown * 100 / 110);
   // 조특법 제122조의3과 전자신고 공제(제104조의8)는 최저한세 아래로 못 내린다. 넘으면 조문이 앞선 전자신고부터 빠진다.
@@ -478,7 +488,7 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
     const care = claim ? use(living.care, true) : 0;
     const rent = claim ? use(living.rent, true) : 0;
     // 소득세법 제59조의4⑨2: 성실사업자는 12만원, 위 공제를 신청하면 표준세액공제는 없다.
-    const standard = claim || insurance ? 0 : use(gross ? 130_000 : answers.faithful ? 120_000 : 70_000);
+    const standard = claim || insurance + housing + work ? 0 : use(gross ? 130_000 : answers.faithful ? 120_000 : 70_000);
     const efile = use(filing, true);
     // 소득세법 제61조③: 전체 공제 초과액만큼 연금계좌 공제를 받지 않은 것으로 본다.
     const pensionAccount = use(pensionWanted);
@@ -492,8 +502,8 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   if (answers.faithful) review.push(...living.review, care + rent
     ? `월세·의료비·교육비 공제 ${(care + rent).toLocaleString("ko-KR")}원에는 농어촌특별세 20%(${ruralTax.toLocaleString("ko-KR")}원)가 붙어요. 그래도 표준세액공제보다 유리해서 골랐어요.`
     : gross ? "월세·의료비·교육비는 받지 않는 편이 나아요." : "성실사업자 표준세액공제 12만원을 적용했어요.");
-  const credits = { wage, child, birth, marriage, political, hometown, pensionAccount, pensionRate, standard, efile, care, rent, careBase: living.careBase, rentBase: living.rentBase,
-    total: wage + child + birth + marriage + political + hometown + pensionAccount + standard + efile + care + rent };
+  const credits = { wage, work, child, birth, marriage, political, hometown, pensionAccount, pensionRate, standard, efile, care, rent, careBase: living.careBase, rentBase: living.rentBase,
+    total: wage + work + child + birth + marriage + political + hometown + pensionAccount + standard + efile + care + rent };
   const finalTax = tax - credits.total;
   if (yellowUmbrella < umbrellaPaid && finalTax > 0) review.push(umbrellaNote(umbrellaPaid, yellowUmbrella));
   const prepaid = (answers.incomePrepaid ?? 0) + atWork("wageTax");
@@ -512,7 +522,7 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
     loss: Math.max(0, -profit) - offset,
     carriedLoss,
     gifted,
-    deductions: { basic, extra, extras, pension, yellowUmbrella, insurance, total: deductionTotal, people },
+    deductions: { basic, extra, extras, pension, yellowUmbrella, insurance, housing, card, total: deductionTotal, people },
     base,
     rate,
     minus,

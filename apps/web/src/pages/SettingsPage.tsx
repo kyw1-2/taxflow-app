@@ -25,6 +25,8 @@ const MONEY: { key: keyof Answers; label: string }[] = [
 const WAGE: { key: keyof Answers; label: string }[] = [
   { key: "wageGross", label: "총급여" }, { key: "wageTax", label: "연말정산 결정세액" }, { key: "wagePension", label: "급여에서 뗀 국민연금" },
   { key: "wageHealth", label: "급여에서 뗀 건강보험 (장기요양 포함)" }, { key: "wageEmployment", label: "급여에서 뗀 고용보험" },
+  { key: "wageCard", label: "연말정산의 신용카드 등 소득공제" }, { key: "wageHousing", label: "연말정산의 주택자금 공제" },
+  { key: "wageCredits", label: "보험·의료비·교육비·기부금·월세 세액공제 합계" },
 ];
 const LIVING: { key: keyof Answers; label: string }[] = [
   { key: "rentPaid", label: "사는 집 월세 (무주택)" }, { key: "medicalSelf", label: "의료비 · 본인, 65세 이상, 장애인" }, { key: "medicalFamily", label: "의료비 · 그 밖의 가족" },

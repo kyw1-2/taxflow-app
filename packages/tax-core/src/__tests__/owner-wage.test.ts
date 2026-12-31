@@ -60,3 +60,20 @@ test("간소화 자료의 직장 건강보험은 사업 비용으로 다시 빼�
   book.docs.push({ type: "year_end_bundle", applied: [{ key: "healthInsurance", year: 2026, amount: 1_500_000 }, { key: "nationalPension", year: 2026, amount: 1_800_000 }] } as Book["docs"][number]);
   expect(calculateIncome(book)).toMatchObject({ expenseTotal: 10_000_000, deductions: { pension: 1_800_000 } });
 });
+
+test("연말정산에서 받은 공제를 월급 몫까지만 이어 받고, 표준세액공제와 비교한다", () => {
+  const plain = calculateIncome(owner(30_000_000, 10_000_000, wages));
+  const kept = calculateIncome(owner(30_000_000, 10_000_000, { ...wages, wageCard: 2_000_000, wageHousing: 1_000_000, wageCredits: 400_000 }));
+  // 과세표준 4,359만 − 200만 − 100만 = 4,059만, 세금 40,590,000 × 15% − 1,260,000 = 4,828,500.
+  expect(kept).toMatchObject({ base: 40_590_000, tax: 4_828_500, deductions: { card: 2_000_000, housing: 1_000_000, total: 8_160_000 }, credits: { work: 400_000, standard: 0 } });
+  expect(kept.finalTax).toBeLessThan(plain.finalTax);
+  expect(plain.review.join()).toContain("설정의 '직장 월급'");
+  expect(kept.review.join()).toContain("4,500만원");
+  // 카드 공제만 있고 보험료가 없으면 표준세액공제 13만원을 함께 받는다.
+  const cardOnly = calculateIncome(owner(30_000_000, 10_000_000, { ...wages, wageHealth: 0, wageEmployment: 0, wageCard: 2_000_000 }));
+  expect(cardOnly).toMatchObject({ deductions: { card: 2_000_000, insurance: 0 }, credits: { standard: 130_000, work: 0 } });
+  // 월급 몫의 세금보다 많이 적어도 그만큼만 뺀다.
+  const over = calculateIncome(owner(30_000_000, 10_000_000, { ...wages, wageCredits: 90_000_000 }));
+  expect(over.credits.work).toBeLessThanOrEqual(Math.floor(over.tax * 28_750_000 / 48_750_000));
+  expect(calculateIncome(owner(30_000_000, 10_000_000, { wageCard: 2_000_000, wageCredits: 400_000 })).finalTax).toBe(calculateIncome(owner(30_000_000, 10_000_000)).finalTax);
+});

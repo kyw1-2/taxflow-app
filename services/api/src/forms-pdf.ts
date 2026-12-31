@@ -568,12 +568,15 @@ async function income(book: Book, { add }: Draft): Promise<void> {
   if (extras.single) three.money(440, 470, 1_000_000);
   three.money(440, 517, r.deductions.basic + r.deductions.extra);
   three.money(802, 218, r.deductions.pension);
-  if (r.deductions.insurance) for (const y of [353, 470]) three.money(802, y, r.deductions.insurance);
-  if (r.deductions.yellowUmbrella) {
-    three.text(52, 894, "제86조의3(소기업·소상공인 공제부금)");
-    three.money(658, 894, r.deductions.yellowUmbrella);
-    three.money(658, 1069, r.deductions.yellowUmbrella);
-  }
+  three.money(802, 353, r.deductions.insurance);
+  three.money(802, 391, r.deductions.housing);
+  three.money(802, 470, r.deductions.insurance + r.deductions.housing);
+  ([["제86조의3(소기업·소상공인 공제부금)", r.deductions.yellowUmbrella], ["제126조의2(신용카드 등 사용금액)", r.deductions.card]] as const)
+    .filter(([, amount]) => amount).forEach(([label, amount], index) => {
+      three.text(52, 894 + index * 36, label);
+      three.money(658, 894 + index * 36, amount);
+    });
+  three.money(658, 1069, r.deductions.yellowUmbrella + r.deductions.card);
   three.money(446, 1112, r.deductions.total, { zero: true });
 
   const four = await add(3);
@@ -601,7 +604,8 @@ async function income(book: Book, { add }: Draft): Promise<void> {
   four.money(679, 721, r.credits.standard);
   const special: [string, number, number | null, string][] = [["전자신고 세액공제(제104조의8)", r.credits.efile, null, ""],
     ["의료비·교육비 세액공제(제122조의3)", r.credits.care, r.credits.careBase, "15%"],
-    ["월세 세액공제(제122조의3)", r.credits.rent, r.credits.rentBase, r.income <= 45_000_000 ? "17%" : "15%"]];
+    ["월세 세액공제(제122조의3)", r.credits.rent, r.credits.rentBase, r.income <= 45_000_000 ? "17%" : "15%"],
+    ["연말정산의 보험·의료비·교육비·기부금·월세 공제", r.credits.work, null, ""]];
   special.filter(([, credit]) => credit).forEach(([label, credit, base, rate], index) => {
     const y = 928 + index * 20;
     four.text(60, y, label, { width: 285 });
