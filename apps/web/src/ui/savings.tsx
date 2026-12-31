@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ExternalLink } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { type DeductCategory, type Saving, DEDUCT_LABEL } from "@taxflow/tax-core";
+import { type DeductCategory, type Saving, DEDUCT_LABEL, lawLines, splitWords } from "@taxflow/tax-core";
 import { type Box, call, useBox } from "../lib/box";
 import { about, dday, won } from "../lib/format";
 import { useUpload } from "../lib/upload";
@@ -15,19 +15,30 @@ export function articleTitle(law: string, article: string, heading = "") {
   return `${law} ${title}`;
 }
 
-export function ArticleSheet({ law, article, onClose }: { law: string; article: string; onClose: () => void }) {
+/** 찾은 말을 칠해서 보여 준다. */
+export function Marked({ text, words }: { text: string; words: string[] }) {
+  return <>{splitWords(text, words).map((part, index) => index % 2 ? <mark key={index}>{part}</mark> : part)}</>;
+}
+
+export function ArticleSheet({ law, article, words = [], onClose }: { law: string; article: string; words?: string[]; onClose: () => void }) {
+  const body = useRef<HTMLElement>(null);
   const [found, setFound] = useState<Article | null>(null);
   const [problem, setProblem] = useState("");
   useEffect(() => {
     call<Article>("GET", `/api/article?${new URLSearchParams({ law, article })}`).then(setFound, (error: Error) => setProblem(error.message));
   }, [law, article]);
+  // 긴 조문은 찾은 말이 있는 줄부터 보여 준다.
+  useEffect(() => {
+    const word = body.current?.querySelector("mark");
+    if (word && word.getBoundingClientRect().bottom > window.innerHeight - 48) word.scrollIntoView({ block: "center" });
+  }, [found]);
   return (
     <Sheet title={articleTitle(law, article, found?.heading)} onClose={onClose}>
       {problem && <p className="note">{problem}</p>}
       {found && (
-        <article className="law-text">
-          <p>{found.text}</p>
-          <p className="note">{found.effective}</p>
+        <article className="law-text" ref={body}>
+          {lawLines(found.text).map((line, index) => <p key={index} data-level={line.level}><Marked text={line.text} words={words} /></p>)}
+          <p className="note">{found.effective} 시행 · 고친 날짜와 표는 아래에서 볼 수 있어요.</p>
           <a className="button quiet" href={found.url} target="_blank" rel="noreferrer">국가법령정보센터에서 보기 <ExternalLink size={16} aria-hidden /></a>
         </article>
       )}

@@ -114,7 +114,7 @@ export function snippet(text: string, tokens: string[]): string {
     if (index >= 0) break;
   }
   if (index < 0) return text.slice(0, 260);
-  const start = Math.max(0, index - 85);
+  const start = Math.max(0, index - 30);
   const end = Math.min(text.length, index + 230);
   return `${start > 0 ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
 }
@@ -145,8 +145,9 @@ export async function searchNtsQa(
     const laws = item.relatedLaws.join(" ").toLowerCase();
     const haystack = `${title} ${summary} ${answer} ${laws} ${item.docNo} ${item.taxType}`;
     const allMatch = tokens.every((token) => haystack.includes(token));
-    const someMatch = tokens.some((token) => haystack.includes(token));
-    if (!someMatch) continue;
+    // 한 낱말만 같은 답변은 묻는 것과 상관없는 때가 많다. 셋 이상을 적었을 때 하나까지만 빠져도 된다.
+    const missing = tokens.filter((token) => !haystack.includes(token)).length;
+    if (missing > (tokens.length >= 3 ? 1 : 0)) continue;
     let score = 0;
     for (const token of tokens) {
       if (title.includes(token)) score += 8;
@@ -155,7 +156,8 @@ export async function searchNtsQa(
       if (answer.includes(token)) score += 2;
       if (item.taxType.toLowerCase().includes(token)) score += 2;
     }
-    if (someMatch && !allMatch) score -= 4;
+    if (!allMatch) score -= 4;
+    if (item.taxType === "법인세" && !query.includes("법인")) score -= 100;
     const result = {
       id: item.id,
       title: item.title,

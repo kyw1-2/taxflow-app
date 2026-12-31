@@ -17,3 +17,4 @@ export * from "./personal";
 export * from "./materials";
 export * from "./filings";
 export * from "./annual";
+export * from "./law-text";

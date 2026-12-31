@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { withoutHistory } from "@taxflow/tax-core";
 import { REPO_ROOT } from "./store";
 
 export interface CorpusArticle {
@@ -124,7 +125,7 @@ export async function getCorpusMetadata(): Promise<CorpusMetadata | null> {
 // 흔히 쓰는 말과 법에 적힌 말. 법 조문에는 왼쪽 말이 나오지 않는다.
 const LEGAL_WORDS: [RegExp, string][] = [
   [/접대비/g, "기업업무추진비"], [/노란\s*우산(\s*공제)?/g, "공제부금"], [/간이\s*영수증|적격\s*증빙/g, "증명서류 수취"],
-  [/차량\s*유지비|업무용\s*차(량|(?=\s|$))/g, "업무용승용차"], [/알바비|아르바이트비/g, "일용근로자"],
+  [/차량\s*유지비|업무용\s*차(량|(?=\s|$))/g, "업무용승용차"], [/알바비|아르바이트비/g, "일용근로자"], [/식대|밥값/g, "식사대"], [/경조사비|축의금|부의금/g, "경조금"],
 ];
 
 /** "접대비"처럼 흔히 쓰는 말을 법에 적힌 말로 바꾼다. */
@@ -134,6 +135,14 @@ export function legalWords(query: string): string {
 
 // 개인과 개인사업자가 쓰는 앱이라 법인세·관세보다 먼저 보여 준다.
 const COMMON_LAWS = new Set(["소득세법", "부가가치세법", "조세특례제한법"]);
+
+// 회사(법인)에만 쓰는 법. 찾는 말에 ‘법인’이 없으면 맨 뒤에 보여 준다.
+const COMPANY_LAWS = new Set(["법인세법"]);
+const KIND_SCORE = { law: 4, decree: 2, rule: 0 } as const;
+
+function countOf(text: string, token: string): number {
+  return text.split(token).length - 1;
+}
 
 function cleanQuery(value: string): string[] {
   return value
@@ -153,7 +162,7 @@ function snippetAround(text: string, tokens: string[]): string {
     if (index >= 0) break;
   }
   if (index < 0) return text.slice(0, 240);
-  const start = Math.max(0, index - 90);
+  const start = Math.max(0, index - 30);
   const end = Math.min(text.length, index + 230);
   return `${start > 0 ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
 }
@@ -187,6 +196,11 @@ export async function searchLawCorpus(
         else score += 1;
       }
       if (COMMON_LAWS.has(document.baseTitle)) score += 10;
+      score += KIND_SCORE[document.kind];
+      // 제목에 없어도 그 말을 여러 번 다루는 조문이 있다(의료비 → 제59조의4 특별세액공제).
+      const body = article.text.toLowerCase();
+      score += Math.min(6, ...tokens.map((token) => countOf(body, token)));
+      if (COMPANY_LAWS.has(document.baseTitle) && !query.includes("법인")) score -= 100;
       matches.push({
         documentId: document.id,
         lawId: document.lawId,
@@ -198,7 +212,7 @@ export async function searchLawCorpus(
         key: article.key,
         heading: article.heading,
         title: article.title,
-        snippet: snippetAround(article.text || article.heading, tokens),
+        snippet: snippetAround(withoutHistory(article.text) || article.heading, tokens),
         score,
         sourceHash: document.sourceHash,
       });

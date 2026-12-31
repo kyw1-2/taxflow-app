@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ExternalLink, Search } from "lucide-react";
 import { toast } from "sonner";
 import { call } from "../lib/box";
-import { ArticleSheet, articleTitle } from "../ui/savings";
+import { ArticleSheet, articleTitle, Marked } from "../ui/savings";
 
 interface Law { documentTitle: string; key: string; heading: string; snippet: string }
 interface Answer { id: string; title: string; docNo: string; registeredAt: string; snippet: string; sourceUrl: string }
@@ -22,6 +22,7 @@ export function LawPage() {
     setQuery(q);
     call<Found>("GET", `/api/law?${new URLSearchParams({ q })}`).then(result => { setFound(result); setAsked(q); }, (error: Error) => toast.error(error.message));
   };
+  const words = found ? (found.legal ?? asked).split(/\s+/) : [];
   const none = found && found.law.length + found.qa.length === 0;
   return (
     <div className="page">
@@ -39,7 +40,7 @@ export function LawPage() {
         <section className="card">
           <h2>법 조문</h2>
           <ul className="results">
-            {found.law.map((item) => <li key={`${item.documentTitle}${item.key}`}><button type="button" onClick={() => setOpen(item)}><b>{articleTitle(item.documentTitle, item.key, item.heading)}</b><span>{item.snippet}</span></button></li>)}
+            {found.law.map((item) => <li key={`${item.documentTitle}${item.key}`}><button type="button" onClick={() => setOpen(item)}><b>{articleTitle(item.documentTitle, item.key, item.heading)}</b><span><Marked text={item.snippet} words={words} /></span></button></li>)}
           </ul>
         </section>
       )}
@@ -47,11 +48,11 @@ export function LawPage() {
         <section className="card">
           <h2>국세청 답변</h2>
           <ul className="results">
-            {found.qa.map((item) => <li key={item.id}><a href={item.sourceUrl} target="_blank" rel="noreferrer"><b>{item.title} <ExternalLink size={15} aria-hidden /></b><span>{item.snippet}</span><small>{item.docNo} · {item.registeredAt}</small></a></li>)}
+            {found.qa.map((item) => <li key={item.id}><a href={item.sourceUrl} target="_blank" rel="noreferrer"><b>{item.title} <ExternalLink size={15} aria-hidden /></b><span><Marked text={item.snippet} words={words} /></span><small>{item.docNo} · {item.registeredAt}</small></a></li>)}
           </ul>
         </section>
       )}
-      {open && <ArticleSheet law={open.documentTitle} article={open.key} onClose={() => setOpen(null)} />}
+      {open && <ArticleSheet law={open.documentTitle} article={open.key} words={words} onClose={() => setOpen(null)} />}
     </div>
   );
 }
