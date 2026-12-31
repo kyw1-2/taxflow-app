@@ -46,10 +46,16 @@ function Home({ onWrite }: { onWrite: () => void }) {
     savings: buildSavings(book, today).filter((saving) => saving.state !== "done" && saving.id !== "review").slice(0, 3),
   }), [book, today]);
 
+  const lastDue = lastYearIncomeDue(book, today), last = book.period.year - 1;
+  const lastYear = lastDue && <p className="hero-note">{last}년 종합소득세는 {day(lastDue)}까지예요.
+    <button type="button" className="text-link" onClick={() => void act("PATCH", "/api/period", { year: last, half: 2 })}>{last}년 보기</button></p>;
+
   if (hash !== "#questions" && !book.docs.length && !book.entries.length) {
     return (
       <div className="page empty">
         <UploadReportCard />
+        <p><PeriodPicker /> 신고 자료</p>
+        {lastYear}
         <UploadHero title="사업 자료 올리기" hint="영수증 사진, 카드 내역, 세금계산서, 사업자등록증을 함께 올려도 돼요." />
         <HomeUploads empty><CashButton onClick={onWrite} /></HomeUploads>
         <p className="empty-help">
@@ -82,7 +88,6 @@ function Home({ onWrite }: { onWrite: () => void }) {
   // 신고할 때가 됐고 답할 것이 없으면 다음 할 일은 신고 파일이다. 홈택스에 마지막 달 매출이 덜 나온 때는 재촉하지 않는다.
   const ripe = today > end && !lateSales(book, today) && amount !== null && !pending && !questions.length;
   const file = ripe && !box.shared && (first.id === "vat" || first.id === "vat-simple");
-  const lastDue = lastYearIncomeDue(book, today), last = book.period.year - 1;
   const deadlines = rest.map(f => <div key={f.id}>
     <dt>{vat && f.id === "income" ? "소득세 신고" : f.form ? <Link className="text-link" to={`/forms/${f.form}`}>{f.title}</Link> : f.title}</dt>
     <dd>{f.due < today ? `${day(f.due)} 마감` : <Deadline date={f.due} kind={f.id} />}</dd>
@@ -109,8 +114,7 @@ function Home({ onWrite }: { onWrite: () => void }) {
         <ReviewNotice />
         <p className="hero-due"><Left date={due} today={today} /><Deadline date={due} kind={first.id} /></p>
         {!vat && rest.length > 0 && <dl className="facts">{deadlines}</dl>}
-        {lastDue && <p className="hero-note">{last}년 종합소득세는 {day(lastDue)}까지예요.
-          <button type="button" className="text-link" onClick={() => void act("PATCH", "/api/period", { year: last, half: 2 })}>{last}년 보기</button></p>}
+        {lastYear}
         <Link to={(!vat || first.id === "income") && first.form ? `/forms/${first.form}` : "/forms"} className={clsx("button big wide", !ripe && "weak")}>{file ? "신고 파일 만들기" : "신고서 보기"}</Link>
       </section>
       <Questions key={book.period.year} asks={asks} title="남은 질문" />

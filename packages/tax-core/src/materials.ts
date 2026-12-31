@@ -34,7 +34,9 @@ function item(id: string, title: string, why: string, how: string, state: Materi
 // 국세청 홈택스 이용 안내 nttSn=1509, 1347979. 바뀔 수 있는 상위 메뉴는 생략한다.
 // 받을 자료 목록과 신고서에서 같은 기간·개업일·신고 여부를 사용한다.
 export function businessMaterialScope(book: Book, today: string) {
-  const { start, end } = book.profile.taxpayer === "general" ? periodRange(book.period) :
+  // 해가 바뀌고 부가세 기한도 지나면 남은 신고는 종합소득세라 한 해 자료가 필요하다.
+  const vat = periodRange(book.period);
+  const { start, end } = book.profile.taxpayer === "general" && (today <= vat.due || Number(today.slice(0,4)) === book.period.year) ? vat :
     { start: book.period.year + "-01-01", end: book.period.year + "-12-31" };
   const filed = book.vatFilingDates?.[materialPeriod(book)];
   const from = book.profile.openDate > start ? book.profile.openDate : start;

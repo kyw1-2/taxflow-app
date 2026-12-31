@@ -47,8 +47,9 @@ export function businessFilings(book: Book, today?: string): Filing[] {
   return list;
 }
 
-/** 올해 장부를 보는 동안 놓치기 쉬운 지난해 종합소득세의 기한. 지난해 거래가 있을 때만 알린다. */
+/** 올해 장부를 보는 동안 놓치기 쉬운 지난해 종합소득세의 기한. 지난해 거래가 있거나, 아직 아무것도 올리지 않은 지난해 이전 개업자에게만 알린다. */
 export function lastYearIncomeDue(book: Book, today: string): string | null {
   const last = Number(today.slice(0, 4)) - 1, due = incomeDue(last);
-  return book.period.year === last + 1 && today <= due && book.entries.some(entry => !entry.dateMissing && inYear(entry, last)) ? due : null;
+  const had = book.entries.length ? book.entries.some(entry => !entry.dateMissing && inYear(entry, last)) : book.profile.openDate <= `${last}-12-31`;
+  return book.period.year === last + 1 && today <= due && had ? due : null;
 }

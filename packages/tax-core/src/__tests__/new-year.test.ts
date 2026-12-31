@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { bundleHint, businessFilings, createDemoBook, lastYearIncomeDue, lateSales, selectPeriod, settlePeriod } from "../index";
+import { bundleHint, businessFilings, businessMaterialScope, createBook, createDemoBook, lastYearIncomeDue, lateSales, selectPeriod, settlePeriod } from "../index";
 
 const ids = (type: "general" | "simplified" | "exempt", today: string) => {
   const book = createDemoBook("2026-12-31");
@@ -56,4 +56,20 @@ test("홈택스에 마지막 달 매출이 다 나오기 전에는 한 번 더 �
   book.profile.taxpayer = "exempt";
   expect(lateSales(book, "2026-07-02")).toBeNull();
   expect(lateSales(book, "2027-01-03")).toMatch(/^12월 카드 매출은/);
+});
+
+test("아무것도 올리지 않은 장부에도 지난해 종합소득세 기한을 알린다", () => {
+  const book = createBook("2027-03-02");
+  expect(lastYearIncomeDue(book, "2027-03-02")).toBe("2027-05-31");
+  expect(lastYearIncomeDue(book, "2027-06-01")).toBeNull();
+  book.profile.openDate = "2027-02-01";
+  expect(lastYearIncomeDue(book, "2027-03-02")).toBeNull();
+});
+
+test("지난해 부가세 기한이 지나면 종합소득세에 쓸 한 해 자료를 받으라고 한다", () => {
+  const book = createDemoBook("2026-12-31");
+  expect(businessMaterialScope(book, "2027-01-25")).toMatchObject({ from: "2026-07-01", end: "2026-12-31" });
+  expect(businessMaterialScope(book, "2027-01-26")).toMatchObject({ from: "2026-01-01", end: "2026-12-31" });
+  selectPeriod(book, { year: 2026, half: 1 });
+  expect(businessMaterialScope(book, "2026-08-10")).toMatchObject({ from: "2026-01-01", end: "2026-06-30" });
 });
