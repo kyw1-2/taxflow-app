@@ -465,6 +465,7 @@ const BUNDLE_MAP: Record<BundleCategory, Pick<DeductItem, "category" | "pay">> =
   transit: { category: "transit", pay: "card" },
   culture: { category: "culture", pay: "card" },
   medical: { category: "medicalSelf", pay: null },
+  medicalFamily: { category: "medicalFamily", pay: null },
   medicalRefund: { category: "medicalRefund", pay: null },
   glasses: { category: "glasses", pay: null },
   postnatal: { category: "postnatal", pay: null },
@@ -1044,17 +1045,22 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   // 총급여 3%를 넘는 의료비만. 문턱은 가족 의료비에서 먼저 깎는다 (제59조의4 제2항)
   const floor = gross * 0.03;
   const refunded = of("medicalRefund");
-  // 간소화 의료비 합계에는 난임시술비도 들어 있다. 따로 적은 만큼 빼서 두 번 공제하지 않는다.
+  // 간소화 의료비 합계에는 난임시술비도 들어 있다. 따로 적은 만큼 빼서 공제도 서식도 두 번 세지 않는다.
   const infertilityPaid = of("infertility");
-  const inBundle = book.items.some(i => i.source === "hometax" && i.category === "medicalSelf" && itemStatus(i, book).ok);
-  const medicalSelf = Math.max(0, of("medicalSelf") - (inBundle ? infertilityPaid : 0));
+  const inBundle = book.items.some(i => i.source === "hometax" && (i.category === "medicalSelf" || i.category === "medicalFamily") && itemStatus(i, book).ok);
+  if (inBundle && infertilityPaid) {
+    const rest = Math.max(0, infertilityPaid - of("medicalSelf"));
+    sums.medicalSelf = Math.max(0, of("medicalSelf") - infertilityPaid);
+    sums.medicalFamily = Math.max(0, of("medicalFamily") - rest);
+  }
+  const medicalSelf = of("medicalSelf"), medicalFamily = of("medicalFamily");
   const selfPaid = medicalSelf + Math.min(of("glasses"), 500_000 * people);
   const self = Math.max(0, selfPaid - refunded);
   const familyRefunded = Math.max(0, refunded - medicalSelf - of("glasses"));
   // 산후조리원은 출산 한 번에 200만원까지다 (시행령 제118조의5①7). 2023년까지는 총급여 7천만원 이하만.
   const postnatal = year < 2024 && gross > 70_000_000 ? 0 : Math.min(of("postnatal"), POSTNATAL_CAP);
-  const family = Math.max(0, of("medicalFamily") + postnatal - familyRefunded);
-  const infertility = Math.max(0, infertilityPaid - Math.max(0, familyRefunded - of("medicalFamily") - postnatal));
+  const family = Math.max(0, medicalFamily + postnatal - familyRefunded);
+  const infertility = Math.max(0, infertilityPaid - Math.max(0, familyRefunded - medicalFamily - postnatal));
   const familyOver = Math.min(7_000_000, Math.max(0, family - floor));
   const selfOver = Math.max(0, self - Math.max(0, floor - family));
   const infertilityOver = Math.max(0, infertility - Math.max(0, floor - family - self));

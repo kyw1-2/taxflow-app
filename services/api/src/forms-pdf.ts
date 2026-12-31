@@ -653,10 +653,15 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
   upper(618, 41, of("insurance"));
   upper(665, 41, of("insuranceDisabled"));
   const postnatal = Math.min(all("postnatal"), POSTNATAL_CAP);
-  const [familyHometax, familyOther] = of("medicalFamily");
+  // 난임시술비를 뺀 의료비. 뺀 만큼은 간소화 쪽에서 준다.
+  const medical = (category: "medicalSelf" | "medicalFamily") => {
+    const [hometax, other] = of(category), left = Math.min(hometax + other, r.sums[category] ?? 0);
+    return [Math.max(0, left - other), Math.min(other, left)] as const;
+  };
+  const [familyHometax, familyOther] = medical("medicalFamily");
   upper(707, 37, [familyHometax, familyOther + postnatal]);
   upper(789, 37, of("infertility"));
-  const [selfHometax, selfOther] = of("medicalSelf");
+  const [selfHometax, selfOther] = medical("medicalSelf");
   const glasses = all("glasses") ? Math.min(all("glasses"), 500_000 * r.people) : 0;
   upper(864, 74, [selfHometax, selfOther + glasses]);
   upper(914, 47, of("medicalRefund"));
@@ -711,9 +716,9 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
   line(442, all("insurance"), r.bases.insurance, credits.insurance);
   line(461, all("insuranceDisabled"), r.bases.insuranceDisabled, credits.insuranceDisabled);
   line(479, 0, r.bases.insurance + r.bases.insuranceDisabled, credits.insurance + credits.insuranceDisabled);
-  paidAmount(501, all("medicalSelf") + glasses);
+  paidAmount(501, (r.sums.medicalSelf ?? 0) + glasses);
   paidAmount(527, all("infertility"));
-  paidAmount(560, all("medicalFamily") + postnatal);
+  paidAmount(560, (r.sums.medicalFamily ?? 0) + postnatal);
   paidAmount(577, all("medicalRefund"));
   line(594, 0, r.bases.medical, credits.medical);
   paidAmount(612, all("educationSelf"));

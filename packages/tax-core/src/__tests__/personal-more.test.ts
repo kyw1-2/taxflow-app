@@ -59,7 +59,11 @@ it("장애인전용 보험은 따로 15%, 난임시술비는 30%로 계산하고
   expect(calculatePersonal(b)).toMatchObject({ credits: { medical: 360_000 }, bases: { medical: 1_200_000 } });
   spend(b, "medicalSelf", 5_000_000, "hometax");
   // 일반 200만원 - 문턱 180만원 = 20만원의 15%, 난임 300만원의 30%
-  expect(calculatePersonal(b)).toMatchObject({ credits: { medical: 930_000 }, bases: { medical: 3_200_000 } });
+  expect(calculatePersonal(b)).toMatchObject({ credits: { medical: 930_000 }, bases: { medical: 3_200_000 }, sums: { medicalSelf: 2_000_000, infertility: 3_000_000 } });
+  // 배우자가 받은 시술은 간소화의 가족 의료비에 들어 있다.
+  b.items = b.items.filter(item => item.category !== "medicalSelf");
+  spend(b, "medicalFamily", 5_000_000, "hometax");
+  expect(calculatePersonal(b)).toMatchObject({ credits: { medical: 930_000 }, sums: { medicalFamily: 2_000_000 } });
 });
 
 it("기한후신고는 전자신고 공제를 받지 않고, 서식에 새 공제가 모두 나온다", () => {

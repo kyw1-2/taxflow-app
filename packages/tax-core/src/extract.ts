@@ -62,6 +62,7 @@ export type BundleCategory =
   | "transit"
   | "culture"
   | "medical"
+  | "medicalFamily"
   | "medicalRefund"
   | "glasses"
   | "postnatal"
@@ -660,6 +661,19 @@ function cardParts(lines: string[], total: number | null) {
   return total !== null && rows.whole === total ? rows : null;
 }
 
+/** 쪽 위쪽 인적사항의 생년월일(뒷자리는 가려져 있다). 세기를 모르니 귀속연도보다 뒤면 1900년대로 본다. */
+function personOf(lines: string[], year: number) {
+  const front = lines.slice(0, 12).join(" ").match(/(?<!\d)(\d{2})(\d{4})\s*-\s*[\d*]{7}(?!\d)/);
+  if (!front) return null;
+  const born = Number(front[1]) + (Number(front[1]) > year % 100 ? 1900 : 2000), day = front[2]!;
+  return {
+    key: front[1]! + day,
+    adult: year - born >= 19,
+    // 과세기간 개시일 현재 6세 이하이거나 종료일 현재 65세 이상이면 의료비 한도가 없다(소득세법 제59조의4②).
+    uncapped: year - born >= 65 || year - born < 7 || (year - born === 7 && day !== "0101"),
+  };
+}
+
 /**
  * 연말정산 간소화 PDF: 쪽마다 [의료비], [신용카드] 같은 제목이 있고, 한 사람의 마지막 쪽에 인별합계금액이 있다.
  * 카드 쪽은 일반·전통시장·대중교통·문화체육이 한 표에 같이 나온다.
@@ -670,11 +684,16 @@ export function extractBundle(pages: string[][]): BundleItem[] {
     sums.set(category, (sums.get(category) ?? 0) + amount);
   // 줄이 많으면 여러 쪽으로 이어지고 합계는 마지막 쪽에만 있다.
   let held: { title: string; lines: string[] } | null = null;
+  const year = Number(compact(pages.map(page => page.slice(0, 3).join(" ")).join(" ")).match(/(20\d{2})년귀속/)?.[1] ?? 0);
+  const people: { key: string; adult: boolean; payer: boolean }[] = [];
+  const medical: { person: ReturnType<typeof personOf>; amount: number }[] = [];
   for (const page of pages) {
     const heading = compact(page.slice(0, 8).join(" "));
     const own = heading.match(/[[［]([^\]］]+)[\]］]/)?.[1];
     const bracket: string = own ?? (held ? held.title : heading);
     const category = BUNDLE_LABELS.find(([pattern]) => pattern.test(bracket))?.[1];
+    const person = year ? personOf(page.map(tidyLine), year) : null;
+    if (person) people.push({ ...person, payer: category === "publicPension" || category === "healthInsurance" });
     if (held && held.title !== bracket) return [];
     if (!category) continue;
     const isPay = category === "card" || category === "debit" || category === "cash";
@@ -715,7 +734,7 @@ export function extractBundle(pages: string[][]): BundleItem[] {
       const part = (label: RegExp) => suspectField(lines, label) ? NaN : labelled(lines, label) ?? 0;
       const glasses = part(/^안경(?:구입비)?인별합계금액/), postnatal = part(/^산후조리원인별합계금액/);
       if (!(glasses >= 0 && postnatal >= 0 && glasses + postnatal <= amount)) return [];
-      add("medical", amount - glasses - postnatal);
+      medical.push({ person: year ? personOf(lines, year) : null, amount: amount - glasses - postnatal });
       add("glasses", Math.min(glasses, 500_000)); // 한 사람에 50만원까지 (시행령 제118조의5①). 쪽마다 한 사람이다.
       add("postnatal", postnatal);
       continue;
@@ -723,6 +742,11 @@ export function extractBundle(pages: string[][]): BundleItem[] {
     for (const [kind, value] of bundleRows(lines, category, amount) ?? [[category, amount] as const]) add(kind, value);
   }
   if (held) return [];
+  // 건강보험·국민연금을 낸 사람이 하나면 그 사람이, 아니면 먼저 나온 어른이 근로자다.
+  const payers = new Set(people.filter(p => p.payer).map(p => p.key));
+  const worker = payers.size === 1 ? [...payers][0] : people.find(p => p.adult)?.key;
+  for (const { person, amount } of medical)
+    add(!person || person.uncapped || person.key === worker ? "medical" : "medicalFamily", amount);
   return [...sums].filter(([, amount]) => amount > 0).map(([category, amount]) => ({ category, amount }));
 }
 
