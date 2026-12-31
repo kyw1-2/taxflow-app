@@ -105,6 +105,9 @@ it("사실대로 적을 수 없는 자료는 이유를 말하고 멈춘다", asy
     [/먼저 채워 주세요: .*업종코드/, book => { book.profile.industryCode = ""; }],
   ];
   for (const [message, change] of stops) await expect(build(demo(change))).rejects.toThrow(message);
+  // 한 칸을 "업종코드, 업종코드 6자리"처럼 두 번 말하지 않는다.
+  await expect(build(demo(book => { book.profile.industryCode = ""; }))).rejects.toThrow(/먼저 채워 주세요: 업종코드 6자리$/);
+  await expect(build(demo(book => { book.profile.taxpayer = "simplified"; book.profile.industryCode = ""; }))).rejects.toThrow(/^(?!.*업종코드.*업종코드).*업종코드 6자리/);
   await expect(efile.buildEfile(demo(), "2026-12-30")).rejects.toThrow("1월 1일부터 만들 수 있어요");
   await expect(efile.buildEfile(demo(), "2027-02-10")).rejects.toThrow("신고 기한");
   await expect(build(demo(book => { book.profile.taxpayer = "exempt"; }))).rejects.toThrow("면세사업자");

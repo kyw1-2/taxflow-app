@@ -22,8 +22,9 @@ export interface Filing {
   review: string[];
 }
 
-/** 과세 유형에 맞는 신고 목록. 첫 번째가 홈에 크게 나온다. */
-export function businessFilings(book: Book): Filing[] {
+/** 과세 유형에 맞는 신고 목록. 첫 번째가 홈에 크게 나온다.
+ * 해가 바뀌고 부가세나 사업장현황신고 기한이 지나면 남은 종합소득세가 먼저다. */
+export function businessFilings(book: Book, today?: string): Filing[] {
   const { period, profile } = book;
   const income = calculateIncome(book);
   const list: Filing[] = [];
@@ -42,5 +43,12 @@ export function businessFilings(book: Book): Filing[] {
   }
   list.push({ id: "income", title: "종합소득세", start: `${income.year}-01-01`, end: `${income.year}-12-31`, due: incomeDue(income.year),
     amount: book.entries.some(entry => inYear(entry, income.year)) ? income.payable : null, form: "income", note: null, review: income.review });
+  if (today && Number(today.slice(0, 4)) > period.year && today > list[0]!.due) list.reverse();
   return list;
+}
+
+/** 올해 장부를 보는 동안 놓치기 쉬운 지난해 종합소득세의 기한. 지난해 거래가 있을 때만 알린다. */
+export function lastYearIncomeDue(book: Book, today: string): string | null {
+  const last = Number(today.slice(0, 4)) - 1, due = incomeDue(last);
+  return book.period.year === last + 1 && today <= due && book.entries.some(entry => !entry.dateMissing && inYear(entry, last)) ? due : null;
 }

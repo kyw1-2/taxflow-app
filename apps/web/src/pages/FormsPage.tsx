@@ -337,7 +337,7 @@ export function FormsPage() {
     const list = businessForms(box.business);
     if (box.business.profile.taxpayer === "general") return list;
     // 간편장부 등 첨부 서식보다 홈에서 본 신고서를 먼저 연다.
-    const first = businessFilings(box.business)[0]?.form;
+    const first = businessFilings(box.business, box.today)[0]?.form;
     const main = list.find(item => item.id === first);
     return main && main !== list[0] ? [main, ...list.filter(item => item !== main)] : list;
   }, [box]);

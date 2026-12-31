@@ -1,0 +1,38 @@
+import { expect, test } from "vitest";
+import { businessFilings, createDemoBook, lastYearIncomeDue, selectPeriod, settlePeriod } from "../index";
+
+const ids = (type: "general" | "simplified" | "exempt", today: string) => {
+  const book = createDemoBook("2026-12-31");
+  book.profile.taxpayer = type;
+  return businessFilings(book, today).map(filing => filing.id);
+};
+
+test("해가 바뀌고 앞선 기한이 지나면 종합소득세가 먼저 나온다", () => {
+  for (const [type, id, last, after] of [["general", "vat", "2027-01-25", "2027-01-26"], ["simplified", "vat-simple", "2027-01-25", "2027-01-26"],
+    ["exempt", "exempt-status", "2027-02-10", "2027-02-11"]] as const) {
+    expect(ids(type, "2026-12-31"), type).toEqual([id, "income"]);
+    expect(ids(type, last), type).toEqual([id, "income"]);
+    expect(ids(type, after), type).toEqual(["income", id]);
+  }
+});
+
+test("같은 해의 상반기 기한이 지난 것만으로는 순서를 바꾸지 않는다", () => {
+  const book = createDemoBook("2026-12-31");
+  selectPeriod(book, { year: 2026, half: 1 });
+  expect(businessFilings(book, "2026-08-20")[0]!.id).toBe("vat");
+});
+
+test("올해 자료로 넘어간 뒤에도 지난해 종합소득세 기한을 알린다", () => {
+  const book = createDemoBook("2026-12-31");
+  delete book.autoPeriod;
+  expect(lastYearIncomeDue(book, "2027-02-20")).toBeNull();
+  selectPeriod(book, book.period, true);
+  book.entries.push({ ...book.entries.find(entry => !entry.check)!, id: "new", date: "2027-02-15" });
+  settlePeriod(book, "2027-02-20");
+  expect(book.period).toEqual({ year: 2027, half: 1 });
+  expect(lastYearIncomeDue(book, "2027-02-20")).toBe("2027-05-31");
+  expect(lastYearIncomeDue(book, "2027-05-31")).toBe("2027-05-31");
+  expect(lastYearIncomeDue(book, "2027-06-01")).toBeNull();
+  book.entries = book.entries.filter(entry => entry.date.startsWith("2027"));
+  expect(lastYearIncomeDue(book, "2027-02-20")).toBeNull();
+});

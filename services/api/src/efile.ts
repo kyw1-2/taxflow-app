@@ -96,13 +96,15 @@ export function efileBlock(book: Book, today = todayKst()): string | null {
   // HEAD 17·18은 공란 허용. 세금계산서 표지와 계산서 제출자 레코드에만 별도 요건이 있다.
   const taxTable = rows.some(e => e.evidence === "tax_invoice");
   const invoiceTable = rows.some(e => e.evidence === "invoice" && e.direction === "purchase");
-  const blanks = form.missing.filter(item => !item.optional && item.key !== "sales" && item.key !== "address").map(item => item.label);
+  // 아래에서 형식까지 보는 칸은 한 번만 적는다.
+  const own = ["sales", "address", "bizNo", "industryCode"];
+  const blanks = form.missing.filter(item => !item.optional && !own.includes(item.key)).map(item => item.label);
   if (!isBizNo(digits(profile.bizNo))) blanks.push("사업자등록번호 10자리");
   if (!/^\d{6}$/.test(digits(profile.industryCode))) blanks.push("업종코드 6자리");
   if ((invoiceTable || taxTable) && !profile.address.trim()) blanks.push("사업장 주소");
   const phone = digits(profile.phone) || digits(profile.mobile);
   if ((invoiceTable || phone) && !/^\d{7,14}$/.test(phone)) blanks.push("전화번호");
-  for (const [label, value] of [["상호", profile.name], ["대표자", profile.owner], ["업태", profile.bizType], ["종목", profile.bizItem]] as const)
+  for (const [label, value] of [["상호", profile.name], ["대표자 이름", profile.owner], ["업태", profile.bizType], ["종목", profile.bizItem]] as const)
     if (!value.trim()) blanks.push(label);
   if (blanks.length) return `먼저 채워 주세요: ${[...new Set(blanks)].join(", ")}`;
   if (form.estimateOnly) return "아직 확인할 내용이 있어요. 아래 안내를 먼저 풀어 주세요.";

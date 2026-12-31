@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import clsx from "clsx";
-import { buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, needsCheck } from "@taxflow/tax-core";
+import { buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, lastYearIncomeDue, needsCheck } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { about, comma, day } from "../lib/format";
 import { PeriodPicker } from "../ui/period";
@@ -41,7 +41,7 @@ function Home({ onWrite }: { onWrite: () => void }) {
   const { hash } = useLocation();
   const { business: book, today } = box;
   const view = useMemo(() => ({
-    filings: businessFilings(book), vat: book.profile.taxpayer === "general" ? calculateVat(book) : null,
+    filings: businessFilings(book, today), vat: book.profile.taxpayer === "general" ? calculateVat(book) : null,
     income: calculateIncome(book), questions: buildQuestions(book),
     savings: buildSavings(book, today).filter((saving) => saving.state !== "done" && saving.id !== "review").slice(0, 3),
   }), [book, today]);
@@ -62,7 +62,7 @@ function Home({ onWrite }: { onWrite: () => void }) {
   const { filings, vat, income, questions, savings } = view;
   const [first, ...rest] = filings;
   // 개업 전 연도에는 연간 서식이 없다. 다른 서식으로 조용히 넘어가지 않는다.
-  if (!vat && first.start > first.end) return <div className="page">
+  if (!vat && filings.some(f => f.start > f.end)) return <div className="page">
     <UploadReportCard />
     <section className="card">
       <p><PeriodPicker /> 개업 전 연도예요.</p>
@@ -82,9 +82,10 @@ function Home({ onWrite }: { onWrite: () => void }) {
   // 신고할 때가 됐고 답할 것이 없으면 다음 할 일은 신고 파일이다.
   const ripe = today > end && amount !== null && !pending && !questions.length;
   const file = ripe && !box.shared && (first.id === "vat" || first.id === "vat-simple");
+  const lastDue = lastYearIncomeDue(book, today), last = book.period.year - 1;
   const deadlines = rest.map(f => <div key={f.id}>
     <dt>{vat && f.id === "income" ? "소득세 신고" : f.form ? <Link className="text-link" to={`/forms/${f.form}`}>{f.title}</Link> : f.title}</dt>
-    <dd><Deadline date={f.due} kind={f.id} /></dd>
+    <dd>{f.due < today ? `${day(f.due)} 마감` : <Deadline date={f.due} kind={f.id} />}</dd>
   </div>);
   const asks: Ask[] = questions.map((question) => ({
     id: question.id, title: question.title, detail: question.detail, type: "choice", options: question.options,
@@ -108,7 +109,9 @@ function Home({ onWrite }: { onWrite: () => void }) {
         <ReviewNotice />
         <p className="hero-due"><Left date={due} today={today} /><Deadline date={due} kind={first.id} /></p>
         {!vat && rest.length > 0 && <dl className="facts">{deadlines}</dl>}
-        <Link to={!vat && first.form ? `/forms/${first.form}` : "/forms"} className={clsx("button big wide", !ripe && "weak")}>{file ? "신고 파일 만들기" : "신고서 보기"}</Link>
+        {lastDue && <p className="hero-note">{last}년 종합소득세는 {day(lastDue)}까지예요.
+          <button type="button" className="text-link" onClick={() => void act("PATCH", "/api/period", { year: last, half: 2 })}>{last}년 보기</button></p>}
+        <Link to={(!vat || first.id === "income") && first.form ? `/forms/${first.form}` : "/forms"} className={clsx("button big wide", !ripe && "weak")}>{file ? "신고 파일 만들기" : "신고서 보기"}</Link>
       </section>
       <Questions key={book.period.year} asks={asks} title="남은 질문" />
       <HomeUploads><CashButton onClick={onWrite} /></HomeUploads>
