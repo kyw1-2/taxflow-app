@@ -341,7 +341,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   })));
   app.get("/api/efile/:name", (request, reply) => efile(request, reply, async book => {
     const { name } = request.params as { name: string };
-    const data = name.slice(0, 10) === book.profile.bizNo.replace(/\D/g, "") ? await readEfile(name) : null;
+    const data = name.slice(0, 10) === book.profile.bizNo.replace(/\D/g, "") ? await readEfile(name, book) : null;
     if (!data) throw new UserError("신고 파일을 다시 만들어 주세요.", 404);
     return reply.header("Content-Type", "application/octet-stream").header("Content-Disposition", `attachment; filename="${name}"`)
       .header("Cache-Control", "no-store").send(data);
@@ -383,9 +383,9 @@ export async function buildServer(): Promise<FastifyInstance> {
     await forgetIncomeEfile();
     return incomeState(book);
   })));
-  app.get("/api/efile-income/:name", (request, reply) => personalEfile(request, reply, async () => {
+  app.get("/api/efile-income/:name", (request, reply) => personalEfile(request, reply, async book => {
     const { name } = request.params as { name: string };
-    const data = await readIncomeEfile(name);
+    const data = await readIncomeEfile(name, book);
     if (!data) throw new UserError("신고 파일을 다시 만들어 주세요.", 404);
     return reply.header("Content-Type", "application/octet-stream").header("Content-Disposition", `attachment; filename="${name}"`)
       .header("Cache-Control", "no-store").send(data);

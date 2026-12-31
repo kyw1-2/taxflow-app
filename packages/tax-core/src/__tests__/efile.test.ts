@@ -331,6 +331,23 @@ it("긴 이름은 글자를 깨지 않고 칸 크기에 맞춘다", () => {
   expect(efile.fit("  A 가 나 ", 6)).toBe("A 가");
 });
 
+it("부가세 파일은 장부나 설정, 파일 내용이 달라지면 다시 받지 않는다", async () => {
+  const book = demo();
+  const made = await build(book);
+  const readCurrent = () => efile.readEfile(made.filename, book);
+  expect(await readCurrent()).toEqual(readFileSync(made.path));
+  const prepaid = book.answers.vatPrepaid;
+  book.answers.vatPrepaid = 500;
+  expect.soft((await readCurrent()) === null).toBe(true);
+  book.answers.vatPrepaid = prepaid;
+  await efile.saveEfileSettings({hometaxId:"changed"});
+  expect.soft((await readCurrent()) === null).toBe(true);
+  await efile.saveEfileSettings({hometaxId:"demo1234"});
+  const { writeFile } = await import("node:fs/promises");
+  await writeFile(made.path,"partial");
+  expect((await readCurrent()) === null).toBe(true);
+});
+
 it("주민등록번호는 돌려주지 않고, 지우면 파일까지 사라진다", async () => {
   await build(demo());
   const view = await efile.efileView(demo());
