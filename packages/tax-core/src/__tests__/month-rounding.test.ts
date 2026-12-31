@@ -27,3 +27,9 @@ test("면세가 섞였거나 한 건짜리인데 10%가 아니면 그대로 확�
   expect(calculateVat(shop({ ...month, supply: 2_470_000, vat: 200_000 })).review.join()).toContain("보류");
   expect(efileBlock(shop({}), "2027-01-10")).not.toBeNull();
 });
+
+test("지난 매출이 장부에 없다는 것은 할 일로 세지 않고, 공제 조건만 알린다", () => {
+  const vat = calculateVat(shop(month));
+  expect(vat.review).toEqual([]);
+  expect(vat.notes).toEqual(["카드 매출 공제는 2025년 매출이 10억원 이하일 때 받아요. 2026년 상반기 신고 때 카드 매출 공제를 996만원 넘게 받았다면 넘은 만큼 줄어요."]);
+});

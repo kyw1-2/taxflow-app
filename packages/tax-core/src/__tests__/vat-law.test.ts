@@ -131,11 +131,11 @@ describe("부가가치세법 제46조 발행공제", () => {
     expect(book).toEqual(original);
   });
 
-  it("과거 장부가 없는 기존 사업자는 계산값에 추정 근거를 남긴다", () => {
+  it("과거 장부가 없는 기존 사업자는 공제 조건을 알린다", () => {
     const book = shop();
     sale(book, "2026-10-15");
     const result = calculateVat(book);
-    expect(result.review.join(" ")).toMatch(/2025년 매출 자료.*2026년 1기 매출 자료/);
+    expect(result.notes.join(" ")).toMatch(/2025년 매출이 10억원 이하.*2026년 상반기 신고 때/);
     book.answers.consumerFacing = null;
     expect(calculateVat(book).review.join(" ")).toContain("대상 업종");
     expect(calculateVat(book).lines["20"]!.vat).toBe(0);

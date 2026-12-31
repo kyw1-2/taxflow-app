@@ -289,10 +289,11 @@ export function businessForms(book: Book): FormView[] {
         { no: "90", label: "면세 계산서 수취액", amount: exempt.purchase },
       ]),
       missing: [...identity, ...noSales, ...review, ...(book.answers.vatPrepaid === null ? [{ key: "vatPrepaid", label: `${year}년 ${book.period.half === 1 ? 4 : 10}월에 고지서로 낸 부가세`, kind: "answer" as const, optional: true }] : [])],
-      notes: [`${periodLabel(book.period)} (${book.period.half === 1 ? "1~6월" : "7~12월"}) 확정신고 · 전자신고 공제 판단일 ${vat.filingDate} (조특령 제104조의5).`,
+      notes: [`${periodLabel(book.period)} (${book.period.half === 1 ? "1~6월" : "7~12월"}) 확정신고예요.${at("19").vat ? ` 신고일을 ${Number(vat.filingDate.slice(5, 7))}월 ${Number(vat.filingDate.slice(8))}일로 보고 전자신고 공제를 넣었어요.` : ""}`,
         ...(vat.gifts.count ? [`(4) 중 재고 사용·증여 시가 ${won(vat.gifts.supply)}, 세액 ${won(vat.gifts.vat)}. 부가가치세법 제10·29조, 서면-2024-부가-4931.`] : []),
         ...(vat.deemed ? [`의제매입은 재료 ${won(vat.deemed.amount)}과 한도 ${won(vat.deemed.limit)}(과세표준의 ${vat.deemed.percent}%) 중 적은 금액에 ${vat.deemed.up}/${100 + vat.deemed.up}로 셈했어요. 의제매입세액 공제신고서도 함께 내야 하고, 신고 파일에는 들어 있어요.`] : []),
         ...(exempt.sale ? ["면세 계산서 외의 매출까지 확인해 면세사업 수입금액(85~88)을 업종별로 적어 주세요."] : []),
+        ...vat.notes,
         ...vat.review.map(reason => `검토 필요: ${reason}`)],
     });
 

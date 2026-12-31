@@ -76,6 +76,8 @@ export interface VatReturn {
   period: Period;
   filingDate: string;
   review: string[];
+  /** 할 일은 아니지만 결과가 달라질 수 있는 조건 */
+  notes: string[];
   gifts: Money2;
   /** 신고서 줄 번호 → 금액·세액. 화면과 PDF가 같은 값을 쓴다. */
   lines: Record<string, Money2>;
@@ -110,7 +112,7 @@ const mixedSlip = (entry: Entry) => entry.vatMissing || offTenPercent(entry);
 export const consumerReview = "발행공제 보류: 부가가치세법 시행령 제73조의 대상 업종인지 확인해 주세요.";
 
 /** 제46조①·②, 시행령 제88조②·③. 사업장 하나의 연간 한도를 반기별로 배분한다. */
-function issueCredit(book: Book, slips: Entry[], limit: number, review: string[]): Money2 {
+function issueCredit(book: Book, slips: Entry[], limit: number, review: string[], notes: string[] = []): Money2 {
   const { year, half } = book.period;
   if (book.profile.taxpayer !== "general" || !slips.length || book.answers.consumerFacing === false) return only(0);
   if (!book.answers.consumerFacing) {
@@ -132,9 +134,10 @@ function issueCredit(book: Book, slips: Entry[], limit: number, review: string[]
   // 제21호서식 3쪽 (20): 직전 연도 과세공급가액. 면세 계산서는 빼고 영세율 세금계산서는 포함한다.
   const priorSupply = plus(sum(priorSales.filter(e => e.evidence !== "invoice")), ...priorGifts).supply;
   if (priorSupply > 1_000_000_000) return only(0);
-  if (!priorSales.length && !book.profile.openDate.startsWith(`${year}-`)) {
-    review.push(`발행공제 추정: ${prior}년 매출 자료가 없어요. 해당 사업장의 직전 연도 공급가액이 10억원 이하인지 확인해 주세요.`);
-  }
+  // 장부에 없는 지난 매출은 가게 주인이 바로 아는 사실이라 할 일로 세지 않고 조건만 알린다.
+  const conditions = !priorSales.length && !book.profile.openDate.startsWith(`${year}-`)
+    ? [`카드 매출 공제는 ${prior}년 매출이 10억원 이하일 때 받아요.`] : [];
+  let unseen = false;
   const issued = slips.reduce((total, e) => total + e.total, 0);
   const { rate, cap } = cardIssueRule(year);
   let used = 0;
@@ -146,14 +149,15 @@ function issueCredit(book: Book, slips: Entry[], limit: number, review: string[]
       review.push(`발행공제 보류: ${year}년 1기 미확정 거래를 검토하고 이미 사용한 공제액을 확인해 주세요.`);
       return only(0);
     }
-    if (!rows.some(e => e.direction === "sale") && book.profile.openDate <= end) {
-      review.push(`발행공제 추정: ${year}년 1기 매출 자료가 없어요. 1기 신고서의 발행공제 사용액을 확인해 주세요.`);
-    }
+    unseen = !rows.some(e => e.direction === "sale") && book.profile.openDate <= end;
     // 상반기 납부세액 부족으로 적용하지 못한 공제액은 한도를 소진하지 않는다.
     used = calculateVat(book, first).lines["20"]!.vat;
   }
   const calculated = Math.floor(issued * Math.round(rate * 1000) / 1000);
-  return only(Math.max(0, Math.min(calculated, cap - used, limit)), issued);
+  const credit = Math.max(0, Math.min(calculated, cap - used, limit));
+  if (credit && unseen) conditions.push(`${year}년 상반기 신고 때 카드 매출 공제를 ${Math.floor((cap - credit) / 10_000).toLocaleString("ko-KR")}만원 넘게 받았다면 넘은 만큼 줄어요.`);
+  if (credit && conditions.length) notes.push(conditions.join(" "));
+  return only(credit, issued);
 }
 
 export function calculateVat(book: Book, period: Period = book.period): VatReturn {
@@ -171,6 +175,7 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   const isAsset = (entry: Entry) => entry.account === "asset";
 
   const { review, ...gifts } = giftAdjustment(book, period);
+  const notes: string[] = [];
   const range = periodRange(period);
   const paid = book.entries.filter(e => e.check === PAID_INVOICE && e.date >= range.start && e.date <= range.end).length;
   if (paid) review.push(`세금계산서와 가게·금액이 같은 카드 결제 ${paid}건은 한 번만 셈했어요. 따로 산 거래라면 거래를 눌러 알려 주세요.`);
@@ -233,7 +238,7 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
     }
   }
   const line19 = only(efile);
-  const line20 = mixed ? only(0) : issueCredit(book, taxableSlips, net - efile, review);
+  const line20 = mixed ? only(0) : issueCredit(book, taxableSlips, net - efile, review, notes);
   const line21 = only(efile + line20.vat);
   const line24 = only(book.answers.vatPrepaid ?? 0);
   const payable = net - line21.vat - line24.vat;
@@ -242,6 +247,7 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
     period,
     filingDate,
     review,
+    notes,
     gifts,
     lines: {
       "1": line1, "3": line3, "4": line4, "5": line5, "9": line9,
