@@ -283,6 +283,8 @@ export interface IncomeReturn {
   /** 세율에서 빼는 누진공제 */
   minus: number;
   tax: number;
+  /** 산출세액 중 사업소득의 몫. 창업·중소기업 감면과 기장세액공제는 여기에만 된다 */
+  ownTax: number;
   credits: { wage: number; work: number; child: number; birth: number; marriage: number; political: number; hometown: number; pensionAccount: number; pensionRate: number; standard: number; efile: number; care: number; rent: number; careBase: number; rentBase: number; total: number };
   finalTax: number;
   /** 농어촌특별세. 조특법 제122조의3 공제액의 20% */
@@ -527,6 +529,7 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
     rate,
     minus,
     tax,
+    ownTax: tax - wageShare,
     credits,
     finalTax,
     ruralTax,

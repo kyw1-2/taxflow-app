@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { businessForms, calculateIncome, createBook, incomeTaxOn, ingestExtraction, removeDoc, wageCredit, type Book, type Extraction } from "../index";
+import { buildSavings, businessForms, calculateIncome, createBook, incomeTaxOn, ingestExtraction, removeDoc, wageCredit, type Book, type Extraction } from "../index";
 
 const row = (direction: "sale" | "purchase", total: number) => ({ date: "2026-08-01", merchant: direction === "sale" ? "거래처" : "자재상", merchantNo: "", direction, evidence: "invoice", supply: total, vat: 0, total, hint: "" });
 const owner = (sales: number, costs: number, answers: Partial<Book["answers"]> = {}): Book => {
@@ -76,4 +76,13 @@ test("연말정산에서 받은 공제를 월급 몫까지만 이어 받고, 표
   const over = calculateIncome(owner(30_000_000, 10_000_000, { ...wages, wageCredits: 90_000_000 }));
   expect(over.credits.work).toBeLessThanOrEqual(Math.floor(over.tax * 28_750_000 / 48_750_000));
   expect(calculateIncome(owner(30_000_000, 10_000_000, { wageCard: 2_000_000, wageCredits: 400_000 })).finalTax).toBe(calculateIncome(owner(30_000_000, 10_000_000)).finalTax);
+});
+
+test("창업 감면과 기장세액공제는 사업소득 몫의 세금에서만 셈한다", () => {
+  const book = owner(30_000_000, 10_000_000, wages);
+  Object.assign(book.profile, { openDate: "2025-03-02", birth: "1994-05-12", bizType: "음식점업", address: "대전광역시 유성구 예시로 12" });
+  const r = calculateIncome(book), tip = (id: string) => buildSavings(book, "2027-05-02").find(s => s.id === id)?.amount;
+  expect(r.ownTax).toBe(r.tax - Math.floor(r.tax * 28_750_000 / 48_750_000));
+  expect(tip("startup")).toBe(r.ownTax);
+  expect(tip("bookkeeping")).toBe(Math.floor(r.ownTax * 0.2));
 });

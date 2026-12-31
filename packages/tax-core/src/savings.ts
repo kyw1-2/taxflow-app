@@ -430,13 +430,13 @@ export function buildSavings(book: Book, today: string): Saving[] {
       });
     }
 
-    list.push(...reductions(book, income.tax, income.finalTax, year));
+    list.push(...reductions(book, income.ownTax, income.finalTax, year));
 
     list.push({
       id: "bookkeeping",
       title: "복식부기로 신고하면 세금 20% 공제",
       why: "간편장부 대상자가 복식부기로 신고하면 받는 혜택이에요. 최대 100만원이에요.",
-      amount: Math.min(1_000_000, Math.floor(income.tax * 0.2), income.finalTax),
+      amount: Math.min(1_000_000, Math.floor(income.ownTax * 0.2), income.finalTax),
       state: "check",
       action: { type: "guide" },
       steps: ["세무사 기장료와 비교해 보세요. 기장료보다 공제가 크면 유리해요.", "업종별 매출 기준을 넘으면 복식부기가 의무라 이 공제는 없어요."],
