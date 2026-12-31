@@ -75,6 +75,8 @@ function Home({ onWrite }: { onWrite: () => void }) {
   const { end, due, amount } = first;
   const start = book.profile.openDate > first.start && book.profile.openDate <= end ? book.profile.openDate : first.start;
   const pending = book.entries.some(e => needsCheck(e) && (e.dateMissing || (e.date >= first.start && e.date <= end)));
+  // 쓴 돈만 올린 장부의 환급액을 확정된 돈처럼 보이지 않는다.
+  const unsold = amount !== null && !book.entries.some(e => e.direction === "sale" && (e.dateMissing || (e.date >= first.start && e.date <= end)));
   const annual = rest.find(f => f.id === "income");
   const incomePending = annual && book.entries.some(e => needsCheck(e) && (e.dateMissing || (e.date >= annual.start && e.date <= annual.end)));
   // 신고할 때가 됐고 답할 것이 없으면 다음 할 일은 신고 파일이다.
@@ -101,6 +103,7 @@ function Home({ onWrite }: { onWrite: () => void }) {
             {first.id === "income" ? about(Math.abs(amount)) : <><b><Rolling value={Math.abs(amount)} /></b>원</>}
           </h1>}
         {first.note && first.id !== "exempt-status" && <p>{first.note}</p>}
+        {unsold && <p className="hero-note">판 돈 자료가 아직 없어요. 매출이 있으면 금액이 달라져요.</p>}
         {amount === null && <ReviewLinks reasons={first.review} />}
         <ReviewNotice />
         <p className="hero-due"><Left date={due} today={today} /><Deadline date={due} kind={first.id} /></p>
