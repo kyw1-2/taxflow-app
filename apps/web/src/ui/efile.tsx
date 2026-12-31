@@ -89,7 +89,7 @@ export function EfilePanel() {
     <h2>홈택스에 올리기</h2>
     {block ? <><p className="note">{block}</p><NextStep block={block} /></> : <>
       <p className="note">신고 숫자를 파일로 만들어 홈택스에 넣어요. 로그인과 검증, 제출은 직접 해요.</p>
-      {view.askPremises && <p className="note">사업장 면적, 보증금, 월세, 기본경비는 0으로 들어가요. 제출하기 전에 홈택스에서 고쳐 주세요.</p>}
+      {view.askPremises && <p className="note">사업장 면적, 보증금, 월세, 기본경비는 0으로 들어가요. 실제와 다르면 홈택스에서 직접 작성해 주세요.</p>}
       {view.zeroSales && <p role="status">이 기간 매출은 0원이에요. 빠진 매출이 있다면 먼저 자료를 올려 주세요.</p>}
       <form onSubmit={event => void submit(event)} onChange={event => setFilled(event.currentTarget.checkValidity())}>
         {!ready && <>

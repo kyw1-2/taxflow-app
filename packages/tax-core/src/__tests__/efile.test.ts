@@ -56,6 +56,17 @@ it("신고 파일의 칸이 TaxFlow 계산과 같고, 같은 날 다시 만들�
   expect(existsSync(path.resolve(__dirname, "../../../../vendor/krvat/krvat/__pycache__"))).toBe(false);
 });
 
+it("(1) 세액은 공급가액의 10%, 합계표는 세금계산서에 적힌 세액 그대로다", async () => {
+  const book = demo(next => {
+    next.entries = next.entries.filter(entry => entry.direction !== "sale" || entry.evidence !== "tax_invoice");
+    for (let i = 0; i < 2; i++) buy(next, { direction: "sale", account: "sales", supply: 10_005, vat: 1_000, total: 11_005 });
+  });
+  const rows = read((await build(book)).path);
+  expect(Number(rows.find(row => row.record === "I103200.17")!.fields["매출과세세금계산서발급세액"])).toBe(2_001);
+  expect(Number(rows.find(row => row.record === "TI.5")!.fields["합계분_세액"])).toBe(2_000);
+  await expect(build(demo(next => buy(next, { direction: "sale", account: "sales", supply: 100_000, vat: 5_000, total: 105_000 })))).rejects.toThrow("10%가 아닌 매출");
+});
+
 it("등록하지 않은 카드, 종이·면세 계산서, 불공제와 장비를 사실대로 적는다", async () => {
   const book = demo(next => {
     next.answers.vehicle = "passenger";

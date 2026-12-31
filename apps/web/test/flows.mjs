@@ -1302,7 +1302,7 @@ export async function efile({ page, base, state, seed, look }) {
     await page.goto(`${base}/forms/vat`);
     const card = page.getByRole("region", { name: "홈택스에 올리기", exact: true }), send = card.getByRole("button", { name: "홈택스에 올리기" });
     await card.getByLabel("대표자 주민등록번호").fill("900101-1234567");
-    assert.match(await card.innerText(), /정기 확정신고/);
+    assert.match(await card.innerText(), /로그인과 검증, 제출은 직접/);
     assert.match(await card.innerText(), /검증.*제출/);
     assert.match(await card.innerText(), /월세/);
     await look("efile-first", card);
