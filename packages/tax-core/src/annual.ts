@@ -84,10 +84,10 @@ export function annualReview(book: Book) {
   const review: string[] = [];
   const types = new Set(book.docs.filter(d => d.type === "business_registration" && d.status === "done")
     .flatMap(d => d.fields.filter(f => f.label === "과세 유형").map(f => f.value)));
-  if (types.size > 1 || book.answers.taxpayerChanged) review.push("과세 유형이 바뀐 날과 전환 전후 신고기간을 확인해 주세요.");
+  if (types.size > 1 || book.answers.taxpayerChanged) review.push("과세 유형이 바뀌었거나 등록증마다 달라요. 바뀐 해에는 앞뒤 기간을 나눠 신고해야 해서 여기서는 셈하지 않아요.");
   if (start > end || book.entries.some(e => inYear(e, book.period.year) && e.direction === "sale" && e.date < start))
     review.push("개업일과 매출 날짜를 확인해 주세요.");
-  if (book.entries.some(e => e.gift?.date.startsWith(book.period.year + "-"))) review.push("재고 사용·증여 내역을 별도로 확인해 주세요.");
+  if (book.entries.some(e => e.gift?.date.startsWith(book.period.year + "-"))) review.push("재고를 직접 쓰거나 남에게 준 내역이 있어요. 여기서는 셈하지 않으니 따로 확인해 주세요.");
   return review;
 }
 
@@ -102,7 +102,8 @@ export function simpleVat(book: Book) {
   const blocked = annualReview(book);
   if (mixed) blocked.push("업종마다 부가가치율이 달라요. 매출을 업종별로 나눠 주세요.");
   else if (!rate) blocked.push("등록증의 업종을 골라 주세요.");
-  if (year < 2022 || halves.includes("과세유형 전환 확인")) blocked.push("해당 연도의 간이과세 적용 기간과 전환일을 확인해 주세요.");
+  if (year < 2022) blocked.push("간이과세 신고는 2022년부터 셈해요.");
+  else if (halves.includes("과세유형 전환 확인")) blocked.push("지난 매출로 보면 일반과세로 바뀌는 해일 수 있어요. 세무서에서 받은 유형 전환 안내를 확인해 주세요.");
   const rows = book.entries.filter(e => inYear(e, year));
   const sales = rows.filter(e => e.direction === "sale");
   const invoiced = sales.filter(e => e.evidence === "tax_invoice");
@@ -110,28 +111,28 @@ export function simpleVat(book: Book) {
   const total = gross(sales);
   const purchases = gross(rows.filter(e => eligiblePurchase(e, book).ok));
   if (sales.some(e => e.evidence === "invoice") || invoiced.some(e => !e.vat || e.vatMissing))
-    blocked.push("면세·영세율 매출과 공통매입을 나눠 확인해 주세요.");
+    blocked.push("면세나 영세율로 판 매출이 있어요. 과세 매출과 나눠야 해서 아직 셈하지 않았어요.");
   if (!Number.isSafeInteger(total) || !Number.isSafeInteger(purchases) || total < 0 || purchases < 0)
-    blocked.push("취소 내역과 거래 합계를 확인해 주세요.");
+    blocked.push("취소한 금액이 원래 거래보다 많아요. 취소 내역을 확인해 주세요.");
   // 확인된 첫 매출일보다 늦게 개업할 수는 없다. 최단 영업기간으로도 면제면 날짜를 추정할 필요가 없다.
   const minMonths = sales.reduce((n, e) => Math.max(n, 13 - Number(e.date.slice(5, 7))), 1);
   if (!book.profile.openDate && total >= minMonths * 4_000_000 && total < 48_000_000 && !book.entries.some(e => !e.check && e.date < year + "-01-01"))
-    blocked.push("납부 면제를 판단하려면 개업일이 필요해요.");
+    blocked.push("부가세를 안 내도 되는지 알려면 개업일이 필요해요.");
   const review: string[] = [];
   if (book.entries.some(e => e.date.startsWith(year + "-") && needsCheck(e))) review.push("확인 중인 거래는 합계에서 뺐어요.");
-  if (invoiced.some(e => e.electronic)) notes.push("전자세금계산서 발급 공제는 전송 기한과 공제신고서를 확인한 뒤 (20)에 적어 주세요.");
+  if (invoiced.some(e => e.electronic)) notes.push("전자세금계산서를 보내서 받는 공제는 넣지 않았어요. 기한 안에 보냈다면 (20)에 직접 적어 주세요.");
   const prepaid = book.answers.vatPrepaid ?? 0;
   const notice = book.docs.some(d => appliedOf(d).some(a => a.key === "vatPrepaid" && !a.half && a.year === year));
   if (invoiced.some(e => e.date <= year + "-06-30")) {
-    notes.push("상반기 세금계산서를 발급했다면 " + filingDay(year + "-07-25") + "까지 예정신고하고 (26)에 신고세액만 넣으세요.");
+    notes.push("상반기에 세금계산서를 발급했다면 " + filingDay(year + "-07-25") + "까지 한 번 신고해야 해요. 그때 신고한 세금만 (26)에 넣어 주세요.");
     if (book.answers.vatPrepaid == null || notice)
-      blocked.push("상반기 세금계산서가 있어요. 고지액 대신 예정신고 세액을 확인해 주세요.");
+      blocked.push("상반기 세금계산서가 있어요. 고지서 금액 말고 7월에 신고한 세금을 적어 주세요.");
   }
   const issued = gross(slips.filter(e => consumer || halves[Number(e.date.slice(5, 7)) > 6 ? 1 : 0] === "영수증"));
   const filingDate = book.vatFilingDates?.[year + "-simplified"] ?? due;
-  if (filingDate <= end || filingDate > due) blocked.push("정기 확정신고 기간을 확인해 주세요.");
+  if (filingDate <= end || filingDate > due) blocked.push(`신고일이 신고 기간을 벗어났어요. ${end.slice(0, 4)}년이 끝난 뒤부터 ${due} 사이로 고쳐 주세요.`);
   const exempt = total < 4_000_000 * months(book, year);
-  if (exempt && notice) blocked.push("납부 면제예요. 고지서만으로 환급액을 알 수 없어 실제 납부액 확인이 필요해요.");
+  if (exempt && notice) blocked.push("낼 부가세가 없는 해예요. 고지서만으로는 실제로 냈는지 알 수 없으니 7월에 낸 금액을 적어 주세요.");
   const output = blocked.length ? 0 : perThousand(total, Number(rate));
   const purchaseCredit = blocked.length ? 0 : perThousand(purchases, 5);
   // 납부면제면 뺄 세액이 없다. 국세청 파일설명서도 이때 전자신고 공제(310)를 받지 않는다.
@@ -172,10 +173,10 @@ export function exemptStatus(book: Book) {
   const received = (kind: Entry["evidence"], electronic: boolean) =>
     gross(eligible.filter(e => annualEvidence(e, book) === kind && e.electronic === electronic));
   const blocked = annualReview(book);
-  if (sales.some(e => annualEvidence(e, book) === "tax_invoice")) blocked.push("세금계산서 매출이 있어요. 과세 유형과 겸업 여부를 확인해 주세요.");
+  if (sales.some(e => annualEvidence(e, book) === "tax_invoice")) blocked.push("세금계산서 매출이 있어요. 면세사업자는 세금계산서를 발급하지 않으니 증빙이나 과세 유형을 고쳐 주세요.");
   const review = [...blocked];
   if (rows.some(e => annualEvidence(e, book).endsWith("invoice") && e.electronic === undefined))
-    review.push("계산서의 전자·종이 구분이 없어요. 합계와 세부 내역을 대조해 주세요.");
+    review.push("계산서가 전자인지 종이인지 적혀 있지 않아요. 합계와 내역이 맞는지 봐 주세요.");
   return { hold: blocked.length > 0, total, invoice, card, cash, other: total - invoice - card - cash, proof: gross(eligible),
     paper: received("invoice", false), electronic: received("invoice", true),
     taxPaper: received("tax_invoice", false), taxElectronic: received("tax_invoice", true),

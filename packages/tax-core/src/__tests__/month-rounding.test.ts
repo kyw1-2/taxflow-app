@@ -17,14 +17,14 @@ const month = { sales: { source: "국세청", month: true } } as unknown as Part
 
 test("월 합계 매출은 건마다 끊은 끝수가 쌓여도 발행세액공제를 받고 신고 파일을 만든다", () => {
   const book = shop(month), vat = calculateVat(book);
-  expect(vat.review.filter(reason => reason.includes("보류") || reason.includes("세액 합계로 추정"))).toEqual([]);
+  expect(vat.review.filter(reason => reason.includes("금액의 10%와 다른"))).toEqual([]);
   expect(vat.lines["3"]).toMatchObject({ supply: 2_427_300, vat: 242_730 });
   expect(vat.lines["20"]!.vat).toBe(Math.floor(2_670_000 * 0.013));
   expect(efileBlock(book, "2027-01-10")).toBeNull();
 });
 
 test("면세가 섞였거나 한 건짜리인데 10%가 아니면 그대로 확인을 부탁한다", () => {
-  expect(calculateVat(shop({ ...month, supply: 2_470_000, vat: 200_000 })).review.join()).toContain("보류");
+  expect(calculateVat(shop({ ...month, supply: 2_470_000, vat: 200_000 })).review.join()).toContain("금액의 10%와 다른");
   expect(efileBlock(shop({}), "2027-01-10")).not.toBeNull();
 });
 

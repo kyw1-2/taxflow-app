@@ -75,7 +75,7 @@ describe("부가가치세법 제46조 발행공제", () => {
     sale(book, "2026-07-02", 100_000, { vat: 0, total: 100_000 });
     const result = calculateVat(book);
     expect(result.lines["20"]!.vat).toBe(0);
-    expect(result.review.join(" ")).toMatch(/과세분과 면세분/);
+    expect(result.review.join(" ")).toMatch(/카드 매출 공제를 아직 안 넣었어요.*면세 상품이 섞였는지/);
     expect(result.review.join(" ")).toMatch(/0원인/);
   });
 
@@ -115,14 +115,14 @@ describe("부가가치세법 제46조 발행공제", () => {
     expect(calculateVat(book).lines["20"]!.vat).toBe(14_300);
     goods.gift!.deducted = false;
     expect(calculateVat(book).lines["20"]!.vat).toBe(0);
-    expect(calculateVat(book).review.join(" ")).toContain("증여");
+    expect(calculateVat(book).review.join(" ")).toContain("남에게 준 재고");
   });
 
   it("1기 미확정 거래로 연간 한도를 과대 추정하지 않으며 2기 계산은 원장을 변경하지 않는다", () => {
     const book = shop();
     const h1 = sale(book, "2026-06-30", 699_000_000, { check: "원본 대조" });
     sale(book, "2026-07-01");
-    expect(calculateVat(book).review.join(" ")).toContain("1기 미확정");
+    expect(calculateVat(book).review.join(" ")).toContain("2026년 상반기 거래 중 확인할 것");
     expect(calculateVat(book).lines["20"]!.vat).toBe(0);
     delete h1.check;
     const original = structuredClone(book);
@@ -137,7 +137,7 @@ describe("부가가치세법 제46조 발행공제", () => {
     const result = calculateVat(book);
     expect(result.notes.join(" ")).toMatch(/2025년 매출이 10억원 이하.*2026년 상반기 신고 때/);
     book.answers.consumerFacing = null;
-    expect(calculateVat(book).review.join(" ")).toContain("대상 업종");
+    expect(calculateVat(book).review.join(" ")).toContain("손님이 주로 소비자인지");
     expect(calculateVat(book).lines["20"]!.vat).toBe(0);
   });
 
@@ -161,7 +161,7 @@ describe("조세특례제한법 시행령 제36127호 부칙 제25조", () => {
     expect(calculateVat(book).payable).toBe(75_700);
     book.vatFilingDates["2025-2"] = "2026-02-27";
     expect(calculateVat(book)).toMatchObject({ payable: 80_700, filingDate: "2026-02-27" });
-    expect(calculateVat(book).review.join(" ")).toContain("기한 연장");
+    expect(calculateVat(book).review.join(" ")).toContain("기한을 연장받았을 때만");
     selectPeriod(book, { year: 2025, half: 1 });
     expect(calculateVat(book).filingDate).toBe("2025-07-25");
     expect(calculateVat(book).lines["19"]!.vat).toBe(0);
@@ -176,6 +176,6 @@ describe("조세특례제한법 시행령 제36127호 부칙 제25조", () => {
     sale(book, "2025-12-31");
     book.vatFilingDates = { "2025-2": date };
     expect(calculateVat(book).lines["19"]!.vat).toBe(0);
-    expect(calculateVat(book).review.join(" ")).toContain("확정신고일");
+    expect(calculateVat(book).review.join(" ")).toContain("신고일을 과세기간이 끝난 뒤로");
   });
 });

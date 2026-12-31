@@ -164,7 +164,7 @@ describe("조특법 제20617호 부칙과 증빙 검토", () => {
     selectPersonalYear(book, 2026);
     Object.assign(book.answers, { gross: 60_000_000, married: true });
     expect(calculatePersonal(book).credits.marriage).toBe(0);
-    expect(calculatePersonal(book).reviewReasons.join()).toContain("혼인공제 보류");
+    expect(calculatePersonal(book).reviewReasons.join()).toContain("혼인공제를 아직 안 넣었어요");
     book.answers.married = false;
     selectPersonalYear(book, 2025);
     expect(calculatePersonal(book).credits.marriage).toBe(500_000);

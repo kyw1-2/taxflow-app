@@ -430,7 +430,7 @@ export function businessForms(book: Book): FormView[] {
   for (const form of forms) {
     const annual = form.id === "income" || form.id === "ledger";
     if (annual) {
-      if (income.gifts.revenue) form.notes.push(`소득세법 제25조②에 따라 총수입에 재고 소비·지급 가액 ${won(income.gifts.revenue)}을 포함했어요.`);
+      if (income.gifts.revenue) form.notes.push(`재고를 직접 쓰거나 남에게 준 ${won(income.gifts.revenue)}도 매출에 넣었어요. (소득세법 제25조②)`);
       form.notes.push(...income.review.map(reason => `검토 필요: ${reason}`));
     }
     const pending = book.entries.filter(e => needsCheck(e) && (e.dateMissing || (annual ? e.date.startsWith(`${year}-`) : e.date >= range.start && e.date <= range.end))).length;

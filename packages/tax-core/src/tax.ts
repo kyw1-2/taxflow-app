@@ -109,7 +109,10 @@ export const offTenPercent = (entry: Entry) =>
   Math.abs(entry.supply - entry.vat * 10) > 10 * (1 + (entry.sales?.month ? Math.floor(Math.abs(entry.total) / 5000) : 0));
 const mixedSlip = (entry: Entry) => entry.vatMissing || offTenPercent(entry);
 
-export const consumerReview = "발행공제 보류: 부가가치세법 시행령 제73조의 대상 업종인지 확인해 주세요.";
+/** 카드·현금영수증 발행 세액공제를 넣지 못한 까닭의 첫 문장 */
+const creditHeld = "카드 매출 공제를 아직 안 넣었어요.";
+// 부가가치세법 시행령 제73조의 소비자 상대 업종
+export const consumerReview = `${creditHeld} 손님이 주로 소비자인지 알려 주세요.`;
 
 /** 제46조①·②, 시행령 제88조②·③. 사업장 하나의 연간 한도를 반기별로 배분한다. */
 function issueCredit(book: Book, slips: Entry[], limit: number, review: string[], notes: string[] = []): Money2 {
@@ -121,14 +124,14 @@ function issueCredit(book: Book, slips: Entry[], limit: number, review: string[]
     const reasons: string[] = [];
     const eligible = { ...book, answers: { ...book.answers, consumerFacing: true } };
     if (issueCredit(eligible, slips, limit, reasons).vat > 0) review.push(consumerReview);
-    else review.push(...reasons.filter(reason => reason.startsWith("발행공제 보류")));
+    else review.push(...reasons.filter(reason => reason.startsWith(creditHeld)));
     return only(0);
   }
   const prior = year - 1;
   const priorSales = book.entries.filter(e => e.direction === "sale" && e.date.startsWith(`${prior}-`) && !isIncluded(e));
   const priorGifts = ([1, 2] as const).map(h => giftAdjustment(book, { year: prior, half: h }));
   if (priorSales.some(e => e.check || (isSlip(e) && (e.vat === 0 || mixedSlip(e)))) || priorGifts.some(g => g.review.length)) {
-    review.push(`발행공제 보류: ${prior}년 매출·증여를 검토한 뒤 사업장별 공급가액 10억원 기준을 확인해 주세요.`);
+    review.push(`${creditHeld} ${prior}년 매출과 남에게 준 재고 중 확인할 것을 먼저 봐 주세요. ${prior}년 매출이 10억원을 넘으면 받을 수 없어요.`);
     return only(0);
   }
   // 제21호서식 3쪽 (20): 직전 연도 과세공급가액. 면세 계산서는 빼고 영세율 세금계산서는 포함한다.
@@ -146,7 +149,7 @@ function issueCredit(book: Book, slips: Entry[], limit: number, review: string[]
     const { start, end } = periodRange(first);
     const rows = book.entries.filter(e => e.date >= start && e.date <= end && !isIncluded(e));
     if (rows.some(e => e.check || (e.direction === "sale" && isSlip(e) && mixedSlip(e))) || giftAdjustment(book, first).review.length) {
-      review.push(`발행공제 보류: ${year}년 1기 미확정 거래를 검토하고 이미 사용한 공제액을 확인해 주세요.`);
+      review.push(`${creditHeld} ${year}년 상반기 거래 중 확인할 것을 먼저 봐 주세요. 상반기에 받은 공제를 빼고 셈해야 해요.`);
       return only(0);
     }
     unseen = !rows.some(e => e.direction === "sale") && book.profile.openDate <= end;
@@ -182,15 +185,15 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   const slips = sales.filter(isSlip);
   const taxableSlips = slips.filter(e => e.vat !== 0);
   if (slips.length !== taxableSlips.length) {
-    review.push("세액이 0원인 카드·현금영수증 매출은 과세분(3)과 발행공제에서 제외했어요. 면세·영세율 여부와 신고서 반영 위치를 확인해 주세요.");
+    review.push("부가세가 0원인 카드·현금영수증 매출은 과세 매출과 카드 매출 공제에서 뺐어요. 면세 상품이 맞는지 봐 주세요. 맞다면 신고서의 면세 수입금액에 따로 적어야 해요.");
   }
   // 별지 제21호 2쪽 3.가: 과세매출은 각 줄 금액 × 세율. 매입은 3.마에 따라 기재 세액 합산.
   const taxableSales = (rows: Entry[], no: string, extra = only(0)) => {
     const line = plus(sum(rows), extra);
     if (rows.some(mixedSlip)) {
       review.push(no === "3"
-        ? "발행공제 보류: 카드·현금영수증의 과세분과 면세분, 부가세를 원본과 대조해 주세요. (3) 세액은 전표 합계로 추정했어요."
-        : `(${no}) 매출의 과세 구분과 세액을 확인해 주세요. 기재 세액 합계로 추정했어요.`);
+        ? `${creditHeld} 부가세가 금액의 10%와 다른 카드·현금영수증 매출이 있어요. 면세 상품이 섞였는지 원본을 봐 주세요.`
+        : `부가세가 금액의 10%와 다른 매출이 있어요. (${no})에는 적힌 부가세를 그대로 더했으니 원본과 같은지 봐 주세요.`);
     } else {
       line.vat = Math.trunc(line.supply / 10);
     }
@@ -217,11 +220,11 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   const net = line9.vat - line18.vat;
   if (book.profile.taxpayer === "general") {
     if (line18.vat && sales.some(e => e.evidence === "invoice"))
-      review.push("면세 매출이 있어요. 과세 전용 매입으로 추정했으니 면세 전용 불공제와 공통매입세액 안분을 확인해 주세요.");
+      review.push("면세 매출이 있어요. 산 것을 모두 과세 장사에 쓴 것으로 셈했어요. 면세 장사에만 쓴 것은 공제에서 빼고, 같이 쓴 것은 매출 비율로 나눠야 해요.");
     if (deemed) {
       review.push(`면세로 산 재료 ${deemed.amount.toLocaleString("ko-KR")}원의 의제매입세액을 넣었어요. 농산물·축산물·수산물이 아닌 것이 섞였다면 분류를 바꿔 주세요.`);
     } else if (line9.supply && exemptGoods(book, period).some(e => e.evidence === "invoice")) {
-      review.push("면세 상품 매입이 있어요. 과세 음식·제품 등의 원재료라면 의제매입 공제율·한도와 증명서류를 확인해 주세요. 업종이나 면세 매출 때문에 공제액은 반영하지 않았어요.");
+      review.push("계산서로 산 면세 상품이 있어요. 음식이나 제품을 만드는 재료라면 의제매입세액 공제를 더 받을 수 있어요. 업종이나 면세 매출 때문에 아직 넣지 않았어요.");
     }
   }
 
@@ -231,9 +234,9 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   let efile = 0;
   if (active && book.answers.selfFiling !== false && book.profile.taxpayer === "general") {
     if (parseDate(filingDate) !== filingDate || filingDate <= end) {
-      review.push("전자신고 공제 보류: 과세기간 종료 후의 확정신고일을 확인해 주세요.");
+      review.push("전자신고 공제를 아직 안 넣었어요. 신고일을 과세기간이 끝난 뒤로 고쳐 주세요.");
     } else {
-      if (filingDate > due) review.push("전자신고 공제 추정: 기한 연장을 받은 정기 확정신고인지 확인해 주세요. 기한후·수정신고는 지원하지 않아요.");
+      if (filingDate > due) review.push("신고일이 마감일보다 늦어요. 세무서에서 기한을 연장받았을 때만 이 계산이 맞아요. 마감이 지난 뒤 하는 신고는 지원하지 않아요.");
       efile = vatFilingCredit(period.year, filingDate);
     }
   }
@@ -459,9 +462,9 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   if (donated > special) review.push("기부금은 비종교단체 한도 30%로 셈했어요. 종교단체라면 10%예요.");
   if (answers.carriedLoss) review.push(`이월결손금은 아직 쓸 수 있는 금액을 적었다고 보고 올해 소득까지만 뺐어요. ${lossPeriods} 주거용이 아닌 부동산을 빌려주고 생긴 손실은 그 임대소득에서만 빠져요.`);
   if ((expenses.entertain ?? 0) > 1_000_000 * opened)
-    review.push("기업업무추진비는 중소기업 한도와 일반 매출 기준으로 추정했어요. 기업 구분·특수관계인 매출·적격증빙을 확인해 주세요.");
+    review.push("거래처 접대비는 중소기업 한도로 셈했어요. 중소기업이 아니거나 가족·특수관계 회사에 판 매출이 많으면 한도가 줄어요. 카드·현금영수증·세금계산서로 낸 것인지 봐 주세요.");
   if (yellowUmbrella && rental)
-    review.push("노란우산은 임대소득을 빼기 전 추정액이에요. 가입 시기와 부동산임대 소득 제외·안분을 확인해 주세요.");
+    review.push("부동산 임대소득이 있으면 노란우산 공제가 줄어들 수 있어요. 가입한 때에 따라 셈이 달라서 여기서는 줄이지 않았어요.");
   // 신고서의 소득공제 합계는 각 줄을 더한 값이다. 소득보다 커도 자르지 않고 과세표준만 0원이 된다.
   const deductionTotal = basic + extra + paidAtWork + pension + yellowUmbrella;
   const base = Math.max(0, income - deductionTotal);
@@ -483,7 +486,7 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   const birth = take(birthCredit(answers.newborn ?? 0, year));
   const claimed = answers.married === true && year >= 2024 && year <= 2026;
   const taken = claimed && [2024, 2025, 2026].find(y => y !== year && book.pastAnswers?.[y]?.married);
-  if (taken) review.push(`혼인공제 보류: ${taken}년에도 선택했어요. 혼인신고한 해에만 남겨 주세요.`);
+  if (taken) review.push(`혼인공제를 아직 안 넣었어요. ${taken}년에도 받는 것으로 골랐어요. 혼인신고한 해에만 남겨 주세요.`);
   const marriage = take(claimed && !taken ? 500_000 : 0);
   // 보험·의료비·교육비·월세 공제는 산출세액 중 근로소득의 몫까지만이다 (소득세법 제61조①). 기부금도 그 안에서만 셈했다.
   const work = insured ? take(Math.min(wageShare, atWork("wageCredits"))) : 0;

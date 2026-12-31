@@ -38,7 +38,7 @@ it("사업장 계산에서 자동 안분·이월할 수 없는 금액을 신고�
   selectPeriod(b, { year: 2026, half: 1 });
   const [vat, income] = businessFilings(b);
   // 전액 공통이면 불공제 20만 × 1/2. 원재료 적격분은 별도 심사 전 자동 반영하지 않는다.
-  expect(vat!.review.join()).toContain("공통매입");
+  expect(vat!.review.join()).toContain("같이 쓴 것은 매출 비율로");
   expect(vat!.review.join()).toContain("의제매입");
   expect(income!.review.join()).toContain("결손금");
   b.profile.bizType = "부동산임대업";
@@ -120,7 +120,7 @@ it("간이 예정신고 세액 미확인은 발행공제 잔여세액 0원이 �
   b.entries = [row(55_000_000, { evidence: "card" }),
     row(11_000_000, { evidence: "tax_invoice", supply: 10_000_000, vat: 1_000_000 })];
   // 6,600만 × 30% × 10% = 198만. (26) 확인 전에도 발행공제 대상 여부가 필요하다.
-  expect(simpleVat(b).review.join()).toContain("예정신고");
+  expect(simpleVat(b).review.join()).toContain("7월에 신고한 세금");
   expect(buildQuestions(b).some(q => q.answerKey === "consumerFacing")).toBe(true);
 });
 
@@ -143,7 +143,7 @@ it("7월 발급 기준 변경과 상반기 예정신고, 전환·겸업은 보�
   b.entries = [row(48_000_000, { date: "2024-01-01" }), row(30_000_000, { date: "2025-01-01" }),
   row(50_000_000, { evidence: "tax_invoice", supply: 45_454_545, vat: 4_545_455 })];
   expect(simpleVat(b).notes.join(" ")).toMatch(/상반기에는 세금계산서를 발급하는/);
-  expect(simpleVat(b).review.join(" ")).toContain("예정신고");
+  expect(simpleVat(b).review.join(" ")).toContain("7월에 신고한 세금");
   b.entries.push(row(80_000_000, { date: "2025-02-01" }));
   expect(simpleVat(b).payable).toBeNull();
   b.entries.pop();
@@ -276,7 +276,7 @@ it("면제자의 예정부과 고지만으로 환급을 확정하지 않는다",
   const { doc } = ingestExtraction(b, x, "d", "2026-07-01");
   b.docs.push({ ...doc, id: "d", name: "합성", ext: "pdf", sha256: "", size: 1, uploadedAt: "" });
   expect(simpleVat(b).payable).toBeNull();
-  expect(simpleVat(b).review.join(" ")).toContain("납부");
+  expect(simpleVat(b).review.join(" ")).toContain("7월에 낸 금액");
   changeAnswers(b, { vatPrepaid: 500_000 });
   expect(simpleVat(b).payable).toBe(-500_000);
 });
