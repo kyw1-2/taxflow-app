@@ -82,11 +82,12 @@ describe("장부", () => {
     removeDoc(book, "b");
     expect(book.entries).toHaveLength(1);
   });
-  it("개인용 자료는 섞지 않고 안내한다", () => {
+  it("귀속연도를 모르는 월급 자료는 넣지 않는다", () => {
     const book = createBook(TODAY);
     const { doc } = ingestExtraction(book, receipt(["근로소득 원천징수영수증", "총급여 30,000,000"]), "x", TODAY);
     expect(doc.status).toBe("failed");
-    expect(doc.message).toContain("개인");
+    expect(doc.message).toContain("귀속연도");
+    expect(book.answers.wageGross ?? null).toBeNull();
     expect(book.entries).toHaveLength(0);
   });
 });

@@ -193,6 +193,12 @@ export interface Answers {
   nationalPension: number | null;
   healthInsurance: number | null;
   incomePrepaid: number | null;
+  /** 직장도 다니면 사업소득과 합쳐 신고한다. 총급여, 연말정산 결정세액, 급여에서 뗀 보험료 */
+  wageGross?: number | null;
+  wageTax?: number | null;
+  wagePension?: number | null;
+  wageHealth?: number | null;
+  wageEmployment?: number | null;
   /** 지난해까지 장부로 신고한 손실 중 아직 쓰지 않은 금액 */
   carriedLoss?: number | null;
   /** 조특법 제122조의3 성실사업자. 맞을 때만 아래 지출을 묻는다. 의료비 self는 본인·65세 이상·장애인처럼 한도가 없는 몫 */

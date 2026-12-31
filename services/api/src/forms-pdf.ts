@@ -568,6 +568,7 @@ async function income(book: Book, { add }: Draft): Promise<void> {
   if (extras.single) three.money(440, 470, 1_000_000);
   three.money(440, 517, r.deductions.basic + r.deductions.extra);
   three.money(802, 218, r.deductions.pension);
+  if (r.deductions.insurance) for (const y of [353, 470]) three.money(802, y, r.deductions.insurance);
   if (r.deductions.yellowUmbrella) {
     three.text(52, 894, "제86조의3(소기업·소상공인 공제부금)");
     three.money(658, 894, r.deductions.yellowUmbrella);
@@ -576,6 +577,7 @@ async function income(book: Book, { add }: Draft): Promise<void> {
   three.money(446, 1112, r.deductions.total, { zero: true });
 
   const four = await add(3);
+  if (r.credits.wage) four.money(679, 395, r.credits.wage);
   if (r.credits.child) {
     four.text(309, 415, Math.min(answers.children ?? 0, r.deductions.people - 1), { align: "center" });
     four.money(679, 415, r.credits.child);

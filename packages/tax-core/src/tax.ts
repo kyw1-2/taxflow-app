@@ -1,5 +1,5 @@
 import type { AccountCode, Book, Entry, Period } from "./model";
-import { filingDay, periodRange, selectPeriod } from "./model";
+import { appliedOf, filingDay, periodRange, selectPeriod } from "./model";
 import { depreciation } from "./assets";
 import { deemedInput, exemptGoods, type Deemed } from "./deemed";
 import { donationKind, inPeriod, inYear } from "./ledger";
@@ -8,6 +8,8 @@ import { giftAdjustment, giftIncome } from "./gift";
 import { parseDate } from "./parse";
 import {
   BASIC_DEDUCTION,
+  wageCredit,
+  wageDeduction,
   incomeFilingCredit,
   vatFilingCredit,
   bracketOf,
@@ -267,17 +269,21 @@ export interface IncomeReturn {
   assets: number;
   /** 종합소득금액. 이월결손금까지 뺀 금액 */
   income: number;
+  /** 직장 월급. income은 근로소득공제와 사업 손실을 뺀 금액, offset은 월급에서 뺀 올해 사업 손실이다. */
+  wage: { gross: number; income: number; offset: number; tax: number };
+  /** 다음 해로 넘길 올해 손실 */
+  loss: number;
   /** 올해 쓴 이월결손금 */
   carriedLoss: number;
   /** 정치자금·고향사랑기부금 중 세액공제로 돌린 금액 */
   gifted: { political: number; hometown: number };
-  deductions: { basic: number; extra: number; extras: { elder: number; disabled: number; single: boolean; woman: boolean }; pension: number; yellowUmbrella: number; total: number; people: number };
+  deductions: { basic: number; extra: number; extras: { elder: number; disabled: number; single: boolean; woman: boolean }; pension: number; yellowUmbrella: number; insurance: number; total: number; people: number };
   base: number;
   rate: number;
   /** 세율에서 빼는 누진공제 */
   minus: number;
   tax: number;
-  credits: { child: number; birth: number; marriage: number; political: number; hometown: number; pensionAccount: number; pensionRate: number; standard: number; efile: number; care: number; rent: number; careBase: number; rentBase: number; total: number };
+  credits: { wage: number; child: number; birth: number; marriage: number; political: number; hometown: number; pensionAccount: number; pensionRate: number; standard: number; efile: number; care: number; rent: number; careBase: number; rentBase: number; total: number };
   finalTax: number;
   /** 농어촌특별세. 조특법 제122조의3 공제액의 20% */
   ruralTax: number;
@@ -331,6 +337,18 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
     book = { ...book, pastVat: { ...book.pastVat }, pastAnswers: { ...book.pastAnswers } };
     selectPeriod(book, { year, half: 2 });
   }
+  const plain = computeIncome(book, year, false);
+  if (!book.answers.wageGross) return plain;
+  // 월급에서 뗀 건강·고용보험료를 빼거나, 빼지 않고 표준세액공제 13만원을 받는다 (소득세법 제59조의4⑨1).
+  const insured = computeIncome(book, year, true);
+  return insured.finalTax + insured.ruralTax <= plain.finalTax + plain.ruralTax ? insured : plain;
+}
+
+/** 간소화 자료의 국민연금·건강보험은 직장에서 낸 것까지 더한 금액이다. */
+const fromBundle = (book: Book, key: "nationalPension" | "healthInsurance", year: number) =>
+  book.docs.some(doc => doc.type === "year_end_bundle" && appliedOf(doc).some(a => a.key === key && a.year === year));
+
+function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn {
   const entries = book.entries.filter((entry) => inYear(entry, year));
   const simplified = book.profile.taxpayer !== "general";
   const salesRevenue = entries
@@ -359,9 +377,9 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
     expenses.tax = (expenses.tax ?? 0) + book.answers.simpleVatPaid;
   }
   // 지역가입자 건강보험료도 사업자 본인의 필요경비다 (소득세법 시행령 제55조 제1항 제11호의3)
-  if (book.answers.healthInsurance) {
-    expenses.insurance = (expenses.insurance ?? 0) + book.answers.healthInsurance;
-  }
+  const gross = book.answers.wageGross ?? 0, atWork = (key: "wagePension" | "wageHealth" | "wageEmployment" | "wageTax") => gross ? book.answers[key] ?? 0 : 0;
+  const ownHealth = Math.max(0, (book.answers.healthInsurance ?? 0) - (fromBundle(book, "healthInsurance", year) ? atWork("wageHealth") : 0));
+  if (ownHealth) expenses.insurance = (expenses.insurance ?? 0) + ownHealth;
   const opening = parseDate(book.profile.openDate);
   const opened = opening?.startsWith(String(year)) ? 13 - Number(opening.slice(5, 7)) : 12;
   const entertainOver = Math.max(0, (expenses.entertain ?? 0) - entertainCap(salesRevenue, opened));
@@ -379,8 +397,16 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
   const donationOver = donated - allowed - Math.min(donated - special, Math.floor((room - allowed) * 3 / 10));
   const expenseTotal = spent - donationOver;
   // 소득세법 제45조③: 장부로 신고할 때만 15년 안의 손실을 먼저 뺀다.
-  const carriedLoss = Math.min(Math.max(0, revenue - expenseTotal), answers.carriedLoss ?? 0);
-  const income = Math.max(0, revenue - expenseTotal) - carriedLoss;
+  // 제45조①③: 남은 손실은 근로소득에서도 뺀다. 부동산임대업의 손실은 뺄 수 없다(②).
+  const profit = revenue - expenseTotal, wageBefore = gross - wageDeduction(gross);
+  const rental = book.profile.industryCode === "701201" || /부동산임대/.test((book.profile.bizType + book.profile.bizItem).replace(/\s/g, ""));
+  const offset = rental ? 0 : Math.min(wageBefore, Math.max(0, -profit));
+  const ownCarried = Math.min(Math.max(0, profit), answers.carriedLoss ?? 0);
+  const wageCarried = rental ? 0 : Math.min(wageBefore - offset, (answers.carriedLoss ?? 0) - ownCarried);
+  const carriedLoss = ownCarried + wageCarried;
+  const businessIncome = Math.max(0, profit) - ownCarried, wageIncome = wageBefore - offset - wageCarried;
+  const income = businessIncome + wageIncome;
+  const share = income > 0 ? businessIncome / income : 1;
 
   const people = 1 + (answers.dependents ?? answers.children ?? 0);
   const basic = people * BASIC_DEDUCTION;
@@ -389,25 +415,31 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
   const extras = { elder: Math.min(answers.elder ?? 0, people), disabled: Math.min(answers.disabled ?? 0, people),
     single, woman: !single && answers.woman === true && income <= 30_000_000 };
   const extra = extras.elder * 1_000_000 + extras.disabled * 2_000_000 + (single ? 1_000_000 : 0) + (extras.woman ? 500_000 : 0);
-  const umbrellaPaid = Math.min(income, answers.yellowUmbrella ?? 0, yellowUmbrellaCap(income, year));
+  const umbrellaPaid = Math.min(businessIncome, answers.yellowUmbrella ?? 0, yellowUmbrellaCap(businessIncome, year));
+  const pensionPaid = fromBundle(book, "nationalPension", year) ? Math.max(answers.nationalPension ?? 0, atWork("wagePension")) : (answers.nationalPension ?? 0) + atWork("wagePension");
+  // 소득세법 제52조①: 직장에서 낸 건강·고용보험료는 근로소득에서만 뺀다.
+  const insurance = insured ? Math.min(wageIncome, atWork("wageHealth") + atWork("wageEmployment")) : 0;
   // 최저한세는 노란우산을 빼기 전 과세표준으로 센다. 국민연금이 다 들어갈 자리가 없으면 그 과세표준은 0원이다.
-  const beforeUmbrella = Math.max(0, income - basic - extra - (answers.nationalPension ?? 0));
-  const yellowUmbrella = umbrellaWithinMinimum(beforeUmbrella, umbrellaPaid);
+  const beforeUmbrella = Math.max(0, income - basic - extra - insurance - pensionPaid);
+  const yellowUmbrella = umbrellaWithinMinimum(beforeUmbrella, umbrellaPaid, share);
   // 소득세법 제51조의3③: 인적공제·조특법 소득공제 차감 후 남은 금액까지만 적용.
-  const pension = Math.min(answers.nationalPension ?? 0, Math.max(0, income - basic - extra - yellowUmbrella));
+  const pension = Math.min(pensionPaid, Math.max(0, income - basic - extra - insurance - yellowUmbrella));
   const review = [...gifts.review];
-  if (revenue < expenseTotal) review.push("장부상 결손금은 과세소득 0원으로 계산했어요. 다른 소득과의 통산 및 이월 여부를 확인해 주세요. 남은 손실은 다음 해 설정의 '이월결손금'에 적으면 15년 동안 빠져요.");
+  if (gross) review.push("직장에서 연말정산한 카드·의료비·보험·교육비·월세 공제는 아직 안 뺐어요. 받은 공제가 있으면 실제 세금은 이보다 적어요.");
+  if (gross && answers.wageTax == null) review.push("직장에서 낸 소득세를 몰라 빼지 않았어요. 원천징수영수증을 올리거나 설정에 결정세액을 적어 주세요.");
+  if (offset) review.push(`사업 손실 ${offset.toLocaleString("ko-KR")}원을 월급에서 뺐어요. 장부로 신고할 때만 되고, 남은 손실은 15년 동안 빠져요.`);
+  else if (profit < 0) review.push("장부상 결손금은 과세소득 0원으로 계산했어요. 다른 소득과의 통산 및 이월 여부를 확인해 주세요. 남은 손실은 다음 해 설정의 '이월결손금'에 적으면 15년 동안 빠져요.");
   if (equipment.used) review.push("장비는 비품·차량 기준인 5년 정률법으로 나눠 넣었어요. 업종 전용 기계라면 내용연수를 확인해 주세요.");
   if (equipment.property) review.push(`건물·토지 취득액 ${equipment.property.toLocaleString("ko-KR")}원은 비용에서 뺐어요. 건물은 감가상각비를 따로 확인해 주세요.`);
   if (donationOver) review.push(`한도를 넘은 기부금 ${donationOver.toLocaleString("ko-KR")}원은 비용에서 뺐어요. 일반기부금은 10년 동안 이월할 수 있어요.`);
   if (donated > special) review.push("기부금은 비종교단체 한도 30%로 셈했어요. 종교단체라면 10%예요.");
-  if (answers.carriedLoss) review.push("이월결손금은 공제 가능한 잔액을 적었다고 보고 올해 사업소득까지만 뺐어요. 발생 연도별 기한과 오래된 손실부터 썼는지 확인해 주세요. 주거용 건물 외의 부동산임대 손실은 해당 임대소득에서만 빼요.");
+  if (answers.carriedLoss) review.push("이월결손금은 공제 가능한 잔액을 적었다고 보고 올해 소득까지만 뺐어요. 발생 연도별 기한과 오래된 손실부터 썼는지 확인해 주세요. 주거용 건물 외의 부동산임대 손실은 해당 임대소득에서만 빼요.");
   if ((expenses.entertain ?? 0) > 1_000_000 * opened)
     review.push("기업업무추진비는 중소기업 한도와 일반 매출 기준으로 추정했어요. 기업 구분·특수관계인 매출·적격증빙을 확인해 주세요.");
-  if (yellowUmbrella && (book.profile.industryCode === "701201" || /부동산임대/.test((book.profile.bizType + book.profile.bizItem).replace(/\s/g, ""))))
+  if (yellowUmbrella && rental)
     review.push("노란우산은 임대소득을 빼기 전 추정액이에요. 가입 시기와 부동산임대 소득 제외·안분을 확인해 주세요.");
   // 신고서의 소득공제 합계는 각 줄을 더한 값이다. 소득보다 커도 자르지 않고 과세표준만 0원이 된다.
-  const deductionTotal = basic + extra + pension + yellowUmbrella;
+  const deductionTotal = basic + extra + insurance + pension + yellowUmbrella;
   const base = Math.max(0, income - deductionTotal);
   const { rate, minus } = bracketOf(base);
   const tax = incomeTaxOn(base);
@@ -419,6 +451,8 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
     left -= used;
     return used;
   };
+  // 근로소득세액공제는 산출세액 중 근로소득의 몫으로 셈한다 (소득세법 제59조①).
+  const wage = wageIncome ? take(wageCredit(Number(BigInt(tax) * BigInt(wageIncome) / BigInt(income)), gross)) : 0;
   const child = take(childCredit(Math.min(answers.children ?? 0, people - 1), year));
   // 출산·입양(소득세법 제59조의2③)과 혼인(조특법 제92조)은 종합소득이 있으면 사업자도 받는다.
   const birth = take(birthCredit(answers.newborn ?? 0, year));
@@ -429,10 +463,10 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
   const political = take(gifted.political * 100 / 110);
   const hometown = take(gifted.hometown * 100 / 110);
   // 조특법 제122조의3과 전자신고 공제(제104조의8)는 최저한세 아래로 못 내린다. 넘으면 조문이 앞선 전자신고부터 빠진다.
-  const minimumRoom = Math.max(0, tax - minimumTax(incomeTaxOn(beforeUmbrella)));
+  const minimumRoom = Math.max(0, tax - minimumTax(incomeTaxOn(beforeUmbrella), share));
   const filing = answers.selfFiling === false ? 0 : incomeFilingCredit(year);
   const pensionWanted = Math.floor(pensionCreditBase(answers.pensionSavings ?? 0, answers.retirementPension ?? 0) * Math.round(pensionRate * 100) / 100);
-  const living = livingCredit(answers, income, income + carriedLoss, people - 1, year);
+  const living = livingCredit(answers, income, businessIncome + ownCarried, people - 1, year);
   const finish = (claim: boolean) => {
     let rest = left, room = minimumRoom;
     const use = (value: number, limited = false) => {
@@ -444,7 +478,7 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
     const care = claim ? use(living.care, true) : 0;
     const rent = claim ? use(living.rent, true) : 0;
     // 소득세법 제59조의4⑨2: 성실사업자는 12만원, 위 공제를 신청하면 표준세액공제는 없다.
-    const standard = claim ? 0 : use(answers.faithful ? 120_000 : 70_000);
+    const standard = claim || insurance ? 0 : use(gross ? 130_000 : answers.faithful ? 120_000 : 70_000);
     const efile = use(filing, true);
     // 소득세법 제61조③: 전체 공제 초과액만큼 연금계좌 공제를 받지 않은 것으로 본다.
     const pensionAccount = use(pensionWanted);
@@ -457,12 +491,12 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
   const { care, rent, standard, efile, pensionAccount, ruralTax } = claimed122.owed < plain.owed ? claimed122 : plain;
   if (answers.faithful) review.push(...living.review, care + rent
     ? `월세·의료비·교육비 공제 ${(care + rent).toLocaleString("ko-KR")}원에는 농어촌특별세 20%(${ruralTax.toLocaleString("ko-KR")}원)가 붙어요. 그래도 표준세액공제보다 유리해서 골랐어요.`
-    : "성실사업자 표준세액공제 12만원을 적용했어요.");
-  const credits = { child, birth, marriage, political, hometown, pensionAccount, pensionRate, standard, efile, care, rent, careBase: living.careBase, rentBase: living.rentBase,
-    total: child + birth + marriage + political + hometown + pensionAccount + standard + efile + care + rent };
+    : gross ? "월세·의료비·교육비는 받지 않는 편이 나아요." : "성실사업자 표준세액공제 12만원을 적용했어요.");
+  const credits = { wage, child, birth, marriage, political, hometown, pensionAccount, pensionRate, standard, efile, care, rent, careBase: living.careBase, rentBase: living.rentBase,
+    total: wage + child + birth + marriage + political + hometown + pensionAccount + standard + efile + care + rent };
   const finalTax = tax - credits.total;
   if (yellowUmbrella < umbrellaPaid && finalTax > 0) review.push(umbrellaNote(umbrellaPaid, yellowUmbrella));
-  const prepaid = answers.incomePrepaid ?? 0;
+  const prepaid = (answers.incomePrepaid ?? 0) + atWork("wageTax");
   return {
     year,
     review,
@@ -474,9 +508,11 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
     donationOver,
     assets: equipment.left,
     income,
+    wage: { gross, income: wageBefore, offset, tax: atWork("wageTax") },
+    loss: Math.max(0, -profit) - offset,
     carriedLoss,
     gifted,
-    deductions: { basic, extra, extras, pension, yellowUmbrella, total: deductionTotal, people },
+    deductions: { basic, extra, extras, pension, yellowUmbrella, insurance, total: deductionTotal, people },
     base,
     rate,
     minus,

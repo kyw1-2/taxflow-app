@@ -111,8 +111,10 @@ export function businessMaterials(book: Book, today: string): Material[] {
   // 5월 종합소득세에 쓰는 국민연금·건강보험·노란우산·연금저축이 한 파일에 있다.
   const { year } = book.period;
   if (today >= `${year + 1}-01-15` && today > periodRange({ year, half: 2 }).due) {
-    list.push(item("bundle","간소화 PDF","국민연금, 건강보험, 노란우산, 연금저축을 한 번에 채워요.",BUNDLE_HOW,
-      book.docs.some(d=>d.type==="year_end_bundle" && appliedOf(d).some(a=>a.year===year)) ? "done" : "maybe"));
+    list.splice(1,0,item("bundle","간소화 PDF","국민연금, 건강보험, 노란우산, 연금저축을 한 번에 채워요.",BUNDLE_HOW,
+      book.docs.some(d=>d.type==="year_end_bundle" && appliedOf(d).some(a=>a.year===year)) ? "done" : "maybe"),
+      item("wages","근로소득 원천징수영수증","직장도 다녔다면 월급과 사업소득을 합쳐 신고해요.","회사나 홈택스에서 받은 원천징수영수증을 올리세요.",
+      book.answers.wageGross != null ? "done" : "maybe"));
   }
   return visible(book,list);
 }

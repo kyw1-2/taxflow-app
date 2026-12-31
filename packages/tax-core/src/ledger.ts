@@ -508,17 +508,35 @@ function ingestBundle(book: Book, found: Extraction): Ingested {
   const of = (category: BundleCategory) => bundle.find(item => item.category === category)?.amount ?? 0;
   const rows = BUNDLE_ANSWERS.map(([key, name, read]) => ({ key, name, amount: read(of) })).filter(row => row.amount > 0);
   if (!rows.length) return failed(found, `${label}에 종합소득세에 쓰는 항목이 없어요. 직장인 연말정산이면 위에서 '개인'으로 바꿔서 올려 주세요.`);
+  const given = of("donation") + of("political") + of("hometown");
+  return fillAnswers(book, found, year, rows, given ? `기부금 ${won(given)}은 기부금 영수증을 올리면 들어가요.` : "");
+}
+
+/** 직장도 다니는 사장님의 근로소득 원천징수영수증. 사업소득과 합쳐 신고한다 (소득세법 제70조). */
+function ingestWage(book: Book, found: Extraction): Ingested {
+  const { pay } = found, year = found.taxYear ?? Number(found.date?.slice(0, 4));
+  if (found.check || !pay || pay.gross <= 0) return failed(found, found.check ?? "총급여를 읽지 못했어요. 설정의 '직장 월급'에 적어 주세요.");
+  if (!year || year < 2000 || year > 2099) return failed(found, "소득 귀속연도를 원본과 대조해 주세요.");
+  const answers = year === book.period.year ? book.answers : book.pastAnswers?.[year];
+  if (answers?.wageGross != null) return failed(found, `${year}년 월급이 이미 있어 덮어쓰지 않았어요. 회사가 둘이면 설정의 '직장 월급'에 더한 금액을 적어 주세요.`);
+  return fillAnswers(book, found, year, [
+    { key: "wageGross", name: "총급여", amount: pay.gross }, { key: "wageTax", name: "직장에서 낸 소득세", amount: pay.settledTax ?? pay.tax },
+    { key: "wagePension", name: "직장 국민연금", amount: pay.pension }, { key: "wageHealth", name: "직장 건강보험", amount: pay.health }, { key: "wageEmployment", name: "고용보험", amount: pay.employment },
+  ], pay.settledTax == null ? "결정세액을 찾지 못해 떼인 소득세를 넣었어요. 설정에서 확인해 주세요." : "");
+}
+
+/** 비어 있는 답만 채우고, 자료를 지우면 함께 지울 수 있게 출처를 남긴다. */
+function fillAnswers(book: Book, found: Extraction, year: number, rows: { key: keyof Book["answers"]; name: string; amount: number }[], more: string): Ingested {
   const answers = year === book.period.year ? book.answers : ((book.pastAnswers ??= {})[year] ??= { ...EMPTY_ANSWERS });
   const added = rows.filter(row => answers[row.key] == null), kept = rows.filter(row => answers[row.key] != null && answers[row.key] !== row.amount);
   if (!added.length) return failed(found, `${rows.map(row => row.name).join(", ")}이 이미 있어 덮어쓰지 않았어요. 원본과 합계를 확인해 주세요.`);
   Object.assign(answers, Object.fromEntries(added.map(row => [row.key, row.amount])));
-  const given = of("donation") + of("political") + of("hometown");
   return {
     doc: {
       type: found.type, status: "done", entryCount: 0, duplicateCount: 0,
-      message: [`${year}년 종합소득세에 쓸 ${added.length}가지를 넣었어요.`, kept.length ? `${kept.map(row => row.name).join(", ")}은 적어 둔 금액을 그대로 뒀어요.` : "",
-        given ? `기부금 ${won(given)}은 기부금 영수증을 올리면 들어가요.` : ""].filter(Boolean).join(" "),
-      fields: added.map(row => ({ label: row.name, value: won(row.amount) })),
+      message: [found.type === "wage_statement" ? `${year}년 월급을 사업소득과 합쳐 계산했어요.` : `${year}년 종합소득세에 쓸 ${added.length}가지를 넣었어요.`,
+        kept.length ? `${kept.map(row => row.name).join(", ")}은 적어 둔 금액을 그대로 뒀어요.` : "", more].filter(Boolean).join(" "),
+      fields: added.filter(row => row.amount).map(row => ({ label: row.name, value: won(row.amount) })),
       applied: added.map(({ key, amount }) => ({ key, year, amount })),
     },
     entries: [],
@@ -573,8 +591,7 @@ export function ingestExtraction(book: Book, found: Extraction, docId: string, t
     case "income_notice": return answer("incomePrepaid", "중간예납 세액");
     case "unknown": return failed(found, found.check === FOREIGN_RECEIPT ? FOREIGN_RECEIPT : "세금 자료로 보이지 않아요. 글자가 또렷한 사진으로 다시 올려 주세요.");
     case "year_end_bundle": return ingestBundle(book, found);
-    case "wage_statement":
-      return failed(found, `${label}은 개인용 자료예요. 위에서 '개인'으로 바꿔서 올려 주세요.`);
+    case "wage_statement": return ingestWage(book, found);
     default:
   }
 

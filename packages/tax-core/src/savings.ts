@@ -456,7 +456,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
       });
     }
     const last = answers.carriedLoss == null ? calculateIncome(book, year - 1) : null;
-    const loss = last ? last.expenseTotal - last.revenue : 0;
+    const loss = last?.loss ?? 0;
     if (last?.revenue && loss > 0) {
       list.push({
         id: "carried-loss",

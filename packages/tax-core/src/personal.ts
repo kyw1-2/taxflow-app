@@ -23,6 +23,8 @@ import {
   umbrellaNote,
   umbrellaWithinMinimum,
   yellowUmbrellaCap,
+  wageCredit,
+  wageDeduction,
 } from "./rates";
 import type { Saving } from "./savings";
 import type { TableResult } from "./table";
@@ -311,17 +313,6 @@ export function simpleExpense(gross: number, code: string | null): number {
   return Math.floor((Math.min(gross, 40_000_000) * Math.round(rate.base * 10) + Math.max(0, gross - 40_000_000) * Math.round(rate.over * 10)) / 1000);
 }
 
-/** 소득세법 제47조 */
-export function wageDeduction(gross: number): number {
-  const amount =
-    gross <= 5_000_000 ? gross * 70 / 100
-      : gross <= 15_000_000 ? 3_500_000 + (gross - 5_000_000) * 0.4
-        : gross <= 45_000_000 ? 7_500_000 + (gross - 15_000_000) * 0.15
-          : gross <= 100_000_000 ? 12_000_000 + (gross - 45_000_000) * 0.05
-            : 14_750_000 + (gross - 100_000_000) * 0.02;
-  return Math.min(Math.floor(amount), 20_000_000, gross);
-}
-
 /** 소득세법 제47조 제2항: 근무지가 둘 이상이면 주된 근무지 급여에서 먼저 뺀다. 급여가 가장 큰 곳을 주된 근무지로 본다. */
 export function splitWageDeduction(gross: number[]): number[] {
   let left = wageDeduction(gross.reduce((sum, value) => sum + value, 0));
@@ -333,16 +324,6 @@ export function splitWageDeduction(gross: number[]): number[] {
   return costs;
 }
 
-/** 소득세법 제59조 */
-export function wageCredit(tax: number, gross: number): number {
-  const credit = tax <= 1_300_000 ? tax * 55 / 100 : 715_000 + (tax - 1_300_000) * 30 / 100;
-  const cap =
-    gross <= 33_000_000 ? 740_000
-      : gross <= 70_000_000 ? Math.max(660_000, 740_000 - (gross - 33_000_000) * 0.008)
-        : gross <= 120_000_000 ? Math.max(500_000, 660_000 - (gross - 70_000_000) / 2)
-          : Math.max(200_000, 500_000 - (gross - 120_000_000) / 2);
-  return Math.floor(Math.min(credit, cap));
-}
 
 export interface CardUsage {
   card: number;

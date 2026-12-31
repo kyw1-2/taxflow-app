@@ -22,6 +22,10 @@ const MONEY: { key: keyof Answers; label: string }[] = [
   { key: "yellowUmbrella", label: "노란우산" }, { key: "pensionSavings", label: "연금저축" }, { key: "retirementPension", label: "IRP" },
   { key: "carriedLoss", label: "지난해까지의 손실 (이월결손금)" },
 ];
+const WAGE: { key: keyof Answers; label: string }[] = [
+  { key: "wageGross", label: "총급여" }, { key: "wageTax", label: "연말정산 결정세액" }, { key: "wagePension", label: "급여에서 뗀 국민연금" },
+  { key: "wageHealth", label: "급여에서 뗀 건강보험 (장기요양 포함)" }, { key: "wageEmployment", label: "급여에서 뗀 고용보험" },
+];
 const LIVING: { key: keyof Answers; label: string }[] = [
   { key: "rentPaid", label: "사는 집 월세 (무주택)" }, { key: "medicalSelf", label: "의료비 · 본인, 65세 이상, 장애인" }, { key: "medicalFamily", label: "의료비 · 그 밖의 가족" },
   { key: "educationChild", label: "교육비 · 고등학생까지" }, { key: "educationUniv", label: "교육비 · 대학생과 본인" },
@@ -106,6 +110,13 @@ function BusinessSettings() {
             onSave={value => act("PATCH", "/api/answers", { vatPrepaid: toNumber(value) })} />}
           {simple && answers.simpleVatPaid != null && <Field label="실제 낸 부가세 중 장부에 없는 금액" money value={comma(answers.simpleVatPaid)}
             onSave={value => act("PATCH", "/api/answers", { simpleVatPaid: toNumber(value) })} />}
+        </div>
+      </section>
+      <section className="card">
+        <h2>직장 월급</h2>
+        <p className="note">직장도 다녔다면 사업소득과 합쳐 신고해요. 근로소득 원천징수영수증을 올리면 채워져요.</p>
+        <div className="grid" key={periodLabel(period)}>
+          {WAGE.slice(0, answers.wageGross ? undefined : 1).map(({ key, label }) => <Field key={key} id={key} label={label} money value={answers[key] == null ? "" : comma(answers[key] as number)} onSave={(value) => act("PATCH", "/api/answers", { [key]: toNumber(value) })} />)}
         </div>
       </section>
       {period.year <= 2029 && <section className="card">
