@@ -190,3 +190,17 @@ it("상가 임대인에게만 임대료를 깎아 준 공제를 알린다", () =
   expect(find(book, "rent-cut")!.hint).toBe("깎아 준 100만원에 70만원");
   expect(find(book, "loss-back")).toBeUndefined();
 });
+
+it("올해 처음 복식부기 대상이 되면 6월 말까지 사업용 계좌를 신고하라고 가장 먼저 알린다", () => {
+  const book = business(400_000_000); // 2026년 매출. 업종 기준은 3억원이다.
+  Object.assign(book.profile, { bizType: "도매 및 소매업", bizItem: "의류", openDate: "2020-01-01" });
+  const list = (today: string) => buildSavings(book, today);
+  expect(bookkeepingDuty(book, 2027).kind).toBe("double");
+  expect(list("2027-02-01")[0]).toMatchObject({ id: "business-account", deadline: "2027-06-30", title: "6월 30일까지 사업용 계좌 신고하기" });
+  expect(list("2027-07-01").some(item => item.id === "business-account")).toBe(false);
+  expect(list("2026-05-01").some(item => item.id === "business-account")).toBe(false);
+  // 그 전해에도 대상이었다면 이미 신고했을 때다.
+  book.entries.push(entry(400_000_000, { id: "y25", direction: "sale", account: "sales", date: "2025-05-01" }));
+  expect(list("2027-02-01").some(item => item.id === "business-account")).toBe(false);
+  expect(list("2026-05-01")[0]!.id).toBe("business-account");
+});

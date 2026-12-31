@@ -4,7 +4,7 @@ import { letsProperty } from "./rent";
 import { bookkeepingDuty, simpleRateOffer } from "./bookkeeping";
 import { simpleVat, industries, needsConsumerAnswer, sector } from "./annual";
 import { ACCOUNTS, isMeal } from "./accounts";
-import type { Answers, Book, Entry } from "./model";
+import { type Answers, type Book, type Entry, filingDay } from "./model";
 import { payReport } from "./filings";
 import { inPeriod, inYear, learnedKey } from "./ledger";
 import { short, won } from "./parse";
@@ -142,6 +142,8 @@ export function buildQuestions(book: Book): Question[] {
 
 const wait = (days: number) => (days < 0 ? "지난 기한" : days === 0 ? "오늘까지" : `${days}일 남음`);
 
+/** 놓치면 가산세가 붙는 일 */
+const FINED = new Set(["pay-report", "business-account"]);
 // 농어촌특별세법 제2조·제5조①1. 비과세 목록(제4조, 시행령 제4조⑦)에 없는 조특법 공제에 붙는다.
 const RURAL = "줄어든 세금의 20%는 농어촌특별세로 내요.";
 /** 조특법 제128조②: 기한 후 신고에는 제6조·제7조·제96조의3이 없다. */
@@ -248,6 +250,24 @@ export function buildSavings(book: Book, today: string): Saving[] {
         "급여에서 뗀 소득세는 다음 달 10일까지 내요. 반기 납부를 승인받았으면 1월과 7월 10일이에요."],
       basis: [basis(INCOME, yearly ? "제164조" : "제164조의3"), basis(INCOME, "제81조의11"), basis(INCOME, "제128조")],
       deadline: report.due,
+    });
+  }
+
+  // 소득세법 제160조의5③: 복식부기 의무자가 된 해의 6월 말까지. 전문직은 가게를 연 다음 해다.
+  const now = Number(today.slice(0, 4)), accountDue = filingDay(`${now}-06-30`);
+  if (today <= accountDue && !profile.closeDate && bookkeepingDuty(book, now).kind === "double"
+    && (bookkeepingDuty(book, now - 1).kind !== "double" || profile.openDate.startsWith(`${now - 1}-`))) {
+    list.push({
+      id: "business-account",
+      title: `${Number(accountDue.slice(5, 7))}월 ${Number(accountDue.slice(8))}일까지 사업용 계좌 신고하기`,
+      why: `${now}년부터 복식부기 대상이에요. 신고하지 않으면 거래한 돈의 0.2% 이상이 가산세로 붙고, 창업·중소기업 감면도 받지 못해요.`,
+      amount: null,
+      state: "todo",
+      action: { type: "guide" },
+      steps: ["홈택스에서 '사업용계좌'를 찾아 가게에서 쓰는 통장을 신고하세요. 이미 신고했다면 넘어가도 돼요.",
+        "물건값과 급여, 임대료는 그 통장으로 주고받으세요. 다른 통장을 쓰면 그 금액의 0.2%가 가산세예요."],
+      basis: [basis(INCOME, "제160조의5"), basis(INCOME, "제81조의8"), basis(SPECIAL, "제128조")],
+      deadline: accountDue,
     });
   }
 
@@ -587,7 +607,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
   return list
     .filter((item) => item.amount === null || item.amount > 0)
     // 기한을 넘기면 가산세가 붙는 일이 먼저다.
-    .sort((a, b) => order[a.state] - order[b.state] || Number(b.id === "pay-report") - Number(a.id === "pay-report") || (b.amount ?? 1) - (a.amount ?? 1));
+    .sort((a, b) => order[a.state] - order[b.state] || Number(FINED.has(b.id)) - Number(FINED.has(a.id)) || (b.amount ?? 1) - (a.amount ?? 1));
 }
 
 /** 영수증이 적은 작은 가게는 장부보다 단순경비율 신고가 쌀 수 있다. 두 방법을 모두 셈해 더 적을 때만 권한다. */
