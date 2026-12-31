@@ -239,6 +239,9 @@ it("867 미확인 전송·사업자번호·세무서·우편번호 누락과 다
   expect((await invoicePost({lateIds:["a"]})).statusCode).toBe(422);
   b.entries[0]!.merchantNo="";save(b);
   expect((await invoicePost()).statusCode).toBe(422);
+  // 등록증에 적힌 세무서 이름이 있으면 코드를 묻지 않는다.
+  b.profile.taxOffice="북대전세무서";save(b);
+  expect((await app.inject({method:"GET",url:invoiceURL})).json().missing.map((m:{key:string})=>m.key)).not.toContain("office");
   save(invoices(),"personal");
   expect((await invoicePost()).statusCode).toBe(409);
 });

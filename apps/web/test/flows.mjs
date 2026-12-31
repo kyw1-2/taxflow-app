@@ -1560,3 +1560,54 @@ export async function answerUndo({ page, base, seed, api }) {
   await page.getByRole("button", { name: "모든 거래 보기" }).click();
   await page.locator(".month").first().waitFor();
 }
+
+/** 면세사업자: 신고 파일과 계산서 합계표를 한 번에 받고, 1인 미디어는 채널 칸만 더 적는다. */
+export async function exemptFile({ page, base, state, seed, today, look }) {
+  const book = state.business;
+  const row = (id, direction, evidence, total, more) => ({ id, docIds: [], date: "2026-05-10", direction, merchant: "가상" + id, total, supply: total, vat: 0,
+    evidence, account: direction === "sale" ? "sales" : "goods", use: "business", reason: "", ...more });
+  book.period = { year: 2026, half: 2 };
+  Object.assign(book, { docs: [], pastVat: {}, pastAnswers: {} });
+  Object.assign(book.answers, { taxpayerChanged: false });
+  Object.assign(book.profile, { name: "가상서점", owner: "김가상", bizNo: "0009000001", openDate: "2024-01-01", birth: "1985-01-01", phone: "0212345678", taxOffice: "",
+    address: "가상로 1", bizType: "소매업", bizItem: "서적", industryCode: "523111", taxpayer: "exempt" });
+  book.entries = [row("책방", "sale", "invoice", 1_200_000, { electronic: true, merchantNo: "0009100008" }), row("손님", "sale", "card", 3_300_000),
+    row("출판", "purchase", "invoice", 700_000, { electronic: true, merchantNo: "0009200005" }), row("출판", "purchase", "invoice", 90_000, { id: "종이", electronic: false, merchantNo: "0009200005" })];
+  const got = [];
+  page.on("download", file => got.push(file.suggestedFilename()));
+  const open = async () => {
+    await seed();
+    await page.goto(`${base}/forms/exempt-status`);
+    await page.getByText("신고 파일로 받기").click();
+  };
+  await open();
+  const panel = page.locator("details.efile");
+  if (today < "2027-01-01" || today > "2027-02-10") return void await panel.locator(".note").first().waitFor();
+  await page.getByLabel("대표자 주민등록번호").fill("8501011000000");
+  await page.getByLabel("홈택스 아이디").fill("sample1");
+  await page.getByLabel(/^계산서 합계표/).selectOption("02");
+  await page.getByLabel("사업장 우편번호").fill("12345");
+  await page.getByLabel("관할 세무서").selectOption({ label: "북대전세무서" });
+  await page.getByLabel(/^전자계산서 전송/).selectOption("late");
+  await page.getByRole("button", { name: /05\.10 가상출판/ }).click();
+  await look("exempt-file", panel);
+  await page.getByRole("button", { name: "파일 받기" }).click();
+  await page.getByText("신고 파일과 계산서 합계표를 받았어요").waitFor();
+  assert.deepEqual(got.map(name => name.replace(/^\d{8}/, "")).sort(), ["C102400.01", "H0009000.001"]);
+
+  Object.assign(book.profile, { bizType: "서비스", bizItem: "1인 미디어", industryCode: "940306" });
+  book.entries = [row("플랫폼", "sale", "none", 1_200_000)];
+  got.length = 0;
+  await open();
+  await page.getByLabel("대표자 주민등록번호").fill("8501011000000");
+  await page.getByLabel("홈택스 아이디").fill("sample1");
+  await page.getByLabel("채널 이름").fill("모의채널");
+  await page.getByLabel("채널 주소").fill("https://example.invalid/a");
+  await page.getByLabel("플랫폼").selectOption({ label: "유튜브" });
+  await page.getByLabel("채널을 만든 날").fill("2024-03-15");
+  await page.getByLabel(/^뗀 세금/).fill("0");
+  await look("exempt-channel", panel);
+  await page.getByRole("button", { name: "파일 받기" }).click();
+  await page.getByText("신고 파일을 받았어요").waitFor();
+  assert.equal(got.length, 1);
+}

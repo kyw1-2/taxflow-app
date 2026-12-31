@@ -1,4 +1,4 @@
-import { annualEvidence, annualRange, businessForms, exemptStatus, inYear, isRealDate, needsCheck, type Book } from "@taxflow/tax-core";
+import { annualEvidence, annualRange, businessForms, exemptStatus, inYear, isRealDate, needsCheck, taxOfficeCode, type Book } from "@taxflow/tax-core";
 import { z } from "zod";
 import { encodeKsc, isBizNo } from "./efile-income";
 import { EfileError } from "./efile";
@@ -250,7 +250,7 @@ export function invoiceFiling(book:Book, input:z.infer<typeof invoiceInput>={}, 
   const stop=(reason:string|null)=>({view:view(reason),file:null});
   if(p.taxpayer!=="exempt" || year!==2026) return stop("2026년 귀속 면세 개인사업자 장부에서만 만들 수 있어요.");
   if(today<=range.end || today>range.due) return stop("2027년 1월 1일부터 2월 10일까지 만들 수 있어요.");
-  const no=digits(p.bizNo), id=digits(input.ownerIdNo), office=input.office ?? p.taxOffice?.trim() ?? "";
+  const no=digits(p.bizNo), id=digits(input.ownerIdNo), office=input.office ?? taxOfficeCode(p.taxOffice);
   if(!isBizNo(no)||!/^(80|89|9\d)$/.test(no.slice(3,5))) missing.push({key:"bizNo",label:"면세 개인사업자 등록번호"});
   if(!validBirth(id,year,p.birth)) missing.push({key:"ownerIdNo",label:"대표자 주민·외국인등록번호"});
   if(!/^\d{3}$/.test(office)||office==="000") missing.push({key:"office",label:"관할 세무서 코드 3자리"});
