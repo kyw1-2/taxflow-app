@@ -38,7 +38,7 @@ export function Tenants() {
             <Field label="호 (있으면)" value={row.unit} onSave={unit => edit(row, { unit: unit.trim().slice(0, 10) })} />
             <Field label="면적 (㎡)" placeholder="예: 85.5 또는 25평" value={row.area} onSave={area => edit(row, { area: areaOf(area) })} />
             <Field label="보증금" money placeholder="없으면 0" value={row.deposit === null ? "" : comma(row.deposit)} onSave={value => edit(row, { deposit: toNumber(value) })} />
-            <Field label="월세 (부가세 빼고)" money placeholder="한 달 금액" value={row.rent === null ? "" : comma(row.rent)} onSave={value => edit(row, { rent: toNumber(value) })} />
+            <Field label={book.profile.taxpayer === "general" ? "월세 (부가세 빼고)" : "월세 (부가세 포함)"} money placeholder="한 달 금액" value={row.rent === null ? "" : comma(row.rent)} onSave={value => edit(row, { rent: toNumber(value) })} />
           </div>
           <details className="more" open={!!(row.from || row.to)}>
             <summary>이 기간에 들어오거나 나갔어요</summary>

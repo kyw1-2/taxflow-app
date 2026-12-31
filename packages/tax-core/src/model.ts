@@ -244,7 +244,7 @@ export interface Tenant {
   /** 제곱미터 */
   area: string;
   deposit: number | null;
-  /** 부가세를 뺀 월세 */
+  /** 월세. 일반과세자는 부가세를 빼고, 간이과세자는 넣은 금액 */
   rent: number | null;
   /** 과세기간 도중에 들어오거나 나갔을 때만 */
   from?: string;

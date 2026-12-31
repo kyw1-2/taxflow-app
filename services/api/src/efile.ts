@@ -94,7 +94,7 @@ export function efileBlock(book: Book, today = todayKst()): string | null {
   const due = [form.due, book.vatFilingDates?.[key] ?? ""].sort().at(-1)!;
   if (today > due) return `신고 기한(${day(due)})이 지났어요. 기한후신고는 가산세를 계산해야 해서 홈택스에서 직접 해 주세요.`;
   // 다른 칸을 다 채운 뒤에 거절하지 않게 먼저 알린다.
-  const extra = general && ownStatement(digits(profile.industryCode));
+  const statement = ownStatement(digits(profile.industryCode)), extra = (general || statement === RENT_STATEMENT) && statement;
   if (extra === RENT_STATEMENT && letsProperty(book)) {
     const lets = lettings(book, book.period);
     if (!lets.length) return "세입자마다 층·면적·보증금을 적는 명세서가 필요해요. 설정의 세입자에 적어 주세요.";
@@ -208,6 +208,10 @@ export function efileInput(book: Book, settings: Settings, today: string) {
   const base = { taxpayer, written_on: today, ...(needsPremises(code) && settings.premises && hasSales(book) ? { premises: settings.premises } : {}) };
   const tables = { ...some("tax_invoices", Object.keys(buyInvoices), () => buyInvoices) };
 
+  const rentals = letsProperty(book) ? { rentals: { address: fit(profile.address, 70), units: lettings(book, period).map(t => ({
+    floor: t.floor, ...(t.unit ? { unit: fit(t.unit, 10) } : {}), area_m2: t.area, tenant: fit(t.name, 30), tenant_no: t.no,
+    ...(t.from ? { moved_in: t.from } : {}), ...(t.to ? { moved_out: t.to } : {}), deposit: t.deposit ?? 0, monthly_rent: t.rent ?? 0, rent: t.received })) } } : {};
+
   if (!general) {
     const vat = simpleVat(book);
     const blocked = buys.filter(entry => entry.evidence === "tax_invoice" && !eligiblePurchase(entry, book).ok);
@@ -217,10 +221,12 @@ export function efileInput(book: Book, settings: Settings, today: string) {
         ...base, taxpayer_type: "simplified", period: { year: period.year, ...opened, preliminary_filed: false },
         sales: {
           by_industry: [{ business_type: fit(profile.bizType, 30), business_item: fit(profile.bizItem, 50), industry_code: code, value_added_rate: Number(vat.rate),
-            tax_invoices_gross: vat.invoice, card_cash_gross: vat.slips, other_gross: vat.total - vat.invoice - vat.slips }],
+            tax_invoices_gross: vat.invoice, card_cash_gross: vat.slips, other_gross: vat.total - vat.invoice - vat.slips,
+            ...(vat.depositInterest ? { excluded_from_income: vat.depositInterest } : {}) }],
           ...some("tax_invoices", Object.keys(saleInvoices), () => saleInvoices),
           ...(vat.slips ? { card_cash: { gross: slips } } : {}),
         },
+        ...rentals,
         purchases: { ...tables, ...some("cards", Object.keys(cards), () => cards), ...some("non_deductible", blocked, () => ({ supply, tax })) },
         credits: { ...(vat.filingCredit ? { efiling: true } : {}), ...(vat.issueCredit ? { card_sales: vat.issueCredit } : {}) },
         ...(vat.prepaid ? { prepaid: { preliminary_notice: vat.prepaid } } : {}),
@@ -257,9 +263,7 @@ export function efileInput(book: Book, settings: Settings, today: string) {
         // 장부로 소득세를 신고하면 보증금 이자는 수입금액에 들어가지 않는다.
         ...(vat.depositInterest ? { excluded_from_income: vat.depositInterest } : {}),
       },
-      ...(letsProperty(book) ? { rentals: { address: fit(profile.address, 70), units: lettings(book, book.period).map(t => ({
-        floor: t.floor, ...(t.unit ? { unit: fit(t.unit, 10) } : {}), area_m2: t.area, tenant: fit(t.name, 30), tenant_no: t.no,
-        ...(t.from ? { moved_in: t.from } : {}), ...(t.to ? { moved_out: t.to } : {}), deposit: t.deposit ?? 0, monthly_rent: t.rent ?? 0, rent: t.received })) } } : {}),
+      ...rentals,
       purchases: {
         ...tables,
         ...some("fixed_assets", invoiceAssets, () => ({ other: sumOf(invoiceAssets) })),

@@ -1,3 +1,4 @@
+import { depositInterest } from "./rent";
 import { inYear } from "./ledger";
 import { needsCheck, SALES_INCLUDED } from "./sales";
 import { appliedOf, filingDay, type Book, type Entry } from "./model";
@@ -108,7 +109,8 @@ export function simpleVat(book: Book) {
   const sales = rows.filter(e => e.direction === "sale");
   const invoiced = sales.filter(e => e.evidence === "tax_invoice");
   const slips = sales.filter(slip);
-  const total = gross(sales);
+  const interest = depositInterest(book, book.period);
+  const total = gross(sales) + interest.supply;
   const purchases = gross(rows.filter(e => eligiblePurchase(e, book).ok));
   if (sales.some(e => e.evidence === "invoice") || invoiced.some(e => !e.vat || e.vatMissing))
     blocked.push("면세나 영세율로 판 매출이 있어요. 과세 매출과 나눠야 해서 아직 셈하지 않았어요.");
@@ -120,6 +122,8 @@ export function simpleVat(book: Book) {
     blocked.push("부가세를 안 내도 되는지 알려면 개업일이 필요해요.");
   const review: string[] = [];
   if (book.entries.some(e => e.date.startsWith(year + "-") && needsCheck(e))) review.push("확인 중인 거래는 합계에서 뺐어요.");
+  if (interest.ask) review.push(interest.ask);
+  if (interest.supply) notes.push(`매출에는 세입자 보증금의 이자 ${interest.supply.toLocaleString("ko-KR")}원이 들어 있어요.`);
   if (invoiced.some(e => e.electronic)) notes.push("전자세금계산서를 보내서 받는 공제는 넣지 않았어요. 기한 안에 보냈다면 (20)에 직접 적어 주세요.");
   const prepaid = book.answers.vatPrepaid ?? 0;
   const notice = book.docs.some(d => appliedOf(d).some(a => a.key === "vatPrepaid" && !a.half && a.year === year));
@@ -149,7 +153,7 @@ export function simpleVat(book: Book) {
   const credits = Math.min(output, purchaseCredit + filingCredit + issueCredit);
   const payable = blocked.length ? null : (exempt ? 0 : output - credits) - prepaid;
   if (payable !== null && exempt) notes.push(`매출이 적어 낼 부가세가 없어요. 신고는 해야 해요.${prepaid || book.answers.vatPrepaid == null ? " 7월에 낸 부가세가 있으면 돌려받아요." : ""}`);
-  return { rate, total, notice, invoice: gross(invoiced), slips: gross(slips), issued, output, purchases, purchaseCredit, filingCredit,
+  return { rate, total, depositInterest: interest.supply, notice, invoice: gross(invoiced), slips: gross(slips), issued, output, purchases, purchaseCredit, filingCredit,
     consumerNeeded, issueCredit, credits, prepaid, exempt, payable, notes, review: [...blocked, ...review] };
 }
 

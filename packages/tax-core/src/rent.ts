@@ -1,5 +1,5 @@
-import { type Book, type Period, type Tenant, periodRange } from "./model";
-import { inPeriod } from "./ledger";
+import { type Book, type Entry, type Period, type Tenant, periodRange } from "./model";
+import { annualRange } from "./annual";
 import { isIncluded } from "./sales";
 
 /** 상가 임대업. 주택 임대는 면세라 과세유형이 다르다. */
@@ -10,14 +10,21 @@ export const letsProperty = ({ profile }: Pick<Book, "profile">) =>
 const DEPOSIT_RATE: Record<number, number> = { 2026: 31 };
 const DAY = 86_400_000;
 
-const invoicesOf = (book: Book, period: Period) => book.entries.filter(e =>
-  e.direction === "sale" && e.evidence === "tax_invoice" && !e.check && !isIncluded(e) && inPeriod(e, period));
+const general = (book: Book) => book.profile.taxpayer === "general";
+/** 일반과세자는 반년, 간이과세자는 한 해(개업한 해는 개업일부터) */
+const rangeOf = (book: Book, period: Period) => general(book) ? periodRange(period) : annualRange(book);
+const invoicesOf = (book: Book, period: Period) => {
+  const { start, end } = rangeOf(book, period);
+  return book.entries.filter(e => e.direction === "sale" && e.evidence === "tax_invoice" && !e.check && !isIncluded(e) && e.date >= start && e.date <= end);
+};
+/** 간이과세자는 시행령 제111조①에 따라 공급가액을 공급대가로 읽는다. */
+const amountOf = (book: Book, e: Entry) => general(book) ? e.supply : e.total;
 
 export interface Let extends Tenant { interest: number; /** 이 기간의 월세 */ received: number }
 
 /** 이 기간에 있던 세입자마다 보증금 이자(시행령 제65조①)와 받은 월세. 월세는 세금계산서를 따르고, 없으면 적은 월세 × 달수로 본다. */
 export function lettings(book: Book, period: Period): Let[] {
-  const { start, end } = periodRange(period), rate = DEPOSIT_RATE[period.year] ?? 0;
+  const { start, end } = rangeOf(book, period), rate = DEPOSIT_RATE[period.year] ?? 0;
   const here = (book.tenants ?? []).filter(t => (t.from ?? start) <= end && (t.to ?? end) >= start);
   const invoices = invoicesOf(book, period);
   const rows = here.map(t => {
@@ -31,7 +38,7 @@ export function lettings(book: Book, period: Period): Let[] {
   // 한 사람이 여러 칸을 빌리면 세금계산서 합계를 적은 월세의 비율로 나눈다.
   for (const no of new Set(rows.map(row => row.no).filter(Boolean))) {
     const own = rows.filter(row => row.no === no), sum = own.reduce((n, row) => n + row.received, 0);
-    const billed = invoices.filter(e => (e.merchantNo ?? "").replace(/\D/g, "") === no).reduce((n, e) => n + e.supply, 0);
+    const billed = invoices.filter(e => (e.merchantNo ?? "").replace(/\D/g, "") === no).reduce((n, e) => n + amountOf(book, e), 0);
     if (billed <= 0) continue;
     let left = billed;
     own.forEach((row, i) => { row.received = i === own.length - 1 ? left : Math.floor(sum ? billed * row.received / sum : billed / own.length); left -= row.received; });
@@ -44,7 +51,7 @@ export function suggestedTenants(book: Book, period: Period): Tenant[] {
   const known = new Set((book.tenants ?? []).map(t => t.no)), found = new Map<string, Tenant>();
   for (const e of invoicesOf(book, period)) {
     const no = (e.merchantNo ?? "").replace(/\D/g, "");
-    if (no.length === 10 && !known.has(no)) found.set(no, { id: no, name: e.merchant.slice(0, 30), no, floor: "", unit: "", area: "", deposit: null, rent: e.supply });
+    if (no.length === 10 && !known.has(no)) found.set(no, { id: no, name: e.merchant.slice(0, 30), no, floor: "", unit: "", area: "", deposit: null, rent: amountOf(book, e) });
   }
   return [...found.values()];
 }

@@ -417,6 +417,26 @@ it("상가 임대인은 세입자의 보증금 이자를 매출에 더하고 임
   await build(moved);
 });
 
+it("간이과세 임대인도 보증금 이자와 임대 명세서를 넣는다", async () => {
+  const landlord = (tenants: Book["tenants"]) => demo(next => {
+    Object.assign(next.profile, { taxpayer: "simplified", industryCode: "701201", bizType: "부동산업", bizItem: "비주거용 건물 임대업", openDate: "2020-01-01" });
+    Object.assign(next.answers, { consumerFacing: false, vatPrepaid: 0 });
+    next.entries = [];
+    for (const month of ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12"])
+      buy(next, { direction: "sale", account: "sales", evidence: "etc", date: `2026-${month}-10`, supply: 1_000_000, vat: 100_000, total: 1_100_000 });
+    next.tenants = tenants;
+  });
+  const tenant = { id: "t1", name: "합성상사", no: "1208147521", floor: "1", unit: "", area: "85.5", deposit: 100_000_000, rent: 1_100_000 };
+  const later = "2027-01-10";
+  expect(efile.efileBlock(landlord([]), later)).toContain("설정의 세입자에");
+  expect(simpleVat(landlord([])).review.some(line => line.startsWith("세입자에게 받은 보증금"))).toBe(true);
+  const book = landlord([tenant]);
+  // 1억원 × 3.1% × 365일 ÷ 365일
+  expect(simpleVat(book)).toMatchObject({ depositInterest: 3_100_000, total: 13_200_000 + 3_100_000 });
+  const rows = read((await build(book)).path);
+  expect(rows.find(row => row.record === "I103600.17")!.fields).toMatchObject({ 임대료수입보증금이자합계: 3_100_000, 임대료수입월세등합계: 13_200_000 });
+});
+
 it("따로 쓰는 명세서가 필요한 업종은 처음부터 무엇을 쓸지 알린다", async () => {
   expect(efile.efileBlock(demo(next => { next.profile.industryCode = "702001"; next.profile.phone = ""; }), today)).toContain("현금매출명세서를 함께 내야");
   const listed = JSON.parse(execFileSync("python3", ["-I", "-B", "-c", `import json,sys

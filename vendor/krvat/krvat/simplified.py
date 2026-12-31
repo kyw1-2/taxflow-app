@@ -68,6 +68,7 @@ SIMPLIFIED_SCHEMA = {
         "prepaid": obj({"preliminary_notice": {**WON, "description": "예정부과(고지)세액"}}),
         "refund_account": P["refund_account"],
         "premises": P["premises"],
+        "rentals": P["rentals"],
     }, ("taxpayer_type", "taxpayer", "period", "written_on")),
 }
 
@@ -101,7 +102,7 @@ class Simplified(Filing):
         self.card = sales.get("card_cash")
         self.issued = sum(self.card["gross"].values()) if self.card else 0
         self.card_net = self.issued - (self.card or {}).get("invoiced_gross", 0)
-        common = {k: data[k] for k in ("taxpayer", "written_on", "premises", "exempt_sales", "refund_account") if k in data}
+        common = {k: data[k] for k in ("taxpayer", "written_on", "premises", "exempt_sales", "refund_account", "rentals") if k in data}
         super().__init__({
             **common, "period": {"year": year, "half": 2, "stage": "final", "start": data["period"].get("start", f"{year}-01-01")},
             "sales": {**({"tax_invoices": sales["tax_invoices"]} if "tax_invoices" in sales else {}),
@@ -126,9 +127,13 @@ class Simplified(Filing):
         self.card_sales()
         self.card_purchases()
         self.tax_invoices(s_inv, b_inv)
+        self.rentals()
         if self.errors:
             raise KrvatError(self.errors)
         return self.records
+
+    def other_sales(self):
+        return sum(r.get("other_gross", 0) for r in self.rows)
 
     def refuse(self, s_inv):
         """간이과세자 신고가 아니거나, 설명서만으로 만들 수 없는 신고를 막는다."""

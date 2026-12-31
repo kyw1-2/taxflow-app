@@ -115,7 +115,7 @@ function BusinessSettings() {
             onSave={value => act("PATCH", "/api/answers", { simpleVatPaid: toNumber(value) })} />}
         </div>
       </section>
-      {general && letsProperty({ profile }) && <Tenants />}
+      {profile.taxpayer !== "exempt" && letsProperty({ profile }) && <Tenants />}
       <section className="card">
         <h2>직장 월급</h2>
         <p className="note">직장도 다녔다면 사업소득과 합쳐 신고해요. 근로소득 원천징수영수증을 올리면 채워져요.</p>

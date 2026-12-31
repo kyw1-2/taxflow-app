@@ -700,6 +700,9 @@ class Filing:
         self.add("I104000.17", 자료구분="17", 서식코드="I104000", **{(ZERO_VAT_ACT | ZERO_OTHER_ACT)[k]: v for k, v in laws.items()},
                  부가세법에따른합계=a, 조특법및그밖의법률에따른합계=b, 영세율적용공급실적총합계=a + b)
 
+    def other_sales(self):
+        return self.sales.get("other", {}).get("supply", 0)
+
     def rentals(self):
         r = self.d.get("rentals")
         if not r:
@@ -736,8 +739,8 @@ class Filing:
                          "임대료보증금이자금액": interest, "임대료수입월세금액": u["rent"], "종사업자일련번호": "0000",
                          "임대차내역변경일자": digits(u.get("changed_on", ""))})
         interest = sum(x["임대료보증금이자금액"] for x in rows)
-        if interest > self.sales.get("other", {}).get("supply", 0):
-            self.err("DEEMED_RENT_MISSING", "간주임대료가 기타 매출에 들어 있지 않습니다.", "$.sales.other", got=self.sales.get("other", {}).get("supply", 0),
+        if interest > self.other_sales():
+            self.err("DEEMED_RENT_MISSING", "간주임대료가 기타 매출에 들어 있지 않습니다.", "$.sales", got=self.other_sales(),
                      expected=f"{interest} 이상", fix=f"보증금 이자 {won(interest)}을 sales.other.supply 에, 그 10%를 tax 에 더하세요.")
         same = {"서식코드": "I103600", "일련번호구분": "000001"}
         self.add("I103600.17", 자료구분="17", **same, 부동산소재지=r["address"], 임대계약내용보증금합계=sum(x["임대계약보증금"] for x in rows),
