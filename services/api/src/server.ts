@@ -245,7 +245,7 @@ export async function buildServer(): Promise<FastifyInstance> {
         const name = part.filename;
         const buffer = await part.toBuffer();
         if (part.file.truncated || buffer.length > FILE_BYTES) {
-          results.push({ docId: null, name, status: "failed", message: "파일 하나는 25MB까지 올릴 수 있어요." });
+          results.push({ docId: null, name, status: "failed", reason: "unreadable", message: "파일 하나는 25MB까지 올릴 수 있어요." });
           continue;
         }
         const zip = /\.zip$/i.test(name);

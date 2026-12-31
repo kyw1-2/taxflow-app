@@ -506,7 +506,7 @@ export function sniff(buffer: Buffer, name: string): string {
 
 async function decode(buffer: Buffer, name: string, passwords: string[]): Promise<ReadResult> {
   const ext = sniff(buffer, name);
-  if (buffer.length === 0) throw new ReadError("빈 파일이에요.");
+  if (buffer.length === 0) throw new ReadError("빈 파일이에요. 다시 내려받아 올려 주세요.");
   if (ext === "pdf") return readPdf(buffer,passwords);
   if (IMAGE_EXT.includes(ext)) {
     checkImage(buffer,ext);

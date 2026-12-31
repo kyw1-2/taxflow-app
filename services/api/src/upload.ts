@@ -40,8 +40,8 @@ export interface UploadResult {
   name: string;
   status: Doc["status"] | "same";
   message: string;
-  /** 암호가 걸려 못 읽었다. 화면이 암호를 물어 같은 파일을 다시 보낸다. */
-  reason?: "password";
+  /** password: 화면이 암호를 물어 같은 파일을 다시 보낸다. unreadable: 읽어 봤지만 못 쓰는 파일이라 다시 보내도 같다. */
+  reason?: "password" | "unreadable";
 }
 
 export const MAX_DOCS = 2_000;
@@ -147,7 +147,7 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
   }
   const tables = checked ?? transactionTables(read, name, workspace.mode === "personal" ? "" : business.profile.bizNo);
   if (tables.length === 0) {
-    return failure("거래일과 금액이 있는 카드 이용내역, 통장 거래내역이나 결제수단별 부가세 신고 자료를 엑셀로 받아 올려 주세요.");
+    return failure(`거래일과 금액을 찾지 못했어요. ${workspace.mode === "personal" ? "카드 이용내역이나 통장 거래내역" : "카드 이용내역, 통장 거래내역이나 부가세 신고 자료"} 엑셀을 올려 주세요.`);
   }
   const issue = [...new Set(tables.flatMap(t => t.issue ? [t.issue] : []))].join(" ");
   if (issue && !tables.some(t => t.rows.length)) return failure(issue);
@@ -249,13 +249,14 @@ async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode, 
 
   const docId = randomUUID();
   let read: ReadResult | null = null;
-  let problem = "";
+  let problem = "", unexpected = false;
   try {
     read = await readDocument(file.buffer, name, { owner: (visitor ?? "local") + "/" + mode, passwords: [...passwords] });
   } catch (error) {
     if (error instanceof BusyError) return { docId:null,name,status:"failed",message:error.message };
     if (error instanceof PasswordError) return { docId: null, name, status: "failed", reason:"password",
       message: file.password ? "암호가 맞지 않아요" : "파일 암호를 입력해 주세요." };
+    unexpected = !(error instanceof ReadError);
     problem = error instanceof ReadError ? error.message : "파일을 읽는 중에 문제가 생겼어요. 다시 올려 주세요.";
   }
   const tableOnly = file.source === "seller" || file.source === "card";
@@ -329,7 +330,7 @@ async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode, 
   if (saved === null) return { docId: null, name, status: "same", message: "이미 올린 파일이에요." };
   if (saved === "changed") return changed;
   if (saved === "full") return full;
-  return { docId: saved.id, name, status: saved.status, message: saved.message };
+  return { docId: saved.id, name, status: saved.status, message: saved.message, ...(saved.status === "failed" && !unexpected ? { reason: "unreadable" as const } : {}) };
 }
 
 /** 파일 하나를 넣는다. ZIP이면 안의 파일을 하나씩 넣는다. */

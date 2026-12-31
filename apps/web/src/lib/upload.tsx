@@ -9,8 +9,8 @@ export interface UploadResult {
   name: string;
   status: "done" | "check" | "failed" | "same";
   message: string;
-  /** 암호가 걸려 못 읽었다. 같은 파일을 form의 password와 함께 다시 보내면 된다. */
-  reason?: "password";
+  /** password: 같은 파일을 form의 password와 함께 다시 보내면 된다. unreadable: 다시 보내도 똑같이 못 읽는다. */
+  reason?: "password" | "unreadable";
 }
 export interface UploadReport {
   mode: Box["mode"];
@@ -135,7 +135,8 @@ export function UploadProvider({ children }: { children: ReactNode }) {
         return row.status === "same" && row.docId && old?.docId === row.docId && (old.status === "done" || old.status === "check") ? old : row;
       }) : incoming;
       results.push(...rows);
-      if (rows.some(r => r.status === "failed" || r.reason === "password")) failures.set(file, rows);
+      // 다시 보내도 못 읽는 파일은 이번 결과에서만 알린다. 올린 파일 목록에는 남아 있다.
+      if (rows.some(r => (r.status === "failed" && r.reason !== "unreadable") || r.reason === "password")) failures.set(file, rows);
     };
     try {
       let connected = true;

@@ -53,6 +53,15 @@ it("같은 파일에서 삭제한 줄만 복구", async () => {
   expect((await upload(file)).json().results[0].status).toBe("same");
 });
 
+it.each(["business","personal"] as const)("읽었지만 쓸 수 없는 파일은 이유를 말하고 다시 보내라고 하지 않는다 (%s)", async kind => {
+  await mode(kind);
+  const [memo, empty] = (await upload("제목,내용\n회의,점심", Buffer.alloc(0))).json().results;
+  expect(memo).toMatchObject({ status: "failed", reason: "unreadable" });
+  expect(memo.message).toContain("거래일과 금액을 찾지 못했어요");
+  expect(memo.message.includes("부가세")).toBe(kind === "business");
+  expect(empty).toMatchObject({ status: "failed", reason: "unreadable", message: "빈 파일이에요. 다시 내려받아 올려 주세요." });
+});
+
 it("25MB 초과 파일 앞뒤 모두 처리", async () => {
   await mode("business");
   const response = await upload(header+"2025-06-01,앞,11000,001234",Buffer.alloc(25*1024*1024+1),header+"2025-06-02,뒤,22000,005678");

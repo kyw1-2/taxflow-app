@@ -74,7 +74,7 @@ export function UploadReportCard() {
   // 파일별 중복 안내 대신 묶음 전체에서 한 번만 알린다. 읽지 못한 줄 등 다른 안내는 남긴다.
   const messageOf = (item: UploadResult) => included.length
     ? item.message.replace(/ · 다른 매출 자료와 겹친 \d+건은 한 번만 셈했어요/g, "") : item.message;
-  const bad = results.filter((item) => item.status === "failed" && !item.reason);
+  const bad = results.filter((item) => item.status === "failed" && item.reason !== "password");
   const locked = results.filter(item => item.reason === "password" && !report.hometax?.includes(item));
   const downloaded = report.hometax?.filter(item => item.reason === "password") ?? [];
   const review = new Map<string, string[]>();
