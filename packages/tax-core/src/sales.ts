@@ -222,6 +222,19 @@ export function salesTable(rows: Cell[][], fileName: string): TableResult | null
     const dateFields = h.filter(s => dates.test(s));
     if (repeated(h, [...layout, "주문번호", "StoreID", ...dateFields])) return result(source, [], guide);
     const columns = layout.map(s => h.indexOf(s));
+    const gross = layout === smart ? h.indexOf("총매출금액") : -1;
+    let receipts = -1;
+    if (layout === smart) {
+      const lower = rows[i + 1]?.map(clean) ?? [];
+      const parts = ["소득공제", "지출증빙", "발행제외"];
+      if (repeated(h, ["총매출금액"])) return result(source, [], guide);
+      if (parts.some(part => lower.includes(part))) {
+        receipts = h.indexOf("현금영수증");
+        if (repeated(lower, parts) || !parts.every((part, k) => lower[receipts + k] === part) ||
+          h[receipts + 1] || h[receipts + 2]) return result(source, [], guide);
+        i++;
+      }
+    }
     const preferred = layout === eats ? "매출인식시점" : layout === smart ? "세금신고기준일" : undefined;
     const day = preferred && h.includes(preferred) ? h.indexOf(preferred) : dateFields.length === 1 ? h.indexOf(dateFields[0]!) : -1;
     if (day < 0 && (dateFields.length || columns.includes(0) || ["주문번호", "StoreID"].includes(h[0]!))) return result(source, [], guide);
@@ -238,14 +251,25 @@ export function salesTable(rows: Cell[][], fileName: string): TableResult | null
         if (columns.some(k => parseWon(r[k]) !== null)) invalid = true;
         continue;
       }
-      const values = columns.map(k => clean(r[k]) ? parseWon(r[k]) : 0);
+      const amount = (k: number) => clean(r[k]) ? parseWon(r[k]) : 0;
+      const values = columns.map(amount);
       if (values.includes(null)) { invalid = true; continue; }
+      if (receipts >= 0) {
+        const proof = amount(receipts + 1);
+        // 스마트스토어 FAQ 3773: 발행 제외는 자체 발행과 비대상을 구분할 수 없다.
+        if (proof === null || amount(receipts + 2) !== 0 || !Number.isSafeInteger(values[3]! + proof)) {
+          invalid = true;
+          continue;
+        }
+        values[3] = values[3]! + proof;
+      }
       const [a, b, c, d, e, f] = values as [number, number, number, number, number, number];
       if (layout === eats) {
         const amounts = [a - Math.abs(d), b - Math.abs(e), c - Math.abs(f)];
         split(data, period, { source, order: clean(r[order]) || undefined, store: clean(r[store]) || undefined }, amounts,
           a < 0 || b < 0 || c < 0 ? "판매와 환불의 부호를 확인해 주세요." : undefined);
       } else if (layout === smart) {
+        if (gross >= 0 && parseWon(r[gross]) !== a + b) { invalid = true; continue; }
         const check = a + b !== c + d + e ? "과세·면세 합계와 결제수단 합계가 달라요." : a && b ? "과세와 면세를 결제수단별로 나눠 확인해 주세요." : undefined;
         if (check && !c && !d && !e) invalid = true;
         split(data, period, { source, tax: b ? "exempt" : "taxable" }, [c, d, e], check);
