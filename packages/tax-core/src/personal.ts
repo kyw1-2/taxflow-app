@@ -351,9 +351,11 @@ export interface CardDeduction {
 export function cardDeduction(usage: CardUsage, gross: number, children: number, year = 2026): CardDeduction {
   if (year < 2026) children = 0;
   const low = gross <= 70_000_000;
-  // 문화체육 우대는 총급여 7천만원 이하만. 넘으면 신용카드 사용분으로 본다.
-  const culture = low ? usage.culture : 0;
-  const credit = usage.card + (low ? 0 : usage.culture);
+  // 제22152호 부칙 제68조: 2027년 사용분부터 교통은 일반 결제, 문화체육은 급여 제한 없음.
+  const revised = year >= 2027;
+  const culture = revised || low ? usage.culture : 0;
+  const preferred = usage.market + (revised ? 0 : usage.transit);
+  const credit = usage.card + (revised ? usage.transit : low ? 0 : usage.culture);
   const direct = usage.debit + usage.cash;
   const threshold = Math.floor(gross * 0.25);
   const total = usage.card + usage.debit + usage.cash + usage.culture + usage.market + usage.transit;
@@ -362,13 +364,13 @@ export function cardDeduction(usage: CardUsage, gross: number, children: number,
     : 2_500_000 + Math.min(children, 2) * 250_000;
   if (total <= threshold) return { usage, total, threshold, deduction: 0, limit };
   // 1/100원 단위로 문턱과 추가한도까지 계산한 뒤 원 단위로 한 번만 버린다.
-  const special = (usage.market + usage.transit) * 40 + culture * 30;
+  const special = preferred * 40 + culture * 30;
   const mid = direct + culture;
   const possible = Math.max(0, credit - threshold) * 15
     + Math.max(0, mid - Math.max(0, threshold - credit)) * 30
-    + Math.max(0, usage.market + usage.transit - Math.max(0, threshold - credit - mid)) * 40;
+    + Math.max(0, preferred - Math.max(0, threshold - credit - mid)) * 40;
   const main = Math.min(possible, limit * 100);
-  const extraCap = low ? 3_000_000 : 2_000_000;
+  const extraCap = revised ? (low ? 2_000_000 : 1_000_000) : (low ? 3_000_000 : 2_000_000);
   const extra = Math.min(possible - main, special, extraCap * 100);
   return { usage, total, threshold, deduction: Math.floor((main + extra) / 100), limit };
 }
@@ -727,7 +729,8 @@ export function itemStatus(item: DeductItem, book: PersonalBook, index?: ReturnT
   const { categories, payments } = index ?? bundleIndex(book);
   const has = item.category === "usage"
     ? payments.has(item.pay) || (item.sportsCandidate && categories.has("culture") && item.date >= SPORTS_START)
-    : categories.has(item.category) || (item.category === "medicalSelf" && categories.has("medicalFamily")) ||
+    : categories.has(item.category) || (book.year >= 2027 && item.category === "transit" && payments.has(item.pay)) ||
+      (item.category === "medicalSelf" && categories.has("medicalFamily")) ||
       (item.category === "medicalFamily" && categories.has("medicalSelf"));
   if (has) return { ok: false, why: "같은 항목의 간소화 자료가 있어 중복 방지를 위해 뺐어요." };
   if (item.sportsCandidate && item.category === "culture") return { ok: true, why: "직접 선택한 문화체육 사용분이에요. 지정 사업자와 시설이용분을 확인해 주세요." };
@@ -861,9 +864,13 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
       if (item.date.startsWith(String(year)) && sportsTooEarly(item)) reviewReasons.add(status.why);
       continue;
     }
-    if (item.sportsCandidate && item.date >= SPORTS_START && item.category === "usage" && gross <= 70_000_000) reviewReasons.add(sportsReview);
+    if (item.sportsCandidate && item.date >= SPORTS_START && item.category === "usage" && (year >= 2027 || gross <= 70_000_000)) reviewReasons.add(sportsReview);
     sums[item.category] = (sums[item.category] ?? 0) + item.amount;
-    if (item.category === "culture" && gross > 70_000_000) {
+    if (item.category === "transit" && year >= 2027) {
+      if (!item.pay || (item.source === "hometax" && item.pay === "card" && !item.payConfirmed))
+        reviewReasons.add("대중교통 결제수단을 확인할 수 없어 일반 신용카드로 추정했어요.");
+      usage[item.pay ?? "card"] += item.amount;
+    } else if (item.category === "culture" && year < 2027 && gross > 70_000_000) {
       // 고소득자는 문화체육 우대 없이 원래 결제수단의 공제율로 계산한다.
       if (unconfirmedCulture(item)) reviewReasons.add("문화체육 합계의 결제수단을 확인할 수 없어 일반 신용카드로 추정했어요.");
       usage[item.pay ?? "card"] += item.amount;
@@ -1179,7 +1186,7 @@ export function personalSavings(book: PersonalBook, today: string): Saving[] {
       push({
         id: "card-switch", title: "지금부터는 체크카드·현금영수증으로", why: "연봉 25%를 이미 넘겼어요. 체크카드는 30%, 신용카드는 15%만 공제돼요. 금액은 100만원을 체크카드로 쓴 경우예요.",
         amount: gain(addItem("usage", 1_000_000, "debit")), state: "todo", action: { type: "guide" },
-        steps: ["카드로 낼 일이 남았다면 체크카드나 현금영수증을 쓰세요.", "전통시장과 대중교통은 40%라 더 좋아요."],
+        steps: ["카드로 낼 일이 남았다면 체크카드나 현금영수증을 쓰세요.", year >= 2027 ? "전통시장은 40%, 대중교통은 결제수단별 공제율을 적용해요." : "전통시장과 대중교통은 40%라 더 좋아요."],
         basis: law(basis(SPECIAL, "제126조의2")), deadline: yearEnd,
       });
     }
