@@ -184,3 +184,70 @@ it("한글로 적을 성명과 소재지는 외국 문자를 임의로 바꾸지
   expect(r.rawPayload.toString("ascii",406,426)).toBe("test@example.invalid");
   expect(r.rawPayload.subarray(198,202)).toEqual(Buffer.from("b0a1b3aa","hex"));
 });
+
+const invoiceURL=url+"/invoices";
+const invoicePost=(over={})=>app.inject({method:"POST",url:invoiceURL,payload:{
+  ownerIdNo:input.ownerIdNo,office:"123",postalCode:"12345",lateIds:["late"],...over,
+}});
+function invoices(){
+  const b=sample();
+  Object.assign(b.profile,{address:"가상길",phone:"02-000-0000"});
+  const row=(id:string,n:number,sale:boolean,electronic:boolean): Entry=>({
+    ...line("invoice",n,sale?"sale":"purchase",electronic),id,merchantNo:sale?"000-91-00008":"000-92-00005",
+  });
+  b.entries=[row("a",10,true,false),row("b",-30,true,false),row("c",55,true,true),
+    row("late",90,false,true),row("e",300,false,true),row("f",10,false,false),line("tax_invoice",88,"purchase",true)];
+  return b;
+}
+it("867 매출·매입 한 파일, 감액과 지연 전송은 명세에, 기한 내 전자는 E에만",async()=>{
+  const b=invoices();save(b);
+  const r=await invoicePost();
+  expect(r.statusCode).toBe(200);
+  expect(r.headers["content-disposition"]).toContain("H0009000.001");
+  expect(r.headers["cache-control"]).toBe("no-store");
+  execFileSync("python3",["-I","-B","-c",`
+import sys
+a,b,c,d,e,p,q,r,end=sys.stdin.buffer.read().split(b"\\r\\n")
+assert end==b"" and all(len(x)==230 for x in (a,b,c,d,e,p,q,r))
+def k(s,n):return s.encode("euc_kr").ljust(n)
+no=b"0009000001"
+who=k("가상서점",40)
+name=k("가나",30)
+place=k("12345",10)+k("가상길",70)
+assert a==b"A123202702103      "+no+who+b"0101013"+b"0"*6+name+place+k("02-000-0000",15)+b"00001101"+b" "*15
+assert b==b"B123000001"+no+who+name+place+b" "*60
+period=b"2026202603032026123120270210"
+sale=b"1722123000001"+no
+buy=b"1822123000001"+no
+neg=b"0000010000021"+b"00000000000020"
+pos=b"0000010000010"+b"00000000000055"
+assert c==b"C"+sale+period+neg*2+b"0"*27+b" "*97
+assert d==b"D"+sale+b"0009100008"+k("합성",40)+b"00002100000000000020"+b" "*136
+assert e==b"E"+sale+period+pos*2+b"0"*27+b" "*97
+assert p==b"C"+buy+period+b"0000010000020"+b"00000000000100"+b" "*151
+assert q==b"D"+buy+b"0009200005"+k("합성",40)+b"00002000000000000100"+b" "*136
+assert r==b"E"+buy+period+b"0000010000010"+b"00000000000300"+b" "*151
+`],{input:r.rawPayload});
+  const forms=businessForms(b);
+  expect(forms.find(f=>f.id==="exempt-sales")?.result?.amount).toBe(35);
+  expect(forms.find(f=>f.id==="exempt-purchases")?.result?.amount).toBe(400);
+});
+it("867 미확인 전송·사업자번호·세무서·우편번호 누락과 다른 장부는 차단",async()=>{
+  const b=invoices();save(b);
+  const missing=(await app.inject({method:"GET",url:invoiceURL})).json();
+  expect(missing.missing.map((m:{key:string})=>m.key)).toEqual(expect.arrayContaining(["ownerIdNo","office","postalCode","lateIds"]));
+  expect((await invoicePost({lateIds:["a"]})).statusCode).toBe(422);
+  b.entries[0]!.merchantNo="";save(b);
+  expect((await invoicePost()).statusCode).toBe(422);
+  save(invoices(),"personal");
+  expect((await invoicePost()).statusCode).toBe(409);
+});
+it("867 전자 매입만 있을 때는 매출과 D 없이 매입 C·E",async()=>{
+  const b=invoices();b.entries=b.entries.filter(e=>e.id==="e");save(b);
+  const r=await invoicePost({lateIds:[]});
+  expect(r.statusCode).toBe(200);
+  const rows=r.rawPayload.toString("latin1").split("\r\n");
+  expect(rows.map(x=>x.slice(0,1))).toEqual(["A","B","C","E",""]);
+  expect(rows[2]!.slice(52,79)).toBe("0".repeat(27));
+  expect(rows[3]!.slice(52,79)).toBe("0000010000010"+"00000000000300");
+});

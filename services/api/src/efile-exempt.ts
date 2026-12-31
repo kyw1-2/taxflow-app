@@ -205,3 +205,93 @@ export function exemptFiling(book: Book, input: z.infer<typeof exemptInput> = {}
     throw error;
   }
 }
+
+// 자료실 867 제4장, 1282 Ⅳ.2. 사업장현황신고 본표와 별개인 전산매체 H 파일.
+export const invoiceInput = exemptInput.pick({ownerIdNo:true}).extend({
+  office:z.string().trim().max(3).optional(), postalCode:z.string().trim().max(10).optional(),
+  lateIds:z.array(z.string().min(1).max(128)).max(50000).optional(),
+}).strict();
+
+export function invoiceFiling(book:Book, input:z.infer<typeof invoiceInput>={}, today=todayKst()) {
+  const p=book.profile, year=book.period.year, range=annualRange(book);
+  const missing:{key:string;label:string}[]=[];
+  const electronicIds:string[]=[];
+  const view=(block:string|null)=>({year,due:range.due,missing,block,electronicIds,
+    notes:["매출·매입 계산서만 한 파일에 담아요. 세금계산서와 사업장현황신고서는 별도예요. 개인정보가 있어 안전하게 보관하세요."]});
+  const stop=(reason:string|null)=>({view:view(reason),file:null});
+  if(p.taxpayer!=="exempt" || year!==2026) return stop("2026년 귀속 면세 개인사업자 장부에서만 만들 수 있어요.");
+  if(today<=range.end || today>range.due) return stop("2027년 1월 1일부터 2월 10일까지 만들 수 있어요.");
+  const no=digits(p.bizNo), id=digits(input.ownerIdNo), office=input.office ?? p.taxOffice?.trim() ?? "";
+  if(!isBizNo(no)||!/^(80|89|9\d)$/.test(no.slice(3,5))) missing.push({key:"bizNo",label:"면세 개인사업자 등록번호"});
+  if(!validBirth(id,year,p.birth)) missing.push({key:"ownerIdNo",label:"대표자 주민·외국인등록번호"});
+  if(!/^\d{3}$/.test(office)||office==="000") missing.push({key:"office",label:"관할 세무서 코드 3자리"});
+  if(!/^(?:\d{5}|\d{10})$/.test(input.postalCode??"")) missing.push({key:"postalCode",label:"우편번호 5자리 또는 법정동코드 10자리"});
+  for(const [key,label] of [["name","상호"],["owner","대표자명"],["address","사업장 주소"]] as const)
+    if(!p[key]?.trim()) missing.push({key,label});
+  const tel=[p.phone,p.mobile].map(v=>digits(v?.replace(/[()]/g,""))).map(n=>
+    /^(02|0\d{2})(\d{3,4})(\d{4})$/.exec(n)?.slice(1).join("-") ?? (/^\d{8}$/.test(n)?n.slice(0,4)+"-"+n.slice(4):"")).find(Boolean);
+  if(!tel) missing.push({key:"phone",label:"연락 가능한 전화번호"});
+  if(!z.iso.date().safeParse(p.openDate).success) missing.push({key:"openDate",label:"개업일"});
+  const rows=book.entries.filter(e=>annualEvidence(e,book)==="invoice" && e.use!=="personal" && (e.dateMissing||e.date.startsWith(year+"-")));
+  if(!rows.length) return stop("이 해에 발행하거나 받은 면세 계산서가 없어요.");
+  if(rows.some(e=>e.check||e.dateMissing||e.use==="ask"||e.electronic===undefined||!z.iso.date().safeParse(e.date).success))
+    return stop("계산서의 날짜·업무용 여부와 전자·종이 구분을 확인해 주세요.");
+  if(rows.some(e=>e.vat!==0||e.total!==e.supply||!Number.isSafeInteger(e.supply)))
+    return stop("면세 계산서의 공급가액과 합계가 맞는지 확인해 주세요.");
+  if(rows.some(e=>!isBizNo(digits(e.merchantNo))||digits(e.merchantNo)===no))
+    return stop("거래처 사업자등록번호를 확인해 주세요. 주민등록번호 발행분은 홈택스에서 작성해 주세요.");
+  if(new Set(rows.map(e=>e.id)).size!==rows.length) return stop("계산서 거래가 중복돼요. 장부를 확인해 주세요.");
+  for(const e of rows) if(e.electronic) electronicIds.push(e.id);
+  const electronic=new Set(electronicIds), late=new Set(input.lateIds);
+  if(electronic.size && !input.lateIds) missing.push({key:"lateIds",label:"2027년 1월 11일까지 국세청에 전송되지 않은 전자계산서"});
+  if([...late].some(key=>!electronic.has(key))) return stop("전자계산서 목록이 달라요. 다시 확인해 주세요.");
+  if(missing.length || !tel || !input.postalCode) return stop(null);
+  if(rows.some(e=>e.date<range.start || e.date>range.end)||book.answers.taxpayerChanged)
+    return stop("사업 기간과 과세 유형을 확인해 주세요.");
+  const stamp=compact(today);
+  const signed=(amount:bigint)=>Buffer.concat([ascii(amount<0n?"1":"0"),money(Number(amount<0n?-amount:amount),14)]);
+  try {
+    const name=field("상호",p.name,40), owner=field("대표자명",p.owner,30);
+    const address=Buffer.concat([field("우편번호",input.postalCode,10),field("사업장 주소",p.address,70)]);
+    const records=[
+      Buffer.concat([ascii("A"+office+stamp+"3      "+no),name,ascii(id),owner,address,field("전화번호",tel,15),ascii("00001101"),blank(15)]),
+      Buffer.concat([ascii("B"+office+"000001"+no),name,owner,address,blank(60)]),
+    ];
+    const forms=businessForms(book);
+    for(const direction of ["sale","purchase"] as const) {
+      const sales=direction==="sale", code=(sales?"17":"18")+"22"+office;
+      const group=rows.filter(e=>e.direction===direction);
+      if(!group.length) continue;
+      const period=ascii(year+compact(range.start)+compact(range.end)+stamp);
+      let sum=0n;
+      for(const kind of ["C","E"] as const) {
+        const parties=new Map<string,{name:string;count:number;amount:bigint}>();
+        let count=0, amount=0n;
+        for(const e of group) {
+          if((e.electronic && !late.has(e.id))!==(kind==="E")) continue;
+          const key=digits(e.merchantNo);
+          const party=parties.get(key)??{name:e.merchant.trim(),count:0,amount:0n};
+          if(kind==="C" && (!party.name||party.name!==e.merchant.trim())) return stop("계산서의 거래처 상호를 확인해 주세요.");
+          party.count++;party.amount+=BigInt(e.supply);parties.set(key,party);
+          count++;amount+=BigInt(e.supply);
+        }
+        sum+=amount;
+        const totals=Buffer.concat([money(parties.size,6),money(count,6),signed(amount)]);
+        records.push(Buffer.concat([ascii(kind+code+"000001"+no),period,totals,
+          ...(sales?[totals,money(0,27),blank(97)]:[blank(151)])]));
+        if(kind==="C") {
+          let seq=0;
+          for(const [key,party] of parties) records.push(Buffer.concat([ascii("D"+code),money(++seq,6),ascii(no+key),
+            field("거래처 상호",party.name,40),money(party.count,5),signed(party.amount),blank(136)]));
+        }
+      }
+      const amount=forms.find(f=>f.id===(sales?"exempt-sales":"exempt-purchases"))?.result?.amount;
+      if(amount==null || !Number.isSafeInteger(amount) || BigInt(amount)!==sum) return stop("신고서와 계산서 합계가 달라요.");
+    }
+    if(records.some(row=>row.length!==230)) return stop("계산서 파일 길이를 확인해 주세요.");
+    return {view:view(null),file:{filename:"H"+no.slice(0,7)+"."+no.slice(7),bytes:Buffer.concat(records.flatMap(r=>[r,ascii("\r\n")]))}};
+  } catch(error) {
+    if(error instanceof EfileError) return stop(error.message);
+    throw error;
+  }
+}
