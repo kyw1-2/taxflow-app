@@ -1468,7 +1468,7 @@ export async function smooth({ page, base, state, seed, today, api, look }) {
   await seed();
   await page.goto(base);
   await page.getByRole("heading", { name: "어떤 일을 하세요?" }).waitFor();
-  await page.getByRole("button", { name: "9개 더 보기" }).click();
+  await page.getByRole("button", { name: "33개 더 보기" }).click();
   await look("jobs");
   await page.getByRole("button", { name: "보험설계사" }).click();
   await page.getByText(/3,600만원 이상/).waitFor();
