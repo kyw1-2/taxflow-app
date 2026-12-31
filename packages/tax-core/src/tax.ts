@@ -130,11 +130,13 @@ export const consumerReview = `${creditHeld} 손님이 주로 소비자인지 �
  */
 export function consumerTrade(book: Book): boolean {
   const { bizType, bizItem, industryCode } = book.profile;
-  if (/도매|제조|중개/.test(bizItem)) return false;
+  const [type, item] = [bizType, bizItem].map(name => name.replace(/[\sㆍ·,]/g, "").replace(/음식료품/g, "")) as [string, string];
+  if (/도매|제조|중개|산업용|세탁물/.test(item)) return false;
   if (["525101", "525102", "552101", "522071", "551002", "551007"].includes(industryCode)) return true;
-  // '도매 및 소매업', '도소매'는 표준산업분류의 큰 이름이라 업태에 있으면 종목으로 가린다. '음식료품'은 음식점이 아니다.
-  const text = `${/도매|도소매/.test(bizType) ? "" : bizType}/${bizItem}`.replace(/[\sㆍ·,]/g, "").replace(/음식료품/g, "");
-  return /소매|음식|한식점|제과점|(?<!스터디|키즈|만화|보드게임|애견|고양이|PC|피씨)카페|커피전문점|숙박|미용|이용업|세탁|목욕|욕탕/.test(text);
+  if (/소매/.test(item)) return true;
+  // 만들거나 도매로 파는 곳은 종목이 '음식점용 가구', '미용기구'여도 소비자 상대가 아니다. '도매 및 소매업'도 종목으로 가린다.
+  if (/도매|도소매|제조|건설/.test(type) || /^([0-4]|51)/.test(industryCode)) return false;
+  return /소매|음식|한식점|제과점|(?<!스터디|키즈|만화|보드게임|애견|고양이|PC|피씨)카페|커피전문점|숙박|미용|이용업|세탁|목욕|욕탕/.test(`${type}/${item}`);
 }
 
 function issueCredit(book: Book, slips: Entry[], limit: number, review: string[], notes: string[] = []): Money2 {
