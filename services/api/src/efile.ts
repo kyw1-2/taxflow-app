@@ -92,6 +92,9 @@ export function efileBlock(book: Book, today = todayKst()): string | null {
   const key = `${book.period.year}-${general ? book.period.half : "simplified"}`;
   const due = [form.due, book.vatFilingDates?.[key] ?? ""].sort().at(-1)!;
   if (today > due) return `신고 기한(${day(due)})이 지났어요. 기한후신고는 가산세를 계산해야 해서 홈택스에서 직접 해 주세요.`;
+  // 다른 칸을 다 채운 뒤에 거절하지 않게 먼저 알린다.
+  const extra = general && ownStatement(digits(profile.industryCode));
+  if (extra) return `이 업종은 ${extra}를 함께 내야 해서 신고 파일을 만들 수 없어요. 홈택스 부가세 신고 화면에서 그 명세서를 쓰고, 나머지는 아래 숫자를 옮겨 적어 주세요.`;
   const rows = book.entries.filter(entry => entry.date >= start && entry.date <= end && entry.use !== "personal" && !isIncluded(entry));
   // HEAD 17·18은 공란 허용. 세금계산서 표지와 계산서 제출자 레코드에만 별도 요건이 있다.
   const taxTable = rows.some(e => e.evidence === "tax_invoice");
@@ -336,6 +339,14 @@ export async function efileView(book: Book) {
 export function efileStamp(filename: string, book: object, settings: object, bytes: Buffer) {
   return createHash("sha256").update(JSON.stringify([filename, book, settings])).update(bytes).digest("hex");
 }
+
+/** 장부에 없는 내용(세입자·현금 손님)을 적는 명세서가 꼭 필요한 업종. 목록은 vendor/krvat의 checks.py와 같다. */
+const CASH_STATEMENT = new Set(`
+  702001 741101 741104 741107 741110 741201 741202 741203 741204 741401 742101 742105 742106 742202
+  749904 749906 851101 851102 851103 851113 851114 851211 851212 851219 852000 921505 930901`.trim().split(/\s+/));
+export const ownStatement = (code: string) =>
+  (code >= "701101" && code <= "701700") || code === "921404" ? "부동산임대공급가액명세서"
+    : CASH_STATEMENT.has(code) || (code >= "851201" && code <= "851209") ? "현금매출명세서" : "";
 
 export async function buildEfile(book: Book, today = todayKst()) {
   const block = efileBlock(book, today);

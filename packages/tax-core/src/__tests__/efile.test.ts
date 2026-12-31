@@ -402,6 +402,17 @@ it("부동산 임대업이면 보증금 이자를 매출에 더해야 한다고 
   expect(calculateVat(book2).lines["4"]!.supply).toBe(before);
 });
 
+it("따로 쓰는 명세서가 필요한 업종은 처음부터 무엇을 쓸지 알린다", async () => {
+  expect(efile.efileBlock(demo(next => { next.profile.industryCode = "702001"; next.profile.phone = ""; }), today)).toContain("현금매출명세서를 함께 내야");
+  expect(efile.efileBlock(demo(next => { next.profile.industryCode = "701201"; }), today)).toContain("부동산임대공급가액명세서를 함께 내야");
+  const listed = JSON.parse(execFileSync("python3", ["-I", "-B", "-c", `import json,sys
+sys.path.insert(0, "vendor/krvat")
+from krvat.checks import is_rental, needs_cash_sales
+print(json.dumps([c for c in (f"{n:06d}" for n in range(1000000)) if is_rental(c) or needs_cash_sales(c)]))`], { encoding: "utf8", maxBuffer: 1 << 24 })) as string[];
+  const ours = Array.from({ length: 1_000_000 }, (_, n) => String(n).padStart(6, "0")).filter(code => efile.ownStatement(code));
+  expect(ours).toEqual(listed);
+}, 20_000);
+
 it("아직 넣지 못한 공제가 있으면 파일을 만들지 않는다", async () => {
   await expect(build(demo(book => { book.answers.consumerFacing = null; }))).rejects.toThrow("아직 확인할 내용이 있어요");
   await expect(build(demo(book => { book.vatFilingDates = { "2026-2": "2026-12-31" }; }))).rejects.toThrow("아직 확인할 내용이 있어요");
