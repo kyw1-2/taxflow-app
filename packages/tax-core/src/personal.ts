@@ -833,7 +833,8 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const freelanceExpense = simpleOk ? simpleExpense(freelance, answers.freelanceCode) : 0;
   const freelanceIncome = freelance - freelanceExpense;
   const income = wageIncome + freelanceIncome;
-  const filing = combined || (!gross && (answers.job === "freelancer" || answers.job === "both")) ? "income_tax" : "year_end";
+  // 3.3% 수입도 있다고 했으면 금액을 적기 전에도 5월 신고다. 0원이라고 답하면 연말정산으로 끝난다.
+  const filing = combined || (answers.job === "both" && answers.freelanceNet == null) || (!gross && (answers.job === "freelancer" || answers.job === "both")) ? "income_tax" : "year_end";
 
   const sums: Partial<Record<DeductCategory, number>> = {};
   const usage: CardUsage = { card: 0, debit: 0, cash: 0, culture: 0, market: 0, transit: 0 };

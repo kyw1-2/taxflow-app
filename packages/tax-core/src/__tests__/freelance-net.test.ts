@@ -49,6 +49,14 @@ it("월급 자료를 올려도 3.3% 수입이 있다는 답은 남는다", () =>
   }
 });
 
+it("둘 다라고 답하면 금액을 적기 전에도 5월 신고로 안내한다", () => {
+  const b = book("both", null);
+  b.answers.gross = 30_000_000;
+  expect(calculatePersonal(b).filing).toBe("income_tax");
+  b.answers.freelanceNet = 0;
+  expect(calculatePersonal(b).filing).toBe("year_end");
+});
+
 it("어림한 수입으로는 인쇄할 신고서를 만들지 않는다", () => {
   expect(personalForms(book("freelancer", 9_670_000)).map(f => [f.id, f.estimateOnly])).toEqual([["income-simple", true]]);
 });
