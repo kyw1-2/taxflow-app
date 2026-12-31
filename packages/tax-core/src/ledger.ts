@@ -2,10 +2,11 @@ import { PAYROLL } from "./bank";
 import { isIncluded, isSalesReport, PAID_BANK, PAID_INVOICE, reconcileSales, SALES_OVERLAP } from "./sales";
 import { ACCOUNTS, HOUSEHOLD, classify, isVatExcludedMerchant } from "./accounts";
 import { FOREIGN_RECEIPT } from "./extract";
-import type { Extraction } from "./extract";
+import type { BundleCategory, Extraction } from "./extract";
 import type { AccountCode, Book, Doc, DocField, Entry, Evidence, Period, Profile, Use } from "./model";
-import { filingDay, DOC_LABEL, updateProfile, vatKey, defaultPeriod, periodOf, periodRange, selectPeriod } from "./model";
+import { appliedOf, EMPTY_ANSWERS, filingDay, DOC_LABEL, updateProfile, vatKey, defaultPeriod, periodOf, periodRange, selectPeriod } from "./model";
 import { merchantKey, won } from "./parse";
+import { POSTNATAL_CAP } from "./rates";
 import { approvalKey, reconcileCards, REFUND_CHECK, sameCard, type TableRow } from "./table";
 
 let counter = 0;
@@ -484,6 +485,46 @@ const field = (label: string, value: string | undefined): DocField[] => (value ?
 export const donationKind = (text: string): Entry["donation"] =>
   /정당|후원회|선거관리/.test(text) ? "political" : /고향사랑/.test(text) ? "hometown" : undefined;
 
+/** 종합소득세에 쓰는 간소화 항목. 의료비부터는 성실사업자만 공제받아 그렇다고 답했을 때만 계산된다. */
+const BUNDLE_ANSWERS: [keyof Book["answers"], string, (of: (category: BundleCategory) => number) => number][] = [
+  ["nationalPension", "국민연금", of => of("publicPension")],
+  ["healthInsurance", "건강보험료", of => of("healthInsurance")],
+  ["yellowUmbrella", "노란우산", of => of("yellowUmbrella")],
+  ["pensionSavings", "연금저축", of => of("pensionSavings")],
+  ["retirementPension", "IRP", of => of("retirementPension")],
+  ["rentPaid", "월세", of => of("rent")],
+  ["medicalSelf", "본인 의료비", of => Math.max(0, of("medical") + of("glasses") - of("medicalRefund"))],
+  ["medicalFamily", "가족 의료비", of => Math.max(0, of("medicalFamily") + Math.min(of("postnatal"), POSTNATAL_CAP) - Math.max(0, of("medicalRefund") - of("medical") - of("glasses")))],
+  ["educationChild", "자녀 교육비", of => of("education")],
+  ["educationUniv", "대학 교육비", of => of("educationUniv")],
+];
+
+/** 간소화 자료는 장부의 신고 연도가 달라도 그 자료의 해에 넣는다. 이미 적은 금액은 바꾸지 않는다. */
+function ingestBundle(book: Book, found: Extraction): Ingested {
+  const label = DOC_LABEL[found.type], year = found.taxYear, bundle = found.bundle ?? [];
+  if (found.check || !bundle.length) return failed(found, found.check ?? "간소화 자료인데 항목을 읽지 못했어요. 홈택스에서 받은 PDF 그대로 올려 주세요.");
+  if (!year || year < 2000 || year > 2099) return failed(found, "간소화 자료의 귀속연도를 확인할 수 없어 반영하지 않았어요. 원본을 확인해 주세요.");
+  if (bundle.some(({ amount }) => !Number.isSafeInteger(amount) || amount < 0 || amount > 1e12)) return failed(found, "간소화 금액을 확인할 수 없어 반영하지 않았어요. 원본을 확인해 주세요.");
+  const of = (category: BundleCategory) => bundle.find(item => item.category === category)?.amount ?? 0;
+  const rows = BUNDLE_ANSWERS.map(([key, name, read]) => ({ key, name, amount: read(of) })).filter(row => row.amount > 0);
+  if (!rows.length) return failed(found, `${label}에 종합소득세에 쓰는 항목이 없어요. 직장인 연말정산이면 위에서 '개인'으로 바꿔서 올려 주세요.`);
+  const answers = year === book.period.year ? book.answers : ((book.pastAnswers ??= {})[year] ??= { ...EMPTY_ANSWERS });
+  const added = rows.filter(row => answers[row.key] == null), kept = rows.filter(row => answers[row.key] != null && answers[row.key] !== row.amount);
+  if (!added.length) return failed(found, `${rows.map(row => row.name).join(", ")}이 이미 있어 덮어쓰지 않았어요. 원본과 합계를 확인해 주세요.`);
+  Object.assign(answers, Object.fromEntries(added.map(row => [row.key, row.amount])));
+  const given = of("donation") + of("political") + of("hometown");
+  return {
+    doc: {
+      type: found.type, status: "done", entryCount: 0, duplicateCount: 0,
+      message: [`${year}년 종합소득세에 쓸 ${added.length}가지를 넣었어요.`, kept.length ? `${kept.map(row => row.name).join(", ")}은 적어 둔 금액을 그대로 뒀어요.` : "",
+        given ? `기부금 ${won(given)}은 기부금 영수증을 올리면 들어가요.` : ""].filter(Boolean).join(" "),
+      fields: added.map(row => ({ label: row.name, value: won(row.amount) })),
+      applied: added.map(({ key, amount }) => ({ key, year, amount })),
+    },
+    entries: [],
+  };
+}
+
 /** 읽은 자료 한 장을 장부에 반영한다. 화면에 보여줄 한 줄 결과를 함께 돌려준다. */
 export function ingestExtraction(book: Book, found: Extraction, docId: string, today: string): Ingested {
   const label = DOC_LABEL[found.type];
@@ -531,8 +572,8 @@ export function ingestExtraction(book: Book, found: Extraction, docId: string, t
     case "vat_notice": return answer("vatPrepaid", "이미 고지된 부가세");
     case "income_notice": return answer("incomePrepaid", "중간예납 세액");
     case "unknown": return failed(found, found.check === FOREIGN_RECEIPT ? FOREIGN_RECEIPT : "세금 자료로 보이지 않아요. 글자가 또렷한 사진으로 다시 올려 주세요.");
+    case "year_end_bundle": return ingestBundle(book, found);
     case "wage_statement":
-    case "year_end_bundle":
       return failed(found, `${label}은 개인용 자료예요. 위에서 '개인'으로 바꿔서 올려 주세요.`);
     default:
   }
@@ -750,17 +791,16 @@ export function settlePeriod(book: Book, today?: string): boolean {
 
 export function changeAnswers(book: Book, patch: Partial<Book["answers"]>) {
   for (const doc of book.docs) {
-    const a = doc.applied;
-    if (!a || a.year !== book.period.year || !Object.hasOwn(patch, a.key)) continue;
-    if (a.key !== "vatPrepaid" || vatKey(book.profile.taxpayer, book.period) === a.year + "-" + (a.half ?? "simplified")) delete doc.applied;
+    const kept = appliedOf(doc).filter(a => a.year !== book.period.year || !Object.hasOwn(patch, a.key)
+      || (a.key === "vatPrepaid" && vatKey(book.profile.taxpayer, book.period) !== a.year + "-" + (a.half ?? "simplified")));
+    if (!kept.length) delete doc.applied;
+    else if (Array.isArray(doc.applied)) doc.applied = kept;
   }
   Object.assign(book.answers, patch);
 }
 
 export function removeDoc(book: Book, docId: string): void {
-  const source = book.docs.find((doc) => doc.id === docId)?.applied;
-  if (source) {
-    const { key, year, half, amount } = source;
+  for (const { key, year, half, amount } of appliedOf(book.docs.find((doc) => doc.id === docId))) {
     const answers = year === book.period.year ? book.answers : book.pastAnswers?.[year];
     const period = year + "-" + (half ?? "simplified");
     if (key === "vatPrepaid" && period !== vatKey(book.profile.taxpayer, book.period)) {

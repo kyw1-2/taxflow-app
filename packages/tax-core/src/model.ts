@@ -146,9 +146,12 @@ export interface Doc {
   unsure?: boolean;
   /** 간소화 자료에 나온 가족의 생년월일. 가족 공제 칸을 미리 채우는 데만 쓴다. */
   family?: { year: number; born: string[] };
-  /** 설정에 자동 반영한 단일 금액의 출처. 직접 수정 시 연결을 해제한다. */
-  applied?: { key: keyof Answers; year: number; half?: 1 | 2; amount: number };
+  /** 설정에 자동 반영한 금액의 출처. 직접 수정 시 연결을 해제한다. 간소화 자료는 여러 개다. */
+  applied?: Applied | Applied[];
 }
+
+export interface Applied { key: keyof Answers; year: number; half?: 1 | 2; amount: number }
+export const appliedOf = (doc?: Pick<Doc, "applied">): Applied[] => doc?.applied ? [doc.applied].flat() : [];
 
 export interface Profile {
   name: string;

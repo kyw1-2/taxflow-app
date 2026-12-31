@@ -1,6 +1,6 @@
 import { inYear } from "./ledger";
 import { needsCheck, SALES_INCLUDED } from "./sales";
-import { filingDay, type Book, type Entry } from "./model";
+import { appliedOf, filingDay, type Book, type Entry } from "./model";
 import { cardIssueRule, vatFilingCredit } from "./rates";
 import { calculateVat, consumerReview, eligiblePurchase } from "./tax";
 
@@ -119,7 +119,7 @@ export function simpleVat(book: Book) {
   if (book.entries.some(e => e.date.startsWith(year + "-") && needsCheck(e))) review.push("확인 중인 거래는 합계에서 뺐어요.");
   if (invoiced.some(e => e.electronic)) notes.push("전자세금계산서 발급 공제는 전송 기한과 공제신고서를 확인한 뒤 (20)에 적어 주세요.");
   const prepaid = book.answers.vatPrepaid ?? 0;
-  const notice = book.docs.some(d => d.applied?.key === "vatPrepaid" && !d.applied.half && d.applied.year === year);
+  const notice = book.docs.some(d => appliedOf(d).some(a => a.key === "vatPrepaid" && !a.half && a.year === year));
   if (invoiced.some(e => e.date <= year + "-06-30")) {
     notes.push("상반기 세금계산서를 발급했다면 " + filingDay(year + "-07-25") + "까지 예정신고하고 (26)에 신고세액만 넣으세요.");
     if (book.answers.vatPrepaid == null || notice)

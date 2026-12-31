@@ -10,6 +10,7 @@ import {
   incomeFilingCredit,
   PENSION_SAVINGS_CAP,
   PENSION_TOTAL_CAP,
+  POSTNATAL_CAP,
   type Basis,
   basis,
   birthCredit,
@@ -423,9 +424,6 @@ const sportsReview = "체육시설은 일반 결제로 계산했어요. 지정 �
 /** 국민참여형 국민성장펀드 소득공제 (조특법 제91조의28②, 납입증명서 별지 제60호의20 계산식) */
 export const growthFundDeduction = (paid: number) => Math.floor((Math.min(paid, 30_000_000) * 40
   + Math.max(0, Math.min(paid, 50_000_000) - 30_000_000) * 20 + Math.max(0, Math.min(paid, 70_000_000) - 50_000_000) * 10) / 100);
-
-/** 산후조리원 의료비 한도. 출산 한 번 기준이다. */
-export const POSTNATAL_CAP = 2_000_000;
 
 /** 카드로 내도 카드공제에서 빠지는 지출 (조특법 시행령 제121조의2 제6항) */
 const NOT_COUNTED = /보험료|국세|지방세|세무서|구청|시청|전기(?:요금|료)|한국전력|수도|도시가스|가스료|전화료|인터넷이용료|통신|SK텔레콤|SKT|\bKT\b|LG\s?U|관리비|하이패스|도로공사|도로통행료|상품권|면세점|자동차판매|(?:유치원|어린이집|학교|대학원|대학)\s*(?:등록금|수업료|입학금|보육비|공납금)/i;

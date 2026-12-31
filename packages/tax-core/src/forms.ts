@@ -5,7 +5,8 @@ import { inPeriod, inYear } from "./ledger";
 import { needsCheck } from "./sales";
 import type { Book, Entry } from "./model";
 import { periodLabel, periodRange } from "./model";
-import { POSTNATAL_CAP, type PersonalBook, type SettledRefund, bundleIndex, calculatePersonal, itemStatus, personalQuestions, settledRefund } from "./personal";
+import { POSTNATAL_CAP } from "./rates";
+import { type PersonalBook, type SettledRefund, bundleIndex, calculatePersonal, itemStatus, personalQuestions, settledRefund } from "./personal";
 import { won } from "./parse";
 import { calculateIncome, calculateVat, incomeDue, vatDue, vatStatus } from "./tax";
 

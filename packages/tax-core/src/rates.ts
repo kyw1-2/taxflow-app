@@ -125,3 +125,6 @@ export interface Basis {
   article: string;
 }
 export const basis = (law: string, article: string): Basis => ({ law, article });
+
+/** 산후조리원 의료비 한도. 출산 한 번 기준이다 (소득세법 시행령 제118조의5①7). */
+export const POSTNATAL_CAP = 2_000_000;

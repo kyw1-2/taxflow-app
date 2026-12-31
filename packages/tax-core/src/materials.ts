@@ -16,7 +16,7 @@ export interface Material {
   skippable: boolean;
 }
 
-import { periodRange, vatKey } from "./model";
+import { appliedOf, periodRange, vatKey } from "./model";
 import { yearPays } from "./personal";
 import { profileReady } from "./ledger";
 
@@ -37,9 +37,10 @@ function item(id: string, title: string, why: string, how: string, state: Materi
 export function businessMaterialScope(book: Book, today: string) {
   // 해가 바뀌고 부가세 기한도 지나면 남은 신고는 종합소득세라 한 해 자료가 필요하다.
   const vat = periodRange(book.period);
-  const { start, end } = book.profile.taxpayer === "general" && (today <= vat.due || Number(today.slice(0,4)) === book.period.year) ? vat :
+  const now = today <= vat.due || Number(today.slice(0,4)) === book.period.year;
+  const { start, end } = book.profile.taxpayer === "general" && now ? vat :
     { start: book.period.year + "-01-01", end: book.period.year + "-12-31" };
-  const filed = book.vatFilingDates?.[materialPeriod(book)];
+  const filed = now && book.vatFilingDates?.[materialPeriod(book)];
   const from = book.profile.openDate > start ? book.profile.openDate : start;
   if (from > today || from > end || (filed && filed <= today)) return null;
   // 확인 중인 자료는 다시 요구하지 않고, 준비 완료로도 표시하지 않는다.
@@ -107,8 +108,16 @@ export function businessMaterials(book: Book, today: string): Material[] {
       list.push(item("invoices","매입 계산서","","","done"));
     }
   }
+  // 5월 종합소득세에 쓰는 국민연금·건강보험·노란우산·연금저축이 한 파일에 있다.
+  const { year } = book.period;
+  if (today >= `${year + 1}-01-15` && today > periodRange({ year, half: 2 }).due) {
+    list.push(item("bundle","간소화 PDF","국민연금, 건강보험, 노란우산, 연금저축을 한 번에 채워요.",BUNDLE_HOW,
+      book.docs.some(d=>d.type==="year_end_bundle" && appliedOf(d).some(a=>a.year===year)) ? "done" : "maybe"));
+  }
   return visible(book,list);
 }
+
+const BUNDLE_HOW = "홈택스 → 장려금·연말정산·기부금 → 연말정산간소화에서 PDF를 받으세요.";
 
 /** 간소화 자료는 매년 1월 15일에 열리고 20일부터 확정 자료다 (국세청 보도참고자료 2026. 1. 14., 문답 11). */
 export function bundleHint(year: number, today: string): string | undefined {
@@ -144,7 +153,7 @@ export function personalMaterials(book: PersonalBook, today: string): Material[]
     const hint = bundleHint(book.year,today);
     const bundle = book.items.filter(i=>i.source==="hometax" && i.date.startsWith(String(book.year)));
     if (!bundle.some(i=>i.check)) list.push(item("bundle","연말정산 간소화 PDF","공제받을 지출을 한 번에 확인해요.",
-      "홈택스 → 장려금·연말정산·기부금 → 연말정산간소화에서 PDF를 받으세요." + (hint ? ` ${hint}.` : ""),bundle.length ? "done" : "maybe"));
+      BUNDLE_HOW + (hint ? ` ${hint}.` : ""),bundle.length ? "done" : "maybe"));
   }
   return visible(book,list);
 }

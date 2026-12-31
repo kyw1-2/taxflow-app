@@ -3,7 +3,7 @@ import { lstat, mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/p
 import path from "node:path";
 import { crc32 } from "node:zlib";
 import {
-  type Book, type Doc, type PersonalBook, DEDUCT_CATEGORIES, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, businessForms, businessMaterials, createBook, createPersonalBook,
+  type Book, type Doc, type PersonalBook, DEDUCT_CATEGORIES, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, appliedOf, businessForms, businessMaterials, createBook, createPersonalBook,
   personalForms, personalMaterials, personalQuestions,
 } from "@taxflow/tax-core";
 import { z } from "zod";
@@ -119,7 +119,7 @@ export function bundle(visitor: string | null, book: Book | PersonalBook, report
       const link = links.get(doc.id);
       const folders = [...(link?.folders ?? [])];
       const folder = folders.length > 1 ? "여러 달" : folders[0] ??
-        (Number.isInteger(doc.applied?.year) ? doc.applied!.year + "년 연간" : "기타");
+        (Number.isInteger(appliedOf(doc)[0]?.year) ? appliedOf(doc)[0]!.year + "년 연간" : "기타");
       const original = clean(doc.name);
       const ext = original.match(/\.[a-z0-9]{1,10}$/i)?.[0] ?? "";
       const title = link?.count === 1 && doc.entryCount <= 1 && !doc.duplicateCount && doc.status === "done"
