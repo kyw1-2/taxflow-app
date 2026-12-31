@@ -178,7 +178,7 @@ function Lines({ form }: { form: FormView }) {
       <span role="status">{!copied.length ? "숫자를 누르면 복사돼요" : next === undefined ? "모두 복사했어요" : `${copied.length}/${cells.length}칸 복사 · 다음은 ${next % 2 ? tax : "금액"}`}</span>
       {!!copied.length && <button className="text-link" type="button" onClick={() => update([])}>표시 지우기</button>}
     </div>}
-    <table className="lines" ref={table}>
+    <table className={hasAmount !== hasTax ? "lines single" : "lines"} ref={table}>
       <thead><tr><th scope="col">항목</th>{hasAmount && <th scope="col">금액</th>}{hasTax && <th scope="col">{tax}</th>}</tr></thead>
       <tbody>
         {form.lines.map((line, index) => {

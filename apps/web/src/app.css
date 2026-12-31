@@ -504,6 +504,17 @@ mark { background: var(--accent-wash-2); color: inherit; font-weight: 600; borde
   .lines td:empty { display: none; }
  }
 }
+@container (19rem <= width < 28rem) {
+ @media screen {
+  /* 숫자가 하나뿐인 표는 이름과 숫자를 한 줄에 둔다. */
+  .lines.single tbody tr { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; padding-block: 3px; }
+  .lines.single tbody th, .lines.single tr:not(:has(td ~ td)) td { grid-column: auto; }
+  .lines.single td:not(:empty) { text-align: right; }
+  .lines.single td:not(:has(.copy)) { padding-right: 12px; }
+  .lines.single .copy { min-height: 48px; padding: 8px 12px; gap: 8px; }
+  .lines.single td:has(.copy)::before { content: none; }
+ }
+}
 .notes ul { display: grid; gap: 14px; color: var(--body); }
 .notes h2 { font-size: 1.125rem; }
 .notes li { display: grid; gap: 8px; justify-items: start; }
