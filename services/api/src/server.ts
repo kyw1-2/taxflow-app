@@ -184,6 +184,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   const actionFor = (visitor: string | null): UndoAction => {
     const id = randomUUID();
     return { id, saved() {
+      if (!SHARED && uploading.has(this)) cancelPendingEfile();
       clearTimeout(undoing.get(visitor));
       undoing.set(visitor,setTimeout(() => {
         undoing.delete(visitor);
@@ -217,8 +218,8 @@ export async function buildServer(): Promise<FastifyInstance> {
       refreshTables(workspace);
       return view(workspace);
     }, action, () => {
-      if (!replaced) return;
       if (!SHARED) cancelPendingEfile();
+      if (!replaced) return;
       for (const [pending, owner] of uploading) if (owner === visitor) pending.cancelled = true;
     });
     const replace = ["/api/mode", "/api/clear", "/api/demo", "/api/restore", "/api/undo"].includes(request.routeOptions.url ?? "");
@@ -305,6 +306,12 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   /* 부가세 전자신고 파일. 장부로 만들어 내려받거나 홈택스 창에 넣는다. 로그인·검증·제출은 사용자가 한다. */
   const count = z.number().int().min(0).max(99_999);
+  const checkFilingBook = async (mode: Mode, book: Workspace[Mode]) => {
+    const current = await loadWorkspace(null);
+    if (current.mode !== mode || JSON.stringify(current[mode]) !== JSON.stringify(book)) {
+      throw new UserError("장부가 바뀌었어요. 신고 파일을 다시 만들어 주세요.", 409);
+    }
+  };
   const efileSchema = z.object({
     ownerIdNo: z.string().max(20), hometaxId: z.string().trim().min(1).max(20).regex(/^[\x21-\x7e]+$/),
     premises: z.object({ owned: z.boolean(), tables: count, chairs: count, employees: count }),
@@ -327,6 +334,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     const { send, ...settings } = parse(efileSchema.extend({ send: z.boolean() }), request.body);
     if (Object.keys(settings).length) await saveEfileSettings(settings);
     const { filename, path: file, payable, notes } = await buildEfile(book);
+    await checkFilingBook("business", book);
     // 창을 열지 못해도 만든 파일은 받을 수 있어야 한다.
     const problem = send ? await uploadToHometax(file).then(() => null, (error: unknown) => {
       if (error instanceof BridgeError) return error.message;
@@ -372,6 +380,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     const { send, ...settings } = parse(incomeEfileSchema.extend({ send: z.boolean() }), request.body);
     if (Object.keys(settings).length) await saveIncomeSettings(settings);
     const { filename, path: file, payable, notes } = await buildIncomeEfile(book);
+    await checkFilingBook("personal", book);
     const problem = send ? await uploadToHometax(file, HOMETAX_INCOME).then(() => null, (error: unknown) => {
       if (error instanceof BridgeError) return error.message;
       throw error;

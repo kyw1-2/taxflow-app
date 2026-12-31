@@ -110,3 +110,15 @@ it("파일 한 건은 최초 조회와 저장 직전만 장부를 읽고 최신 
   expect(fault.reads).toBe(2);
   expect(response.state).toEqual((await app.inject("/api/state")).json());
 });
+
+it("신고 파일 만드는 중 장부가 바뀌면 예전 파일을 완료로 알리지 않는다", async () => {
+  await post("mode",{mode:"business"});
+  const api = await import("../../../../services/api/src/efile");
+  const build = vi.spyOn(api,"buildEfile").mockImplementationOnce(async ()=>{
+    await app.inject({method:"PATCH",url:"/api/answers",payload:{vatPrepaid:120}});
+    return {filename:"synthetic.101",path:"unused",payable:0,notes:[]};
+  });
+  try {
+    expect((await post("efile",{send:false})).statusCode).toBe(409);
+  } finally { build.mockRestore(); }
+});
