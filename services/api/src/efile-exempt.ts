@@ -267,7 +267,7 @@ export function invoiceFiling(book:Book, input:z.infer<typeof invoiceInput>={}, 
     return stop("계산서의 날짜·업무용 여부와 전자·종이 구분을 확인해 주세요.");
   if(rows.some(e=>e.vat!==0||e.total!==e.supply||!Number.isSafeInteger(e.supply)))
     return stop("면세 계산서의 공급가액과 합계가 맞는지 확인해 주세요.");
-  if(rows.some(e=>!isBizNo(digits(e.merchantNo))||digits(e.merchantNo)===no))
+  if(rows.some(e=>!isBizNo(digits(e.merchantNo))||/^0+$/.test(digits(e.merchantNo))||digits(e.merchantNo)===no))
     return stop("거래처 사업자등록번호를 확인해 주세요. 주민등록번호 발행분은 홈택스에서 작성해 주세요.");
   if(new Set(rows.map(e=>e.id)).size!==rows.length) return stop("계산서 거래가 중복돼요. 장부를 확인해 주세요.");
   for(const e of rows) if(e.electronic) electronicIds.push(e.id);
@@ -300,7 +300,7 @@ export function invoiceFiling(book:Book, input:z.infer<typeof invoiceInput>={}, 
           if((e.electronic && !late.has(e.id))!==(kind==="E")) continue;
           const key=digits(e.merchantNo);
           const party=parties.get(key)??{name:e.merchant.trim(),count:0,amount:0n};
-          if(kind==="C" && (!party.name||party.name!==e.merchant.trim())) return stop("계산서의 거래처 상호를 확인해 주세요.");
+          if(kind==="C" && (!party.name||party.name!==e.merchant.trim()||/^(거래처|이름 없음|이름을 못 읽은 가게)$/.test(party.name))) return stop("계산서의 거래처 상호를 확인해 주세요.");
           party.count++;party.amount+=BigInt(e.supply);parties.set(key,party);
           count++;amount+=BigInt(e.supply);
         }

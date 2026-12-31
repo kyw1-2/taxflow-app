@@ -277,3 +277,14 @@ it("1282 단일 원화 채널 5칸으로 검토표와 채널을 쓰고 합계 �
   b.entries[0]!.sales={source:"매출표",month:true};save(b);
   expect((await post({scope,creator})).statusCode).toBe(422);
 });
+
+it("867 거래처 이름 대체 문구나 빈 번호로는 명세를 만들지 않는다",async()=>{
+  for(const merchant of ["거래처","이름 없음","이름을 못 읽은 가게"]) {
+    const b=invoices();
+    for(const row of b.entries) if(row.direction==="sale") row.merchant=merchant;
+    save(b);
+    expect.soft((await invoicePost()).statusCode).toBe(422);
+  }
+  const b=invoices();b.entries[0]!.merchantNo="0".repeat(10);save(b);
+  expect((await invoicePost()).statusCode).toBe(422);
+});
