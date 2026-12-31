@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -35,9 +35,9 @@ import { isIncluded,
   removePersonalDoc,
 } from "@taxflow/tax-core";
 import { version } from "../package.json";
-import { renderExcel } from "./excel";
+import { exemptFiling, exemptInput } from "./efile-exempt";
 import { EfileError, buildEfile, efileView, forgetEfile, readEfile, saveEfileSettings } from "./efile";
-import { type FormId, FORM_FILES, renderAllForms, renderForm } from "./forms-pdf";
+import type { FormId } from "./forms-pdf";
 import { downloadTask, HometaxError, hometaxView, keepLocked, loadHometax, receive, setHometax } from "./hometax";
 import { BANKS, buildIncomeEfile, forgetIncomeEfile, incomeView, readIncomeEfile, saveIncomeSettings } from "./efile-income";
 import { BridgeError, HOMETAX_INCOME, cancelPendingEfile, closeHometax, forgetHometaxWindow, uploadStep, uploadToHometax } from "./hometax-bridge";
@@ -333,6 +333,19 @@ export async function buildServer(): Promise<FastifyInstance> {
       throw error;
     }
   };
+  // 자료실 1282 Ⅰ.8. 암호화 전환용 원본은 서버에 남기거나 브라우저에 자동으로 넣지 않는다.
+  app.get("/api/efile-exempt", (request, reply) => efile(request, reply, async book => exemptFiling(book).view));
+  app.post("/api/efile-exempt", (request, reply) => efile(request, reply, async book => {
+    const today = todayKst();
+    const {view, file} = exemptFiling(book, parse(exemptInput, request.body), today);
+    reply.header("Cache-Control","no-store");
+    if (!file) return reply.code(422).send(view);
+    await checkFilingBook("business", book);
+    if (today !== todayKst()) throw new UserError("날짜가 바뀌었어요. 파일을 다시 만들어 주세요.",409);
+    return reply.header("Content-Type","application/octet-stream")
+      .header("Content-Disposition",'attachment; filename="' + file.filename + '"').send(file.bytes);
+  }));
+
   const efileState = async (book: Workspace["business"]) => ({ ...await efileView(book), step: uploadStep() });
   app.get("/api/efile", (request, reply) => efile(request, reply, efileState));
   // 같은 날의 파일명은 같다. 다른 탭의 요청도 창에서 선택 중인 파일을 바꾸지 못하게 한다.
@@ -618,6 +631,8 @@ export async function buildServer(): Promise<FastifyInstance> {
     const book = workspace[mode];
     // 기존 ZIP 스트림의 32비트 오프셋 범위를 지킨다.
     if (book.docs.reduce((n, d) => n + d.size, 0) > 3 * 1024 ** 3) throw new UserError("원본이 너무 많아 한 파일로 묶지 못했어요.", 413);
+    const { renderExcel } = await import("./excel");
+    const { renderAllForms } = await import("./forms-pdf");
     const excel = await renderExcel(workspace);
     const reports = [{ name: excel.name, data: excel.buffer }];
     const forms = await renderAllForms(workspace);
@@ -675,6 +690,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   });
 
   app.get("/api/forms.pdf", async (request, reply) => {
+    const { renderAllForms } = await import("./forms-pdf");
     const all = await renderAllForms(checkMode(request, await loadWorkspace(visitorOf(request, reply))));
     if (!all) throw new UserError("아직 만들 신고서가 없어요.", 404);
     const download = (request.query as { download?: string }).download === "1";
@@ -686,11 +702,32 @@ export async function buildServer(): Promise<FastifyInstance> {
       .header("Cache-Control", "no-store")
       .send(Buffer.from(all.bytes));
   });
+  // 내 컴퓨터에서 미리보기 직후 내려받는 한 장만 공유한다. 장부는 매번 다시 읽고 검사한다.
+  let recent: { key: string; name: string; bytes: Uint8Array; timer: NodeJS.Timeout } | undefined;
+  const discard = () => {
+    clearTimeout(recent?.timer);
+    recent = undefined;
+  };
+  app.addHook("onClose", async () => discard());
+  async function singleForm(id: FormId, workspace: Workspace, render: typeof import("./forms-pdf").renderForm) {
+    const today = todayKst();
+    if (SHARED || !workspace.mode) return render(id, workspace, today);
+    const key = [id, today, workspace.mode, createHash("sha256").update(JSON.stringify(workspace[workspace.mode])).digest("hex")].join("/");
+    if (recent?.key === key) return recent;
+    discard();
+    const result = await render(id, workspace, today);
+    if (result.bytes.length <= 4 * 1024 * 1024) {
+      discard();
+      recent = { ...result, key, timer: setTimeout(discard, 30_000).unref() };
+    }
+    return result;
+  }
   app.get("/api/forms/:id", async (request, reply) => {
     const id = idOf(request).replace(/\.pdf$/, "") as FormId;
+    const { FORM_FILES, renderForm } = await import("./forms-pdf");
     if (!Object.hasOwn(FORM_FILES, id)) throw new UserError("없는 서식이에요.", 404);
     const workspace = checkMode(request, await loadWorkspace(visitorOf(request, reply)));
-    const { name, bytes } = await renderForm(id, workspace);
+    const { name, bytes } = await singleForm(id, workspace, renderForm);
     const download = (request.query as { download?: string }).download === "1";
     return reply
       .header("Content-Type", "application/pdf")
@@ -701,6 +738,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       .send(Buffer.from(bytes));
   });
   app.get("/api/export.xlsx", async (request, reply) => {
+    const { renderExcel } = await import("./excel");
     const { name, buffer } = await renderExcel(checkMode(request, await loadWorkspace(visitorOf(request, reply))));
     return reply
       .header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
