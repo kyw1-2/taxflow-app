@@ -23,10 +23,10 @@ function personalTarget(note: string, annualPay: boolean): Target | undefined {
   if (/^혼인공제|^혼인신고/.test(note)) return ["/settings#married", "혼인신고 연도 확인"];
   if (/^하는 일이나/.test(note)) return ["/settings#freelanceCode", "업종·수입 확인"];
   if (/^[23]\.[23]% 수입을/.test(note)) return ["/settings#freelanceNet", "받은 돈 고치기"];
-  if (/^단순경비율 대상/.test(note)) return ["/settings#bigFreelance", "직전 연도 수입 확인"];
+  if (/^\d{4}년 수입이 3,600만원 이상/.test(note)) return ["/settings#bigFreelance", "직전 연도 수입 확인"];
   if (/^근로소득 전액/.test(note)) return ["/settings#smallCompany", "중소기업 감면 확인"];
   if (/^월세는/.test(note)) return ["/settings#noHouse", "무주택 여부 확인"];
-  if (/^해당 연도 수입으로|^급여명세서의 보험료/.test(note)) return ["/files", "소득 자료 확인"];
+  if (/^\d{4}년 수입이 7,500만원 이상|^급여명세서의 보험료/.test(note)) return ["/files", "소득 자료 확인"];
   if (/^급여에서 뗀 소득세/.test(note)) return ["/settings#withheld", "이미 낸 소득세 확인"];
   if (/^급여명세서/.test(note)) return ["/settings#gross", "실제 연봉 입력"];
   if (/^회사에서 이미 낸/.test(note) && !annualPay) return ["/settings#withheld", "이미 낸 소득세 확인"];

@@ -284,15 +284,15 @@ export function createPersonalBook(today: string): PersonalBook {
   };
 }
 
-/** 3.3% 프리랜서 업종별 단순경비율 (국세청 고시 제2026-14호, 2025년 귀속) */
-export const FREELANCE_CODES: { code: string; label: string; base: number; over: number }[] = ([
+/** 3.3% 프리랜서 업종별 단순경비율(기본·초과)과 기준경비율 (국세청 고시 제2026-14호, 2025년 귀속) */
+export const FREELANCE_CODES: { code: string; label: string; base: number; over: number; standard: number }[] = ([
   // 많이 하는 일부터 보이고 나머지는 '더 보기'로 연다.
-  ["940926", "개발자·소프트웨어"], ["940909", "그 밖의 프리랜서"], ["940903", "학원 강사·과외"], ["940925", "방과후 강사"], ["940306", "유튜버·크리에이터"], ["940918", "배달"], ["940913", "대리운전"],
-  ["940100", "작가"], ["940200", "화가·일러스트"], ["940302", "배우"], ["940303", "모델"], ["940600", "자문·고문"], ["940904", "운동선수·트레이너"], ["940906", "보험설계사"], ["940916", "행사 도우미"],
-  ["940912", "간병인"], ["940920", "학습지 방문강사"], ["940921", "교구 방문강사"], ["940922", "대여제품 방문점검"], ["940914", "골프장 캐디"], ["940908", "책·화장품 방문판매"], ["940907", "음료품 배달"], ["940910", "다단계 판매원"],
-  ["940911", "모집·채권회수 수당"], ["940923", "대출 모집인"], ["940924", "신용카드 모집인"], ["940929", "중고차 판매원"], ["940928", "통학버스 기사"], ["940917", "심부름 용역"], ["940919", "이삿짐 운반"], ["940915", "목욕관리사"],
-  ["940927", "관광통역 안내사"], ["940902", "꽃꽂이·요리 강사"], ["940304", "가수"], ["940301", "작곡가"], ["940305", "성악가"], ["940500", "연예 보조"], ["940905", "댄서·유흥접객원"], ["940901", "바둑기사"],
-] as const).map(([code, label]) => { const [base, over] = expenseRate(code)!; return { code, label, base, over }; });
+  ["940926", "개발자·소프트웨어", 20.9], ["940909", "그 밖의 프리랜서", 17.4], ["940903", "학원 강사·과외", 15.4], ["940925", "방과후 강사", 19.3], ["940306", "유튜버·크리에이터", 12.1], ["940918", "배달", 19.8], ["940913", "대리운전", 32.2],
+  ["940100", "작가", 7.2], ["940200", "화가·일러스트", 16.6], ["940302", "배우", 5.9], ["940303", "모델", 10.0], ["940600", "자문·고문", 7.6], ["940904", "운동선수·트레이너", 15.7], ["940906", "보험설계사", 28.5], ["940916", "행사 도우미", 15.5],
+  ["940912", "간병인", 34.0], ["940920", "학습지 방문강사", 31.5], ["940921", "교구 방문강사", 28.6], ["940922", "대여제품 방문점검", 29.9], ["940914", "골프장 캐디", 20.9], ["940908", "책·화장품 방문판매", 19.9], ["940907", "음료품 배달", 34.7], ["940910", "다단계 판매원", 14.1],
+  ["940911", "모집·채권회수 수당", 15.8], ["940923", "대출 모집인", 28.6], ["940924", "신용카드 모집인", 29.2], ["940929", "중고차 판매원", 24.2], ["940928", "통학버스 기사", 19.8], ["940917", "심부름 용역", 25.6], ["940919", "이삿짐 운반", 27.6], ["940915", "목욕관리사", 39.7],
+  ["940927", "관광통역 안내사", 17.0], ["940902", "꽃꽂이·요리 강사", 22.3], ["940304", "가수", 5.7], ["940301", "작곡가", 5.8], ["940305", "성악가", 26.6], ["940500", "연예 보조", 16.2], ["940905", "댄서·유흥접객원", 23.5], ["940901", "바둑기사", 16.9],
+] as const).map(([code, label, standard]) => { const [base, over] = expenseRate(code)!; return { code, label, base, over, standard }; });
 /** 3%를 그대로 떼는 업종: 보험 모집, 음료 배달, 방문판매 (소득세법 제129조①3나) */
 const KEEPS_THREE = new Set(["940906", "940907", "940908"]);
 /** 프리랜서 수입에서 떼는 소득세율(%). 2027년에 받은 돈부터 2%다 (법률 제22151호 부칙 제16조). */
@@ -305,6 +305,13 @@ export const RATE_NOTICE = { year: 2025, title: "국세청 고시 제2026-14호(
 export function simpleExpense(gross: number, code: string | null): number {
   const rate = FREELANCE_CODES.find((item) => item.code === code) ?? FREELANCE_CODES[1]!;
   return Math.floor((Math.min(gross, 40_000_000) * Math.round(rate.base * 10) + Math.max(0, gross - 40_000_000) * Math.round(rate.over * 10)) / 1000);
+}
+
+/** 기준경비율로 뺄 비용. 임차료·인건비 증빙은 없다고 본다. 소득은 단순경비율 소득의 2.8배까지다 (시행령 제143조③1, 시행규칙 제67조). */
+export function standardExpense(gross: number, code: string | null): number {
+  const rate = FREELANCE_CODES.find((item) => item.code === code) ?? FREELANCE_CODES[1]!;
+  const cap = Math.floor((gross - simpleExpense(gross, code)) * 28 / 10);
+  return Math.max(Math.floor(gross * Math.round(rate.standard * 10) / 1000), gross - cap);
 }
 
 /** 소득세법 제47조 제2항: 근무지가 둘 이상이면 주된 근무지 급여에서 먼저 뺀다. 급여가 가장 큰 곳을 주된 근무지로 본다. */
@@ -911,15 +918,13 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const wageIncome = gross - wageDeduction(gross);
   const simpleOk = (multiple && !freelance) || (answers.bigFreelance !== true && freelance < 75_000_000);
   if (freelance > 0) {
-    if (!simpleOk) reviewReasons.add(freelance >= 75_000_000
-      ? "해당 연도 수입으로 보면 단순경비율을 쓸 수 없어 비용을 넣지 않았어요. 장부를 쓰거나 기준경비율로 신고해야 해요."
-      : "단순경비율 대상이 아니라서 비용을 넣지 않았어요. 장부를 쓰거나 기준경비율로 신고해야 해요.");
+    if (!simpleOk) reviewReasons.add(`${freelance >= 75_000_000 ? `${year}년 수입이 7,500만원 이상이라` : `${year - 1}년 수입이 3,600만원 이상이라`} 단순경비율 대신 기준경비율로 셈했어요. 일하는 데 쓴 돈이 더 많으면 장부로 신고하는 편이 나아요. ${year - 1}년 수입이 4,800만원 이상이면 장부를 쓰지 않은 가산세 20%가 더 붙고, 7,500만원 이상이면 기준경비율의 절반만 인정돼요.`);
     else {
       if (!FREELANCE_CODES.some(({ code }) => code === answers.freelanceCode) || answers.bigFreelance == null) reviewReasons.add(`하는 일이나 ${year - 1}년 프리랜서 수입을 아직 답하지 않았어요. 답하면 인정받는 비용이 정해져요.`);
     }
   }
   if (combined && gross > 0 && (!yearly.length ? answers.withheld == null : yearly.some((pay) => pay.settledTax == null))) reviewReasons.add("회사에서 이미 낸 소득세는 원천징수영수증의 '결정세액'으로 셈해야 정확해요. 영수증을 올리거나 금액을 적어 주세요.");
-  const freelanceExpense = simpleOk ? simpleExpense(freelance, answers.freelanceCode) : 0;
+  const freelanceExpense = simpleOk ? simpleExpense(freelance, answers.freelanceCode) : standardExpense(freelance, answers.freelanceCode);
   const freelanceIncome = freelance - freelanceExpense;
   const income = wageIncome + freelanceIncome;
   // 3.3% 수입도 있다고 했으면 금액을 적기 전에도 5월 신고다. 0원이라고 답하면 연말정산으로 끝난다.
@@ -1186,7 +1191,7 @@ export function personalQuestions(book: PersonalBook, result = calculatePersonal
   ask(wage && !hasWage, { key: "gross", type: "money", title: `${year}년 세전 연봉은 얼마예요?`, detail: "급여명세서나 원천징수영수증을 올리면 자동으로 채워져요." });
   ask(result.gross > 0 && !pays.some((pay) => pay.kind !== "freelance"), { key: "withheld", type: "money", title: `${year}년 월급에서 뗀 소득세는요?`, detail: "급여명세서 '소득세'를 1년치 더한 금액이에요. 적으면 돌려받거나 더 낼 돈이 나와요." });
   ask(!documented && (answers.job === "both" || (answers.job === "freelancer" && !hasWage)), { key: "freelanceNet", type: "money", title: `${year}년에 ${freelanceTaxName(year, answers.freelanceCode)} 떼고 받은 돈은요?`, detail: "통장에 들어온 금액을 모두 더해 주세요. 떼기 전 금액과 뗀 세금은 알아서 셈해요." });
-  ask(hasFree && result.simpleOk, {
+  ask(hasFree, {
     key: "freelanceCode", type: "choice", title: "어떤 일을 하세요?", detail: "직업마다 자동으로 인정되는 비용이 달라요.",
     options: FREELANCE_CODES.map((item) => ({ label: item.label, value: item.code })),
   });

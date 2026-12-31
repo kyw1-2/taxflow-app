@@ -34,17 +34,19 @@ it("월세·청약이 반영될 때만 무주택 질문을 연다", () => {
 it("소득세가 없는 월급은 중소기업 감면을 묻지 않는다",()=>{
   expect(keys(wages(1_000_000))).not.toContain("smallCompany");
 });
-it("단순경비율이 이미 제외되면 적용 여부와 업종을 또 묻지 않는다",()=>{
+it("단순경비율이 이미 제외되면 적용 여부는 묻지 않고, 기준경비율에 쓸 업종만 묻는다",()=>{
   const b=createPersonalBook(day);
   const row=income("freelance",75_000_000);
   b.pays=[row];
   expect(keys(b)).not.toContain("bigFreelance");
-  expect(keys(b)).not.toContain("freelanceCode");
+  expect(keys(b)).toContain("freelanceCode");
   row.gross--;
   expect(keys(b)).toContain("bigFreelance");
   b.answers.bigFreelance=true;
+  b.answers.freelanceCode="940926";
   expect(keys(b)).not.toContain("freelanceCode");
-  b.answers.bigFreelance=false;
+  expect(keys(b)).not.toContain("bigFreelance");
+  b.answers.freelanceCode=null;
   expect(keys(b)).toContain("freelanceCode");
 });
 

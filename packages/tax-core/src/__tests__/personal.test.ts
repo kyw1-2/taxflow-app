@@ -111,7 +111,8 @@ describe("프리랜서", () => {
     const book = createPersonalBook(TODAY);
     read(book, ["거주자의 사업소득 원천징수영수증", "법인명(상호) 예시미디어", "2026 07 20,000,000 3 600,000 60,000 660,000"]);
     book.answers.bigFreelance = true;
-    expect(calculatePersonal(book).freelanceExpense).toBe(0);
+    // 그 밖의 프리랜서 기준경비율 17.4%
+    expect(calculatePersonal(book).freelanceExpense).toBe(3_480_000);
     expect(personalForms(book)[0]!.notes[0]).toContain("단순경비율을 쓸 수 없는");
   });
 });

@@ -28,12 +28,12 @@ it("합산소득에서 1원 역전은 근로분 안분과 세액공제로 설명
   book.answers.bigFreelance = true;
   book.pays.push({ id: "p", docIds: [], date: "2026-10-01", kind: "freelance", payer: "합성",
     gross: 20000000, tax: 0, pension: 0, health: 0, employment: 0 });
-  book.answers.gross = 10000020;
+  book.answers.gross = 10000028;
   const before = calculatePersonal(book);
   book.answers.gross++;
   const after = calculatePersonal(book);
   expect(after.tax).toBe(before.tax);
-  expect([before.wageTax, after.wageTax]).toEqual([402245,402246]);
+  expect([before.wageTax, after.wageTax]).toEqual([357089,357090]);
   expect(after.credits.wage - before.credits.wage).toBe(1);
   expect(after.finalTax - before.finalTax).toBe(-1);
 });

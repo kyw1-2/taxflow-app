@@ -538,12 +538,12 @@ export function personalForms(book: PersonalBook, today?: string): FormView[] {
     estimateOnly: !result.simpleOk || result.freelanceGuess,
     title: !result.simpleOk || result.freelanceGuess ? "종합소득세 예상 계산" : wageOnly ? "종합소득세 신고서(근로소득 합산)" : "종합소득세 신고서(단순경비율)",
     official: "소득세법 시행규칙 별지 제40호서식(4)",
-    where: wageOnly ? "홈택스 → 세금신고 → 종합소득세" : result.simpleOk ? "홈택스 → 세금신고 → 종합소득세 → 모두채움/단순경비율 신고" : "장부 또는 기준경비율로 신고할지 확인해 주세요.",
+    where: wageOnly ? "홈택스 → 세금신고 → 종합소득세" : result.simpleOk ? "홈택스 → 세금신고 → 종합소득세 → 모두채움/단순경비율 신고" : "홈택스 → 세금신고 → 종합소득세 → 일반 신고(기준경비율 또는 간편장부)",
     due: incomeDue(year),
     result: result.ready ? refund : null,
     lines: keep([
       { no: "76", label: "프리랜서 수입 합계", amount: result.freelance },
-      { no: "78", label: "자동으로 인정되는 비용 합계", amount: result.freelanceExpense },
+      { no: "78", label: result.simpleOk ? "자동으로 인정되는 비용 합계" : "비용(기준경비율)", amount: result.freelanceExpense },
       { no: "88", label: "월급에서 계산한 소득", amount: result.wageIncome },
       { no: "13", label: "종합소득금액", amount: result.income, strong: true },
       { no: "14", label: "소득공제 합계", amount: deductions.total },
@@ -563,7 +563,7 @@ export function personalForms(book: PersonalBook, today?: string): FormView[] {
       ...(result.simpleOk ? [] : ["단순경비율을 쓸 수 없는 수입이라 '사업자' 모드에서 비용 영수증을 모아 장부로 신고하는 편이 유리해요."]),
       ...reviews,
       ...(result.freelance && (of("political") > 100_000 || of("hometown") > 100_000) ? ["사업자의 정치·고향사랑기부금은 종류별 10만원까지만 세액공제했어요. 초과분의 필요경비 처리는 별도로 확인하세요."] : []),
-      ...(year !== RATE_NOTICE.year && result.freelance && result.simpleOk ? [`${year}년 경비율은 아직 나오지 않아 ${RATE_NOTICE.year}년 비율로 어림했어요.`] : []),
+      ...(year !== RATE_NOTICE.year && result.freelance ? [`${year}년 경비율은 아직 나오지 않아 ${RATE_NOTICE.year}년 비율로 어림했어요.`] : []),
       "주민등록번호는 출력한 뒤 직접 적어 주세요. 업로드 원본에는 남아 있어요.",
     ],
   }];
