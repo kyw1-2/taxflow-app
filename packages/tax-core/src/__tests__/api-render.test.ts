@@ -41,3 +41,19 @@ it("장부만 읽을 때 엑셀과 PDF 생성기를 메모리에 올리지 않�
   expect(loads.excel).toBe(1);
   expect(loads.pdf).toBe(0);
 });
+
+it("연속 PDF는 한 번만 그리고 장부·날짜·화면이 달라지면 다시 확인한다",async()=>{
+  const now=vi.spyOn(Date,"now").mockReturnValue(Date.parse("2026-12-31T14:59:59Z"));
+  const pdf=()=>get("forms/vat.pdf?book=business");
+  const first=await pdf();
+  expect(first.body).toBe("%PDF-1");
+  expect((await get("forms/vat.pdf?download=1")).body).toBe(first.body);
+  ledger.business.profile.name="변경";save();
+  expect((await pdf()).body).toBe("%PDF-2");
+  now.mockReturnValue(Date.parse("2026-12-31T15:00:00Z"));
+  expect((await pdf()).body).toBe("%PDF-3");
+  ledger.mode="personal";save();
+  expect((await pdf()).statusCode).toBe(409);
+  writeFileSync(join(dir,"workspace.json"),"{");
+  expect((await pdf()).statusCode).not.toBe(200);
+});
