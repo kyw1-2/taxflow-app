@@ -167,7 +167,20 @@ function issueCredit(book: Book, slips: Entry[], limit: number, review: string[]
   return only(credit, issued);
 }
 
-const letsProperty = ({ profile }: Book) => profile.industryCode === "701201" || /부동산임대/.test((profile.bizType + profile.bizItem).replace(/\s/g, ""));
+export const letsProperty = ({ profile }: Pick<Book, "profile">) => profile.industryCode === "701201" || /부동산임대/.test((profile.bizType + profile.bizItem).replace(/\s/g, ""));
+
+/** 보증금 이자(간주임대료). 부가가치세법 시행령 제65조①, 시행규칙 제47조(2026. 3. 20. 개정). 이자율은 해마다 3월에 바뀌어 확인한 해만 셈한다. */
+const DEPOSIT_RATE: Record<number, number> = { 2026: 31 };
+function depositInterest(book: Book, { year }: Period, range: { start: string; end: string }) {
+  const deposit = book.answers.rentDeposit, rate = DEPOSIT_RATE[year];
+  if (!letsProperty(book) || deposit === 0) return { ...only(0), ask: "" };
+  const days = (Date.parse(range.end) - Date.parse(range.start)) / 86_400_000 + 1;
+  const of = (amount: number) => Math.floor(amount * rate! * days / (1000 * (year % 4 ? 365 : 366)));
+  if (deposit == null || !rate) return { ...only(0), ask: "세입자에게 받은 보증금이 있으면 그 이자만큼을 매출에 더해 신고해야 해요. 아직 넣지 않았어요."
+    + (rate ? ` 보증금 1억원에 부가세 ${Math.floor(of(1e8) / 10).toLocaleString("ko-KR")}원쯤이에요. 설정에 보증금을 적어 주세요.` : "") };
+  const supply = of(deposit);
+  return { supply, vat: Math.floor(supply / 10), count: 1, ask: "" };
+}
 
 /**
  * 전자세금계산서 발급 세액공제. 발급한 다음 날까지 전송한 한 장에 200원, 한 해 100만원까지 (부가가치세법 제47조, 시행령 제89조).
@@ -233,6 +246,9 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
     review.push("부가세가 0원인 카드·현금영수증 매출은 과세 매출과 카드 매출 공제에서 뺐어요. 면세 상품이 맞는지 봐 주세요. 맞다면 신고서의 면세 수입금액에 따로 적어야 해요.");
   }
   // 별지 제21호 2쪽 3.가: 과세매출은 각 줄 금액 × 세율. 매입은 3.마에 따라 기재 세액 합산.
+  const { ask, ...interest } = depositInterest(book, period, range);
+  if (ask) review.push(ask);
+  if (interest.supply) notes.push(`(4)에는 보증금 ${book.answers.rentDeposit!.toLocaleString("ko-KR")}원의 이자 ${interest.supply.toLocaleString("ko-KR")}원이 들어 있어요. 기간 중에 보증금이 바뀌었으면 날짜별로 나눠 셈해야 해요.`);
   const taxableSales = (rows: Entry[], no: string, extra = only(0)) => {
     const line = plus(sum(rows), extra);
     if (rows.some(mixedSlip)) {
@@ -247,7 +263,7 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   const line1 = taxableSales(sales.filter((entry) => entry.evidence === "tax_invoice" && entry.vat !== 0), "1");
   const line3 = taxableSales(taxableSlips, "3");
   const mixed = taxableSlips.some(mixedSlip);
-  const line4 = taxableSales(sales.filter((entry) => entry.evidence === "simple_receipt" || entry.evidence === "etc"), "4", gifts);
+  const line4 = taxableSales(sales.filter((entry) => entry.evidence === "simple_receipt" || entry.evidence === "etc"), "4", plus(gifts, interest));
   const line5 = sum(sales.filter((entry) => entry.evidence === "tax_invoice" && entry.vat === 0));
   const line9 = plus(line1, line3, line4, line5);
 
@@ -262,12 +278,6 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   const line16 = plus(line10, line12, line15);
   const line17 = sum(invoices.filter((entry) => !vatStatus(entry, book).ok && entry.vat !== 0));
   const line18: Money2 = { supply: line16.supply - line17.supply, vat: line16.vat - line17.vat, count: 0 };
-  // 시행령 제65조①, 시행규칙 제47조(2026. 3. 20. 개정, 연 3.1%). 이자율은 해마다 3월에 바뀌어 확인한 해만 금액을 보인다.
-  if (letsProperty(book)) {
-    const days = (Date.parse(range.end) - Date.parse(range.start)) / 86_400_000 + 1;
-    review.push("세입자에게 받은 보증금이 있으면 그 이자만큼을 매출에 더해 신고해야 해요. 아직 넣지 않았어요."
-      + (period.year === 2026 ? ` 보증금 1억원에 부가세 ${Math.floor(1e8 * 0.031 * days / 365 / 10).toLocaleString("ko-KR")}원쯤이에요.` : ""));
-  }
   // 부가가치세법 제40조, 시행령 제81조①·②. 어느 비용이 공통인지는 자료로 알 수 없어 셈에 넣지 않고 가장 많이 줄 때의 금액을 알린다.
   const exempt = sum(sales.filter(e => e.evidence === "invoice" || (isSlip(e) && e.vat === 0))).supply;
   const shared = line18.vat - line46.vat, share = exempt / (exempt + line9.supply);

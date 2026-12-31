@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { ChevronRight, Download, Upload } from "lucide-react";
 import { Link } from "react-router-dom";
-import { type Answers, type PersonalAnswers, type Profile, childCutoff, FREELANCE_CODES, freelanceTaxName, industries, sector, vatKey, periodLabel, yearPays } from "@taxflow/tax-core";
+import { type Answers, type PersonalAnswers, type Profile, childCutoff, FREELANCE_CODES, freelanceTaxName, industries, letsProperty, sector, vatKey, periodLabel, yearPays } from "@taxflow/tax-core";
 import { fileUrl, useBox, useUndo } from "../lib/box";
 import { useUpload } from "../lib/upload";
 import { comma, personalYears, toNumber } from "../lib/format";
@@ -20,7 +20,7 @@ const PLACEHOLDER: Partial<Record<keyof Profile, string>> = {
 const MONEY: { key: keyof Answers; label: string }[] = [
   { key: "vatPrepaid", label: "미리 낸 부가세 (예정고지)" }, { key: "incomePrepaid", label: "미리 낸 소득세 (중간예납)" }, { key: "nationalPension", label: "국민연금" }, { key: "healthInsurance", label: "건강보험료" },
   { key: "yellowUmbrella", label: "노란우산" }, { key: "pensionSavings", label: "연금저축" }, { key: "retirementPension", label: "IRP" },
-  { key: "carriedLoss", label: "지난해까지의 손실 (이월결손금)" },
+  { key: "carriedLoss", label: "지난해까지의 손실 (이월결손금)" }, { key: "rentDeposit", label: "세입자에게 받은 보증금 합계" },
 ];
 const WAGE: { key: keyof Answers; label: string }[] = [
   { key: "wageGross", label: "총급여" }, { key: "wageTax", label: "연말정산 결정세액" }, { key: "wagePension", label: "급여에서 뗀 국민연금" },
@@ -107,7 +107,7 @@ function BusinessSettings() {
         <h2>이미 낸 세금과 보험·저축</h2>
         <p className="note">{general ? "예정고지 부가세는 선택한 반기, 나머지는 한 해 동안 낸 돈을 적어 주세요." : "한 해 동안 낸 돈을 적어 주세요."}</p>
         <div className="grid" key={periodLabel(period)}>
-          {MONEY.filter(({ key }) => general || key !== "vatPrepaid").map(({ key, label }) => <Field key={key} id={key} label={label} money value={answers[key] == null ? "" : comma(answers[key] as number)} onSave={(value) => act("PATCH", "/api/answers", { [key]: toNumber(value) })} />)}
+          {MONEY.filter(({ key }) => (general || key !== "vatPrepaid") && (key !== "rentDeposit" || (general && letsProperty({ profile })))).map(({ key, label }) => <Field key={key} id={key} label={label} money value={answers[key] == null ? "" : comma(answers[key] as number)} onSave={(value) => act("PATCH", "/api/answers", { [key]: toNumber(value) })} />)}
           {simple && <Field id="vatPrepaid" label="7월 예정부과 또는 예정신고 세액" money value={answers.vatPrepaid == null ? "" : comma(answers.vatPrepaid)}
             onSave={value => act("PATCH", "/api/answers", { vatPrepaid: toNumber(value) })} />}
           {simple && answers.simpleVatPaid != null && <Field label="실제 낸 부가세 중 장부에 없는 금액" money value={comma(answers.simpleVatPaid)}

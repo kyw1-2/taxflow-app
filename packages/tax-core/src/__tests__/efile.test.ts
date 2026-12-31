@@ -393,6 +393,13 @@ it("부동산 임대업이면 보증금 이자를 매출에 더해야 한다고 
   // 1억원 × 3.1% × 184일 ÷ 365일 = 1,562,739원의 10%
   expect(calculateVat(book).review.find(line => line.startsWith("세입자에게 받은 보증금"))).toContain("부가세 156,273원쯤");
   expect(calculateVat(demo()).review.some(line => line.includes("보증금"))).toBe(false);
+  const book2 = demo(next => { next.profile.industryCode = "701201"; }), before = calculateVat(book2).lines["4"]!.supply;
+  book2.answers.rentDeposit = 100_000_000;
+  const vat = calculateVat(book2);
+  expect(vat.lines["4"]!.supply - before).toBe(1_562_739);
+  expect(vat.review.some(line => line.includes("보증금"))).toBe(false);
+  book2.answers.rentDeposit = 0;
+  expect(calculateVat(book2).lines["4"]!.supply).toBe(before);
 });
 
 it("아직 넣지 못한 공제가 있으면 파일을 만들지 않는다", async () => {

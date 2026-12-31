@@ -209,6 +209,8 @@ export interface Answers {
   wageCredits?: number | null;
   /** 지난해까지 장부로 신고한 손실 중 아직 쓰지 않은 금액 */
   carriedLoss?: number | null;
+  /** 부동산 임대업자가 세입자에게 받아 둔 보증금 합계 */
+  rentDeposit?: number | null;
   /** 조특법 제122조의3 성실사업자. 맞을 때만 아래 지출을 묻는다. 의료비 self는 본인·65세 이상·장애인처럼 한도가 없는 몫 */
   faithful?: boolean | null;
   rentPaid?: number | null;
