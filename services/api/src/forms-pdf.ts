@@ -663,7 +663,7 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
   const lower = (x: number, width: number, [hometax, other]: readonly [number, number]) => {
     for (const [y, value] of alone ? [[815, hometax], [833, other], [851, hometax], [870, other]] : [[815, hometax], [833, other]]) one.money(x, y!, value, { width });
   };
-  lower(289, 45, of("educationSelf", "educationChild", "educationUniv", "uniform"));
+  lower(289, 45, of("educationSelf", "educationChild", "educationUniv", "uniform", "educationSpecial"));
   lower(399, 57, paid("card"));
   lower(462, 60, paid("debit"));
   const cash = paid("cash");
@@ -690,6 +690,9 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
   const { usage } = r.card;
   [usage.card, usage.debit, usage.cash, usage.culture, usage.market, usage.transit].forEach((value, index) => two.money(740, 1102 + index * 22.4, value, { width: 101 }));
   summary(1238, r.card.total, r.deductions.card);
+  summary(734, all("personalPension"), r.deductions.personalPension);
+  summary(1258, all("employeeStock"), r.deductions.employeeStock);
+  summary(1299, all("youthFund"), r.deductions.youthFund);
 
   const three = await add(2);
   const paidAmount = (y: number, value: number) => three.money(635, y, value, { width: 85 });
@@ -717,6 +720,7 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
   const child = all("educationChild", "uniform");
   paidAmount((answers.olderChildren ?? 0) > 0 ? 647 : 629, child);
   paidAmount(664, all("educationUniv"));
+  paidAmount(682, all("educationSpecial"));
   line(699, 0, r.bases.education, credits.education);
   // 계산된 공제액을 서식 구간 순서로 나눈다. 세금이 부족하면 실제 공제한 금액까지만 쓴다.
   const political = Math.max(0, all("political"));
@@ -823,8 +827,10 @@ async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
   head(482, r.extras.woman ? 1 : 0, 500_000);
   head(498, r.extras.single ? 1 : 0, 1_000_000);
   amount(549, deductions.pension);
+  amount(607, deductions.personalPension);
   amount(667, deductions.yellowUmbrella);
-  const wageDeductions = deductions.health + deductions.loan + deductions.housing + deductions.card;
+  amount(684, deductions.youthFund);
+  const wageDeductions = deductions.health + deductions.loan + deductions.housing + deductions.card + deductions.employeeStock;
   amount(710, wageDeductions);
   amount(736, deductions.over);
   amount(752, r.base, true);
@@ -904,6 +910,7 @@ async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
     cell(338, deductions.health);
     cell(361, deductions.loan);
     cell(383, deductions.housing);
+    cell(405, deductions.employeeStock);
     cell(448, deductions.card);
     cell(492, wageDeductions);
     cell(581, r.reduction); // (101) 조특법 제30조 중소기업 취업자 감면

@@ -365,7 +365,9 @@ export function incomeFile(book: PersonalBook, settings: IncomeSettings, today =
   const { deductions: d, credits: c } = r;
   const dependents = people.length - 1 - (answers.spouse ? 1 : 0);
   // 공제가 소득보다 커도 명세서에는 받을 수 있는 공제를 그대로 적고 과세표준만 0이다.
-  const special = d.health + d.loan, relief = d.housing + d.card + d.yellowUmbrella;
+  if (d.growthFund) throw new EfileError("국민성장펀드 공제는 신고 파일에 넣을 자리가 아직 없어요. 홈택스에서 직접 신고해 주세요.");
+  // 종합한도 2,500만원에 드는 공제와 들지 않는 공제(개인연금저축, 청년형 장기펀드)를 나눈다.
+  const special = d.health + d.loan, limited = d.housing + d.card + d.yellowUmbrella + d.employeeStock, relief = limited + d.personalPension + d.youthFund;
   const listed = d.basic + d.extra + d.pension + special + relief;
   const deducted = listed - d.over;
   const out: Buffer[] = [];
@@ -414,22 +416,23 @@ export function incomeFile(book: PersonalBook, settings: IncomeSettings, today =
   deduct("F59", relief);
   deduct("199", listed);
   deduct("198", d.over);
-  const reliefs = ([["111", d.card], ["115", d.yellowUmbrella], ["117", d.housing]] as const).filter(([, amount]) => amount);
+  const reliefs = ([["105", d.personalPension], ["111", d.card], ["114", d.employeeStock], ["115", d.yellowUmbrella], ["117", d.housing], ["129", d.youthFund]] as const).filter(([, amount]) => amount);
   for (const [i, [code, amount]] of reliefs.entries()) add(record("53C110707", 100, 55, text(String(i + 1).padStart(6, "0"), 6), text(code, 3), text("01", 2), num(amount, 15),
     text(code === "115" ? UNREGISTERED : "", 10)));
   const educationKids = !!(r.sums.educationChild || r.sums.educationUniv || r.sums.uniform);
+  const educationSpecial = !!r.sums.educationSpecial;
   for (const row of people) {
     const [code, relation] = row.role === "parent" && row.inlaw ? ["2", "배우자의직계존속"] : RELATION[row.role];
     const mine = row.role === "self";
     add(record("54C110707", 150, 60, text(row.idNo, 13), text(row.name, 30), text(code!, 1), text(relation!, 20), flag(row.age >= 70), flag(row.disabled),
       flag(mine && r.extras.woman), flag(false), flag(mine && r.extras.single), text("1", 1), flag(true), flag(false), flag(row.role === "spouse"), text("1", 1),
       flag(mine ? c.insurance + c.insuranceDisabled + d.health > 0 : row.disabled && c.insuranceDisabled > 0),
-      flag(c.medical > 0 && !!(mine ? r.sums.medicalSelf || r.sums.glasses || r.sums.infertility : r.sums.medicalFamily || r.sums.postnatal)), flag(c.education > 0 && (mine ? !!r.sums.educationSelf : row.role === "child" && educationKids)),
+      flag(c.medical > 0 && !!(mine ? r.sums.medicalSelf || r.sums.glasses || r.sums.infertility : r.sums.medicalFamily || r.sums.postnatal)), flag(c.education > 0 && ((mine ? !!r.sums.educationSelf : row.role === "child" && educationKids) || row.disabled && educationSpecial)),
       flag(mine && d.card > 0), flag(false), text("KR", 2)));
   }
-  if (!onlyFreelance && special + relief - d.health > 0) {
-    const capped: [string, number][] = [["F38", d.loan], ...reliefs.map(([code, amount]): [string, number] => [code, amount])];
-    for (const [code, amount] of [...capped, ["197", d.loan + relief], ["198", d.over]] as [string, number][])
+  if (!onlyFreelance && d.loan + limited > 0) {
+    const capped: [string, number][] = [["F38", d.loan], ...reliefs.filter(([code]) => code !== "105" && code !== "129").map(([code, amount]): [string, number] => [code, amount])];
+    for (const [code, amount] of [...capped, ["197", d.loan + limited], ["198", d.over]] as [string, number][])
       if (amount || code === "197") add(record("55C110707", 100, 73, text(code, 3), num(amount, 15)));
   }
 

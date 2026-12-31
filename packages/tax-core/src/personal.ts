@@ -182,12 +182,17 @@ export const DEDUCT_LABEL: Record<DeductCategory, string> = {
   educationChild: "교육비(취학 전·초중고)",
   educationUniv: "교육비(대학생 가족)",
   uniform: "교복",
+  educationSpecial: "장애인 특수교육비",
   donation: "기부금",
   political: "정치후원금",
   hometown: "고향사랑기부",
   rent: "월세",
   pensionSavings: "연금저축",
   retirementPension: "IRP·퇴직연금",
+  personalPension: "개인연금저축(2000년 이전 가입)",
+  youthFund: "청년형 장기펀드",
+  employeeStock: "우리사주 출연금",
+  growthFund: "국민성장펀드",
   housingSavings: "주택청약저축",
   leaseLoan: "전세·월세 대출 갚은 돈(원금+이자)",
   mortgage: "주택담보대출 이자",
@@ -413,6 +418,10 @@ const sportsTooEarly = (item: DeductItem) => item.category === "culture" &&
   (item.sportsCandidate || SPORTS.test(item.name)) && item.date < SPORTS_START;
 const sportsReview = "체육시설은 일반 결제로 계산했어요. 지정 수영장·체력단련장의 시설이용분만 원본과 대조한 뒤 문화체육으로 바꿔 주세요. 개인강습비·입회금은 제외해요.";
 
+/** 국민참여형 국민성장펀드 소득공제 (조특법 제91조의28②, 납입증명서 별지 제60호의20 계산식) */
+export const growthFundDeduction = (paid: number) => Math.floor((Math.min(paid, 30_000_000) * 40
+  + Math.max(0, Math.min(paid, 50_000_000) - 30_000_000) * 20 + Math.max(0, Math.min(paid, 70_000_000) - 50_000_000) * 10) / 100);
+
 /** 산후조리원 의료비 한도. 출산 한 번 기준이다. */
 export const POSTNATAL_CAP = 2_000_000;
 
@@ -466,6 +475,11 @@ const BUNDLE_MAP: Record<BundleCategory, Pick<DeductItem, "category" | "pay">> =
   rent: { category: "rent", pay: null },
   pensionSavings: { category: "pensionSavings", pay: null },
   retirementPension: { category: "retirementPension", pay: null },
+  educationSpecial: { category: "educationSpecial", pay: null },
+  personalPension: { category: "personalPension", pay: null },
+  youthFund: { category: "youthFund", pay: null },
+  employeeStock: { category: "employeeStock", pay: null },
+  growthFund: { category: "growthFund", pay: null },
   housingSavings: { category: "housingSavings", pay: null },
   publicPension: { category: "publicPension", pay: null },
   healthInsurance: { category: "healthInsurance", pay: null },
@@ -629,7 +643,7 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
       reconcileBundle(prior);
       return prior;
     });
-    const doc = okDoc(found.type, `${year}년 공제 항목 ${items.length}개를 읽었어요.${year !== book.year ? " 선택한 연도와 달라 계산에서 제외했어요." : ""}`,
+    const doc = okDoc(found.type, `${year}년 공제 항목 ${items.length}개를 읽었어요.${year !== book.year ? " 선택한 연도와 달라 계산에서 제외했어요." : ""}${found.bundleGaps?.length ? ` ${found.bundleGaps.join(", ")} 항목은 여기서 계산하지 않으니 회사에 낼 때 빠지지 않았는지 확인해 주세요.` : ""}`,
       items.map(item => ({ label: itemLabel(item), value: won(item.amount) })), items.length);
     if (linked.some(item => item.check === bundleConflict)) {
       doc.status = "check";
@@ -787,6 +801,7 @@ export interface PersonalReturn {
   sums: Partial<Record<DeductCategory, number>>;
   card: CardDeduction;
   deductions: { basic: number; extra: number; pension: number; health: number; loan: number; housing: number; card: number; yellowUmbrella: number;
+    personalPension: number; youthFund: number; employeeStock: number; growthFund: number;
     /** 소득공제 종합한도 2,500만원을 넘어 빠진 금액 */ over: number; total: number };
   /** 추가공제 인원 */
   extras: { seniors: number; disabled: number; woman: boolean; single: boolean };
@@ -953,18 +968,31 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
     : "주택담보대출 이자는 살고 있는 1주택과 취득 때 기준시가(2024년부터 6억원, 2019~2023년 5억원) 요건을 확인해 주세요.");
   const card = cardDeduction(usage, gross, kids, year);
   card.deduction = Math.min(wageIncome - health - housing - loan, card.deduction);
-  const besides = loan + housing + (hasWage ? card.deduction : 0);
+  // 신고서 제40호(4) 작성방법: 개인연금저축은 납입액의 40%와 72만원 중 적은 금액.
+  const personalPension = Math.min(720_000, Math.floor(of("personalPension") * 40 / 100));
+  // 조특법 제91조의20: 납입 600만원까지 40%. 근로소득만 있으면 총급여 8천만원, 아니면 종합소득 6,700만원을 넘는 해는 못 받는다.
+  const fundOk = freelance > 0 ? income <= 67_000_000 : gross <= 80_000_000;
+  const youthFund = fundOk ? Math.floor(Math.min(of("youthFund"), 6_000_000) * 40 / 100) : 0;
+  if (of("youthFund")) reviewReasons.add(fundOk ? "청년형 장기펀드는 2025년까지 가입해 유지 중인 계좌만 돼요."
+    : "올해 소득이 청년형 장기펀드 공제 기준을 넘어 빼지 않았어요.");
+  const wageLeft = hasWage ? Math.max(0, wageIncome - health - housing - loan - card.deduction) : 0;
+  // 조특법 제88조의4①. 벤처기업은 1,500만원까지지만 자료로 알 수 없어 400만원까지만 센다.
+  const employeeStock = Math.min(wageLeft, of("employeeStock"), 4_000_000);
+  if (of("employeeStock") > 4_000_000) reviewReasons.add("우리사주 출연금은 400만원까지 셈했어요. 벤처기업이면 1,500만원까지예요.");
+  const growthFund = year >= 2026 ? growthFundDeduction(of("growthFund")) : 0;
+  if (growthFund) reviewReasons.add("국민성장펀드 공제는 전용계좌로 가입하고 3년 이상 유지할 때만 받아요. 납입증명서와 대조해 주세요.");
+  const besides = loan + housing + (hasWage ? card.deduction : 0) + employeeStock + growthFund;
   const yellowPaid = freelance > 0 ? Math.min(freelanceIncome, of("yellowUmbrella"), yellowUmbrellaCap(freelanceIncome, year)) : 0;
-  const beforeYellow = Math.max(0, income - basic - extra - health - Math.min(25_000_000, besides) - pensionPaid);
+  const beforeYellow = Math.max(0, income - basic - extra - health - personalPension - youthFund - Math.min(25_000_000, besides) - pensionPaid);
   const freelanceShare = income > 0 ? freelanceIncome / income : 0;
   const yellow = umbrellaWithinMinimum(beforeYellow, yellowPaid, freelanceShare);
   // 그 밖의 소득공제는 합쳐서 연 2,500만원까지 (조특법 제132조의2)
   const capped = besides + yellow;
   const others = Math.min(25_000_000, capped);
   // 소득세법 제51조의3③: 종합소득금액을 넘는 부분부터 연금보험료 미공제로 처리한다.
-  const pension = Math.min(pensionPaid, Math.max(0, income - basic - extra - health - others));
+  const pension = Math.min(pensionPaid, Math.max(0, income - basic - extra - health - personalPension - youthFund - others));
   // 신고서의 소득공제 합계는 각 줄을 더한 값이다. 소득보다 커도 자르지 않고 과세표준만 0원이 된다.
-  const total = basic + extra + pension + health + others;
+  const total = basic + extra + pension + health + personalPension + youthFund + others;
   const base = Math.max(0, income - total);
   const { rate, minus } = bracketOf(base);
   const tax = incomeTaxOn(base);
@@ -1034,7 +1062,8 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
     reviewReasons.add("의료비는 나이·소득 제한 없이 실제 부담한 금액 기준이에요. 맞벌이 중복과 일반 가족 700만원 한도, 본인·65세 이상 등 한도 예외를 확인해 주세요.");
 
   const seats = Math.max(1, kids);
-  const educationBase = of("educationSelf")
+  // 소득세법 제59조의4③3: 장애인 특수교육비에는 한도가 없다.
+  const educationBase = of("educationSelf") + of("educationSpecial")
     + Math.min(of("educationChild") + Math.min(of("uniform"), 500_000 * seats), 3_000_000 * seats)
     + Math.min(of("educationUniv"), 9_000_000 * seats);
   const education = takeSpecial(educationBase * 15 / 100);
@@ -1087,7 +1116,7 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   return {
     year, wageTax, reviewReasons: [...reviewReasons], filing, gross, payMonths: yearly.length || answers.gross !== null || months === 0 ? 12 : months,
     wageIncome, freelance, freelanceExpense, freelanceIncome, simpleOk, income, pensionPaid, people, sums, card,
-    deductions: { basic, extra, pension, health, loan, housing, card: hasWage ? card.deduction : 0, yellowUmbrella: yellow, over: capped - others, total },
+    deductions: { basic, extra, pension, health, loan, housing, card: hasWage ? card.deduction : 0, yellowUmbrella: yellow, personalPension, youthFund, employeeStock, growthFund, over: capped - others, total },
     extras, loans: { lease, mortgage },
     base, rate, minus, tax, reduction, credits, bases, pensionRate, rentRate, finalTax, withheld,
     refund: withheld - finalTax, ready: gross > 0 || freelance > 0,

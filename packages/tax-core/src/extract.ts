@@ -35,6 +35,8 @@ export interface Extraction {
   amount?: number;
   pay?: PayInfo;
   bundle?: BundleItem[];
+  /** 간소화 자료에 있지만 이 앱이 계산하지 않는 항목의 제목 */
+  bundleGaps?: string[];
 }
 
 export interface PayInfo {
@@ -70,6 +72,11 @@ export type BundleCategory =
   | "rent"
   | "pensionSavings"
   | "retirementPension"
+  | "educationSpecial"
+  | "personalPension"
+  | "youthFund"
+  | "employeeStock"
+  | "growthFund"
   | "housingSavings"
   | "publicPension"
   | "healthInsurance"
@@ -533,6 +540,11 @@ const BUNDLE_LABELS: [RegExp, BundleCategory][] = [
   [/문화체육|도서|공연/, "culture"],
   [/국민연금/, "publicPension"],
   [/건강보험|고용보험/, "healthInsurance"],
+  // 2000년 이전에 가입한 개인연금저축은 세액공제가 아니라 소득공제다. 연금계좌와 한 제목이면 나누지 못한다.
+  [/개인연금(?!.*연금(?:계좌|저축))/, "personalPension"],
+  [/청년형.*장기집합/, "youthFund"],
+  [/국민성장/, "growthFund"],
+  [/우리사주(?!.*기부)/, "employeeStock"],
   [/퇴직연금/, "retirementPension"],
   [/연금저축|연금계좌/, "pensionSavings"],
   [/주택임차차입금/, "leaseLoan"],
@@ -540,6 +552,7 @@ const BUNDLE_LABELS: [RegExp, BundleCategory][] = [
   [/주택마련저축|청약/, "housingSavings"],
   [/월세/, "rent"],
   [/소기업|노란우산/, "yellowUmbrella"],
+  [/특수교육/, "educationSpecial"],
   [/교육비|교복|수능|학자금/, "education"],
   [/기부금/, "donation"],
 ];
@@ -609,6 +622,16 @@ export function extractBundle(pages: string[][]): BundleItem[] {
     if (amount && amount > 0) add(category, amount);
   }
   return [...sums].filter(([, amount]) => amount > 0).map(([category, amount]) => ({ category, amount }));
+}
+
+/** 금액이 있는데 어느 공제인지 모르는 쪽의 제목. 조용히 버리지 않고 사용자에게 알린다. */
+function bundleGaps(pages: string[][]): string[] {
+  const titles = pages.flatMap(page => {
+    const title = compact(page.slice(0, 8).join(" ")).match(/[[［]([^\]］]+)[\]］]/)?.[1];
+    if (!title || title.length > 24 || BUNDLE_LABELS.some(([pattern]) => pattern.test(title))) return [];
+    return (labelled(page.map(tidyLine), bundleTotal) ?? 0) > 0 ? [title] : [];
+  });
+  return [...new Set(titles)];
 }
 
 /** 자료 한 장(여러 쪽이면 쪽마다 줄 목록)을 읽는다. */
@@ -694,7 +717,7 @@ export function extractDocument(pages: string[][]): Extraction {
         return { ...base, bundle: [], check: "각 쪽의 귀속연도가 없거나 달라요. 연도별로 나누어 올려 주세요." };
       }
       const bundle = extractBundle(pages);
-      return { ...base, bundle, check: bundle.length ? undefined : "간소화 항목과 합계를 확인할 수 없어요. 원본을 확인해 주세요." };
+      return { ...base, bundle, bundleGaps: bundleGaps(pages), check: bundle.length ? undefined : "간소화 항목과 합계를 확인할 수 없어요. 원본을 확인해 주세요." };
     }
     case "medical_receipt":
       return {
