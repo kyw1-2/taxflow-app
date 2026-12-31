@@ -506,7 +506,8 @@ function extractPay(source: string[], type: DocType): PayInfo {
 const BUNDLE_LABELS: [RegExp, BundleCategory][] = [
   [/실손/, "medicalRefund"],
   [/의료비/, "medical"],
-  [/장애인(?:전용)?보장성|장애인전용/, "insuranceDisabled"],
+  // 두 보험을 한 표에 담은 쪽의 합계는 나눌 수 없어 공제율이 낮은 일반 보험으로 본다.
+  [/^(?!.*(?:^|[^인용])보장성보험).*(?:장애인(?:전용)?보장성|장애인전용)/, "insuranceDisabled"],
   [/보장성보험/, "insurance"],
   [/직불카드|체크카드/, "debit"],
   [/신용카드/, "card"],

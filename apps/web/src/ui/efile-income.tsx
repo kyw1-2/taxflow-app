@@ -47,7 +47,6 @@ const DISABLED: [string, string][] = [["", "해당 없음"], ["yes", "장애인 
 /** 종합소득세 신고 파일을 만들어 홈택스 창에 넣는다. 모르는 값만 한 번 묻고 이 컴퓨터에 둔다. */
 export function IncomeEfilePanel() {
   const { box, act } = useBox();
-  const { person } = box.personal;
   const [view, setView] = useState<View | null>(null);
   const [busy, setBusy] = useState<"send" | "file" | "forget" | "late" | null>(null);
   const [problem, setProblem] = useState("");
@@ -67,6 +66,7 @@ export function IncomeEfilePanel() {
   const asking = !!view && (!view.ready || edit);
   useEffect(() => { setFilled(form.current?.checkValidity() ?? false); }, [view?.slots.length, view?.ready, asking]);
   if (!view) return null;
+  const { person } = box.personal;
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

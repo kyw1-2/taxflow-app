@@ -3,7 +3,6 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import JSZip from "jszip";
-import { createPersonalBook } from "@taxflow/tax-core";
 
 export async function transfer({ page, base, state, seed, api, look }) {
   state.personal.person.name = "합성인";
@@ -884,7 +883,7 @@ export async function family({ page, base, state, seed, look }) {
   await look("family", page.locator(".family"));
   await page.locator(".family-head").getByRole("button", { name: "해당 없음", exact: true }).click();
   await page.getByRole("button", { name: /가족 공제 · 해당 없음/ }).click();
-  assert.deepEqual(patches, [{ spouse: false, olderChildren: 0, youngerChildren: 0, parents: 0, ...(state.personal.year <= 2026 ? { married: false } : {}), newborn: null }]);
+  assert.deepEqual(patches, [{ spouse: false, olderChildren: 0, youngerChildren: 0, parents: 0, siblings: 0, elder: 0, disabled: 0, single: null, ...(state.personal.year <= 2026 ? { married: false } : {}), newborn: null }]);
   await child.selectOption("2");
   await page.getByRole("button", { name: "소득이 적은 배우자" }).click();
   await page.getByRole("button", { name: "선택 저장" }).click();
@@ -1264,6 +1263,7 @@ export async function everyday({ page, base, state, seed, look }) {
   await page.getByRole("button", { name: /^확인할 것 ?\d+$/ }).waitFor();
   await page.locator(".month header").first().getByText(/판 돈 [\d,]+원/).waitFor();
   await page.goto(`${base}/forms`);
+  await page.locator(".form-tabs a").nth(3).waitFor();
   assert.ok(await page.locator(".form-tabs a").evaluateAll(tabs => tabs.length > 3 && tabs.every(tab => {
     const { left, right } = tab.getBoundingClientRect();
     return left >= 0 && right <= innerWidth;
@@ -1379,6 +1379,7 @@ export async function efile({ page, base, state, seed, look }) {
 
 /** 개인 종합소득세 신고 파일. 지난해 환급을 기한 뒤에 신고하는 사람의 길을 처음부터 끝까지 간다. */
 export async function incomeFile({ page, base, state, seed, look }) {
+  const { createPersonalBook } = await import("@taxflow/tax-core");
   const chromePath = process.env.TAXFLOW_CHROME_PATH, now = Date.now;
   process.env.TAXFLOW_CHROME_PATH = "/없는/크롬";
   // 2025년 귀속 기한(2026-06-01)이 지난 날
