@@ -231,7 +231,7 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
 async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode, action: UndoAction): Promise<UploadResult | null> {
   const name = file.name.normalize("NFC").replace(/[\\/\u0000-\u001f]/g, " ").slice(0, 160) || "이름 없는 파일";
   const sha256 = createHash("sha256").update(file.buffer).digest("hex");
-  const current = await loadWorkspace(visitor);
+  const current = await loadWorkspace(visitor, action);
   const changed = {docId:null,name,status:"failed" as const,message:"장부가 바뀌어 저장하지 않았어요. 원래 장부에 다시 올려 주세요."};
   if (action.cancelled || current.mode !== mode) return changed;
   const { demo, docs } = current[mode];

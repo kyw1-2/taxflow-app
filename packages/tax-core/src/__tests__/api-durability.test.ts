@@ -3,10 +3,13 @@ import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
 
-const fault = vi.hoisted(() => ({ full: false, originals: 0 }));
+const fault = vi.hoisted(() => ({ full: false, originals: 0, reads: 0 }));
 vi.mock("node:fs/promises", async importOriginal => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...fs, writeFile: async (...args: Parameters<typeof fs.writeFile>) => {
+  return { ...fs, readFile: (...args: Parameters<typeof fs.readFile>) => {
+    if (String(args[0]).endsWith("workspace.json")) fault.reads++;
+    return fs.readFile(...args);
+  }, writeFile: async (...args: Parameters<typeof fs.writeFile>) => {
     const file = String(args[0]);
     if ((fault.full && file.endsWith(".tmp")) ||
         (file.includes(path.sep+"originals"+path.sep) && fault.originals && --fault.originals === 0)) {
@@ -96,4 +99,14 @@ it("읽는 중 비운 장부에 이전 업로드가 되살아나지 않는다", 
     expect(result.results[0].status).toBe("failed");
     expect(result.state.business.docs).toEqual([]);
   } finally { resume(); spy.mockRestore(); }
+});
+
+it("파일 한 건은 최초 조회와 저장 직전만 장부를 읽고 최신 응답을 준다", async () => {
+  await post("mode",{mode:"business"});
+  await post("clear",{mode:"business"});
+  fault.reads=0;
+  const response = (await upload("documents","one.csv",csv(555555))).json();
+  expect(response.state.business.docs[0].name).toBe("one.csv");
+  expect(fault.reads).toBe(2);
+  expect(response.state).toEqual((await app.inject("/api/state")).json());
 });

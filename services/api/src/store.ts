@@ -169,6 +169,7 @@ export async function saveWorkspace(visitor: string | null, workspace: Workspace
   try {
     await writeFile(temp, data, { encoding: "utf8", mode: 0o600, flush: true });
     await rename(temp, file);
+    revision++;
   } finally {
     await rm(temp, { force: true }).catch(() => undefined);
   }
@@ -188,8 +189,17 @@ function queued<T>(visitor: string | null, action: () => Promise<T>): Promise<T>
   return run;
 }
 
-export function loadWorkspace(visitor: string | null) {
-  return queued(visitor, () => readWorkspace(visitor));
+// 한 요청 안의 읽기 전용 조회만 재사용한다. 저장 전에는 항상 디스크에서 다시 읽는다.
+let revision = 0;
+const snapshots = new WeakMap<UndoAction, { visitor: string | null; revision: number; workspace: Workspace }>();
+export function loadWorkspace(visitor: string | null, request?: UndoAction) {
+  return queued(visitor, async () => {
+    const saved = request && snapshots.get(request);
+    if (saved && saved.visitor === visitor && saved.revision === revision) return saved.workspace;
+    const workspace = await readWorkspace(visitor);
+    if (request) snapshots.set(request, { visitor, revision, workspace });
+    return workspace;
+  });
 }
 
 export interface UndoAction { id: string; cancelled?: boolean; saved(): void }
@@ -197,6 +207,8 @@ export interface UndoAction { id: string; cancelled?: boolean; saved(): void }
 /** 같은 장부를 동시에 고치지 않도록 한 줄로 세운다. 되돌릴 장부는 이번 변경에만 넘기고 비운다. */
 export function withWorkspace<T>(visitor: string | null, work: (workspace: Workspace, before: Workspace["before"]) => Promise<T> | T, action?: UndoAction, committed?: () => void): Promise<T> {
   return queued(visitor, async () => {
+    const snapshot = action && snapshots.has(action);
+    if (action) snapshots.delete(action);
     const workspace = await readWorkspace(visitor);
     const before = originalIds(workspace);
     const undo = workspace.before;
@@ -211,6 +223,7 @@ export function withWorkspace<T>(visitor: string | null, work: (workspace: Works
           : undo;
       }
       await saveWorkspace(visitor, workspace);
+      if (snapshot && action) snapshots.set(action, { visitor, revision, workspace });
       committed?.();
       action?.saved();
       await cleanup(visitor, originalIds(workspace)).catch(() => undefined);

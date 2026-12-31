@@ -240,8 +240,8 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   app.post("/api/documents", async (request, reply) => {
     const visitor = visitorOf(request, reply);
-    const mode = selectedMode(checkMode(request, await loadWorkspace(visitor)));
     const action = actionFor(visitor);
+    const mode = selectedMode(checkMode(request, await loadWorkspace(visitor, action)));
     const results: UploadResult[] = [];
     uploading.set(action, visitor);
     // 한 요청은 한 번에 한 파일만 읽어 다른 방문자의 처리 공간을 남긴다.
@@ -273,7 +273,7 @@ export async function buildServer(): Promise<FastifyInstance> {
         message: (error as FastifyError).code === "FST_FILES_LIMIT" ? "한 번에 50개까지 올릴 수 있어요." : "나머지 파일을 받지 못했어요." });
     } finally { uploading.delete(action); }
     if (results.length === 0) throw new UserError("올린 파일이 없어요.");
-    return { results, state: view(await loadWorkspace(visitor)) };
+    return { results, state: view(await loadWorkspace(visitor, action)) };
   });
 
   /** 홈택스·카드사에서 받기. 이 컴퓨터의 다운로드 폴더를 보므로 여러 사람이 쓰는 서버에서는 열지 않는다. */
@@ -289,9 +289,9 @@ export async function buildServer(): Promise<FastifyInstance> {
     const visitor = visitorOf(request, reply);
     const { password } = parse(z.object({ password: z.string().max(100).optional() }), request.body ?? {});
     return downloadTask(async () => {
-      const { mode } = checkMode(request, await loadWorkspace(visitor));
-      if (!mode) return { results: [], state: null };
       const action = actionFor(visitor);
+      const { mode } = checkMode(request, await loadWorkspace(visitor, action));
+      if (!mode) return { results: [], state: null };
       const results: UploadResult[] = [];
       for await (const file of receive(mode, password !== undefined)) {
         const rows = await ingestUpload(visitor, { ...file, password }, mode, action);
@@ -299,7 +299,7 @@ export async function buildServer(): Promise<FastifyInstance> {
         results.push(...rows);
       }
       if (results.length) reply.header("X-TaxFlow-Undo", action.id);
-      return { results, state: results.length ? view(await loadWorkspace(visitor)) : null };
+      return { results, state: results.length ? view(await loadWorkspace(visitor, action)) : null };
     });
   });
 
