@@ -26,18 +26,20 @@ function activity(b: Book) {
 
 // 단순 '서비스'나 코드 앞자리만으로는 업종을 확정할 수 없다.
 export function sector(b: Book) {
-  const text = activity(b);
+  // '숙박 및 음식점업'은 음식점과 숙박업이 함께 쓰는 표준산업분류 이름이라 종목으로 가린다.
+  const own = b.profile.bizItem.replace(/\s/g, "");
+  const text = activity(b).replace("숙박및음식점업", !own ? "" : /숙박|여관|호텔|모텔|민박|펜션|게스트하우스|생활형/.test(own) ? "숙박업" : "음식점업");
   const rates = new Set<Rate>();
   const code = industryCodes[b.profile.industryCode];
   if (Object.hasOwn(industryCodes, b.profile.industryCode) && code) rates.add(code);
-  if (/소매(?!중개)|재생용?재료수집|음식점|한식점|커피전문점|카페|제과점|음식업/.test(text)) rates.add("15");
+  if (/소매(?!중개)|재생용?재료수집|음식점|한식점|커피전문점|(?<!스터디|키즈|만화|보드게임|애견|고양이|PC|피씨)카페|제과점|음식업/.test(text)) rates.add("15");
   const parcel = /소화물전문운송/;
   const photo = /인물사진|행사용?영상촬영/;
   if (/제조|농업|임업|어업|농림어업/.test(text) || parcel.test(text)) rates.add("20");
   if (/숙박|여관업|민박업|호텔업/.test(text)) rates.add("25");
-  if (/건설|정보통신|미용업|세탁업|그밖의서비스|기타서비스/.test(text) ||
+  if (/건설|정보통신|미용업|미용실|네일|세탁업|세탁소|그밖의서비스|기타서비스|기타개인서비스|교육서비스|여가관련서비스/.test(text) ||
     (!parcel.test(text) && /운수|창고업|화물운송/.test(text)) || photo.test(text)) rates.add("30");
-  if (/금융및?보험관련|보험관련서비스|사업시설관리|사업지원|임대서비스|부동산관련/.test(text) || letsProperty(b) ||
+  if (/금융및?보험관련|보험관련서비스|사업시설관리|사업지원|임대서비스|부동산관련|부동산중개/.test(text) || letsProperty(b) ||
     (!photo.test(text) && /전문과학|기술서비스업/.test(text))) rates.add("40");
   const mixed = rates.size > 1;
   return { mixed, rate: mixed ? undefined : [...rates][0] ?? b.answers.simpleIndustry };

@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { sector } from "../annual";
 import { letsProperty, changeAnswers, buildSavings, settlePeriod, entriesFromTable, parseTable, addEntries, businessForms, exemptStatus, changeProfile, ledgerLines, buildQuestions, businessFilings, businessMaterials, calculateIncome, createBook, extractDocument,
   ingestExtraction, removeDoc, selectPeriod, simpleVat, type Book, type Entry } from "../index";
 
@@ -57,6 +58,14 @@ it("등록증에 적힌 말로 상가 임대인을 알아본다", () => {
   for (const [type, item] of [["부동산업", "주거용 건물 임대업"], ["부동산업", "주택임대"], ["부동산업", "부동산 중개업"], ["임대업", "자동차 임대"], ["소매업", "의류"], ["서비스업", "정수기 임대"]])
     expect(lets(type!, item!), `${type}/${item}`).toBe(false);
   expect(lets("", "", "701201")).toBe(true);
+});
+it("표준산업분류 이름으로 적힌 업태도 종목으로 가린다", () => {
+  const rate = (bizType: string, bizItem: string) => { const b = store(); Object.assign(b.profile, { bizType, bizItem }); return sector(b); };
+  expect(rate("숙박 및 음식점업", "한식 일반 음식점업")).toEqual({ mixed: false, rate: "15" });
+  expect(rate("숙박 및 음식점업", "펜션")).toEqual({ mixed: false, rate: "25" });
+  expect(rate("협회 및 단체, 수리 및 기타 개인 서비스업", "자동차 종합 수리업").rate).toBe("30");
+  expect(rate("부동산업", "부동산 중개 및 대리업").rate).toBe("40");
+  expect(rate("서비스업", "스터디카페").rate).toBeUndefined();
 });
 it.each([["소매업", 15], ["소화물 전문 운송업", 20], ["숙박업", 25], ["정보통신업", 30], ["부동산임대업", 40],
 ["인물사진 촬영업", 30], ["전문·과학 및 기술서비스업", 40]] as const)("업종별 연간 공급대가 %s", (name, rate) => {

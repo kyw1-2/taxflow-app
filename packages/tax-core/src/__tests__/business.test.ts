@@ -172,7 +172,12 @@ describe("절세 추천", () => {
     // 조특법 제6조③·제7조①에 없는 업종에는 권하지 않는다.
     for (const [type, item] of [["음식점업", "커피전문점"], ["부동산업", "비주거용 건물 임대업"], ["서비스업", "세무사업"]]) expect(relief(type!, item!)).toEqual([]);
     expect(relief("도매 및 소매업", "의류")).toEqual(["small-business"]);
+    expect(relief("사업시설 관리, 사업 지원 및 임대 서비스업", "건축물 일반 청소업", "2015-03-01")).toEqual(["small-business"]);
+    expect(relief("사업시설 관리, 사업 지원 및 임대 서비스업", "자동차 임대업")).toEqual([]);
+    expect(relief("예술, 스포츠 및 여가관련 서비스업", "체력단련시설 운영업", "2015-03-01")).toEqual([]);
     expect(relief("음식점업", "한식", "2015-03-01")).toEqual([]);
+    expect(relief("숙박 및 음식점업", "한식", "2015-03-01")).toEqual([]);
+    expect(relief("숙박 및 음식점업", "한식")).toEqual(["startup"]);
     expect(relief("서비스업", "미용실", "2015-03-01")).toEqual([]);
   });
   it("매출이 1억400만원 이하면 청년이 아니어도 창업감면이 전액이다", () => {
