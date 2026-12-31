@@ -69,17 +69,18 @@ export function bankTable(rows: Cell[][], fileName: string): TableResult | null 
   const body = rows.slice(start).filter(row => row.some(cell => key(cell)));
   const signed = !split && body.some(row => (money(row, "amount") ?? 0) < 0);
 
-  /** 부호도 입출금 구분도 없는 표는 앞뒤 줄의 잔액 차이로 방향을 정한다. */
-  const byBalance = (index: number, amount: number, date: string | null): number | null => {
-    const now = money(body[index]!, "balance");
-    if (now === null || !date) return null;
-    const before = [index - 1, index + 1].flatMap(i => {
-      const row = body[i], previous = row && parseDate(at(row, "date"));
-      return row && previous && previous <= date ? money(row, "balance") ?? [] : [];
-    });
-    const signs = new Set(before.flatMap(value => now - value === amount ? 1 : value - now === amount ? -1 : []));
-    return signs.size === 1 ? [...signs][0]! * amount : null;
+  /**
+   * 부호도 입출금 구분도 없는 표는 바로 앞 거래의 잔액으로 방향을 정한다. 뒤 거래의 잔액은 그 거래의 방향일 뿐이다.
+   * 앞 거래가 윗줄인지 아랫줄인지는 날짜로 알고, 하루치 표는 잔액이 더 많이 이어지는 쪽을 고른다.
+   */
+  const flow = (index: number, step: number): number => {
+    const [amount, now, value] = [money(body[index]!, "amount"), money(body[index]!, "balance"), body[index + step] ? money(body[index + step]!, "balance") : null];
+    return !amount || now === null || value === null ? 0 : now - value === amount ? 1 : value - now === amount ? -1 : 0;
   };
+  const days = signed || split ? [] : body.flatMap(row => parseDate(at(row, "date")) ?? []);
+  const linked = (step: number) => body.filter((_, i) => flow(i, step)).length;
+  const older = !days.length ? 0 : days[0]! < days.at(-1)! ? -1 : days[0]! > days.at(-1)! ? 1 : Math.sign(linked(1) - linked(-1));
+  const byBalance = (index: number, amount: number): number | null => older && flow(index, older) ? flow(index, older) * amount : null;
   const result: TableRow[] = [];
   const deposits: BankFlow = { count: 0, total: 0 };
   let skipped = 0;
@@ -94,7 +95,7 @@ export function bankTable(rows: Cell[][], fileName: string): TableResult | null 
       const amount = money(row, "amount");
       const kind = texts(row, "kind").join(" ");
       change = amount === null ? null : signed ? amount
-        : /출금|지급|인출|보냄/.test(kind) ? -amount : /입금|받음/.test(kind) ? amount : byBalance(index, amount, date);
+        : /출금|지급|인출|보냄/.test(kind) ? -amount : /입금|받음/.test(kind) ? amount : byBalance(index, amount);
     }
     if (!date) {
       if (change && !/합계|소계|총계|이월|누계/.test(row.map(key).join(""))) skipped += 1;
@@ -160,8 +161,10 @@ export function bankPages(pages: string[][]): Cell[][] | null {
   found.forEach((row, i) => { if (signs[i]) slots.set(row.slot, (slots.get(row.slot) ?? new Set()).add(signs[i]!)); });
   const rows = found.map((row, i): Cell[] => {
     const learned = slots.get(row.slot);
-    const word = /출금|결제|보냄/.test(row.words.join(" ")) ? -1 : /입금|받음/.test(row.words.join(" ")) ? 1 : 0;
-    const sign = row.sign || signs[i] || word || (learned?.size === 1 ? [...learned][0]! : 0);
+    const said = row.words.join(" ");
+    const [out, into] = [/출금|보냄/.test(said), /입금|받음/.test(said)];
+    // ‘결제’는 카드 대금이 들어온 줄에도 적힌다. 칸의 자리를 먼저 믿는다.
+    const sign = row.sign || signs[i] || (out !== into ? out ? -1 : 1 : 0) || (learned?.size === 1 ? [...learned][0]! : 0) || (out || /결제/.test(said) ? -1 : 0);
     return [row.date, sign < 0 ? row.amount : sign ? 0 : "?", sign > 0 ? row.amount : sign ? 0 : "?", row.balance, row.words.join(" ")];
   });
   return [["거래일자", "출금액", "입금액", "잔액", "내용"], ...rows, ...Array.from({ length: unread }, (): Cell[] => ["?", 1, 0, "", ""])];

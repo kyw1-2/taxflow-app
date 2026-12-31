@@ -1,6 +1,6 @@
 import { PAYROLL } from "./bank";
 import { isIncluded, isSalesReport, PAID_BANK, PAID_INVOICE, reconcileSales, SALES_OVERLAP } from "./sales";
-import { ACCOUNTS, classify, isVatExcludedMerchant } from "./accounts";
+import { ACCOUNTS, HOUSEHOLD, classify, isVatExcludedMerchant } from "./accounts";
 import { FOREIGN_RECEIPT } from "./extract";
 import type { Extraction } from "./extract";
 import type { AccountCode, Book, Doc, DocField, Entry, Evidence, Period, Profile, Use } from "./model";
@@ -98,8 +98,6 @@ function toEntry(book: Book, draft: Draft, docId: string): Entry {
   return { ...base, ...picked, ...(blocked ? { vatBlocked: blocked } : {}) };
 }
 
-const differentMerchants = (a: Entry, b: Entry) => !!a.merchantNo && !!b.merchantNo && digits(a.merchantNo) !== digits(b.merchantNo);
-
 /** 같은 거래가 카드 영수증 사진과 홈택스 목록에 둘 다 있어도 한 번만 넣는다. */
 export function isSame(a: Entry, b: Entry): boolean {
   if (a.date !== b.date || a.direction !== b.direction || a.total !== b.total) return false;
@@ -118,7 +116,7 @@ export function isSame(a: Entry, b: Entry): boolean {
     if (a.sales.order || b.sales.order) return a.sales.order === b.sales.order && a.sales.store === b.sales.store;
     if (isSalesReport(a.sales)) return false;
   }
-  if (!sameCard(a.cardNo, b.cardNo) || differentMerchants(a, b)) return false;
+  if (!sameCard(a.cardNo, b.cardNo)) return false;
   if (a.approvalNo && b.approvalNo) {
     if (approvalKey(a.approvalNo) !== approvalKey(b.approvalNo)) return false;
     if (digits(a.approvalNo).length >= 6) return true;
@@ -139,10 +137,13 @@ function oneLetterOff(x: string, y: string) {
 
 const dayGap = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 86_400_000;
 
-/** 승인일과 매입일처럼 자료마다 날짜가 며칠 달라도 승인번호와 금액이 같으면 같은 결제다. */
+/**
+ * 승인일과 매입일처럼 자료마다 날짜가 며칠 달라도 승인번호와 금액이 같으면 같은 결제다.
+ * 가맹점 번호는 보지 않는다. 간편결제는 한 자료에 대행사, 다른 자료에 가게 번호가 적혀 두 번 비용이 된다.
+ */
 const sameApproval = (a: Entry, b: Entry) => a.direction === "purchase" && b.direction === "purchase" && a.evidence === "card" && b.evidence === "card" &&
   !!a.approvalNo && !!b.approvalNo && digits(a.approvalNo).length >= 6 && approvalKey(a.approvalNo) === approvalKey(b.approvalNo) &&
-  a.total === b.total && !differentMerchants(a, b) && sameCard(a.cardNo, b.cardNo) && dayGap(a.date, b.date) <= 7 && !a.dateMissing && !b.dateMissing;
+  a.total === b.total && sameCard(a.cardNo, b.cardNo) && dayGap(a.date, b.date) <= 7 && !a.dateMissing && !b.dateMissing;
 
 const sameShop = (a: Entry, b: Entry) => a.merchantNo && b.merchantNo ? digits(a.merchantNo) === digits(b.merchantNo)
   : merchantKey(a.merchant).length >= 2 && merchantKey(a.merchant) === merchantKey(b.merchant);
@@ -393,7 +394,7 @@ export const entriesFromTable = (book: Book, rows: TableRow[], docId: string): E
     const entry = toEntry(book, row, docId);
     if (!bank) return entry;
     entry.bank = true;
-    if (entry.use === "personal" || entry.reason.startsWith("지난번에")) return entry;
+    if (entry.reason === HOUSEHOLD || entry.reason.startsWith("지난번에")) return entry;
     if (PAYROLL.test(`${row.merchant} ${row.hint}`)) Object.assign(entry, { account: "payroll", use: "business", reason: "통장에서 보낸 급여예요." });
     // 기부금은 영수증이 있어야 비용이 된다.
     else if (entry.account === "donation") Object.assign(entry, { use: "ask", reason: "기부금 영수증이 있을 때만 비용이 돼요." });

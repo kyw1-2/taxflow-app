@@ -91,3 +91,15 @@ it("취소 표시가 결제 줄에 붙은 파일은 줄을 빼고, 취소 줄이
   expect(totals(["2026-07-01", "가상가게", 7_000, "Y", "111111"], ["2026-07-02", "가상가게", -7_000, "Y", "111111"])).toEqual([[7_000, -7_000], undefined]);
   expect(totals(["2026-07-02", "가상문구", 7_000, "Y", "222222"])).toEqual([[], 1]);
 });
+
+it("같은 날 거래도 앞 거래의 잔액으로만 방향을 정한다", () => {
+  const rows = [["거래일", "내용", "거래금액", "잔액"], ["2026-06-30", "물솔인쇄", 45_000, 50_000], ["2026-06-30", "달빛손님", 45_000, 95_000], ["2026-06-30", "은파택배", 5_000, 90_000]];
+  for (const table of [read(rows), read([rows[0]!, ...rows.slice(1).reverse()])]) expect([table.rows.map(r => r.total), table.deposits?.total, table.skipped]).toEqual([[5_000], 45_000, 1]);
+});
+
+it("PDF에서 카드결제대금이 들어온 줄을 출금으로 읽지 않는다", () => {
+  const line = (day: string, text: string, out: string, into: string, left: string) => `2026-07-${day} ${text} ${out} ${into} ${left}`;
+  const rows = bankPages([["입출금 거래내역 잔액", line("01", "카드결제대금", "0", "30,000", "130,000"), line("02", "은파택배", "7,000", "0", "123,000"),
+    line("03", "카드결제대금", "0", "20,000", "143,000"), line("04", "물솔인쇄", "3,000", "0", "140,000")]])!;
+  expect(read(rows).rows.map(r => r.total)).toEqual([7_000, 3_000]);
+});

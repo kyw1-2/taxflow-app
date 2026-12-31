@@ -309,9 +309,12 @@ function groupBy<K>(rows: Entry[], key: (e: Entry) => K) {
 // 그래야 사본이 홈택스 월 합계를 부풀리거나, 앱 현금영수증이 두 번 들어가지 않는다.
 function reconcileReports(group: Entry[]) {
   const periods = new Map<string, Map<string, Entry[]>>();
+  // 2.9까지 올린 포스 매출에는 가게 이름이 없다. 그런 날은 이름을 빼고 견줘 두 번 세지 않는다.
+  const unnamed = new Set(group.filter(e => e.sales && !e.sales.month && !e.sales.store && source(e) === "포스").map(e => e.date));
   for (const e of group) {
     if (!e.sales || !isSalesReport(e.sales)) continue;
-    const { month, sheet, store, order } = e.sales;
+    const { month, sheet, order } = e.sales;
+    const store = source(e) === "포스" && !month && unnamed.has(e.date) ? undefined : e.sales.store;
     const key = JSON.stringify([source(e), month ? "" : e.date, store, order, order && Math.sign(e.total)]);
     if (!periods.has(key)) periods.set(key, new Map());
     const docs = periods.get(key)!;
