@@ -78,6 +78,14 @@ it("이월결손금은 올해 사업소득까지만 뺀다", () => {
   expect(buildSavings(next, "2026-06-30").find(item => item.id === "carried-loss")).toMatchObject({ action: { key: "carriedLoss" } });
 });
 
+it("이월결손금 안내는 2019년까지의 10년과 2020년부터의 15년을 구분한다", () => {
+  const b = shop(sell(30_000_000), sell(1_000_000, "2025-03-10"), buy({ total: 4_000_000, date: "2025-03-11" }));
+  const periods = /2019년.*10년.*2020년.*15년/;
+  expect(buildSavings(b, "2026-06-30").find(item => item.id === "carried-loss")?.steps.join()).toMatch(periods);
+  b.answers.carriedLoss = 3_000_000;
+  expect(calculateIncome(b).review.join()).toMatch(periods);
+});
+
 it.each([2025, 2026])("%i년 사업자: 이월결손금 뒤에 남은 한도만 초과 기부금에 쓰고 주거용 임대 예외를 구분한다", year => {
   const date = `${year}-04-30`;
   const b = shop(sell(5_000_000, date), ...(["political", "hometown"] as const).map(donation =>

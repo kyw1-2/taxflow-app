@@ -12,7 +12,7 @@ import {
   cardIssueRule,
   yellowUmbrellaCap,
 } from "./rates";
-import { calculateIncome, calculateVat, costOf, daysUntil, vatStatus } from "./tax";
+import { calculateIncome, calculateVat, costOf, daysUntil, lossPeriods, vatStatus } from "./tax";
 
 export type SavingAction =
   | { type: "review" }
@@ -427,7 +427,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
         amount: answerGain({ carriedLoss: loss }),
         state: "check",
         action: { type: "answer", key: "carriedLoss" },
-        steps: [`${year - 1}년 신고서의 이월결손금을 적어 주세요. 15년 안의 손실까지 더할 수 있어요.`, "경비율로 신고한 해에는 쓸 수 없어요."],
+        steps: [`${year - 1}년 신고서의 이월결손금 중 올해 공제 가능한 잔액만 적어 주세요. ${lossPeriods}`, "경비율로 신고한 해에는 쓸 수 없어요."],
         basis: [basis(INCOME, "제45조")],
       });
     }

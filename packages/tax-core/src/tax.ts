@@ -248,6 +248,9 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   };
 }
 
+// 소득세법 제45조③, 법률 제9270호 부칙 제4조, 제17757호 부칙 제7·30조
+export const lossPeriods = "2009~2019년 손실은 10년, 2020년부터 생긴 손실은 15년까지 이월할 수 있어요.";
+
 export interface IncomeReturn {
   year: number;
   review: string[];
@@ -350,7 +353,7 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
   const allowed = Math.min(special, room);
   const donationOver = donated - allowed - Math.min(donated - special, Math.floor((room - allowed) * 3 / 10));
   const expenseTotal = spent - donationOver;
-  // 소득세법 제45조③: 장부로 신고할 때만 15년 안의 손실을 먼저 뺀다.
+  // 발생 연도별 기한을 확인한 잔액만 입력받는다.
   const carriedLoss = Math.min(Math.max(0, revenue - expenseTotal), answers.carriedLoss ?? 0);
   const income = Math.max(0, revenue - expenseTotal) - carriedLoss;
 
@@ -365,12 +368,12 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
   // 소득세법 제51조의3③: 인적공제·조특법 소득공제 차감 후 남은 금액까지만 적용.
   const pension = Math.min(answers.nationalPension ?? 0, Math.max(0, income - basic - extra - yellowUmbrella));
   const review = [...gifts.review];
-  if (revenue < expenseTotal) review.push("장부상 결손금은 과세소득 0원으로 계산했어요. 다른 소득과의 통산 및 이월 여부를 확인해 주세요. 남은 손실은 다음 해 설정의 '이월결손금'에 적으면 15년 동안 빠져요.");
+  if (revenue < expenseTotal) review.push(`장부상 결손금은 과세소득 0원으로 계산했어요. 다른 소득과 통산한 뒤 남은 공제 가능액만 다음 해 '이월결손금'에 적어 주세요. ${lossPeriods}`);
   if (equipment.used) review.push("장비는 비품·차량 기준인 5년 정률법으로 나눠 넣었어요. 업종 전용 기계라면 내용연수를 확인해 주세요.");
   if (equipment.property) review.push(`건물·토지 취득액 ${equipment.property.toLocaleString("ko-KR")}원은 비용에서 뺐어요. 건물은 감가상각비를 따로 확인해 주세요.`);
   if (donationOver) review.push(`한도를 넘은 기부금 ${donationOver.toLocaleString("ko-KR")}원은 비용에서 뺐어요. 일반기부금은 10년 동안 이월할 수 있어요.`);
   if (donated > special) review.push("기부금은 비종교단체 한도 30%로 셈했어요. 종교단체라면 10%예요.");
-  if (answers.carriedLoss) review.push("이월결손금은 공제 가능한 잔액을 적었다고 보고 올해 사업소득까지만 뺐어요. 발생 연도별 기한과 오래된 손실부터 썼는지 확인해 주세요. 주거용 건물 외의 부동산임대 손실은 해당 임대소득에서만 빼요.");
+  if (answers.carriedLoss) review.push(`이월결손금은 공제 가능한 잔액을 적었다고 보고 올해 사업소득까지만 뺐어요. ${lossPeriods} 오래된 손실부터 썼는지 확인해 주세요. 주거용 건물 외의 부동산임대 손실은 해당 임대소득에서만 빼요.`);
   if ((expenses.entertain ?? 0) > 1_000_000 * opened)
     review.push("기업업무추진비는 중소기업 한도와 일반 매출 기준으로 추정했어요. 기업 구분·특수관계인 매출·적격증빙을 확인해 주세요.");
   if (yellowUmbrella && (book.profile.industryCode === "701201" || /부동산임대/.test((book.profile.bizType + book.profile.bizItem).replace(/\s/g, ""))))
