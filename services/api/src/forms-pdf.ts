@@ -652,18 +652,23 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
   };
   upper(618, 41, of("insurance"));
   upper(665, 41, of("insuranceDisabled"));
-  const postnatal = Math.min(all("postnatal"), POSTNATAL_CAP);
+  // 한도에 걸리면 간소화 자료부터 채운다.
+  const capped = (category: "postnatal" | "glasses", cap: number) => {
+    const hometax = Math.min(of(category)[0], cap);
+    return [hometax, Math.min(of(category)[1], cap - hometax)] as const;
+  };
+  const postnatals = capped("postnatal", POSTNATAL_CAP), postnatal = postnatals[0] + postnatals[1];
   // 난임시술비를 뺀 의료비. 뺀 만큼은 간소화 쪽에서 준다.
   const medical = (category: "medicalSelf" | "medicalFamily") => {
     const [hometax, other] = of(category), left = Math.min(hometax + other, r.sums[category] ?? 0);
     return [Math.max(0, left - other), Math.min(other, left)] as const;
   };
   const [familyHometax, familyOther] = medical("medicalFamily");
-  upper(707, 37, [familyHometax, familyOther + postnatal]);
+  upper(707, 37, [familyHometax + postnatals[0], familyOther + postnatals[1]]);
   upper(789, 37, of("infertility"));
   const [selfHometax, selfOther] = medical("medicalSelf");
-  const glasses = all("glasses") ? Math.min(all("glasses"), 500_000 * r.people) : 0;
-  upper(864, 74, [selfHometax, selfOther + glasses]);
+  const lenses = capped("glasses", 500_000 * r.people), glasses = lenses[0] + lenses[1];
+  upper(864, 74, [selfHometax + lenses[0], selfOther + lenses[1]]);
   upper(914, 47, of("medicalRefund"));
   const lower = (x: number, width: number, [hometax, other]: readonly [number, number]) => {
     for (const [y, value] of alone ? [[815, hometax], [833, other], [851, hometax], [870, other]] : [[815, hometax], [833, other]]) one.money(x, y!, value, { width });
