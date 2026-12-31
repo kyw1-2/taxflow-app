@@ -60,6 +60,9 @@ export type BundleCategory =
   | "medical"
   | "medicalRefund"
   | "insurance"
+  | "insuranceDisabled"
+  | "leaseLoan"
+  | "mortgage"
   | "education"
   | "donation"
   | "rent"
@@ -503,6 +506,7 @@ function extractPay(source: string[], type: DocType): PayInfo {
 const BUNDLE_LABELS: [RegExp, BundleCategory][] = [
   [/실손/, "medicalRefund"],
   [/의료비/, "medical"],
+  [/장애인(?:전용)?보장성|장애인전용/, "insuranceDisabled"],
   [/보장성보험/, "insurance"],
   [/직불카드|체크카드/, "debit"],
   [/신용카드/, "card"],
@@ -514,6 +518,8 @@ const BUNDLE_LABELS: [RegExp, BundleCategory][] = [
   [/건강보험|고용보험/, "healthInsurance"],
   [/퇴직연금/, "retirementPension"],
   [/연금저축|연금계좌/, "pensionSavings"],
+  [/주택임차차입금/, "leaseLoan"],
+  [/장기주택저당차입금/, "mortgage"],
   [/주택마련저축|청약/, "housingSavings"],
   [/월세/, "rent"],
   [/소기업|노란우산/, "yellowUmbrella"],

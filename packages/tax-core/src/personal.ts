@@ -65,9 +65,23 @@ export interface PersonalAnswers {
   /** 중소기업 취업자 감면 */
   smallCompany: "youth" | "other" | "no" | null;
   freelanceCode: string | null;
+  /** 배우자 없이 기본공제 자녀를 키우는지 (소득세법 제51조 제1항 제6호) */
+  single: boolean | null;
+  /** 배우자가 있는 여성이거나, 부양가족이 있는 여성 세대주인지 (같은 항 제3호) */
+  woman: boolean | null;
+  /** 함께 사는 20세 이하 또는 60세 이상 형제자매 */
+  siblings: number | null;
+  /** 장기주택저당차입금의 상환 조건. 이자 공제 한도를 가른다 (제52조 제5·6항) */
+  mortgage: keyof typeof MORTGAGE_CAP | "no" | null;
+  /** 5월 신고를 하지 않아 기한후신고를 하는지 */
+  lateFiling?: boolean | null;
   /** 작년 3.3% 수입이 3,600만원 이상이었는지. 단순경비율 자격을 가른다. */
   bigFreelance: boolean | null;
 }
+
+/** 소득세법 제52조 제5·6항, 2024년 귀속부터. 2011년까지 빌린 돈은 가장 낮은 한도로 어림한다. */
+export const MORTGAGE_CAP = { both: 20_000_000, either: 18_000_000, plain: 8_000_000, short: 6_000_000, old: 6_000_000 };
+const MORTGAGE_CAP_2023 = { both: 18_000_000, either: 15_000_000, plain: 5_000_000, short: 3_000_000, old: 5_000_000 };
 
 const payFields = ["settledTax", "pension", "health", "employment"] as const;
 type PayField = typeof payFields[number];
@@ -106,6 +120,7 @@ export type DeductCategory =
   | "educationChild"
   | "educationUniv"
   | "uniform"
+  | "infertility"
   | "donation"
   | "political"
   | "hometown"
@@ -144,7 +159,9 @@ export const DEDUCT_LABEL: Record<DeductCategory, string> = {
   medicalFamily: "의료비(그 밖의 가족)",
   glasses: "안경·렌즈",
   medicalRefund: "실손보험금 받은 돈",
+  infertility: "난임시술비",
   insurance: "보장성 보험료",
+  insuranceDisabled: "장애인전용 보험료",
   educationSelf: "교육비(본인)",
   educationChild: "교육비(취학 전·초중고)",
   educationUniv: "교육비(대학생 가족)",
@@ -156,6 +173,8 @@ export const DEDUCT_LABEL: Record<DeductCategory, string> = {
   pensionSavings: "연금저축",
   retirementPension: "IRP·퇴직연금",
   housingSavings: "주택청약저축",
+  leaseLoan: "전세·월세 대출 갚은 돈(원금+이자)",
+  mortgage: "주택담보대출 이자",
   publicPension: "국민연금",
   healthInsurance: "건강·고용보험",
   yellowUmbrella: "노란우산",
@@ -168,6 +187,7 @@ const EMPTY: PersonalAnswers = {
   job: null, gross: null, withheld: null, spouse: null, olderChildren: null, youngerChildren: null,
   newborn: null, parents: null, seniors: null, disabled: null, married: null, noHouse: null,
   smallCompany: null, freelanceCode: null, bigFreelance: null,
+  single: null, woman: null, siblings: null, mortgage: null,
 };
 
 export function selectPersonalYear(book: PersonalBook, year: number) {
@@ -344,6 +364,9 @@ const BUNDLE_MAP: Record<BundleCategory, Pick<DeductItem, "category" | "pay">> =
   medical: { category: "medicalSelf", pay: null },
   medicalRefund: { category: "medicalRefund", pay: null },
   insurance: { category: "insurance", pay: null },
+  insuranceDisabled: { category: "insuranceDisabled", pay: null },
+  leaseLoan: { category: "leaseLoan", pay: null },
+  mortgage: { category: "mortgage", pay: null },
   education: { category: "educationChild", pay: null },
   donation: { category: "donation", pay: null },
   rent: { category: "rent", pay: null },
@@ -652,7 +675,12 @@ export interface PersonalReturn {
   people: number;
   sums: Partial<Record<DeductCategory, number>>;
   card: CardDeduction;
-  deductions: { basic: number; extra: number; pension: number; health: number; housing: number; card: number; yellowUmbrella: number; total: number };
+  deductions: { basic: number; extra: number; pension: number; health: number; loan: number; housing: number; card: number; yellowUmbrella: number;
+    /** 소득공제 종합한도 2,500만원을 넘어 빠진 금액 */ over: number; total: number };
+  /** 추가공제 인원 */
+  extras: { seniors: number; disabled: number; woman: boolean; single: boolean };
+  /** 주택자금공제를 전세대출과 주택담보대출로 나눈 값 */
+  loans: { lease: number; mortgage: number };
   base: number;
   rate: number;
   minus: number;
@@ -661,11 +689,11 @@ export interface PersonalReturn {
   wageTax: number;
   reduction: number;
   credits: {
-    wage: number; child: number; birth: number; marriage: number; pension: number; insurance: number; medical: number;
+    wage: number; child: number; birth: number; marriage: number; pension: number; insurance: number; insuranceDisabled: number; medical: number;
     education: number; donation: number; political: number; hometown: number; rent: number; standard: number; efile: number; total: number;
   };
   /** 신고서의 공제대상금액 칸. 세금이 0이 되어 공제액이 잘려도 대상금액은 그대로 적는다. */
-  bases: { insurance: number; medical: number; education: number; rent: number; donation: number };
+  bases: { insurance: number; insuranceDisabled: number; medical: number; education: number; rent: number; donation: number };
   pensionRate: number;
   rentRate: number;
   finalTax: number;
@@ -756,19 +784,35 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const older = answers.olderChildren ?? 0;
   const younger = answers.youngerChildren ?? 0;
   const kids = older + younger;
-  const people = 1 + (answers.spouse ? 1 : 0) + kids + (answers.parents ?? 0);
+  const people = 1 + (answers.spouse ? 1 : 0) + kids + (answers.parents ?? 0) + (answers.siblings ?? 0);
   const basic = people * BASIC_DEDUCTION;
-  const extra = Math.min(answers.seniors ?? 0, answers.parents ?? 0) * 1_000_000 + Math.min(answers.disabled ?? 0, people) * 2_000_000;
+  // 소득세법 제51조①: 한부모와 부녀자가 겹치면 한부모만. 부녀자는 종합소득금액 3천만원 이하만.
+  const single = answers.single === true && kids > 0 && !answers.spouse;
+  const extras = { seniors: Math.min(answers.seniors ?? 0, answers.parents ?? 0), disabled: Math.min(answers.disabled ?? 0, people),
+    single, woman: !single && answers.woman === true && income <= 30_000_000 };
+  const extra = extras.seniors * 1_000_000 + extras.disabled * 2_000_000 + (extras.single ? 1_000_000 : 0) + (extras.woman ? 500_000 : 0);
   const pensionPaid = Math.max(add("pension"), of("publicPension"));
   const hasWage = gross > 0;
   // 소득세법 제52조, 조특법 제87조·제126조의2: 근로소득에서만 차감한다.
   const health = itemized && hasWage ? Math.min(wageIncome, Math.max(add("health") + add("employment"), of("healthInsurance"))) : 0;
   const housing = hasWage && gross <= 70_000_000 && answers.noHouse === true ? Math.min(wageIncome - health, Math.floor(Math.min(of("housingSavings"), year < 2024 ? 2_400_000 : 3_000_000) * 0.4)) : 0;
+  // 제52조④: 전세대출 원리금 40%는 청약저축과 합쳐 400만원까지. ⑤⑥: 주택담보대출 이자는 앞의 둘과 합쳐 상환 조건별 한도까지.
+  const wantsLoan = itemized && hasWage;
+  const lease = wantsLoan && answers.noHouse === true
+    ? Math.min(wageIncome - health - housing, 4_000_000 - housing, Math.floor(of("leaseLoan") * 40 / 100)) : 0;
+  const mortgageCap = answers.mortgage && answers.mortgage !== "no" ? (year < 2024 ? MORTGAGE_CAP_2023 : MORTGAGE_CAP)[answers.mortgage] : 0;
+  const mortgage = wantsLoan ? Math.max(0, Math.min(wageIncome - health - housing - lease, mortgageCap - housing - lease, of("mortgage"))) : 0;
+  const loan = lease + mortgage;
+  if (of("leaseLoan")) reviewReasons.add("전세·월세 대출은 전용 85㎡ 이하 집을 빌린 무주택 세대주의 원금과 이자만 돼요. 개인에게 빌렸다면 총급여 5천만원 이하여야 해요.");
+  if (of("mortgage") && answers.mortgage !== "no") reviewReasons.add(answers.mortgage === "old"
+    ? "2011년까지 빌린 주택담보대출은 상환기간에 따라 한도가 1,000만~1,500만원일 수 있어요. 여기서는 600만원까지만 계산했어요."
+    : "주택담보대출 이자는 살고 있는 1주택과 취득 때 기준시가(2024년부터 6억원, 2019~2023년 5억원) 요건을 확인해 주세요.");
   const card = cardDeduction(usage, gross, kids, year);
-  card.deduction = Math.min(wageIncome - health - housing, card.deduction);
+  card.deduction = Math.min(wageIncome - health - housing - loan, card.deduction);
   const yellow = freelance > 0 ? Math.min(freelanceIncome, of("yellowUmbrella"), yellowUmbrellaCap(freelanceIncome, year)) : 0;
   // 그 밖의 소득공제는 합쳐서 연 2,500만원까지 (조특법 제132조의2)
-  const others = Math.min(25_000_000, housing + (hasWage ? card.deduction : 0) + yellow);
+  const capped = loan + housing + (hasWage ? card.deduction : 0) + yellow;
+  const others = Math.min(25_000_000, capped);
   // 소득세법 제51조의3③: 종합소득금액을 넘는 부분부터 연금보험료 미공제로 처리한다.
   const pension = Math.min(pensionPaid, Math.max(0, income - basic - extra - health - others));
   const total = Math.min(income, basic + extra + pension + health + others);
@@ -809,15 +853,27 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
     return used;
   };
   const insurance = takeSpecial(Math.min(of("insurance"), 1_000_000) * 12 / 100);
+  // 제59조의4①1호: 장애인전용 보험은 일반 보장성 보험과 따로 100만원까지 15%
+  const insuranceDisabled = takeSpecial(Math.min(of("insuranceDisabled"), 1_000_000) * 15 / 100);
+  if (of("insuranceDisabled") && !extras.disabled) reviewReasons.add("장애인전용 보험료는 기본공제를 받는 장애인을 위한 보험만 돼요. 가족 공제에서 장애인 수를 확인해 주세요.");
 
   // 총급여 3%를 넘는 의료비만. 문턱은 가족 의료비에서 먼저 깎는다 (제59조의4 제2항)
   const floor = gross * 0.03;
   const refunded = of("medicalRefund");
-  const self = Math.max(0, of("medicalSelf") + Math.min(of("glasses"), 500_000 * people) - refunded);
-  const family = Math.max(0, of("medicalFamily") - Math.max(0, refunded - of("medicalSelf") - of("glasses")));
+  // 간소화 의료비 합계에는 난임시술비도 들어 있다. 따로 적은 만큼 빼서 두 번 공제하지 않는다.
+  const infertilityPaid = of("infertility");
+  const inBundle = book.items.some(i => i.source === "hometax" && i.category === "medicalSelf" && itemStatus(i, book).ok);
+  const medicalSelf = Math.max(0, of("medicalSelf") - (inBundle ? infertilityPaid : 0));
+  const selfPaid = medicalSelf + Math.min(of("glasses"), 500_000 * people);
+  const self = Math.max(0, selfPaid - refunded);
+  const familyRefunded = Math.max(0, refunded - medicalSelf - of("glasses"));
+  const family = Math.max(0, of("medicalFamily") - familyRefunded);
+  const infertility = Math.max(0, infertilityPaid - Math.max(0, familyRefunded - of("medicalFamily")));
   const familyOver = Math.min(7_000_000, Math.max(0, family - floor));
   const selfOver = Math.max(0, self - Math.max(0, floor - family));
-  const medical = takeSpecial((familyOver + selfOver) * 15 / 100);
+  const infertilityOver = Math.max(0, infertility - Math.max(0, floor - family - self));
+  const medical = takeSpecial(((familyOver + selfOver) * 15 + infertilityOver * 30) / 100);
+  if (infertilityPaid && inBundle) reviewReasons.add("난임시술비는 간소화 의료비에 이미 들어 있다고 보고 그만큼 빼서 30%로 계산했어요. 간소화에 없는 금액이면 의료비에도 더해 주세요.");
   if (refunded && of("medicalFamily") && (of("medicalSelf") || of("glasses")))
     reviewReasons.add("실손보험금은 본인 의료비부터 차감한 추정이에요. 실제 보전받은 사람별로 확인해 주세요.");
   if (of("glasses") > 500_000) reviewReasons.add("시력보정용 안경·렌즈는 대상자 한 명당 연 50만원까지예요. 구입자별 금액을 확인해 주세요.");
@@ -849,21 +905,22 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   if (year === 2026 && combined && (older || homeSum > 100_000))
     reviewReasons.add("제40호(4) 인쇄본과 2026년 귀속 기준이 달라요. 자녀는 2016년생까지, 고향사랑기부금 10만원 초과 20만원 이하 구간은 40%로 계산했어요. 신고 시 최신 서식을 확인해 주세요.");
   const standard = itemized && hasWage ? 0 : take(hasWage ? 130_000 : 70_000);
-  const efile = combined && answers.selfFiling !== false ? take(incomeFilingCredit(year)) : 0;
+  const efile = combined && answers.selfFiling !== false && answers.lateFiling !== true ? take(incomeFilingCredit(year)) : 0;
   // 제61조②의 공제군 한도를 먼저 적용하고, ③의 전체 초과액만큼 연금계좌 미공제로 본다.
   const pensionRequested = Math.floor(pensionCreditBase(of("pensionSavings"), of("retirementPension")) * Math.round(pensionRate * 100) / 100);
-  const donationRoom = Math.max(0, tax - child - birth - pensionRequested - insurance - medical - education - political - hometown - standard);
+  const donationRoom = Math.max(0, tax - child - birth - pensionRequested - insurance - insuranceDisabled - medical - education - political - hometown - standard);
   const gift = Math.min(of("donation"), Math.floor(income * 30 / 100));
   const donation = wants ? take(Math.min(donationRoom, (Math.min(gift, 10_000_000) * 15 + Math.max(0, gift - 10_000_000) * 30) / 100)) : 0;
   if (of("donation")) reviewReasons.add("일반 기부금은 비종교단체 기부로 추정해요. 기부금 유형·필요경비 산입·이월액을 확인해 주세요.");
   const pensionCredit = take(pensionRequested);
   const credits = {
-    wage, child, birth, marriage, pension: pensionCredit, insurance, medical, education, donation, political, hometown, rent, standard, efile,
-    total: wage + child + birth + marriage + pensionCredit + insurance + medical + education + donation + political + hometown + rent + standard + efile,
+    wage, child, birth, marriage, pension: pensionCredit, insurance, insuranceDisabled, medical, education, donation, political, hometown, rent, standard, efile,
+    total: wage + child + birth + marriage + pensionCredit + insurance + insuranceDisabled + medical + education + donation + political + hometown + rent + standard + efile,
   };
   const bases = {
     insurance: wants ? Math.min(of("insurance"), 1_000_000) : 0,
-    medical: wants ? Math.floor(familyOver + selfOver) : 0,
+    insuranceDisabled: wants ? Math.min(of("insuranceDisabled"), 1_000_000) : 0,
+    medical: wants ? Math.floor(familyOver + selfOver + infertilityOver) : 0,
     education: wants ? educationBase : 0,
     rent: wants && rentOk ? rentBase : 0,
     donation: wants ? gift : 0,
@@ -872,7 +929,8 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   return {
     year, wageTax, reviewReasons: [...reviewReasons], filing, gross, payMonths: yearly.length || answers.gross !== null || months === 0 ? 12 : months,
     wageIncome, freelance, freelanceExpense, freelanceIncome, simpleOk, income, pensionPaid, people, sums, card,
-    deductions: { basic, extra, pension, health, housing, card: hasWage ? card.deduction : 0, yellowUmbrella: yellow, total },
+    deductions: { basic, extra, pension, health, loan, housing, card: hasWage ? card.deduction : 0, yellowUmbrella: yellow, over: capped - others, total },
+    extras, loans: { lease, mortgage },
     base, rate, minus, tax, reduction, credits, bases, pensionRate, rentRate, finalTax, withheld,
     refund: withheld - finalTax, ready: gross > 0 || freelance > 0,
   };
@@ -902,7 +960,7 @@ export function personalQuestions(book: PersonalBook, result = calculatePersonal
   const hasWage = pays.some((pay) => pay.kind !== "freelance") || answers.gross !== null;
   const hasFree = pays.some((pay) => pay.kind === "freelance");
   const ask = (condition: boolean, question: PersonalQuestion) => {
-    if (condition && answers[question.key] === null) list.push(question);
+    if (condition && answers[question.key] == null) list.push(question);
   };
   ask(!hasWage && !hasFree, {
     key: "job", type: "choice", title: "어떻게 돈을 버세요?", detail: "맞는 신고 방법을 알아서 골라 드려요.",
@@ -923,13 +981,27 @@ export function personalQuestions(book: PersonalBook, result = calculatePersonal
     key: "newborn", type: "choice", title: `${year}년에 태어나거나 입양한 아이가 있나요?`, detail: "첫째 30만원, 둘째 50만원, 셋째부터 70만원이에요.",
     options: [{ label: "없어요", value: "0" }, { label: "첫째", value: "1" }, { label: "둘째", value: "2" }, { label: "셋째 이상", value: "3" }],
   });
-  ask(true, { group: "family", none: 0, key: "parents", type: "count", title: "60세 이상이고 소득이 거의 없는 부모님은요?", detail: "따로 살아도 생활비를 드리면 돼요. 형제가 이미 공제받으면 빼 주세요." });
+  ask(true, { group: "family", none: 0, key: "parents", type: "count", title: "60세 이상이고 소득이 거의 없는 부모님은요?", detail: "따로 살아도 생활비를 드리면 돼요. 형제가 이미 공제받으면 빼 주세요. 장애인이면 60세가 안 되어도 돼요." });
+  ask(true, { group: "family", none: 0, key: "siblings", type: "count", title: "함께 사는 20세 이하 또는 60세 이상 형제자매는요?", detail: "소득이 거의 없고 내가 생활비를 대는 형제자매예요. 배우자의 형제자매도 돼요. 장애인이면 나이는 상관없어요." });
+  ask(true, { group: "family", none: 0, key: "disabled", type: "count", title: "나와 위 가족 중 장애인이나 중증환자는 몇 명인가요?", detail: "한 명마다 200만원을 더 공제받아요. 암처럼 늘 치료가 필요한 중증환자도 병원에서 장애인증명서를 받으면 돼요." });
+  ask(result.income <= 30_000_000, { group: "family", none: false, key: "woman", type: "choice", title: "배우자가 있는 여성이거나, 가족을 부양하는 여성 세대주인가요?", detail: "종합소득금액이 3천만원 이하면 50만원을 더 공제받아요. 배우자의 소득은 상관없어요.", options: yesNo() });
+  ask((answers.olderChildren ?? 0) + (answers.youngerChildren ?? 0) > 0 && answers.spouse === false, {
+    key: "single", type: "choice", title: "배우자 없이 자녀를 키우시나요?", detail: "이혼·사별·미혼이면 100만원을 더 공제받아요. 소득이 있는 배우자가 있으면 '아니요'예요.", options: yesNo(),
+  });
   ask((answers.parents ?? 0) > 0, { key: "seniors", type: "count", title: "그중 70세 이상은 몇 분인가요?", detail: "한 분마다 100만원을 더 공제받아요." });
   ask(year >= 2024 && year <= 2026, { group: "family", none: false, key: "married", type: "choice", title: `${year}년에 혼인신고하고 처음으로 혼인공제를 받으시나요?`, detail: "혼인신고한 해에 생애 한 번, 산출세액에서 최대 50만원을 공제해요.", options: yesNo("네", "아니요") });
   // 금액이 들어온 뒤에만 묻는다. 표준공제와 한도는 실제 계산과 같은 방법으로 비교한다.
-  const housing = answers.noHouse === null && result.gross > 0 && !!(result.sums.rent || result.sums.housingSavings)
+  const housing = answers.noHouse === null && result.gross > 0 && !!(result.sums.rent || result.sums.housingSavings || result.sums.leaseLoan)
     && calculatePersonal({ ...book, answers: { ...answers, noHouse: true } }).finalTax < result.finalTax;
-  ask(housing, { key: "noHouse", type: "choice", title: "집이 없는 세대의 세대주인가요?", detail: "월세와 주택청약 공제를 받을 수 있는지 확인해요.", options: yesNo("네", "아니요") });
+  ask(housing, { key: "noHouse", type: "choice", title: "집이 없는 세대의 세대주인가요?", detail: "월세, 전세대출, 주택청약 공제를 받을 수 있는지 확인해요.", options: yesNo("네", "아니요") });
+  ask(result.gross > 0 && (result.sums.mortgage ?? 0) > 0 && result.finalTax > 0, {
+    key: "mortgage", type: "choice", title: "주택담보대출은 어떤 조건인가요?", detail: "살고 있는 집 한 채를 사면서 빌린 돈만 돼요. 은행 앱의 대출 정보에서 상환기간, 금리, 갚는 방법을 확인해 주세요.",
+    options: [
+      { label: "15년 이상 · 고정금리로 처음부터 나눠 갚기", value: "both" }, { label: "15년 이상 · 고정금리나 나눠 갚기 중 하나", value: "either" },
+      { label: "15년 이상 · 둘 다 아님", value: "plain" }, { label: "10~15년 · 고정금리나 나눠 갚기", value: "short" },
+      { label: "2011년까지 빌린 대출", value: "old" }, { label: "조건에 안 맞아요", value: "no" },
+    ],
+  });
   ask(result.wageTax > 1, {
     key: "smallCompany", type: "choice", title: "중소기업 취업자 감면 대상인가요?", detail: "회사에서 대상 업종과 감면 기간을 확인해 주세요. 급여 전액이 감면 대상이라고 가정해요.",
     options: [{ label: "네, 34세 이하에 입사", value: "youth" }, { label: "네, 60세 이상·장애인·경력단절", value: "other" }, { label: "아니요", value: "no" }],
@@ -1020,6 +1092,21 @@ export function personalSavings(book: PersonalBook, today: string): Saving[] {
         basis: law(basis(SPECIAL, "제95조의2")),
       });
     }
+    if (!result.sums.leaseLoan && !result.sums.mortgage && !result.sums.rent) {
+      const own = answers.noHouse === false;
+      push({
+        id: "home-loan", title: own ? "주택담보대출 이자 내시나요?" : "전세대출 갚고 계신가요?",
+        why: own ? "1년에 최대 2,000만원까지 이자가 소득에서 빠져요. 금액은 이자 300만원으로 어림했어요."
+          : "갚은 원금과 이자의 40%가 소득에서 빠져요. 금액은 1년에 300만원을 갚은 것으로 어림했어요.",
+        amount: gain((copy) => {
+          if (own) copy.answers.mortgage = "plain"; else copy.answers.noHouse = true;
+          addItem(own ? "mortgage" : "leaseLoan", 3_000_000)(copy);
+        }), state: "check", action: { type: "answer", key: own ? "item:mortgage" : "item:leaseLoan" },
+        steps: own ? ["살고 있는 집 한 채를 살 때 빌린 10년 이상 대출이어야 해요.", "간소화 자료의 '장기주택저당차입금'에 나와요."]
+          : ["집이 없는 세대의 세대주이고, 전용 85㎡ 이하 집이어야 해요.", "간소화 자료의 '주택임차차입금'에 나와요. 빠졌다면 은행에서 상환증명서를 받으세요."],
+        basis: law(basis(INCOME, "제52조")),
+      });
+    }
     const medicalSum = (result.sums.medicalSelf ?? 0) + (result.sums.medicalFamily ?? 0) + (result.sums.glasses ?? 0);
     const floor = result.gross * 0.03;
     if (!result.sums.glasses && medicalSum + 500_000 > floor) {
@@ -1048,7 +1135,7 @@ export function personalSavings(book: PersonalBook, today: string): Saving[] {
   }
   const done: [keyof PersonalReturn["credits"], string][] = [
     ["marriage", "혼인 세액공제"], ["birth", "출산·입양 세액공제"], ["child", "자녀 세액공제"], ["rent", "월세 세액공제"],
-    ["medical", "의료비 세액공제"], ["education", "교육비 세액공제"], ["pension", "연금계좌 세액공제"], ["insurance", "보험료 세액공제"], ["donation", "기부금 세액공제"],
+    ["medical", "의료비 세액공제"], ["education", "교육비 세액공제"], ["pension", "연금계좌 세액공제"], ["insurance", "보험료 세액공제"], ["insuranceDisabled", "장애인전용 보험료 세액공제"], ["donation", "기부금 세액공제"],
   ];
   for (const [key, title] of done) {
     if (result.credits[key] > 0) {

@@ -601,8 +601,12 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
   one.tick(298, 291);
   const total = { align: "center", size: 8 } as const;
   one.text(351, 514, r.people, total);
-  one.text(397, 514, Math.min(answers.seniors ?? 0, answers.parents ?? 0) || null, total);
-  one.text(397, 546, Math.min(answers.disabled ?? 0, r.people) || null, total);
+  one.text(397, 514, r.extras.seniors || null, total);
+  one.text(397, 546, r.extras.disabled || null, total);
+  for (const [x, on] of [[344, r.extras.woman], [366, r.extras.single]] as const) if (on) {
+    one.text(x, 546, "1", total);
+    one.text(x, 606, "○", total);
+  }
   one.text(433, 530, r.credits.marriage ? "1" : null, total);
   one.text(463, 514, answers.newborn ? "1" : null, total);
   one.text(463, 546, answers.olderChildren || null, total);
@@ -614,7 +618,9 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
     for (const [y, value] of alone ? [[514, hometax], [546, other], [579, hometax], [604, other]] : [[514, hometax], [546, other]]) one.money(x, y!, value, { width });
   };
   upper(618, 41, of("insurance"));
+  upper(665, 41, of("insuranceDisabled"));
   upper(707, 37, of("medicalFamily"));
+  upper(789, 37, of("infertility"));
   const [selfHometax, selfOther] = of("medicalSelf");
   const glasses = all("glasses") ? Math.min(all("glasses"), 500_000 * r.people) : 0;
   upper(864, 74, [selfHometax, selfOther + glasses]);
@@ -640,6 +646,10 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
   };
   summary(257, r.pensionPaid, r.deductions.pension);
   summary(375, r.deductions.health, r.deductions.health);
+  if (r.loans.lease) summary(404, all("leaseLoan"), r.loans.lease);
+  const loanRow = { old: 446, both: 590, either: 618, plain: 647, short: 675, no: 0 }[answers.mortgage ?? "no"];
+  if (r.loans.mortgage && loanRow) summary(loanRow, all("mortgage"), r.loans.mortgage);
+  if (r.deductions.loan) two.money(914, 707, r.deductions.loan, { width: 69 });
   two.money(740, 833, all("housingSavings"), { width: 101 });
   summary(855, all("housingSavings"), r.deductions.housing);
   const { usage } = r.card;
@@ -661,8 +671,10 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
   line(376, all("pensionSavings"), saving, savingCredit);
   line(424, 0, saving + retirement, credits.pension);
   line(442, all("insurance"), r.bases.insurance, credits.insurance);
-  line(476, 0, r.bases.insurance, credits.insurance);
+  line(461, all("insuranceDisabled"), r.bases.insuranceDisabled, credits.insuranceDisabled);
+  line(479, 0, r.bases.insurance + r.bases.insuranceDisabled, credits.insurance + credits.insuranceDisabled);
   paidAmount(501, all("medicalSelf") + glasses);
+  paidAmount(527, all("infertility"));
   paidAmount(560, all("medicalFamily"));
   paidAmount(577, all("medicalRefund"));
   line(594, 0, r.bases.medical, credits.medical);
@@ -771,12 +783,15 @@ async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
   head(401, 1, 1_500_000);
   head(417, answers.spouse ? 1 : 0, 1_500_000);
   head(434, r.people - 1 - (answers.spouse ? 1 : 0), 1_500_000);
-  head(450, Math.min(answers.seniors ?? 0, answers.parents ?? 0), 1_000_000);
-  head(466, Math.min(answers.disabled ?? 0, r.people), 2_000_000);
+  head(450, r.extras.seniors, 1_000_000);
+  head(466, r.extras.disabled, 2_000_000);
+  head(482, r.extras.woman ? 1 : 0, 500_000);
+  head(498, r.extras.single ? 1 : 0, 1_000_000);
   amount(549, deductions.pension);
   amount(667, deductions.yellowUmbrella);
-  const wageDeductions = deductions.health + deductions.housing + deductions.card;
+  const wageDeductions = deductions.health + deductions.loan + deductions.housing + deductions.card;
   amount(710, wageDeductions);
+  amount(736, deductions.over);
   amount(752, r.base, true);
   one.text(921, 768, `${Math.round(r.rate * 100)}%`, { align: "right" });
   amount(785, r.tax, true);
@@ -807,7 +822,7 @@ async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
   const home = splitTenth(sums.hometown ?? 0, credits.hometown);
   amount(1221, home[0]);
   amount(1237, home[1]);
-  const wageCredits = credits.wage + credits.insurance + credits.medical + credits.education + credits.rent;
+  const wageCredits = credits.wage + credits.insurance + credits.insuranceDisabled + credits.medical + credits.education + credits.rent;
   amount(1280, wageCredits);
   amount(1306, credits.efile);
   amount(1322, r.finalTax, true);
@@ -852,6 +867,7 @@ async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
       sheet.money(825,y,taxes[i],{width:82});
     }
     cell(338, deductions.health);
+    cell(361, deductions.loan);
     cell(383, deductions.housing);
     cell(448, deductions.card);
     cell(492, wageDeductions);
@@ -860,6 +876,8 @@ async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
     cell(670, credits.wage);
     cell(692, r.bases.insurance);
     cell(713, credits.insurance);
+    cell(735, r.bases.insuranceDisabled);
+    cell(756, credits.insuranceDisabled);
     cell(778, r.bases.medical);
     cell(800, credits.medical);
     cell(822, r.bases.education);

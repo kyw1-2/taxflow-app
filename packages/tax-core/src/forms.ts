@@ -432,9 +432,11 @@ export function personalForms(book: PersonalBook): FormView[] {
   const of = (key: keyof typeof sums) => sums[key] ?? 0;
   const itemLines: FormLine[] = [
     { no: "", label: `기본공제 ${result.people}명`, amount: deductions.basic },
-    { no: "", label: "70세 이상·장애인 추가공제", amount: deductions.extra },
+    { no: "", label: "추가공제(70세 이상·장애인·부녀자·한부모)", amount: deductions.extra },
     { no: "", label: "국민연금", amount: deductions.pension },
     { no: "", label: "건강·고용보험", amount: deductions.health },
+    { no: "", label: "전세·월세 대출 원리금", amount: of("leaseLoan"), tax: result.loans.lease },
+    { no: "", label: "주택담보대출 이자", amount: of("mortgage"), tax: result.loans.mortgage },
     { no: "", label: "주택청약저축", amount: of("housingSavings"), tax: deductions.housing },
     { no: "", label: "카드·현금영수증", amount: result.card.total, tax: deductions.card },
     { no: "", label: "자녀", tax: credits.child },
@@ -442,7 +444,8 @@ export function personalForms(book: PersonalBook): FormView[] {
     { no: "", label: "혼인", tax: credits.marriage },
     { no: "", label: "연금저축·IRP", amount: of("pensionSavings") + of("retirementPension"), tax: credits.pension },
     { no: "", label: "보장성 보험료", amount: of("insurance"), tax: credits.insurance },
-    { no: "", label: "의료비", amount: of("medicalSelf") + of("medicalFamily") + Math.min(of("glasses"), 500_000 * result.people), tax: credits.medical },
+    { no: "", label: "장애인전용 보험료", amount: of("insuranceDisabled"), tax: credits.insuranceDisabled },
+    { no: "", label: "의료비", amount: of("medicalSelf") + of("medicalFamily") + of("infertility") + Math.min(of("glasses"), 500_000 * result.people), tax: credits.medical },
     { no: "", label: "교육비", amount: of("educationSelf") + of("educationChild") + of("educationUniv") + of("uniform"), tax: credits.education },
     { no: "", label: "기부금", amount: of("donation"), tax: credits.donation },
     { no: "", label: "정치후원금", amount: of("political"), tax: credits.political },

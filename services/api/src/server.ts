@@ -104,13 +104,15 @@ const personalSchema = z.object({
     olderChildren: count.nullable(), youngerChildren: count.nullable(), newborn: count.nullable(), parents: count.nullable(), seniors: count.nullable(),
     disabled: count.nullable(), married: z.boolean().nullable(), noHouse: z.boolean().nullable(), smallCompany: z.enum(["youth", "other", "no"]).nullable(),
     freelanceCode: z.string().regex(/^\d{6}$/).nullable(), bigFreelance: z.boolean().nullable(),
+    siblings: count.nullable(), single: z.boolean().nullable(), woman: z.boolean().nullable(), lateFiling: z.boolean().nullable(),
+    mortgage: z.enum(["both", "either", "plain", "short", "old", "no"]).nullable(),
   }).partial(),
 }).partial();
 const category = z.enum(DEDUCT_CATEGORIES as [DeductCategory, ...DeductCategory[]]);
 const itemSchema = z.object({
   confirm: z.boolean(), category, pay: z.enum(["card", "debit", "cash"]).nullable(), date, name: text, amount: money, keep: z.boolean(),
 }).partial();
-const paySchema = z.object({ confirm: z.boolean(), gross: money, tax: money, settledTax: money, pension: money, health: money, employment: money, date, payer: text }).partial();
+const paySchema = z.object({ confirm: z.boolean(), gross: money, tax: money, settledTax: money, pension: money, health: money, employment: money, date, payer: text, payerNo: z.string().max(20).regex(/^[\d\s-]*$/) }).partial();
 
 /** 화면에 그대로 보여줄 오류 */
 class UserError extends Error {
