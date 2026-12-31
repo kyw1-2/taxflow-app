@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ExternalLink, Search } from "lucide-react";
 import { toast } from "sonner";
 import { call, useBox } from "../lib/box";
@@ -21,11 +21,15 @@ export function LawPage() {
   const [found, setFound] = useState<Found | null>(null);
   const [open, setOpen] = useState<Law | null>(null);
   const [asked, setAsked] = useState("");
+  const latest = useRef(0);
   const search = (text: string) => {
     const q = text.trim();
     if (!q) return;
     setQuery(q);
-    call<Found>("GET", `/api/law?${new URLSearchParams({ q })}`).then(result => { setFound(result); setAsked(q); }, (error: Error) => toast.error(error.message));
+    // 먼저 찾은 말의 늦은 답이 나중에 찾은 말의 결과를 덮지 않는다.
+    const turn = ++latest.current;
+    call<Found>("GET", `/api/law?${new URLSearchParams({ q })}`).then(result => { if (turn === latest.current) { setFound(result); setAsked(q); } },
+      (error: Error) => { if (turn === latest.current) toast.error(error.message); });
   };
   const words = found ? (found.legal ?? asked).split(/\s+/) : [];
   const none = found && found.law.length + found.qa.length === 0;

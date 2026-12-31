@@ -170,6 +170,18 @@ export async function buildServer(): Promise<FastifyInstance> {
     }
   });
 
+  // 받기 링크나 PDF 미리보기가 실패하면 앱 대신 {"message": …} 글자만 남는다. 까닭과 돌아갈 길을 보여 준다.
+  app.addHook("onSend", async (request, reply, payload) => {
+    if (reply.statusCode < 400 || typeof payload !== "string" || !/^(document|iframe)$/.test(String(request.headers["sec-fetch-dest"]))
+      || !String(reply.getHeader("content-type")).startsWith("application/json")) return payload;
+    const message = String((JSON.parse(payload) as { message?: string }).message ?? "처리하지 못했어요.").replace(/[&<>"]/g, sign => `&#${sign.charCodeAt(0)};`);
+    reply.removeHeader("content-length");
+    reply.headers({ "Content-Type": "text/html; charset=utf-8", "Content-Disposition": "inline", "X-Frame-Options": "SAMEORIGIN", "Cache-Control": "no-store",
+      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'" });
+    return `<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><title>TaxFlow</title>
+<body style="font:17px/1.6 system-ui,sans-serif;max-width:28rem;margin:20vh auto 0;padding:0 24px"><p role="alert">${message}</p><p><a href="/" target="_top">TaxFlow로 돌아가기</a></p>`;
+  });
+
   // 인터넷으로 쓰는 서버에서는 장부 전체가 버튼마다 오간다. 압축해서 보낸다.
   if (SHARED) app.addHook("onSend", async (request, reply, payload) => {
     if (typeof payload !== "string" || payload.length < 2048 || !/\bgzip\b/.test(request.headers["accept-encoding"] ?? "")

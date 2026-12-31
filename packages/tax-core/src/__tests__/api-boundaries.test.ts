@@ -118,3 +118,16 @@ it("처리 오류에 포함된 합성 계좌번호는 응답과 로그에서 빠
     expect(reply.body+logs.join("")).not.toContain(account);
   } finally { await test.close(); }
 });
+
+it("받기 링크가 실패하면 까닭과 돌아갈 길이 있는 쪽을 보여 준다", async () => {
+  const a = client(3);
+  await a("POST", "mode", { mode: "business" });
+  const opened = await a("GET", "export.xlsx?book=personal", undefined, { "sec-fetch-dest": "document" });
+  expect(opened.statusCode).toBe(409);
+  expect(opened.headers["content-type"]).toMatch(/^text\/html/);
+  expect(opened.body).toContain("다른 탭에서 장부가 바뀌었어요");
+  expect(opened.body).toContain('href="/"');
+  // 화면이 부르는 요청은 전처럼 JSON으로 받는다.
+  expect((await a("GET", "export.xlsx?book=personal")).json().message).toContain("다른 탭에서");
+  expect((await a("GET", "export.xlsx?book=business", undefined, { "sec-fetch-dest": "document" })).headers["content-type"]).toContain("spreadsheet");
+});
