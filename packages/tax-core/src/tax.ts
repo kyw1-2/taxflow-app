@@ -5,6 +5,7 @@ import { deemedInput, exemptGoods, type Deemed } from "./deemed";
 import { donationKind, inPeriod, inYear } from "./ledger";
 import { isIncluded, PAID_INVOICE } from "./sales";
 import { giftAdjustment, giftIncome } from "./gift";
+import { depositInterest, letsProperty } from "./rent";
 import { parseDate } from "./parse";
 import {
   BASIC_DEDUCTION,
@@ -87,6 +88,8 @@ export interface VatReturn {
   held: boolean;
   /** 같은 해 상반기에 이미 받은 전자세금계산서 발급 공제 */
   eInvoiceUsed: number;
+  /** (4)에 넣은 보증금 이자 */
+  depositInterest: number;
   outputVat: number;
   inputVat: number;
   /** 의제매입세액 계산 내역. 받을 수 없거나 정할 수 없으면 null */
@@ -167,21 +170,6 @@ function issueCredit(book: Book, slips: Entry[], limit: number, review: string[]
   return only(credit, issued);
 }
 
-export const letsProperty = ({ profile }: Pick<Book, "profile">) => profile.industryCode === "701201" || /부동산임대/.test((profile.bizType + profile.bizItem).replace(/\s/g, ""));
-
-/** 보증금 이자(간주임대료). 부가가치세법 시행령 제65조①, 시행규칙 제47조(2026. 3. 20. 개정). 이자율은 해마다 3월에 바뀌어 확인한 해만 셈한다. */
-const DEPOSIT_RATE: Record<number, number> = { 2026: 31 };
-function depositInterest(book: Book, { year }: Period, range: { start: string; end: string }) {
-  const deposit = book.answers.rentDeposit, rate = DEPOSIT_RATE[year];
-  if (!letsProperty(book) || deposit === 0) return { ...only(0), ask: "" };
-  const days = (Date.parse(range.end) - Date.parse(range.start)) / 86_400_000 + 1;
-  const of = (amount: number) => Math.floor(amount * rate! * days / (1000 * (year % 4 ? 365 : 366)));
-  if (deposit == null || !rate) return { ...only(0), ask: "세입자에게 받은 보증금이 있으면 그 이자만큼을 매출에 더해 신고해야 해요. 아직 넣지 않았어요."
-    + (rate ? ` 보증금 1억원에 부가세 ${Math.floor(of(1e8) / 10).toLocaleString("ko-KR")}원쯤이에요. 설정에 보증금을 적어 주세요.` : "") };
-  const supply = of(deposit);
-  return { supply, vat: Math.floor(supply / 10), count: 1, ask: "" };
-}
-
 /**
  * 전자세금계산서 발급 세액공제. 발급한 다음 날까지 전송한 한 장에 200원, 한 해 100만원까지 (부가가치세법 제47조, 시행령 제89조).
  * 홈택스 목록에서 발급일과 전송일을 모두 읽은 것만 센다.
@@ -246,9 +234,9 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
     review.push("부가세가 0원인 카드·현금영수증 매출은 과세 매출과 카드 매출 공제에서 뺐어요. 면세 상품이 맞는지 봐 주세요. 맞다면 신고서의 면세 수입금액에 따로 적어야 해요.");
   }
   // 별지 제21호 2쪽 3.가: 과세매출은 각 줄 금액 × 세율. 매입은 3.마에 따라 기재 세액 합산.
-  const { ask, ...interest } = depositInterest(book, period, range);
+  const { ask, ...interest } = depositInterest(book, period);
   if (ask) review.push(ask);
-  if (interest.supply) notes.push(`(4)에는 보증금 ${book.answers.rentDeposit!.toLocaleString("ko-KR")}원의 이자 ${interest.supply.toLocaleString("ko-KR")}원이 들어 있어요. 기간 중에 보증금이 바뀌었으면 날짜별로 나눠 셈해야 해요.`);
+  if (interest.supply) notes.push(`(4)에는 세입자 보증금의 이자 ${interest.supply.toLocaleString("ko-KR")}원이 들어 있어요.`);
   const taxableSales = (rows: Entry[], no: string, extra = only(0)) => {
     const line = plus(sum(rows), extra);
     if (rows.some(mixedSlip)) {
@@ -329,6 +317,7 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
     held: held || review.some(reason => reason.startsWith(creditHeld)),
     gifts,
     eInvoiceUsed,
+    depositInterest: interest.supply,
     lines: {
       "1": line1, "3": line3, "4": line4, "5": line5, "9": line9,
       "10": line10, "12": line12, "15": line15, "16": line16, "17": line17, "18": line18,

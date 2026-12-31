@@ -62,7 +62,7 @@ import {
   withWorkspace,
 } from "./store";
 import { ArchiveError, FILE_BYTES } from "./archive";
-import { backup, backupLimit, bundle, hasBookData, inheritLedger, readBackup } from "./transfer";
+import { backup, backupLimit, bundle, hasBookData, inheritLedger, readBackup, tenantsSchema } from "./transfer";
 import { type UploadResult, ingestUpload, markRemoved, refreshTables } from "./upload";
 
 const WEB_DIST = process.env.TAXFLOW_WEB_DIST
@@ -94,7 +94,7 @@ const entrySchema = z.object({
 const answersSchema = z.object({
   simpleVatPaid: money.nullable(), simpleIndustry: z.enum(["15", "20", "25", "30", "40"]), taxpayerChanged: z.boolean(),
   selfFiling: z.boolean(), children: count.nullable(), dependents: count.nullable(), elder: count.nullable(), disabled: count.nullable(), single: z.boolean().nullable(), woman: z.boolean().nullable(), newborn: count.nullable(), married: z.boolean().nullable(), pensionSavings: money.nullable(), retirementPension: money.nullable(),
-  yellowUmbrella: money.nullable(), nationalPension: money.nullable(), healthInsurance: money.nullable(), incomePrepaid: money.nullable(), carriedLoss: money.nullable(), rentDeposit: money.nullable(),
+  yellowUmbrella: money.nullable(), nationalPension: money.nullable(), healthInsurance: money.nullable(), incomePrepaid: money.nullable(), carriedLoss: money.nullable(),
   wageGross: money.nullable(), wageTax: money.nullable(), wagePension: money.nullable(), wageHealth: money.nullable(), wageEmployment: money.nullable(), wageCard: money.nullable(), wageHousing: money.nullable(), wageCredits: money.nullable(),
   faithful: z.boolean().nullable(), rentPaid: money.nullable(), medicalSelf: money.nullable(), medicalFamily: money.nullable(), educationChild: money.nullable(), educationUniv: money.nullable(),
   vatPrepaid: money.nullable(), consumerFacing: z.boolean().nullable(), vehicle: z.enum(["passenger", "deductible"]).nullable(),
@@ -523,6 +523,8 @@ export async function buildServer(): Promise<FastifyInstance> {
     })));
   app.patch("/api/answers", (request, reply) =>
     undoable(request, reply, scoped("business", ({ business }) => { changeAnswers(business, clean(parse(answersSchema, request.body))); })));
+  app.patch("/api/tenants", (request, reply) =>
+    undoable(request, reply, scoped("business", ({ business }) => { business.tenants = parse(tenantsSchema, request.body); })));
   app.patch("/api/vat-filing-date", (request, reply) =>
     change(request, reply, scoped("business", ({ business }) => {
       const body = parse(periodSchema.extend({ date: date.nullable() }), request.body);

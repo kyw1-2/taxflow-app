@@ -364,3 +364,14 @@ it("세무사 묶음에서 한 공제 항목에 모인 여러 달 개인 카드 
   const zip = await JSZip.loadAsync((await send("GET", "/api/bundle.zip")).rawPayload);
   expect(await zip.file("여러 달/이용내역.csv")?.async("string")).toBe(csv);
 });
+
+it("세입자 목록을 저장하고 백업에서 되살린다", async () => {
+  const tenants = [{ id: "t1", name: "합성상사", no: "1208147521", floor: "B1", unit: "", area: "85.5", deposit: 30_000_000, rent: 1_000_000, to: "2026-08-31" }];
+  await send("POST", "/api/mode", { mode: "business" });
+  expect((await send("PATCH", "/api/tenants", tenants)).statusCode).toBe(200);
+  expect((await send("PATCH", "/api/tenants", [{ ...tenants[0], floor: "2층" }])).statusCode).toBe(400);
+  const saved = (await send("GET", "/api/backup.zip")).rawPayload;
+  expect((await send("PATCH", "/api/tenants", [])).statusCode).toBe(200);
+  expect((await sendFile("/api/restore", "backup.zip", saved)).statusCode).toBe(200);
+  expect(JSON.stringify((await send("GET", "/api/state")).json())).toContain(JSON.stringify(tenants));
+});

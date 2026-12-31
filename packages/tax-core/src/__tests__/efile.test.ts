@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { SALES_INCLUDED, calculateVat, createDemoBook, simpleVat, type Book, type Entry } from "@taxflow/tax-core";
+import { SALES_INCLUDED, calculateVat, createDemoBook, lettings, suggestedTenants, simpleVat, type Book, type Entry } from "@taxflow/tax-core";
 
 // 모두 지어낸 값이다.
 let efile: typeof import("../../../../services/api/src/efile");
@@ -388,23 +388,37 @@ it("면세 매출이 섞이면 함께 쓴 비용의 부가세가 줄 수 있다�
   expect(warned(taxed)).toContain(`${Math.floor(input / 2).toLocaleString("ko-KR")}원 늘어요`);
 });
 
-it("부동산 임대업이면 보증금 이자를 매출에 더해야 한다고 알린다", () => {
-  const book = demo(next => { next.profile.industryCode = "701201"; });
-  // 1억원 × 3.1% × 184일 ÷ 365일 = 1,562,739원의 10%
-  expect(calculateVat(book).review.find(line => line.startsWith("세입자에게 받은 보증금"))).toContain("부가세 156,273원쯤");
+it("상가 임대인은 세입자의 보증금 이자를 매출에 더하고 임대 명세서까지 만든다", async () => {
+  const landlord = (change: (book: Book) => void = () => undefined) => demo(next => {
+    Object.assign(next.profile, { industryCode: "701201", bizType: "부동산업", bizItem: "비주거용 건물 임대업" });
+    next.answers.consumerFacing = false;
+    for (const month of ["07", "08", "09", "10", "11", "12"]) buy(next, { direction: "sale", account: "sales", date: `2026-${month}-10`, supply: 1_000_000, vat: 100_000, total: 1_100_000 });
+    change(next);
+  });
+  const blank = landlord();
+  expect(calculateVat(blank).review.some(line => line.startsWith("세입자에게 받은 보증금"))).toBe(true);
   expect(calculateVat(demo()).review.some(line => line.includes("보증금"))).toBe(false);
-  const book2 = demo(next => { next.profile.industryCode = "701201"; }), before = calculateVat(book2).lines["4"]!.supply;
-  book2.answers.rentDeposit = 100_000_000;
-  const vat = calculateVat(book2);
-  expect(vat.lines["4"]!.supply - before).toBe(1_562_739);
-  expect(vat.review.some(line => line.includes("보증금"))).toBe(false);
-  book2.answers.rentDeposit = 0;
-  expect(calculateVat(book2).lines["4"]!.supply).toBe(before);
+  expect(suggestedTenants(blank, blank.period)).toMatchObject([{ name: "합성상사", no: "1208147521", rent: 1_000_000, deposit: null }]);
+  expect(efile.efileBlock(blank, today)).toContain("설정의 세입자에");
+
+  const tenant = { id: "t1", name: "합성상사", no: "1208147521", floor: "1", unit: "101", area: "85.5", deposit: 100_000_000, rent: 1_000_000 };
+  const before = calculateVat(blank).lines["4"]!.supply;
+  const book = landlord(next => { next.tenants = [tenant]; });
+  // 1억원 × 3.1% × 184일 ÷ 365일 = 1,562,739원
+  expect(calculateVat(book).lines["4"]!.supply - before).toBe(1_562_739);
+  expect(calculateVat(book).review.some(line => line.includes("보증금"))).toBe(false);
+  expect(efile.efileBlock(landlord(next => { next.tenants = [{ ...tenant, floor: "" }]; }), today)).toContain("빈칸을 채워 주세요: 합성상사");
+  const rows = read((await build(book)).path);
+  expect(rows.find(row => row.record === "I103600.18")!.fields).toMatchObject({ 임대료보증금이자금액: 1_562_739, 임대료수입월세금액: 6_000_000, 임대계약보증금: 100_000_000 });
+
+  // 8월 말에 나가고 9월에 새로 들어온 세입자는 있던 날만큼만 셈한다.
+  const moved = landlord(next => { next.tenants = [{ ...tenant, to: "2026-08-31" }, { ...tenant, id: "t2", name: "새 가게", no: "2208162517", from: "2026-09-01", deposit: 50_000_000 }]; });
+  expect(lettings(moved, moved.period).map(row => row.interest)).toEqual([526_575, 518_082]);
+  await build(moved);
 });
 
 it("따로 쓰는 명세서가 필요한 업종은 처음부터 무엇을 쓸지 알린다", async () => {
   expect(efile.efileBlock(demo(next => { next.profile.industryCode = "702001"; next.profile.phone = ""; }), today)).toContain("현금매출명세서를 함께 내야");
-  expect(efile.efileBlock(demo(next => { next.profile.industryCode = "701201"; }), today)).toContain("부동산임대공급가액명세서를 함께 내야");
   const listed = JSON.parse(execFileSync("python3", ["-I", "-B", "-c", `import json,sys
 sys.path.insert(0, "vendor/krvat")
 from krvat.checks import is_rental, needs_cash_sales

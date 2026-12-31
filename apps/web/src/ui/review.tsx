@@ -7,6 +7,7 @@ function businessTarget(note: string, changed: boolean): Target | undefined {
   if (/^등록증의 업종/.test(note)) return ["/#questions", "업종 고르기"];
   if (/^업종마다/.test(note)) return ["/settings#bizType", "업태·종목 확인"];
   if (/^개업일|^부가세를 안 내도/.test(note)) return ["/settings#openDate", "개업일 확인"];
+  if (/세입자에게 받은 보증금|세입자 목록에/.test(note)) return ["/settings#tenants", "세입자 적기"];
   if (/^혼인공제/.test(note)) return ["/settings#married", "혼인신고 연도 확인"];
   if (/^상반기 세금계산서가|^낼 부가세가 없는/.test(note)) return ["/forms/vat-simple#vatPrepaid", "7월 세액 확인"];
   if (/^신고일이|^전자신고 공제|확정신고예요\. 신고일/.test(note)) return ["/settings#filingDate", "신고일 확인"];

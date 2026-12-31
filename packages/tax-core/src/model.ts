@@ -209,8 +209,6 @@ export interface Answers {
   wageCredits?: number | null;
   /** 지난해까지 장부로 신고한 손실 중 아직 쓰지 않은 금액 */
   carriedLoss?: number | null;
-  /** 부동산 임대업자가 세입자에게 받아 둔 보증금 합계 */
-  rentDeposit?: number | null;
   /** 조특법 제122조의3 성실사업자. 맞을 때만 아래 지출을 묻는다. 의료비 self는 본인·65세 이상·장애인처럼 한도가 없는 몫 */
   faithful?: boolean | null;
   rentPaid?: number | null;
@@ -235,6 +233,24 @@ export interface LearnedRule {
   use: Use;
 }
 
+export interface Tenant {
+  id: string;
+  name: string;
+  /** 사업자등록번호 숫자 10자리 */
+  no: string;
+  /** 지하 1층은 B1, 1~3층은 1-3 */
+  floor: string;
+  unit: string;
+  /** 제곱미터 */
+  area: string;
+  deposit: number | null;
+  /** 부가세를 뺀 월세 */
+  rent: number | null;
+  /** 과세기간 도중에 들어오거나 나갔을 때만 */
+  from?: string;
+  to?: string;
+}
+
 export interface Book {
   materialSkips?: Record<string, string[]>;
   version: 2;
@@ -244,6 +260,8 @@ export interface Book {
   pastAnswers?: Record<number, Answers>;
   pastVat?: Record<string, number | null>;
   vatFilingDates?: Record<string, string>;
+  /** 부동산 임대업자의 세입자. 보증금 이자와 부동산임대공급가액명세서에 쓴다. */
+  tenants?: Tenant[];
   profile: Profile;
   answers: Answers;
   docs: Doc[];

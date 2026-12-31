@@ -1,0 +1,63 @@
+import { type Book, type Period, type Tenant, periodRange } from "./model";
+import { inPeriod } from "./ledger";
+import { isIncluded } from "./sales";
+
+/** 상가 임대업. 주택 임대는 면세라 과세유형이 다르다. */
+export const letsProperty = ({ profile }: Pick<Book, "profile">) =>
+  /^701[2-7]/.test(profile.industryCode) || /부동산임대/.test((profile.bizType + profile.bizItem).replace(/\s/g, ""));
+
+/** 부가가치세법 시행규칙 제47조(2026. 3. 20. 개정) 연 3.1%. 해마다 3월에 바뀌어 확인한 해만 셈한다. */
+const DEPOSIT_RATE: Record<number, number> = { 2026: 31 };
+const DAY = 86_400_000;
+
+const invoicesOf = (book: Book, period: Period) => book.entries.filter(e =>
+  e.direction === "sale" && e.evidence === "tax_invoice" && !e.check && !isIncluded(e) && inPeriod(e, period));
+
+export interface Let extends Tenant { interest: number; /** 이 기간의 월세 */ received: number }
+
+/** 이 기간에 있던 세입자마다 보증금 이자(시행령 제65조①)와 받은 월세. 월세는 세금계산서를 따르고, 없으면 적은 월세 × 달수로 본다. */
+export function lettings(book: Book, period: Period): Let[] {
+  const { start, end } = periodRange(period), rate = DEPOSIT_RATE[period.year] ?? 0;
+  const here = (book.tenants ?? []).filter(t => (t.from ?? start) <= end && (t.to ?? end) >= start);
+  const invoices = invoicesOf(book, period);
+  const rows = here.map(t => {
+    const from = t.from && t.from > start ? t.from : start, to = t.to && t.to < end ? t.to : end;
+    const days = (Date.parse(to) - Date.parse(from)) / DAY + 1;
+    const months = Number(to.slice(5, 7)) - Number(from.slice(5, 7)) + 1;
+    const { from: _from, to: _to, ...rest } = t;
+    return { ...rest, ...(from > start || to < end ? { from, to } : {}), received: (t.rent ?? 0) * months,
+      interest: Math.floor((t.deposit ?? 0) * rate * days / (1000 * (period.year % 4 ? 365 : 366))) };
+  });
+  // 한 사람이 여러 칸을 빌리면 세금계산서 합계를 적은 월세의 비율로 나눈다.
+  for (const no of new Set(rows.map(row => row.no).filter(Boolean))) {
+    const own = rows.filter(row => row.no === no), sum = own.reduce((n, row) => n + row.received, 0);
+    const billed = invoices.filter(e => (e.merchantNo ?? "").replace(/\D/g, "") === no).reduce((n, e) => n + e.supply, 0);
+    if (billed <= 0) continue;
+    let left = billed;
+    own.forEach((row, i) => { row.received = i === own.length - 1 ? left : Math.floor(sum ? billed * row.received / sum : billed / own.length); left -= row.received; });
+  }
+  return rows;
+}
+
+/** 세금계산서를 끊어 준 상대 중 아직 세입자 목록에 없는 곳 */
+export function suggestedTenants(book: Book, period: Period): Tenant[] {
+  const known = new Set((book.tenants ?? []).map(t => t.no)), found = new Map<string, Tenant>();
+  for (const e of invoicesOf(book, period)) {
+    const no = (e.merchantNo ?? "").replace(/\D/g, "");
+    if (no.length === 10 && !known.has(no)) found.set(no, { id: no, name: e.merchant.slice(0, 30), no, floor: "", unit: "", area: "", deposit: null, rent: e.supply });
+  }
+  return [...found.values()];
+}
+
+export function depositInterest(book: Book, period: Period) {
+  const none = { supply: 0, vat: 0, count: 0, ask: "" };
+  if (!letsProperty(book)) return none;
+  const rows = lettings(book, period);
+  if (!rows.length || rows.some(row => row.deposit === null) || !DEPOSIT_RATE[period.year])
+    return { ...none, ask: "세입자에게 받은 보증금이 있으면 그 이자만큼을 매출에 더해 신고해야 해요. "
+      + (DEPOSIT_RATE[period.year] ? "설정의 세입자에 보증금을 적어 주세요. 없으면 0을 적어 주세요." : `${period.year}년 이자율을 아직 확인하지 못해 넣지 않았어요.`) };
+  const supply = rows.reduce((n, row) => n + row.interest, 0);
+  const unlisted = suggestedTenants(book, period).map(t => t.name);
+  return { supply, vat: Math.floor(supply / 10), count: supply ? 1 : 0,
+    ask: unlisted.length ? `세금계산서를 끊어 준 ${unlisted.slice(0, 3).join(", ")}${unlisted.length > 3 ? ` 외 ${unlisted.length - 3}곳` : ""}이 세입자 목록에 없어요. 세입자라면 설정에 적어 주세요.` : "" };
+}

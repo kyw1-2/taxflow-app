@@ -139,7 +139,7 @@ const yes = z.boolean().nullable();
 const businessAnswers = z.looseObject({
   simpleVatPaid: value, simpleIndustry: z.enum(["15", "20", "25", "30", "40"]), taxpayerChanged: z.boolean(),
   selfFiling:yes,children:value,dependents:value,elder:value,disabled:value,single:yes,woman:yes,newborn:value,married:yes,pensionSavings:value,retirementPension:value,
-  yellowUmbrella:value,nationalPension:value,healthInsurance:value,incomePrepaid:value,carriedLoss:value,rentDeposit:value,vatPrepaid:value,
+  yellowUmbrella:value,nationalPension:value,healthInsurance:value,incomePrepaid:value,carriedLoss:value,vatPrepaid:value,
   wageGross:value,wageTax:value,wagePension:value,wageHealth:value,wageEmployment:value,wageCard:value,wageHousing:value,wageCredits:value,
   faithful:yes,rentPaid:value,medicalSelf:value,medicalFamily:value,educationChild:value,educationUniv:value,
   consumerFacing:yes,vehicle:z.enum(["passenger","deductible"]).nullable(),
@@ -159,12 +159,19 @@ const docs = z.array(z.looseObject({
   family: z.object({ year: z.number().int(), born: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).max(50) }).optional(),
 })).max(MAX_DOCS);
 const year = z.number().int().min(2000).max(2100);
+const written = (max: number) => z.string().trim().max(max);
+export const tenantsSchema = z.array(z.object({
+  id: z.string().min(1).max(40),
+  name: written(30), no: z.string().regex(/^(\d{10})?$/), floor: z.string().regex(/^[BML\d,-]{0,10}$/), unit: written(10), area: z.string().regex(/^(\d{1,7}(\.\d{1,2})?)?$/),
+  deposit: z.number().int().min(0).max(1_000_000_000_000).nullable(), rent: z.number().int().min(0).max(1_000_000_000_000).nullable(),
+  from: z.iso.date().optional(), to: z.iso.date().optional(),
+})).max(300);
 const businessSchema = z.looseObject({
   period: z.object({ year, half: z.union([z.literal(1), z.literal(2)]) }), docs,
   version:z.literal(2).optional(), demo:z.boolean().optional(), materialSkips,
   profile: z.object({taxpayer:z.enum(["general","exempt","simplified"]).optional()}).catchall(z.string()),
   answers:businessAnswers, pastAnswers:z.record(z.string(),businessAnswers).optional(),
-  pastVat:z.record(z.string(),value).optional(), vatFilingDates:z.record(z.string(),z.iso.date()).optional(),
+  pastVat:z.record(z.string(),value).optional(), vatFilingDates:z.record(z.string(),z.iso.date()).optional(), tenants:tenantsSchema.optional(),
   learned: z.record(z.string(), z.looseObject({})),
   entries: z.array(z.looseObject({
     ...line, merchant: z.string(), direction: z.enum(["sale", "purchase"]), evidence: z.enum(Object.keys(EVIDENCE_LABEL)),
@@ -187,7 +194,7 @@ export const hasBookData = (book: Book | PersonalBook) =>
   Object.values(book.pastAnswers ?? {}).some(a=>Object.values(a).some(v=>v!=null)) ||
   Object.keys(book.materialSkips ?? {}).length ||
   ("entries" in book ? book.entries.length || Object.entries(book.profile).some(([k,v])=>k==="taxpayer" ? v!=="general" : !!v) ||
-    Object.keys(book.vatFilingDates ?? {}).length || Object.values(book.pastVat ?? {}).some(v=>v!=null) || Object.keys(book.learned).length :
+    Object.keys(book.vatFilingDates ?? {}).length || !!book.tenants?.length || Object.values(book.pastVat ?? {}).some(v=>v!=null) || Object.keys(book.learned).length :
     book.items.length || book.pays.length || Object.values(book.person).some(Boolean) ||
     Object.values(book.pastEmployers ?? {}).some(p=>p.company || p.companyNo));
 

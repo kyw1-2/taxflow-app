@@ -6,6 +6,7 @@ import path from "node:path";
 import {
   type Book, type Entry, annualRange, businessForms, calculateVat, cardSlips, eligiblePurchase, exemptInvoices, groupInvoices, inScope,
   type InvoiceParty, isIncluded, offTenPercent, periodRange, sentLate, simpleVat, vatStatus,
+  lettings, letsProperty,
 } from "@taxflow/tax-core";
 import { DATA_DIR, REPO_ROOT, todayKst } from "./store";
 
@@ -94,7 +95,12 @@ export function efileBlock(book: Book, today = todayKst()): string | null {
   if (today > due) return `신고 기한(${day(due)})이 지났어요. 기한후신고는 가산세를 계산해야 해서 홈택스에서 직접 해 주세요.`;
   // 다른 칸을 다 채운 뒤에 거절하지 않게 먼저 알린다.
   const extra = general && ownStatement(digits(profile.industryCode));
-  if (extra) return `이 업종은 ${extra}를 함께 내야 해서 신고 파일을 만들 수 없어요. 홈택스 부가세 신고 화면에서 그 명세서를 쓰고, 나머지는 아래 숫자를 옮겨 적어 주세요.`;
+  if (extra === RENT_STATEMENT && letsProperty(book)) {
+    const lets = lettings(book, book.period);
+    if (!lets.length) return "세입자마다 층·면적·보증금을 적는 명세서가 필요해요. 설정의 세입자에 적어 주세요.";
+    const lacking = lets.filter(t => !t.name.trim() || !isBizNo(t.no) || !t.floor || !t.area || t.deposit === null || t.rent === null);
+    if (lacking.length) return `설정의 세입자에서 빈칸을 채워 주세요: ${lacking.map(t => t.name || "이름 없는 세입자").slice(0, 3).join(", ")}${lacking.length > 3 ? ` 외 ${lacking.length - 3}곳` : ""}`;
+  } else if (extra) return `이 업종은 ${extra}를 함께 내야 해서 신고 파일을 만들 수 없어요. 홈택스 부가세 신고 화면에서 그 명세서를 쓰고, 나머지는 아래 숫자를 옮겨 적어 주세요.`;
   const rows = book.entries.filter(entry => entry.date >= start && entry.date <= end && entry.use !== "personal" && !isIncluded(entry));
   // HEAD 17·18은 공란 허용. 세금계산서 표지와 계산서 제출자 레코드에만 별도 요건이 있다.
   const taxTable = rows.some(e => e.evidence === "tax_invoice");
@@ -248,7 +254,12 @@ export function efileInput(book: Book, settings: Settings, today: string) {
         ...some("tax_invoices", Object.keys(saleInvoices), () => saleInvoices),
         ...(slips.card || slips.cash_receipt ? { card_cash: { supply: lines["3"]!.supply, tax: lines["3"]!.vat, gross: slips } } : {}),
         ...(lines["4"]!.supply || lines["4"]!.vat ? { other: { supply: lines["4"]!.supply, tax: lines["4"]!.vat } } : {}),
+        // 장부로 소득세를 신고하면 보증금 이자는 수입금액에 들어가지 않는다.
+        ...(vat.depositInterest ? { excluded_from_income: vat.depositInterest } : {}),
       },
+      ...(letsProperty(book) ? { rentals: { address: fit(profile.address, 70), units: lettings(book, book.period).map(t => ({
+        floor: t.floor, ...(t.unit ? { unit: fit(t.unit, 10) } : {}), area_m2: t.area, tenant: fit(t.name, 30), tenant_no: t.no,
+        ...(t.from ? { moved_in: t.from } : {}), ...(t.to ? { moved_out: t.to } : {}), deposit: t.deposit ?? 0, monthly_rent: t.rent ?? 0, rent: t.received })) } } : {}),
       purchases: {
         ...tables,
         ...some("fixed_assets", invoiceAssets, () => ({ other: sumOf(invoiceAssets) })),
@@ -340,12 +351,13 @@ export function efileStamp(filename: string, book: object, settings: object, byt
   return createHash("sha256").update(JSON.stringify([filename, book, settings])).update(bytes).digest("hex");
 }
 
+const RENT_STATEMENT = "부동산임대공급가액명세서";
 /** 장부에 없는 내용(세입자·현금 손님)을 적는 명세서가 꼭 필요한 업종. 목록은 vendor/krvat의 checks.py와 같다. */
 const CASH_STATEMENT = new Set(`
   702001 741101 741104 741107 741110 741201 741202 741203 741204 741401 742101 742105 742106 742202
   749904 749906 851101 851102 851103 851113 851114 851211 851212 851219 852000 921505 930901`.trim().split(/\s+/));
 export const ownStatement = (code: string) =>
-  (code >= "701101" && code <= "701700") || code === "921404" ? "부동산임대공급가액명세서"
+  (code >= "701101" && code <= "701700") || code === "921404" ? RENT_STATEMENT
     : CASH_STATEMENT.has(code) || (code >= "851201" && code <= "851209") ? "현금매출명세서" : "";
 
 export async function buildEfile(book: Book, today = todayKst()) {

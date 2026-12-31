@@ -25,6 +25,7 @@ const BY_HAND = "받은 파일을 홈택스 → 부가가치세 신고 → 파�
 const messageOf = (error: unknown) => error instanceof Error ? error.message : "처리하지 못했어요.";
 
 function NextStep({ block }: { block: string }) {
+  if (/설정의 세입자/.test(block)) return <Link className="button weak" to="/settings#tenants">세입자 적기</Link>;
   if (/원본|업무용/.test(block)) return <Link className="button weak" to="/files?show=review">확인할 거래 보기</Link>;
   if (/거래처|카드번호|전자|종이|까닭|10%/.test(block)) return <Link className="button weak" to="/files">거래·증빙 확인</Link>;
   if (/먼저 채워 주세요: 업종코드 6자리$/.test(block)) return null; // 바로 위에서 묻는다

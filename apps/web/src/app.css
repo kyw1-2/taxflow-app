@@ -357,6 +357,10 @@ select, .choice-text {
 .field > span { font-weight: 500; color: var(--sub); }
 .field small { color: var(--sub); font-size: 1rem; }
 .field input, .field select { width: 100%; min-width: 0; font-weight: 500; }
+.tenant { margin-top: 24px; }
+.tenant legend { padding: 0 0 12px; font-size: 1.0625rem; font-weight: 700; }
+.tenant .button { margin-top: 4px; }
+.tenant + .button { margin-top: 24px; }
 .more summary { min-height: 56px; display: flex; align-items: center; font-weight: 600; cursor: pointer; }
 .more summary::after, .breakdown summary::after { flex: none; margin-right: 6px; content: ""; margin-left: auto; width: 9px; height: 9px; border: solid var(--sub); border-width: 0 2px 2px 0; border-radius: 1px; transform: rotate(45deg) translate(-3px, -3px); transition: transform 0.2s var(--ease); }
 .more[open] summary::after, .breakdown[open] summary::after { transform: rotate(225deg); }
