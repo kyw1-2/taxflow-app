@@ -80,6 +80,7 @@ export function PersonalHome() {
               {may ? <><Left date={incomeDue(result.year)} today={today} /><Deadline date={incomeDue(result.year)} kind="income" /></> : `${result.year + 1}년 1~2월 회사 연말정산 기준`}
               {" · "}지방소득세 별도
             </p>
+            {may && back && result.refund > 0 && today > incomeDue(result.year) && !book.answers.lateFiling && <p className="hero-note">아직 신고하지 않았다면 기한이 지나도 환급 신고를 할 수 있어요. <Link className="text-link" to="/forms">신고 파일 만들기</Link></p>}
             {result.payMonths < 12 && <p className="hero-note">급여 {result.payMonths}개월치를 1년으로 환산했어요. <Link className="text-link" to="/settings#gross">실제 연봉 입력</Link></p>}
             {result.freelance > 0 && (!result.simpleOk || result.year !== 2025 || !book.answers.freelanceCode || book.answers.bigFreelance === null) &&
               <p className="hero-note">{result.simpleOk ? "2025년 단순경비율로 추정했어요. 업종과 적용 요건을 확인해 주세요." : "단순경비율 대상이 아니어서 사업 경비를 반영하지 않았어요. 장부 확인이 필요해요."} <Link className="text-link" to={result.simpleOk ? "/settings#freelanceCode" : "/files"}>소득 확인</Link></p>}

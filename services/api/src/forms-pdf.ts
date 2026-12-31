@@ -22,7 +22,7 @@ import {
   groupInvoices,
   ledgerLines,
   periodRange,
-  wageDeduction,
+  splitWageDeduction,
 } from "@taxflow/tax-core";
 import { REPO_ROOT, type Workspace, todayKst } from "./store";
 
@@ -849,7 +849,7 @@ async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
     }
     const gross = shares(r.gross,wages.map(p=>p.gross));
     const taxes = shares(tax,wages.map(p=>p.tax));
-    const costs = shares(wageDeduction(r.gross),gross);
+    const costs = splitWageDeduction(gross);
     let sheet = three;
     for (const [i,p] of wages.entries()) {
       if (i && !(i%6)) {

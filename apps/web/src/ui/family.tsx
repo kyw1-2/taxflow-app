@@ -8,11 +8,11 @@ function family(book: PersonalBook) {
   const labels: Record<string, string> = {
     spouse: "소득이 적은 배우자", olderChildren: `자녀 · ${cutoff}년까지 출생`,
     youngerChildren: `자녀 · ${cutoff + 1}년부터 출생`, parents: "소득이 적은 60세 이상 부모님",
-    siblings: "함께 사는 형제자매 · 20세 이하나 60세 이상", disabled: "나와 가족 중 장애인 · 중증환자",
+    siblings: "함께 사는 형제자매 · 20세 이하나 60세 이상", elder: "나·배우자·형제자매 중 70세 이상", disabled: "나와 가족 중 장애인 · 중증환자",
     woman: "배우자가 있는 여성 · 가족을 부양하는 여성 세대주",
     married: `${book.year}년 혼인신고 · 첫 공제`,
   };
-  const answers = { ...book.answers, spouse: null, olderChildren: null, youngerChildren: null, parents: null, married: null, siblings: null, disabled: null, woman: null };
+  const answers = { ...book.answers, spouse: null, olderChildren: null, youngerChildren: null, parents: null, married: null, siblings: null, elder: null, disabled: null, woman: null };
   return personalQuestions({ ...book, answers }).filter(q => q.group === "family")
     .map(q => ({ ...q, label: labels[q.key] ?? q.title }));
 }

@@ -35,6 +35,16 @@ const server = createServer((req, res) => {
     "/expired": `로그인이 만료되었습니다. ${form("expired")}<script>setTimeout(()=>location.replace("/many"),300)</script>`,
     "/many": `${input("otherFile")}${form("ambiguous")}<script>setTimeout(()=>location.replace("/pdf"),300)</script>`,
     "/pdf": `${form("pdf").replace("type=file", 'type=file accept=".pdf"')}<script>setTimeout(()=>location.replace("/ready"),300)</script>`,
+    // 공개 메뉴에서 본 종합소득세 신고 화면. 처음 보이는 단추는 중간예납용이고, 확정신고용은 접힌 '일반 신고' 안에 있다.
+    "/income": `<title>국세청 홈택스 - 메인</title>로그아웃 <a onclick="this.nextElementSibling.hidden=false">전체메뉴</a>
+      <a hidden onclick="this.nextElementSibling.hidden=false">세금신고</a>
+      <a hidden href="/income-page">종합소득세 신고(모두채움∙일반∙근로∙분리과세∙종교인 포함 및 중간예납∙토지 등 매매차익)</a>
+      <script>history.replaceState(null,"","/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml")</script>`,
+    "/income-page": `<title>국세청 홈택스 - 세금신고 &gt; 종합소득세 신고 &gt; 종합소득세신고(모두채움∙일반∙근로)</title>로그아웃
+      <div>중간예납 추계액 신고 <a href="#" onclick="fetch('/event/trap')">파일 변환신고(회계프로그램)</a></div>
+      <ul>${["일반", "분리과세"].map(kind => `<li><strong>${kind} 신고</strong><a title="펼치기" onclick="fetch('/event/open-${kind === "일반" ? "general" : "other"}');this.title=this.innerText='접기';this.nextElementSibling.hidden=false">펼치기</a>
+        <p hidden><a href="/convert" target="_blank" onclick="fetch('/event/${kind === "일반" ? "menu" : "trap"}')">파일 변환신고(회계프로그램)</a></p></li>`).join("")}</ul>`,
+    "/convert": `로그아웃 <h1>종합소득세 파일변환신고</h1>${input("income")}${verify}<button onclick="fetch('/event/submit')">제출</button>`,
     // 실제 화면의 제목을 모른다. 첨부 부품이 안쪽 화면에 따로 있고 제목에 세금 이름이 없는 경우도 넣는다.
     "/ready": nested ? `전자파일변환 ${verify}<iframe src="/part"></iframe>` : form("vat"),
     "/part": input("vat"),
@@ -76,4 +86,13 @@ it.skipIf(!executable).each(["iframe", "popup", "안쪽 첨부"])("홈택스 %s 
   expect(events).toEqual(["menu", "vat"]);
   await bridge.closeHometax();
   expect(bridge.uploadStep()).toBe("idle");
+}, 18_000);
+
+it.skipIf(!executable)("종합소득세는 중간예납 단추를 누르지 않고 '일반 신고'를 펼쳐 파일을 한 번 넣는다", async () => {
+  events.length = 0;
+  await bridge.uploadToHometax(file, { ...site, filing: site.home + "/income", tax: bridge.INCOME }, 75);
+  for (let i = 0; i < 100 && bridge.uploadStep() !== "attached"; i++) await sleep(80);
+  await sleep(120);
+  expect(events).toEqual(["open-general", "menu", "income"]);
+  expect(bridge.uploadStep()).toBe("attached");
 }, 18_000);

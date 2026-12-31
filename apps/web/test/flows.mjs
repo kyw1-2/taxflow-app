@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import JSZip from "jszip";
+import { createPersonalBook } from "@taxflow/tax-core";
 
 export async function transfer({ page, base, state, seed, api, look }) {
   state.personal.person.name = "합성인";
@@ -1373,5 +1374,66 @@ export async function efile({ page, base, state, seed, look }) {
     await closeHometax();
     fake?.closeAllConnections();
     fake?.close();
+  }
+}
+
+/** 개인 종합소득세 신고 파일. 지난해 환급을 기한 뒤에 신고하는 사람의 길을 처음부터 끝까지 간다. */
+export async function incomeFile({ page, base, state, seed, look }) {
+  const chromePath = process.env.TAXFLOW_CHROME_PATH, now = Date.now;
+  process.env.TAXFLOW_CHROME_PATH = "/없는/크롬";
+  // 2025년 귀속 기한(2026-06-01)이 지난 날
+  Date.now = () => Date.UTC(2026, 11, 31, 3);
+  const book = createPersonalBook("2025-12-31");
+  book.pays.push({ id: "f1", docIds: [], kind: "freelance", date: "2025-12-31", payer: "가상개발", gross: 20_000_000, tax: 600_000, pension: 0, health: 0, employment: 0 });
+  Object.assign(book.answers, { job: "freelancer", freelanceCode: "940926", bigFreelance: false, spouse: false, olderChildren: 0, youngerChildren: 0, parents: 1, seniors: 1,
+    siblings: null, elder: 0, disabled: 0, woman: false, married: false });
+  Object.assign(state, { mode: "personal", personal: book });
+  await seed();
+  try {
+    await page.goto(`${base}/forms/income-simple`);
+    const card = page.getByRole("region", { name: "홈택스에 올리기", exact: true });
+    await card.getByText(/남은 질문 1개/).waitFor();
+    book.answers.siblings = 0;
+    await seed();
+    await page.reload();
+    await card.getByText(/무신고가산세도 없어요/).waitFor();
+    await look("income-file-late", card);
+    await card.getByRole("button", { name: "아직 신고하지 않았어요" }).click();
+    const save = card.getByRole("button", { name: "파일만 받기" });
+    const fill = async (label, value, nth = 0) => card.getByLabel(label, { exact: true }).nth(nth).fill(value);
+    await fill("이름", "홍길동");
+    await fill("주민등록번호", "900101-1234567");
+    await fill("홈택스 아이디", "demo1234");
+    await fill("휴대전화", "010-1234-5678");
+    await fill("주소", "서울특별시 예시구 가상로 12");
+    await fill("사업자등록번호", "120-81-47521");
+    assert.ok(await save.isDisabled(), "가족의 번호가 빠지면 만들 수 없다");
+    await fill("이름", "이예시", 1);
+    // 60세가 안 된 부모님: 저장하고 고칠 곳을 말한 뒤 그 칸만 다시 적는다.
+    await fill("주민등록번호", "800505-2345678", 1);
+    await look("income-file-first", card);
+    await save.click();
+    await card.getByRole("alert").getByText(/60세가 안 되어/).waitFor();
+    assert.equal(await card.getByLabel("이름", { exact: true }).inputValue(), "이예시");
+    assert.equal(await card.getByLabel("사업자등록번호").count(), 0, "한 번 적은 번호는 다시 묻지 않는다");
+    await fill("주민등록번호", "500505-2345678", 1);
+    const [download] = await Promise.all([page.waitForEvent("download"), save.click()]);
+    assert.equal(download.suggestedFilename(), "20261231.C110700.04");
+    const bytes = await readFile(await download.path());
+    assert.equal(bytes.toString("latin1", 0, 9), "51C110700");
+    assert.equal(bytes.toString("latin1", 26, 28), "03");
+    await card.getByText(/지방소득세도 신고해야/).waitFor();
+    assert.equal(await card.getByLabel("홈택스 아이디").count(), 0);
+    await look("income-file-ready", card);
+    // 주민등록번호는 화면과 장부 응답 어디에도 돌아오지 않는다.
+    for (const url of ["/api/efile-income", "/api/state"]) assert.doesNotMatch(await (await page.request.get(base + url)).text(), /9001011234567|900101-1234567|5005052345678/);
+    await card.getByRole("button", { name: "홈택스에 올리기" }).click();
+    await card.getByText("크롬이나 엣지를 찾지 못했어요").waitFor();
+    await card.getByRole("button", { name: "저장한 주민등록번호와 파일 지우기" }).click();
+    await card.getByLabel("홈택스 아이디").waitFor();
+    assert.equal((await page.request.get(`${base}/api/efile-income/20261231.C110700.04`)).status(), 404);
+  } finally {
+    Date.now = now;
+    if (chromePath === undefined) delete process.env.TAXFLOW_CHROME_PATH; else process.env.TAXFLOW_CHROME_PATH = chromePath;
   }
 }

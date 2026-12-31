@@ -113,7 +113,7 @@ function PersonalSettings() {
   const text = (key: keyof typeof person, label: string) => <Field id={key} label={label} value={person[key] ?? ""} onSave={(value) => act("PATCH", "/api/personal", { person: { [key]: value } })} />;
   const flag = (key: "spouse" | "married" | "noHouse" | "bigFreelance" | "single" | "woman", label: string) =>
     <Choice id={key} label={label} value={answers[key] == null ? null : String(answers[key])} options={YES} onChange={(value) => answer({ [key]: value === "true" })} />;
-  const count = (key: "olderChildren" | "youngerChildren" | "parents" | "seniors" | "siblings" | "disabled", label: string) =>
+  const count = (key: "olderChildren" | "youngerChildren" | "parents" | "seniors" | "siblings" | "elder" | "disabled", label: string) =>
     <Count label={label} value={answers[key]} onChange={(value) => answer({ [key]: value })} />;
   const freelance = pays.some((pay) => pay.kind === "freelance");
   const personalHasMortgage = answers.mortgage != null || box.personal.items.some(item => item.category === "mortgage" && item.date.startsWith(`${year}-`));
@@ -140,7 +140,7 @@ function PersonalSettings() {
         <div className="grid">
           {flag("spouse", "소득이 적은 배우자")}{count("olderChildren", `${childCutoff(year)}년까지 태어난 자녀`)}{count("youngerChildren", `${childCutoff(year)+1}년부터 태어난 자녀`)}
           <Choice label={`${year}년에 태어나거나 입양한 아이`} value={answers.newborn === null ? null : String(answers.newborn)} options={[["0", "없음"], ["1", "첫째"], ["2", "둘째"], ["3", "셋째 이상"]]} onChange={(value) => answer({ newborn: Number(value) })} />
-          {count("parents", "소득이 적은 60세 이상 부모님")}{count("seniors", "그중 70세 이상")}{count("siblings", "함께 사는 형제자매 · 20세 이하나 60세 이상")}{count("disabled", "나와 가족 중 장애인 · 중증환자")}
+          {count("parents", "소득이 적은 60세 이상 부모님")}{count("seniors", "그중 70세 이상")}{count("siblings", "함께 사는 형제자매 · 20세 이하나 60세 이상")}{count("elder", "나·배우자·형제자매 중 70세 이상")}{count("disabled", "나와 가족 중 장애인 · 중증환자")}
           {flag("woman", "배우자가 있는 여성 · 가족을 부양하는 여성 세대주")}{flag("single", "배우자 없이 자녀 양육")}
           {year >= 2024 && year <= 2026 && flag("married", `${year}년 혼인신고 · 생애 첫 혼인공제`)}{flag("noHouse", "집 없는 세대의 세대주")}
           {personalHasMortgage && <Choice id="mortgage" wide label="주택담보대출 조건" value={answers.mortgage ?? null} options={[["both", "15년 이상 · 고정금리로 나눠 갚기"], ["either", "15년 이상 · 둘 중 하나"], ["plain", "15년 이상 · 둘 다 아님"], ["short", "10~15년 · 둘 중 하나"], ["old", "2011년까지 빌린 대출"], ["no", "조건에 안 맞음"]]} onChange={(value) => answer({ mortgage: value as PersonalAnswers["mortgage"] })} />}

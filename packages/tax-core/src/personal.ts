@@ -71,6 +71,8 @@ export interface PersonalAnswers {
   woman: boolean | null;
   /** 함께 사는 20세 이하 또는 60세 이상 형제자매 */
   siblings: number | null;
+  /** 부모님 말고 본인·배우자·형제자매 중 70세 이상 */
+  elder: number | null;
   /** 장기주택저당차입금의 상환 조건. 이자 공제 한도를 가른다 (제52조 제5·6항) */
   mortgage: keyof typeof MORTGAGE_CAP | "no" | null;
   /** 5월 신고를 하지 않아 기한후신고를 하는지 */
@@ -187,7 +189,7 @@ const EMPTY: PersonalAnswers = {
   job: null, gross: null, withheld: null, spouse: null, olderChildren: null, youngerChildren: null,
   newborn: null, parents: null, seniors: null, disabled: null, married: null, noHouse: null,
   smallCompany: null, freelanceCode: null, bigFreelance: null,
-  single: null, woman: null, siblings: null, mortgage: null,
+  single: null, woman: null, siblings: null, elder: null, mortgage: null,
 };
 
 export function selectPersonalYear(book: PersonalBook, year: number) {
@@ -255,6 +257,17 @@ export function wageDeduction(gross: number): number {
           : gross <= 100_000_000 ? 12_000_000 + (gross - 45_000_000) * 0.05
             : 14_750_000 + (gross - 100_000_000) * 0.02;
   return Math.min(Math.floor(amount), 20_000_000, gross);
+}
+
+/** 소득세법 제47조 제2항: 근무지가 둘 이상이면 주된 근무지 급여에서 먼저 뺀다. 급여가 가장 큰 곳을 주된 근무지로 본다. */
+export function splitWageDeduction(gross: number[]): number[] {
+  let left = wageDeduction(gross.reduce((sum, value) => sum + value, 0));
+  const costs = gross.map(() => 0);
+  for (const index of gross.map((_, i) => i).sort((a, b) => gross[b]! - gross[a]! || a - b)) {
+    costs[index] = Math.min(left, gross[index]!);
+    left -= costs[index]!;
+  }
+  return costs;
 }
 
 /** 소득세법 제59조 */
@@ -788,7 +801,8 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const basic = people * BASIC_DEDUCTION;
   // 소득세법 제51조①: 한부모와 부녀자가 겹치면 한부모만. 부녀자는 종합소득금액 3천만원 이하만.
   const single = answers.single === true && kids > 0 && !answers.spouse;
-  const extras = { seniors: Math.min(answers.seniors ?? 0, answers.parents ?? 0), disabled: Math.min(answers.disabled ?? 0, people),
+  const parents = answers.parents ?? 0;
+  const extras = { seniors: Math.min(answers.seniors ?? 0, parents) + Math.min(answers.elder ?? 0, people - parents - kids), disabled: Math.min(answers.disabled ?? 0, people),
     single, woman: !single && answers.woman === true && income <= 30_000_000 };
   const extra = extras.seniors * 1_000_000 + extras.disabled * 2_000_000 + (extras.single ? 1_000_000 : 0) + (extras.woman ? 500_000 : 0);
   const pensionPaid = Math.max(add("pension"), of("publicPension"));
@@ -983,6 +997,7 @@ export function personalQuestions(book: PersonalBook, result = calculatePersonal
   });
   ask(true, { group: "family", none: 0, key: "parents", type: "count", title: "60세 이상이고 소득이 거의 없는 부모님은요?", detail: "따로 살아도 생활비를 드리면 돼요. 형제가 이미 공제받으면 빼 주세요. 장애인이면 60세가 안 되어도 돼요." });
   ask(true, { group: "family", none: 0, key: "siblings", type: "count", title: "함께 사는 20세 이하 또는 60세 이상 형제자매는요?", detail: "소득이 거의 없고 내가 생활비를 대는 형제자매예요. 배우자의 형제자매도 돼요. 장애인이면 나이는 상관없어요." });
+  ask(true, { group: "family", none: 0, key: "elder", type: "count", title: "부모님 말고 나, 배우자, 형제자매 중 70세 이상은요?", detail: "한 명마다 100만원을 더 공제받아요. 부모님은 따로 여쭤봐요." });
   ask(true, { group: "family", none: 0, key: "disabled", type: "count", title: "나와 위 가족 중 장애인이나 중증환자는 몇 명인가요?", detail: "한 명마다 200만원을 더 공제받아요. 암처럼 늘 치료가 필요한 중증환자도 병원에서 장애인증명서를 받으면 돼요." });
   ask(result.income <= 30_000_000, { group: "family", none: false, key: "woman", type: "choice", title: "배우자가 있는 여성이거나, 가족을 부양하는 여성 세대주인가요?", detail: "종합소득금액이 3천만원 이하면 50만원을 더 공제받아요. 배우자의 소득은 상관없어요.", options: yesNo() });
   ask((answers.olderChildren ?? 0) + (answers.youngerChildren ?? 0) > 0 && answers.spouse === false, {

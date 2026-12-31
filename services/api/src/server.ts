@@ -38,7 +38,8 @@ import { renderExcel } from "./excel";
 import { EfileError, buildEfile, efileView, forgetEfile, readEfile, saveEfileSettings } from "./efile";
 import { type FormId, FORM_FILES, renderAllForms, renderForm } from "./forms-pdf";
 import { downloadTask, HometaxError, hometaxView, keepLocked, loadHometax, receive, setHometax } from "./hometax";
-import { BridgeError, cancelPendingEfile, closeHometax, forgetHometaxWindow, uploadStep, uploadToHometax } from "./hometax-bridge";
+import { BANKS, buildIncomeEfile, forgetIncomeEfile, incomeView, readIncomeEfile, saveIncomeSettings } from "./efile-income";
+import { BridgeError, HOMETAX_INCOME, cancelPendingEfile, closeHometax, forgetHometaxWindow, uploadStep, uploadToHometax } from "./hometax-bridge";
 import { getArticle, getCorpusMetadata, legalWords, searchLawCorpus } from "./law-corpus";
 import { getNtsQaMetadata, searchNtsQa } from "./nts-qa";
 import { closeOcr, ocrName } from "./read";
@@ -104,7 +105,7 @@ const personalSchema = z.object({
     olderChildren: count.nullable(), youngerChildren: count.nullable(), newborn: count.nullable(), parents: count.nullable(), seniors: count.nullable(),
     disabled: count.nullable(), married: z.boolean().nullable(), noHouse: z.boolean().nullable(), smallCompany: z.enum(["youth", "other", "no"]).nullable(),
     freelanceCode: z.string().regex(/^\d{6}$/).nullable(), bigFreelance: z.boolean().nullable(),
-    siblings: count.nullable(), single: z.boolean().nullable(), woman: z.boolean().nullable(), lateFiling: z.boolean().nullable(),
+    siblings: count.nullable(), elder: count.nullable(), single: z.boolean().nullable(), woman: z.boolean().nullable(), lateFiling: z.boolean().nullable(),
     mortgage: z.enum(["both", "either", "plain", "short", "old", "no"]).nullable(),
   }).partial(),
 }).partial();
@@ -203,9 +204,9 @@ export async function buildServer(): Promise<FastifyInstance> {
     if (action) reply.header("X-TaxFlow-Undo", action.id);
     const save = () => withWorkspace(visitor, async (workspace, before) => {
       checkMode(request, workspace);
-      const mode = workspace.mode, business = workspace.business;
+      const { mode, business, personal } = workspace;
       await work(workspace, before);
-      if (!SHARED && (mode !== workspace.mode || business !== workspace.business)) cancelPendingEfile();
+      if (!SHARED && (mode !== workspace.mode || business !== workspace.business || personal !== workspace.personal)) cancelPendingEfile();
       refreshTables(workspace);
       return view(workspace);
     }, action);
@@ -329,6 +330,50 @@ export async function buildServer(): Promise<FastifyInstance> {
   app.get("/api/efile/:name", (request, reply) => efile(request, reply, async book => {
     const { name } = request.params as { name: string };
     const data = name.slice(0, 10) === book.profile.bizNo.replace(/\D/g, "") ? await readEfile(name) : null;
+    if (!data) throw new UserError("신고 파일을 다시 만들어 주세요.", 404);
+    return reply.header("Content-Type", "application/octet-stream").header("Content-Disposition", `attachment; filename="${name}"`)
+      .header("Cache-Control", "no-store").send(data);
+  }));
+
+  /* 개인 종합소득세 전자신고 파일. 부가세와 같은 방식이고 홈택스 창은 하나를 함께 쓴다. */
+  const idNo = z.string().max(20).regex(/^[\d\s-]*$/), short = z.string().trim().max(60);
+  const incomeEfileSchema = z.object({
+    idNo, hometaxId: z.string().trim().min(1).max(20).regex(/^[\x21-\x7e]+$/), disabled: z.boolean(),
+    bank: z.string().refine(code => code === "" || code in BANKS), account: z.string().max(30).regex(/^[\d\s-]*$/),
+    family: z.record(z.string().regex(/^(spouse|child|parent|sibling)-\d{1,2}$/), z.object({ name: short, idNo, inlaw: z.boolean(), disabled: z.boolean() }).partial()),
+    donees: z.record(z.string().max(80), z.object({ name: short, no: z.string().max(20), religious: z.boolean() }).partial()),
+  }).partial();
+  const personalEfile = async <T>(request: FastifyRequest, reply: FastifyReply, work: (book: Workspace["personal"]) => Promise<T>): Promise<T> => {
+    ownComputer();
+    const { personal, mode } = checkMode(request, await loadWorkspace(visitorOf(request, reply)));
+    if (mode !== "personal") throw new UserError("개인 장부에서만 쓸 수 있어요.", 409);
+    try { return await work(personal); } catch (error) {
+      if (error instanceof EfileError || error instanceof BridgeError) throw new UserError(error.message);
+      throw error;
+    }
+  };
+  const incomeState = async (book: Workspace["personal"]) => ({ ...await incomeView(book), banks: BANKS, step: uploadStep() });
+  app.get("/api/efile-income", (request, reply) => personalEfile(request, reply, incomeState));
+  app.post("/api/efile-income", (request, reply) => downloadTask(() => personalEfile(request, reply, async book => {
+    if (["login", "menu", "attached"].includes(uploadStep()))
+      throw new UserError("앞서 연 홈택스 창이 있어요. 다시 만들려면 그 창을 닫아 주세요.", 409);
+    const { send, ...settings } = parse(incomeEfileSchema.extend({ send: z.boolean() }), request.body);
+    if (Object.keys(settings).length) await saveIncomeSettings(settings);
+    const { filename, path: file, payable, notes } = await buildIncomeEfile(book);
+    const problem = send ? await uploadToHometax(file, HOMETAX_INCOME).then(() => null, (error: unknown) => {
+      if (error instanceof BridgeError) return error.message;
+      throw error;
+    }) : null;
+    return { ...await incomeState(book), made: { filename, payable, notes, problem } };
+  })));
+  app.delete("/api/efile-income", (request, reply) => downloadTask(() => personalEfile(request, reply, async book => {
+    await forgetHometaxWindow();
+    await forgetIncomeEfile();
+    return incomeState(book);
+  })));
+  app.get("/api/efile-income/:name", (request, reply) => personalEfile(request, reply, async () => {
+    const { name } = request.params as { name: string };
+    const data = await readIncomeEfile(name);
     if (!data) throw new UserError("신고 파일을 다시 만들어 주세요.", 404);
     return reply.header("Content-Type", "application/octet-stream").header("Content-Disposition", `attachment; filename="${name}"`)
       .header("Cache-Control", "no-store").send(data);
@@ -526,7 +571,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     change(request, reply, async (workspace) => {
       const { mode } = parse(modeSchema, request.body);
       // 장부를 지우면 신고 파일에 쓰려고 적은 주민등록번호도 남기지 않는다.
-      if (mode === "business" && !SHARED) { await forgetHometaxWindow(); await forgetEfile(); }
+      if (!SHARED) { await forgetHometaxWindow(); await (mode === "business" ? forgetEfile() : forgetIncomeEfile()); }
 
       if (mode === "personal") workspace.personal = createPersonalBook(todayKst());
       else workspace.business = createBook(todayKst());

@@ -57,7 +57,7 @@ export function createDemoPersonal(today: string): PersonalBook {
   const { year } = book;
   book.demo = true;
   book.person = { name: "이서준", company: "(주)예시상사", companyNo: "", mobile: "", address: "" };
-  book.answers = { ...book.answers, job: "employee", spouse: false, olderChildren: 0, youngerChildren: 1, newborn: 0, siblings: 0, disabled: 0, woman: false, single: false };
+  book.answers = { ...book.answers, job: "employee", spouse: false, olderChildren: 0, youngerChildren: 1, newborn: 0, siblings: 0, elder: 0, disabled: 0, woman: false, single: false };
   const uploadedAt = `${today}T09:00:00.000Z`;
   const doc = (id: string, name: string, type: "wage_statement" | "year_end_bundle", message: string, entryCount: number) =>
     book.docs.push({ id, name, ext: "pdf", size: 0, sha256: id, uploadedAt, type, status: "done", message, fields: [], entryCount, duplicateCount: 0 });

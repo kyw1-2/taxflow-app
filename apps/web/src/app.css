@@ -415,6 +415,9 @@ select, .choice-text {
 .form-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .form-actions .button { flex: 1 1 150px; }
 .efile form, .efile [role="status"] { display: grid; gap: 16px; }
+.efile-part { display: grid; gap: 12px; padding: 12px 0 0; border: 0; min-width: 0; }
+.efile-part legend { padding: 0 0 10px; font-weight: 700; }
+.efile-row { display: grid; gap: 12px; }
 .efile [role="status"]:empty { position: absolute; }
 .efile [role="status"] .button { justify-self: start; }
 .efile .button.quiet:disabled { opacity: 0.55; }
@@ -423,8 +426,8 @@ select, .choice-text {
 .card.form-paper { position: sticky; top: 76px; gap: 8px; padding: 12px; }
 .form-paper iframe { width: 100%; height: calc(100dvh - 148px); min-height: 520px; border: 0; border-radius: var(--r-s); background: #fff; }
 .form-paper figcaption { color: var(--sub); text-align: center; }
-.missing ul { display: grid; gap: 20px; }
-.missing li { display: grid; gap: 8px; }
+.missing ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.missing li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .missing li > span:first-child { font-weight: 600; }
 .missing li > .button { justify-self: start; }
 .profile-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); gap: 12px; }
