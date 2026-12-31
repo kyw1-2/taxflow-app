@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import type { Readable, Writable } from "node:stream";
-import { DATA_DIR } from "./store";
+import { DATA_DIR, todayKst } from "./store";
 
 /**
  * 홈택스 전용 크롬 창을 열고, 사용자가 로그인하면 파일변환신고 화면에 전자신고 파일을 골라 넣는다.
@@ -136,7 +136,7 @@ async function open(site: Site) {
 }
 
 interface Frame { session: string; context: number }
-interface Flow { root: string; moved: boolean; portal: number; beforeClick?: Set<string>; mine: number }
+interface Flow { today: string; root: string; moved: boolean; portal: number; beforeClick?: Set<string>; mine: number }
 interface Look { page: boolean; signedIn: boolean; expired: boolean; menu: boolean; own: boolean; other: boolean; verify: number; files: number; free: boolean }
 
 // 화면마다 형식검증 단추와 첨부 칸을 센다. 고르는 일은 pick이 한다.
@@ -239,6 +239,7 @@ async function advance(browser: Chrome, site: Site, file: string, flow: Flow): P
       await walk(frameTree, null);
     }
     if (flow.mine !== run) return "idle";
+    if (flow.today !== todayKst()) return "late";
     if (!seen.some(s => s.root && s.look.signedIn) || seen.some(s => s.look.expired)) return "login";
     if (!flow.moved) {
       await browser.send("Page.navigate", { url: site.filing }, sessions[0]);
@@ -256,6 +257,7 @@ async function advance(browser: Chrome, site: Site, file: string, flow: Flow): P
       const frame = pick(seen);
       if (!frame) return "menu";
       const { objectId } = await evaluate(browser, frame, file, tax, "file");
+      if (flow.today !== todayKst()) return "late";
       if (objectId && flow.mine === run) {
         await browser.send("DOM.setFileInputFiles", { objectId, files: [file] }, frame.session);
         await browser.send("Page.bringToFront", {}, frame.session).catch(() => undefined);
@@ -272,7 +274,7 @@ async function advance(browser: Chrome, site: Site, file: string, flow: Flow): P
 export async function uploadToHometax(file: string, site: Site = HOMETAX, every = 1500) {
   if (chrome && !chrome.closed && (step === "login" || step === "menu" || step === "attached"))
     throw new BridgeError("앞서 연 신고 창이 있어요. 새로 올리려면 그 창을 닫고 다시 눌러 주세요.");
-  const mine = ++run;
+  const mine = ++run, today = todayKst();
   step = "login";
   let browser: Chrome;
   try { browser = await open(site); } catch (error) { step = "idle"; throw error; }
@@ -280,10 +282,10 @@ export async function uploadToHometax(file: string, site: Site = HOMETAX, every 
   const pages = (targetInfos as Json[]).filter(t => t.type === "page" && !t.openerId && onSite(t.url, site));
   const { targetId: root } = pages.length === 1 ? pages[0]! : await browser.send("Target.createTarget", { url: site.home });
   void (async () => {
-    const until = Date.now() + WAIT_MS, memory: Flow = { root, moved: false, mine, portal: 0 };
+    const until = Date.now() + WAIT_MS, memory: Flow = { today, root, moved: false, mine, portal: 0 };
     while (mine === run) {
       // 화면이 바뀌는 순간에는 읽지 못할 수 있다. 다음 차례에 다시 본다.
-      const next = await advance(browser, site, file, memory).catch(() => step);
+      const next = today !== todayKst() ? "late" : await advance(browser, site, file, memory).catch(() => step);
       if (mine !== run) return;
       step = browser.closed ? "closed" : next === "attached" ? next : Date.now() > until ? "late" : next;
       if (step === "attached" || step === "closed" || step === "late") return;

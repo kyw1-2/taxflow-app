@@ -36,10 +36,10 @@ import { isIncluded,
 } from "@taxflow/tax-core";
 import { version } from "../package.json";
 import { exemptFiling, exemptInput } from "./efile-exempt";
-import { EfileError, buildEfile, efileView, forgetEfile, readEfile, saveEfileSettings } from "./efile";
+import { EfileError, buildEfile, efileBlock, efileView, forgetEfile, readEfile, saveEfileSettings } from "./efile";
 import type { FormId } from "./forms-pdf";
 import { downloadTask, HometaxError, hometaxView, keepLocked, loadHometax, receive, setHometax } from "./hometax";
-import { BANKS, buildIncomeEfile, forgetIncomeEfile, incomeView, readIncomeEfile, saveIncomeSettings } from "./efile-income";
+import { BANKS, buildIncomeEfile, forgetIncomeEfile, incomeView, isLate, readIncomeEfile, saveIncomeSettings } from "./efile-income";
 import { BridgeError, HOMETAX_INCOME, cancelPendingEfile, closeHometax, forgetHometaxWindow, uploadStep, uploadToHometax } from "./hometax-bridge";
 import { getArticle, getCorpusMetadata, legalWords, searchLawCorpus } from "./law-corpus";
 import { getNtsQaMetadata, searchNtsQa } from "./nts-qa";
@@ -314,8 +314,9 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   /* 부가세 전자신고 파일. 장부로 만들어 내려받거나 홈택스 창에 넣는다. 로그인·검증·제출은 사용자가 한다. */
   const count = z.number().int().min(0).max(99_999);
-  const checkFilingBook = async (mode: Mode, book: Workspace[Mode]) => {
+  const checkFilingBook = async (mode: Mode, book: Workspace[Mode], today: string) => {
     const current = await loadWorkspace(null);
+    if (today !== todayKst()) throw new UserError("날짜가 바뀌었어요. 파일을 다시 만들어 주세요.",409);
     if (current.mode !== mode || JSON.stringify(current[mode]) !== JSON.stringify(book)) {
       throw new UserError("장부가 바뀌었어요. 신고 파일을 다시 만들어 주세요.", 409);
     }
@@ -340,8 +341,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     const {view, file} = exemptFiling(book, parse(exemptInput, request.body), today);
     reply.header("Cache-Control","no-store");
     if (!file) return reply.code(422).send(view);
-    await checkFilingBook("business", book);
-    if (today !== todayKst()) throw new UserError("날짜가 바뀌었어요. 파일을 다시 만들어 주세요.",409);
+    await checkFilingBook("business", book, today);
     return reply.header("Content-Type","application/octet-stream")
       .header("Content-Disposition",'attachment; filename="' + file.filename + '"').send(file.bytes);
   }));
@@ -354,8 +354,9 @@ export async function buildServer(): Promise<FastifyInstance> {
       throw new UserError("앞서 연 홈택스 창이 있어요. 다시 만들려면 그 창을 닫아 주세요.", 409);
     const { send, ...settings } = parse(efileSchema.extend({ send: z.boolean() }), request.body);
     if (Object.keys(settings).length) await saveEfileSettings(settings);
-    const { filename, path: file, payable, notes } = await buildEfile(book);
-    await checkFilingBook("business", book);
+    const today = todayKst();
+    const { filename, path: file, payable, notes } = await buildEfile(book, today);
+    await checkFilingBook("business", book, today);
     // 창을 열지 못해도 만든 파일은 받을 수 있어야 한다.
     const problem = send ? await uploadToHometax(file).then(() => null, (error: unknown) => {
       if (error instanceof BridgeError) return error.message;
@@ -371,7 +372,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   app.get("/api/efile/:name", (request, reply) => efile(request, reply, async book => {
     const { name } = request.params as { name: string };
     const data = name.slice(0, 10) === book.profile.bizNo.replace(/\D/g, "") ? await readEfile(name, book) : null;
-    if (!data) throw new UserError("신고 파일을 다시 만들어 주세요.", 404);
+    if (!data || efileBlock(book)) throw new UserError("신고 파일을 다시 만들어 주세요.", 404);
     return reply.header("Content-Type", "application/octet-stream").header("Content-Disposition", `attachment; filename="${name}"`)
       .header("Cache-Control", "no-store").send(data);
   }));
@@ -400,8 +401,9 @@ export async function buildServer(): Promise<FastifyInstance> {
       throw new UserError("앞서 연 홈택스 창이 있어요. 다시 만들려면 그 창을 닫아 주세요.", 409);
     const { send, ...settings } = parse(incomeEfileSchema.extend({ send: z.boolean() }), request.body);
     if (Object.keys(settings).length) await saveIncomeSettings(settings);
-    const { filename, path: file, payable, notes } = await buildIncomeEfile(book);
-    await checkFilingBook("personal", book);
+    const today = todayKst();
+    const { filename, path: file, payable, notes } = await buildIncomeEfile(book, today);
+    await checkFilingBook("personal", book, today);
     const problem = send ? await uploadToHometax(file, HOMETAX_INCOME).then(() => null, (error: unknown) => {
       if (error instanceof BridgeError) return error.message;
       throw error;
@@ -416,7 +418,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   app.get("/api/efile-income/:name", (request, reply) => personalEfile(request, reply, async book => {
     const { name } = request.params as { name: string };
     const data = await readIncomeEfile(name, book);
-    if (!data) throw new UserError("신고 파일을 다시 만들어 주세요.", 404);
+    if (!data || isLate(book.year, todayKst()) !== name.endsWith(".04")) throw new UserError("신고 파일을 다시 만들어 주세요.", 404);
     return reply.header("Content-Type", "application/octet-stream").header("Content-Disposition", `attachment; filename="${name}"`)
       .header("Cache-Control", "no-store").send(data);
   }));
