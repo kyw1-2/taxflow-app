@@ -1191,9 +1191,15 @@ export function personalQuestions(book: PersonalBook, result = calculatePersonal
   ask(wage && !hasWage, { key: "gross", type: "money", title: `${year}년 세전 연봉은 얼마예요?`, detail: "급여명세서나 원천징수영수증을 올리면 자동으로 채워져요." });
   ask(result.gross > 0 && !pays.some((pay) => pay.kind !== "freelance"), { key: "withheld", type: "money", title: `${year}년 월급에서 뗀 소득세는요?`, detail: "급여명세서 '소득세'를 1년치 더한 금액이에요. 적으면 돌려받거나 더 낼 돈이 나와요." });
   ask(!documented && (answers.job === "both" || (answers.job === "freelancer" && !hasWage)), { key: "freelanceNet", type: "money", title: `${year}년에 ${freelanceTaxName(year, answers.freelanceCode)} 떼고 받은 돈은요?`, detail: "통장에 들어온 금액을 모두 더해 주세요. 떼기 전 금액과 뗀 세금은 알아서 셈해요." });
+  // 영수증에 업종이 둘 이상이면 수입이 큰 일부터 보인다. 94로 시작하는 일은 한 건으로 합쳐 신고한다.
+  const jobs = FREELANCE_CODES.map((item) => ({ ...item, gross: pays.reduce((sum, pay) => sum + (pay.kind === "freelance" && pay.industry === item.code ? pay.gross : 0), 0) }))
+    .filter(({ gross }) => gross > 0).sort((x, y) => y.gross - x.gross);
   ask(hasFree, {
-    key: "freelanceCode", type: "choice", title: "어떤 일을 하세요?", detail: "직업마다 자동으로 인정되는 비용이 달라요.",
-    options: FREELANCE_CODES.map((item) => ({ label: item.label, value: item.code })),
+    key: "freelanceCode", type: "choice", title: jobs.length > 1 ? "어떤 일의 수입이 가장 커요?" : "어떤 일을 하세요?",
+    detail: jobs.length > 1
+      ? `${jobs.map(({ label, gross }) => `${label} ${gross.toLocaleString("ko-KR")}원`).join(", ")}이 들어왔어요. 신고할 때는 한 가지 일로 합쳐 적어요.`
+      : "직업마다 자동으로 인정되는 비용이 달라요.",
+    options: [...jobs, ...FREELANCE_CODES.filter(({ code }) => !jobs.some((job) => job.code === code))].map((item) => ({ label: item.label, value: item.code })),
   });
   ask(hasFree && result.simpleOk, { key: "bigFreelance", type: "choice", title: `${year - 1}년 프리랜서 수입이 3,600만원 이상이었나요?`, detail: `미만이거나 ${year}년에 처음이면 영수증 없이도 비용을 크게 인정받아요.`, options: yesNo("네, 이상이에요", "아니요") });
   ask(true, { group: "family", none: false, key: "spouse", type: "choice", title: "소득이 거의 없는 배우자가 있나요?", detail: `배우자 소득금액이 ${dependentLimit(year)} 이하면 150만원을 공제받아요.`, options: yesNo("있어요", "없어요") });

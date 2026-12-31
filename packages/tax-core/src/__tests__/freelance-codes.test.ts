@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { FREELANCE_CODES, calculatePersonal, createPersonalBook, simpleExpense, standardExpense } from "../index";
+import { FREELANCE_CODES, calculatePersonal, createPersonalBook, simpleExpense, standardExpense, personalQuestions, type PersonalBook } from "../index";
 
 it("고시의 인적용역 업종 39개를 모두 고를 수 있다", () => {
   expect(new Set(FREELANCE_CODES.map(item => item.code)).size).toBe(39);
@@ -20,4 +20,16 @@ it("작년 수입이 3,600만원 이상이면 기준경비율로 셈한다", () 
   const r = calculatePersonal(book);
   expect([r.simpleOk, r.freelanceIncome]).toEqual([false, 39_550_000]);
   expect(r.reviewReasons.some(text => text.includes("기준경비율"))).toBe(true);
+});
+
+it("영수증에 업종이 둘이면 수입이 큰 일부터 보여 주고 고르게 한다", () => {
+  const book = createPersonalBook("2026-04-01");
+  book.answers.job = "freelancer";
+  for (const [id, industry, gross] of [["a", "940926", 9_000_000], ["b", "940903", 8_000_000], ["c", "940903", 3_000_000]] as const)
+    book.pays.push({ id, docIds: [], kind: "freelance", date: "2025-07-01", payer: id, gross, tax: gross * 0.03, pension: 0, health: 0, employment: 0, industry } as PersonalBook["pays"][number]);
+  const question = personalQuestions(book).find(({ key }) => key === "freelanceCode")!;
+  expect(question.title).toBe("어떤 일의 수입이 가장 커요?");
+  expect(question.detail).toContain("학원 강사·과외 11,000,000원, 개발자·소프트웨어 9,000,000원");
+  expect(question.options!.map(({ value }) => value).slice(0, 2)).toEqual(["940903", "940926"]);
+  expect(question.options!.length).toBe(FREELANCE_CODES.length);
 });
