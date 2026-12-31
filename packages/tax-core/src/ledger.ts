@@ -79,7 +79,7 @@ function toEntry(book: Book, draft: Draft, docId: string): Entry {
   const { hint, ...rest } = draft;
   const base = { id: nextId("e"), docIds: [docId], ...rest };
   if (draft.direction === "sale") {
-    const sale: Entry = { ...base, account: "sales", use: "business", reason: draft.sales?.month ? "월 매출 합계(월말 기준)" : "번 돈" };
+    const sale: Entry = { ...base, account: "sales", use: "business", reason: draft.sales?.month ? "월 매출 합계(월말 기준)" : "판 돈" };
     grossSale(book, sale);
     return sale;
   }

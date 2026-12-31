@@ -15,7 +15,7 @@ const PROFILE: { key: keyof Profile; label: string; type?: "date" | "email" | "t
   { key: "industryCode", label: "업종코드", hint: "홈택스에서 '기준·단순경비율' 검색으로 찾을 수 있어요." }, { key: "phone", label: "사업장 전화", type: "tel" }, { key: "mobile", label: "휴대전화", type: "tel" }, { key: "email", label: "이메일", type: "email", wide: true },
 ];
 const PLACEHOLDER: Partial<Record<keyof Profile, string>> = {
-  bizNo: "숫자 10자리", bizType: "예: 음식점업", bizItem: "예: 커피 전문점", industryCode: "숫자 6자리", phone: "예: 02-123-4567", mobile: "예: 010-1234-5678", email: "예: name@example.com",
+  bizNo: "숫자 10자리", bizType: "예: 음식점업", bizItem: "예: 커피 전문점", industryCode: "숫자 6자리", phone: "02-123-4567", mobile: "010-1234-5678", email: "예: name@example.com",
 };
 const MONEY: { key: keyof Answers; label: string }[] = [
   { key: "vatPrepaid", label: "미리 낸 부가세 (예정고지)" }, { key: "incomePrepaid", label: "미리 낸 소득세 (중간예납)" }, { key: "nationalPension", label: "국민연금" }, { key: "healthInsurance", label: "건강보험료" },
