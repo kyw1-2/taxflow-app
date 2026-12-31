@@ -374,6 +374,20 @@ it("제때 전송한 전자세금계산서에 한 장 200원씩, 상반기에 �
   expect(calculateVat(book).lines["58"]!.vat).toBe(0);
 });
 
+it("면세 매출이 섞이면 함께 쓴 비용의 부가세가 줄 수 있다고 알린다", () => {
+  const book = demo(next => buy(next, { supply: 2_000_000, vat: 200_000, total: 2_200_000 })), before = calculateVat(book);
+  const taxed = before.lines["9"]!.supply, input = before.lines["18"]!.vat - before.lines["46"]!.vat;
+  const warned = (supply: number) => {
+    const next = structuredClone(book);
+    next.entries.push({ ...next.entries.find(e => e.direction === "sale")!, id: "ex", date: "2026-10-05", evidence: "invoice", supply, vat: 0, total: supply });
+    return calculateVat(next).review.find(line => line.startsWith("면세 매출이 전체의"));
+  };
+  expect(before.review.some(line => line.startsWith("면세 매출이"))).toBe(false);
+  expect(warned(Math.floor(taxed / 100))).toBeUndefined(); // 5%가 안 되고 공통매입세액도 500만원보다 적다.
+  expect(warned(taxed)).toContain(`50%예요`);
+  expect(warned(taxed)).toContain(`${Math.floor(input / 2).toLocaleString("ko-KR")}원 늘어요`);
+});
+
 it("아직 넣지 못한 공제가 있으면 파일을 만들지 않는다", async () => {
   await expect(build(demo(book => { book.answers.consumerFacing = null; }))).rejects.toThrow("아직 확인할 내용이 있어요");
   await expect(build(demo(book => { book.vatFilingDates = { "2026-2": "2026-12-31" }; }))).rejects.toThrow("아직 확인할 내용이 있어요");

@@ -260,6 +260,13 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   const line16 = plus(line10, line12, line15);
   const line17 = sum(invoices.filter((entry) => !vatStatus(entry, book).ok && entry.vat !== 0));
   const line18: Money2 = { supply: line16.supply - line17.supply, vat: line16.vat - line17.vat, count: 0 };
+  // 부가가치세법 제40조, 시행령 제81조①·②. 어느 비용이 공통인지는 자료로 알 수 없어 셈에 넣지 않고 가장 많이 줄 때의 금액을 알린다.
+  const exempt = sum(sales.filter(e => e.evidence === "invoice" || (isSlip(e) && e.vat === 0))).supply;
+  const shared = line18.vat - line46.vat, share = exempt / (exempt + line9.supply);
+  if (exempt > 0 && line9.supply > 0 && shared >= 50_000 && (share >= 0.05 || shared >= 5_000_000)) {
+    review.push(`면세 매출이 전체의 ${Math.round(share * 1000) / 10}%예요. 과세와 면세에 함께 쓴 비용의 부가세는 이 비율만큼 공제받지 못하고, 면세에만 쓴 비용의 부가세는 모두 공제받지 못해요. `
+      + `지금은 빼지 않았어요. 모두 함께 쓴 비용이라면 낼 세금이 ${Math.floor(shared * share).toLocaleString("ko-KR")}원 늘어요.`);
+  }
   const net = line9.vat - line18.vat;
   if (book.profile.taxpayer === "general") {
     if (line18.vat && sales.some(e => e.evidence === "invoice"))
