@@ -158,7 +158,7 @@ it("이직·겸업의 합산 신고에서 실제 결정세액을 넣으면 추�
   expect(screen("/settings")).toContain('id="freelanceCode"');
   prev.settledTax=500_000;
   expect(calculatePersonal(b).refund-before.refund).toBe(-100_000);
-  expect(calculatePersonal(b).reviewReasons.join()).not.toContain("합산 신고의 기납부");
+  expect(calculatePersonal(b).reviewReasons.join()).not.toContain("회사에서 이미 낸");
 });
 
 it("프리랜서가 급여도 있으면 직업 답을 다시 선택할 수 있다", () => {
@@ -227,7 +227,7 @@ it("이미 확인한 급여·기납부액을 다시 확인하라고 하지 않�
   b.answers.withheld=1_000_000;
   const after=calculatePersonal(b);
   expect(after.withheld).toBe(1_150_000);
-  expect(after.reviewReasons.join()).not.toMatch(/연환산|합산 신고의 기납부/);
+  expect(after.reviewReasons.join()).not.toMatch(/연환산|회사에서 이미 낸/);
 });
 
 it("올해 수입만으로 경비율이 제외되면 직전 연도 답을 다시 요구하지 않는다",()=>{

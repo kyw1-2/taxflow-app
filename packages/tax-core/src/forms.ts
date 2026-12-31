@@ -6,7 +6,7 @@ import { needsCheck } from "./sales";
 import type { Book, Entry } from "./model";
 import { periodLabel, periodRange } from "./model";
 import { POSTNATAL_CAP } from "./rates";
-import { type PersonalBook, type SettledRefund, bundleIndex, calculatePersonal, itemStatus, personalQuestions, settledRefund } from "./personal";
+import { type PersonalBook, RATE_NOTICE, type SettledRefund, bundleIndex, calculatePersonal, itemStatus, personalQuestions, settledRefund } from "./personal";
 import { won } from "./parse";
 import { calculateIncome, calculateVat, incomeDue, vatDue, vatStatus } from "./tax";
 
@@ -536,7 +536,7 @@ export function personalForms(book: PersonalBook, today?: string): FormView[] {
       ...(result.simpleOk ? [] : ["단순경비율을 쓸 수 없는 수입이라 '사업자' 모드에서 비용 영수증을 모아 장부로 신고하는 편이 유리해요."]),
       ...reviews,
       ...(result.freelance && (of("political") > 100_000 || of("hometown") > 100_000) ? ["사업자의 정치·고향사랑기부금은 종류별 10만원까지만 세액공제했어요. 초과분의 필요경비 처리는 별도로 확인하세요."] : []),
-      ...(year > 2025 && result.freelance ? [`${year}년 경비율은 아직 고시 전이라 2025년 비율로 어림했어요.`] : []),
+      ...(year !== RATE_NOTICE.year && result.freelance && result.simpleOk ? [`${year}년 경비율은 아직 나오지 않아 ${RATE_NOTICE.year}년 비율로 어림했어요.`] : []),
       "주민등록번호는 출력한 뒤 직접 적어 주세요. 업로드 원본에는 남아 있어요.",
     ],
   }];

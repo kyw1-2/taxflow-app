@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Link, useLocation } from "react-router-dom";
 import clsx from "clsx";
-import { calculatePersonal, freelanceTaxName, incomeDue, personalQuestions, personalSavings, settledRefund, yearPays } from "@taxflow/tax-core";
+import { RATE_NOTICE, calculatePersonal, freelanceTaxName, incomeDue, personalQuestions, personalSavings, settledRefund, yearPays } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { personalYears, won } from "../lib/format";
 import { Rolling } from "../ui/base";
@@ -98,8 +98,10 @@ export function PersonalHome() {
             {may && back && result.refund > 0 && today > incomeDue(result.year) && !book.answers.lateFiling && <p className="hero-note">아직 신고하지 않았다면 기한이 지나도 환급 신고를 할 수 있어요.</p>}
             {result.freelanceGuess && <p className="hero-note">{freelanceTaxName(result.year, book.answers.freelanceCode)} 수입은 통장에 받은 돈으로 어림했어요. 신고하려면 사업소득 원천징수영수증을 올려 주세요.</p>}
             {result.payMonths < 12 && <p className="hero-note">급여 {result.payMonths}개월치를 1년으로 환산했어요. <Link className="text-link" to="/settings#gross">실제 연봉 입력</Link></p>}
-            {result.freelance > 0 && !asking && (!result.simpleOk || result.year !== 2025 || !book.answers.freelanceCode || book.answers.bigFreelance === null) &&
-              <p className="hero-note">{result.simpleOk ? "2025년 단순경비율로 추정했어요. 업종과 적용 요건을 확인해 주세요." : "단순경비율 대상이 아니어서 사업 경비를 반영하지 않았어요. 장부 확인이 필요해요."} <Link className="text-link" to={result.simpleOk ? "/settings#freelanceCode" : "/files"}>소득 확인</Link></p>}
+            {result.freelance > 0 && !asking && (!result.simpleOk || result.year !== RATE_NOTICE.year || !book.answers.freelanceCode || book.answers.bigFreelance === null) &&
+              <p className="hero-note">{!result.simpleOk ? "단순경비율 대상이 아니어서 사업 경비를 반영하지 않았어요. 장부 확인이 필요해요."
+                : !book.answers.freelanceCode || book.answers.bigFreelance === null ? "하는 일과 작년 수입을 답하면 인정받는 비용이 정해져요."
+                : `${result.year}년 경비율은 아직 나오지 않아 ${RATE_NOTICE.year}년 비율로 어림했어요.`} <Link className="text-link" to={result.simpleOk ? "/settings#freelanceCode" : "/files"}>{result.simpleOk ? "하는 일 보기" : "소득 확인"}</Link></p>}
             {(multipleJobs || mixed) && <p className="hero-note">
               {multipleJobs && "전 직장 급여를 두 번 더하지 않았는지 확인하세요. "}
               {mixed && "급여에서 이미 낸 세금은 연말정산 결정세액을 써요. 없으면 원천징수액으로 추정해요. "}

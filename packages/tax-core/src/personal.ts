@@ -922,11 +922,10 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
       ? "해당 연도 수입으로 단순경비율 대상에서 제외했어요. 장부 또는 기준경비율을 확인해 주세요."
       : "단순경비율 대상이 아니어서 경비를 반영하지 않았어요. 장부 또는 기준경비율을 확인해 주세요.");
     else {
-      if (!FREELANCE_CODES.some(({ code }) => code === answers.freelanceCode) || answers.bigFreelance == null) reviewReasons.add("업종과 직전 연도 수입을 확인하기 전까지 단순경비율 적용은 추정이에요.");
-      if (year !== RATE_NOTICE.year) reviewReasons.add(`${year}년 귀속 경비율 대신 ${RATE_NOTICE.year}년 경비율로 추정했어요.`);
+      if (!FREELANCE_CODES.some(({ code }) => code === answers.freelanceCode) || answers.bigFreelance == null) reviewReasons.add(`하는 일이나 ${year - 1}년 프리랜서 수입을 아직 답하지 않았어요. 답하면 인정받는 비용이 정해져요.`);
     }
   }
-  if (combined && gross > 0 && (!yearly.length ? answers.withheld == null : yearly.some((pay) => pay.settledTax == null))) reviewReasons.add("합산 신고의 기납부세액은 연말정산한 근로소득 결정세액과 대조해 주세요.");
+  if (combined && gross > 0 && (!yearly.length ? answers.withheld == null : yearly.some((pay) => pay.settledTax == null))) reviewReasons.add("회사에서 이미 낸 소득세는 원천징수영수증의 '결정세액'으로 셈해야 정확해요. 영수증을 올리거나 금액을 적어 주세요.");
   const freelanceExpense = simpleOk ? simpleExpense(freelance, answers.freelanceCode) : 0;
   const freelanceIncome = freelance - freelanceExpense;
   const income = wageIncome + freelanceIncome;

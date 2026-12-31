@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import {
   calculateIncome, calculatePersonal, calculateVat, cardDeduction, childCredit, childCutoff, createBook,
-  createPersonalBook, exemptStatus, incomeDue, incomeTaxOn, simpleVat, vatDue, wageDeduction, yellowUmbrellaCap,
+  createPersonalBook, exemptStatus, incomeDue, incomeTaxOn, personalForms, simpleVat, vatDue, wageDeduction, yellowUmbrellaCap,
   type Entry,
 } from "../index";
 
@@ -75,7 +75,7 @@ it.each([2025, 2026])("%i 개인 300건: 근로만·3.3%%만·합산 및 기납�
       gross: fees, tax: fees * 3 / 100, health: 0, pension: 0, employment: 0 });
     const r = calculatePersonal(p);
     expect(r, `${year}:${i}`).toMatchObject(personal(gross, fees, paid + fees * 3 / 100));
-    if (fees && year === 2026) expect(r.reviewReasons.join()).toContain("2025년 경비율");
+    if (fees && year === 2026) expect(personalForms(p, "2027-05-10")[0]!.notes.join()).toContain("2025년 비율");
   }
 });
 
