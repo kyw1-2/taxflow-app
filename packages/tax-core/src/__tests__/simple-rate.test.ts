@@ -31,7 +31,8 @@ it("직전 연도 매출과 업종으로 대상자를 가린다", () => {
 it("영수증이 적은 새 가게는 단순경비율이 더 싸고, 고르면 신고서가 바뀐다", () => {
   const book = shop({ "2026-08": 60_000_000 }, { openDate: "2026-07-01" });
   const before = calculateIncome(book, 2026), offer = buildSavings(book, "2027-01-02").find(item => item.id === "simple-rate")!;
-  expect(offer.state).toBe("check");
+  expect(offer.state).toBe("todo");
+  expect(businessForms(book).find(form => form.id === "income")!.notes[0]).toContain("단순경비율로 신고하면");
   book.answers.simpleRate = true;
   const after = calculateIncome(book, 2026);
   // 6,000만원 × 89.7% = 5,382만원

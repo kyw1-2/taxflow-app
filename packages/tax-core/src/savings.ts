@@ -509,7 +509,7 @@ function simpleRate(book: Book, income: ReturnType<typeof calculateIncome>, year
   }];
   const amount = applied ? cost(false) - owed(income) : owed(income) - cost(true);
   return [{
-    id: "simple-rate", title: applied ? `단순경비율 ${offer.base}%로 신고` : "단순경비율로 신고하기", state: applied ? "done" : "check",
+    id: "simple-rate", title: applied ? `단순경비율 ${offer.base}%로 신고` : "단순경비율로 신고하기", state: applied ? "done" : offer.sure ? "todo" : "check",
     // 더 비싸져도 고른 것은 남겨 다시 뺄 수 있게 한다.
     amount: applied && amount <= 0 ? null : amount, ...(applied && amount <= 0 ? { hint: "지금은 장부로 신고하는 편이 나아요" } : {}),
     why: `영수증 대신 매출의 ${offer.base}%를 비용으로 빼요. 지금 모은 영수증으로 신고하는 것과 견준 금액이에요.`,
