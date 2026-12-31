@@ -533,7 +533,7 @@ function extractPay(source: string[], type: DocType): PayInfo {
 const BUNDLE_LABELS: [RegExp, BundleCategory][] = [
   [/실손/, "medicalRefund"],
   [/의료비/, "medical"],
-  // 두 보험을 한 표에 담은 쪽의 합계는 나눌 수 없어 공제율이 낮은 일반 보험으로 본다.
+  // 두 보험을 한 표에 담은 쪽은 줄로 나누고, 나누지 못하면 공제율이 낮은 일반 보험으로 본다.
   [/^(?!.*(?:^|[^인용])보장성보험).*(?:장애인(?:전용)?보장성|장애인전용)/, "insuranceDisabled"],
   [/보장성보험/, "insurance"],
   [/직불카드|체크카드/, "debit"],
@@ -591,6 +591,8 @@ const BUNDLE_ROWS: Partial<Record<BundleCategory, [RegExp, BundleCategory][]>> =
     [/대학원|직업능력|직업훈련|학자금/, "educationSelf"],
     [/대학|학점인정|독학학위/, "educationUniv"],
   ],
+  // 장애인전용은 일반 보험과 한도가 따로고 공제율이 15%다 (제59조의4①1호).
+  insurance: [[/장애인전용|장애인보장성/, "insuranceDisabled"], [/보장성/, "insurance"]],
   donation: [[/정치자금/, "political"], [/고향사랑/, "hometown"], [/기부금|종교|법정|지정|특례|일반/, "donation"]],
 };
 

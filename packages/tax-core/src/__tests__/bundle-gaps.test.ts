@@ -66,13 +66,16 @@ test("서식과 신고 파일에도 같은 금액이 들어간다", async () => 
   for (const value of ["400,000", "800,000", "3,000,000"]) expect(income[0]).toContain(value);
 });
 
-test("한 쪽에 섞인 교육비와 기부금은 줄 합계가 맞을 때만 종류별로 나눈다", () => {
+test("한 쪽에 섞인 교육비, 기부금, 보험료는 줄 합계가 맞을 때만 종류별로 나눈다", () => {
   const read = (title: string, rows: string[], total: number) => Object.fromEntries((extractDocument([["2026년 귀속 소득·세액공제증명서류: 기본(지출처별)내역", `[${title}]`,
     ...rows, `인별합계금액 ${total.toLocaleString("ko-KR")}`]]).bundle ?? []).map(row => [row.category, row.amount]));
   expect(read("교육비", ["대학교 가상대학교 123-45-67890 8,000,000", "고등학교 가상대학교사범대학부설고등학교 1,200,000", "학자금대출상환 한국예시재단 900,000"], 10_100_000))
     .toEqual({ educationUniv: 8_000_000, education: 1_200_000, educationSelf: 900_000 });
   expect(read("기부금", ["정치자금기부금 가상당 100,000", "고향사랑기부금 가상군 300,000", "종교단체기부금 가상교회 1,000,000"], 1_400_000))
     .toEqual({ political: 100_000, hometown: 300_000, donation: 1_000_000 });
+  expect(read("보장성 보험, 장애인전용보장성보험", ["보장성보험 가상손해보험 123-45-67890 900,000", "장애인전용보장성보험 가상생명 600,000"], 1_500_000))
+    .toEqual({ insurance: 900_000, insuranceDisabled: 600_000 });
+  expect(read("보장성 보험, 장애인전용보장성보험", ["장애인전용보장성보험 가상생명 600,000"], 1_500_000)).toEqual({ insurance: 1_500_000 });
   // 안내 문구에 종류가 나오거나 한 줄을 놓치면 나누지 않는다.
   expect(read("기부금", ["정치자금기부금은 본인만 공제", "종교단체기부금 가상교회 1,000,000"], 1_500_000)).toEqual({ donation: 1_500_000 });
   expect(read("교육비", ["대학교 가상대학교 8,000,000"], 9_000_000)).toEqual({ education: 9_000_000 });
