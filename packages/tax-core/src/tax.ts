@@ -370,7 +370,7 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
   if (equipment.property) review.push(`건물·토지 취득액 ${equipment.property.toLocaleString("ko-KR")}원은 비용에서 뺐어요. 건물은 감가상각비를 따로 확인해 주세요.`);
   if (donationOver) review.push(`한도를 넘은 기부금 ${donationOver.toLocaleString("ko-KR")}원은 비용에서 뺐어요. 일반기부금은 10년 동안 이월할 수 있어요.`);
   if (donated > special) review.push("기부금은 비종교단체 한도 30%로 셈했어요. 종교단체라면 10%예요.");
-  if (carriedLoss) review.push("이월결손금은 장부로 신고했고 15년이 지나지 않은 손실만 빼요. 부동산임대 손실은 임대소득에서만 빼요.");
+  if (answers.carriedLoss) review.push("이월결손금은 공제 가능한 잔액을 적었다고 보고 올해 사업소득까지만 뺐어요. 발생 연도별 기한과 오래된 손실부터 썼는지 확인해 주세요. 주거용 건물 외의 부동산임대 손실은 해당 임대소득에서만 빼요.");
   if ((expenses.entertain ?? 0) > 1_000_000 * opened)
     review.push("기업업무추진비는 중소기업 한도와 일반 매출 기준으로 추정했어요. 기업 구분·특수관계인 매출·적격증빙을 확인해 주세요.");
   if (yellowUmbrella && (book.profile.industryCode === "701201" || /부동산임대/.test((book.profile.bizType + book.profile.bizItem).replace(/\s/g, ""))))

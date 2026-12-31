@@ -78,6 +78,34 @@ it("이월결손금은 올해 사업소득까지만 뺀다", () => {
   expect(buildSavings(next, "2026-06-30").find(item => item.id === "carried-loss")).toMatchObject({ action: { key: "carriedLoss" } });
 });
 
+it.each([2025, 2026])("%i년 사업자: 이월결손금 뒤에 남은 한도만 초과 기부금에 쓰고 주거용 임대 예외를 구분한다", year => {
+  const date = `${year}-04-30`;
+  const b = shop(sell(5_000_000, date), ...(["political", "hometown"] as const).map(donation =>
+    buy({ total: 500_000, account: "donation", date, donation })));
+  b.period = { year, half: 1 };
+  b.answers.carriedLoss = 4_700_000;
+  const r = calculateIncome(b);
+  expect(r).toMatchObject({ income: 0, expenseTotal: 300_000, donationOver: 500_000, carriedLoss: 4_700_000,
+    gifted: { political: 100_000, hometown: 100_000 }, credits: { political: 0, hometown: 0 } });
+  expect(r.review.join()).toContain("주거용");
+});
+
+it.each([2025, 2026])("%i년 사업자: 즉시상각 경계와 개업 예외, 업종별 의제매입 한도", year => {
+  const date = `${year}-12-31`;
+  expect(assetCost(1_000_000, date, year).used).toBe(1_000_000);
+  expect(assetCost(1_000_000, date, year, true).used).toBe(37_583);
+  expect(assetCost(1_000_001, date, year).used).toBe(37_583);
+  for (const [sales, food, factory] of [[100_000_000, 75, 65], [100_000_010, 70, 65], [200_000_000, 70, 65], [200_000_010, 60, 55]] as const) {
+    const b = shop(sell(sales, date), buy({ total: sales, account: "goods", evidence: "invoice", date }));
+    b.period = { year, half: 2 };
+    expect(calculateVat(b).deemed?.limit).toBe(Math.floor(sales * food / 100));
+    Object.assign(b.profile, { bizType: "제조업", bizItem: "김치" });
+    expect(calculateVat(b).deemed?.limit).toBe(Math.floor(sales * factory / 100));
+    b.profile.taxpayer = "simplified";
+    expect(calculateVat(b).deemed).toBeNull();
+  }
+});
+
 describe("의제매입", () => {
   const rice = (total: number, patch: Partial<Entry> = {}) => buy({ total, account: "goods", evidence: "invoice", merchant: "농산", ...patch });
   it("개인 음식점 9/109와 한도, 소득세 재료값 차감", () => {
