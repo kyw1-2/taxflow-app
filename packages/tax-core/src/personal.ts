@@ -21,6 +21,7 @@ import {
   pensionCreditBase,
   minimumTax,
   pensionNote,
+  pensionRoom,
   umbrellaNote,
   umbrellaWithinMinimum,
   yellowUmbrellaCap,
@@ -1272,13 +1273,26 @@ export function personalSavings(book: PersonalBook, today: string): Saving[] {
   if (inTime) {
     const savings = result.sums.pensionSavings ?? 0;
     const retirement = result.sums.retirementPension ?? 0;
-    const room = Math.max(0, PENSION_TOTAL_CAP - Math.min(savings, PENSION_SAVINGS_CAP) - retirement);
+    const room = pensionRoom(savings, retirement, result.finalTax, result.pensionRate);
     if (room > 0) {
       push({
         id: "pension", title: `연금저축·IRP ${short(room)} 더 넣기`, why: `넣은 돈의 ${Math.round(result.pensionRate * 100)}%를 바로 돌려받아요.`,
         amount: gain(addItem("retirementPension", room)), state: "todo", action: { type: "answer", key: "item:retirementPension" },
         steps: [`${due}이에요. 증권사·은행 앱에서 IRP를 만들어 넣으면 돼요.`, `연금저축은 ${short(PENSION_SAVINGS_CAP)}, 합쳐서 ${short(PENSION_TOTAL_CAP)}까지예요.`, "55세 이후에 받을 돈이라 중간에 빼면 불리해요."],
         basis: law(basis(INCOME, "제59조의3")), deadline: yearEnd,
+      });
+    }
+    if (result.freelance > 0 && result.finalTax > 0) {
+      // 노란우산 가입대상 안내: 사업자등록이 없어도 3.3% 원천징수영수증으로 가입한다.
+      const paid = result.sums.yellowUmbrella ?? 0;
+      const top = structuredClone(book);
+      addItem("yellowUmbrella", Math.max(0, yellowUmbrellaCap(result.freelanceIncome, year) - paid))(top);
+      const more = Math.floor((calculatePersonal(top).deductions.yellowUmbrella - paid) / 10_000) * 10_000;
+      if (more > 0) push({
+        id: "yellow-umbrella", title: `노란우산 ${short(more)} 더 넣기`, why: "사업자등록이 없는 프리랜서도 가입할 수 있어요. 넣은 만큼 올해 소득에서 빠져요.",
+        amount: gain(addItem("yellowUmbrella", more)), state: "todo", action: { type: "answer", key: "item:yellowUmbrella" },
+        steps: [`${due}이에요. 노란우산 누리집이나 은행에서 사업소득 원천징수영수증으로 가입해요.`, "프리랜서는 일을 그만둬도 폐업으로 찾을 수 없고, 60세가 넘고 10년 이상 냈을 때처럼 정해진 때에만 찾아요.", "중간에 해지하면 세금을 다시 낼 수 있으니 여유 자금으로 넣으세요."],
+        basis: law(basis(SPECIAL, "제86조의3")), deadline: yearEnd,
       });
     }
     if (!result.sums.hometown) {

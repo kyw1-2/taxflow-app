@@ -69,6 +69,12 @@ export function pensionCreditBase(savings: number, retirement: number): number {
   return Math.min(Math.min(savings, PENSION_SAVINGS_CAP) + retirement, PENSION_TOTAL_CAP);
 }
 
+/** 연금저축·IRP에 더 넣으면 득이 되는 금액. 남은 한도 안에서, 남은 세금을 0원으로 만드는 데까지다. */
+export function pensionRoom(savings: number, retirement: number, tax: number, rate: number): number {
+  const room = Math.max(0, PENSION_TOTAL_CAP - Math.min(savings, PENSION_SAVINGS_CAP) - retirement);
+  return Math.min(room, Math.ceil(tax / rate / 10_000) * 10_000);
+}
+
 /** 노란우산 소득공제 한도 (조세특례제한법 제86조의3). 사업소득금액 기준 */
 export function yellowUmbrellaCap(businessIncome: number, year = 2026): number {
   if (year < 2025) return businessIncome <= 40_000_000 ? 5_000_000 : businessIncome <= 100_000_000 ? 3_000_000 : 2_000_000;

@@ -270,6 +270,8 @@ export interface IncomeReturn {
   assets: number;
   /** 종합소득금액. 이월결손금까지 뺀 금액 */
   income: number;
+  /** 그중 사업소득금액 */
+  businessIncome: number;
   /** 직장 월급. income은 근로소득공제와 사업 손실을 뺀 금액, offset은 월급에서 뺀 올해 사업 손실이다. */
   wage: { gross: number; income: number; offset: number; tax: number };
   /** 다음 해로 넘길 올해 손실 */
@@ -525,6 +527,7 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
     donationOver,
     assets: equipment.left,
     income,
+    businessIncome,
     wage: { gross, income: wageBefore, offset, tax: atWork("wageTax") },
     loss: Math.max(0, -profit) - offset,
     carriedLoss,

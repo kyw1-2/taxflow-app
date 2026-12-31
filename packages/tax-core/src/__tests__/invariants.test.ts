@@ -127,7 +127,9 @@ it("고정 씨앗 사업자 1000건 · 순서, 반기, 환급, 절세, 신고서
     const pension = Math.max(0,9e6-Math.min(original.pensionSavings!,6e6)-original.retirementPension!);
     const umbrella = Math.max(original.yellowUmbrella!,yellowUmbrellaCap(income.income,year));
     assert.equal(offers.find(x=>x.id==="pension")?.amount ?? 0,extra({retirementPension: original.retirementPension!+pension}),msg);
-    assert.equal(offers.find(x=>x.id==="yellow-umbrella")?.amount ?? 0,extra({yellowUmbrella:umbrella}),msg);
+    // 만원 단위로 권하므로 그 아래만큼의 세금은 덜 줄어들 수 있다.
+    const short = extra({yellowUmbrella:umbrella}) - (offers.find(x=>x.id==="yellow-umbrella")?.amount ?? 0);
+    assert(short >= 0 && short <= 10_000 * 0.45,msg);
     const sale = book.entries[0]!;
     sale.total++; sale.supply++;
     const delta = calculateIncome(book).finalTax - income.finalTax;

@@ -12,6 +12,7 @@ import {
   dependentLimit,
   basis,
   cardIssueRule,
+  pensionRoom,
   yellowUmbrellaCap,
 } from "./rates";
 import { calculateIncome, calculateVat, costOf, daysUntil, vatStatus } from "./tax";
@@ -293,9 +294,10 @@ export function buildSavings(book: Book, today: string): Saving[] {
   if (income.finalTax > 0) {
     const yearEnd = `${year}-12-31`;
     const left = daysUntil(yearEnd, today);
-    const cap = yellowUmbrellaCap(income.income, year);
-    const room = Math.max(0, cap - (answers.yellowUmbrella ?? 0));
-    const cut = answerGain({ yellowUmbrella: cap });
+    // 월급을 뺀 사업소득으로 한도를 정하고, 최저한세 때문에 못 빼는 금액은 권하지 않는다.
+    const usable = calculateIncome({ ...book, answers: { ...answers, yellowUmbrella: yellowUmbrellaCap(income.businessIncome, year) } }).deductions.yellowUmbrella;
+    const room = Math.max(0, Math.floor((usable - (answers.yellowUmbrella ?? 0)) / 10_000) * 10_000);
+    const cut = answerGain({ yellowUmbrella: (answers.yellowUmbrella ?? 0) + room });
     if (room > 0 && cut > 0 && left >= 0) {
       list.push({
         id: "yellow-umbrella",
@@ -311,17 +313,17 @@ export function buildSavings(book: Book, today: string): Saving[] {
     }
     const savings = answers.pensionSavings ?? 0;
     const retirement = answers.retirementPension ?? 0;
-    const pensionRoom = Math.max(0, PENSION_TOTAL_CAP - Math.min(savings, PENSION_SAVINGS_CAP) - retirement);
-    const pensionCut = answerGain({ retirementPension: retirement + pensionRoom });
-    if (pensionRoom > 0 && left >= 0) {
+    const more = pensionRoom(savings, retirement, income.finalTax, income.credits.pensionRate);
+    const pensionCut = answerGain({ retirementPension: retirement + more });
+    if (more > 0 && left >= 0) {
       list.push({
         id: "pension",
-        title: `연금저축·IRP ${short(pensionRoom)} 더 넣기`,
+        title: `연금저축·IRP ${short(more)} 더 넣기`,
         why: `넣은 돈의 ${income.credits.pensionRate * 100}%를 세금에서 바로 빼 줘요.`,
         amount: pensionCut,
         state: "todo",
-        action: { type: "answer", key: pensionRoom + savings > PENSION_SAVINGS_CAP ? "retirementPension" : "pensionSavings" },
-        steps: [`IRP에 ${short(pensionRoom)} 더 넣은 경우예요. 올해 합계액을 적어 주세요.`, `연금저축은 ${short(PENSION_SAVINGS_CAP)}, IRP까지 합쳐 ${short(PENSION_TOTAL_CAP)}이 한도예요.`, `12월 31일까지 넣어야 해요 (${wait(left)}).`, "55세 이후 연금으로 받을 돈이라 중간에 빼면 불리해요."],
+        action: { type: "answer", key: more + savings > PENSION_SAVINGS_CAP ? "retirementPension" : "pensionSavings" },
+        steps: [`IRP에 ${short(more)} 더 넣은 경우예요. 올해 합계액을 적어 주세요.`, `연금저축은 ${short(PENSION_SAVINGS_CAP)}, IRP까지 합쳐 ${short(PENSION_TOTAL_CAP)}이 한도예요.`, `12월 31일까지 넣어야 해요 (${wait(left)}).`, "55세 이후 연금으로 받을 돈이라 중간에 빼면 불리해요."],
         basis: [basis(INCOME, "제59조의3")],
         deadline: yearEnd,
       });
