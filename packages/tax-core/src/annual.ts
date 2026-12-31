@@ -132,7 +132,8 @@ export function simpleVat(book: Book) {
   if (exempt && notice) blocked.push("납부 면제예요. 고지서만으로 환급액을 알 수 없어 실제 납부액 확인이 필요해요.");
   const output = blocked.length ? 0 : perThousand(total, Number(rate));
   const purchaseCredit = blocked.length ? 0 : perThousand(purchases, 5);
-  const filingCredit = book.answers.selfFiling === false ? 0 : Math.min(vatFilingCredit(year, filingDate), Math.max(0, output - purchaseCredit));
+  // 납부면제면 뺄 세액이 없다. 국세청 파일설명서도 이때 전자신고 공제(310)를 받지 않는다.
+  const filingCredit = book.answers.selfFiling === false || exempt ? 0 : Math.min(vatFilingCredit(year, filingDate), Math.max(0, output - purchaseCredit));
   // 제46조②·제63조⑥: 발행공제 전 잔액이 없으면 업종에 관계없이 공제액은 0원이다.
   // 다른 사유로 계산을 보류한 0은 확정된 잔액이 아니므로 기존 질문을 유지한다.
   const noRoom = !blocked.length && output <= purchaseCredit + filingCredit;

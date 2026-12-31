@@ -178,7 +178,10 @@ class Filing:
         cc, other = self.sales.get("card_cash", {}), self.sales.get("other", {})
         zero_inv, zero_etc = self.zero_rated(s_inv)
         out_amt = s_inv["supply"] + cc.get("supply", 0) + other.get("supply", 0) + zero_etc
-        out_tax = s_inv["tax"] + cc.get("tax", 0) + other.get("tax", 0)
+        # 별지 제21호 작성방법 3.가: (1)의 세액은 금액에 세율을 곱한다. 합계표에는 세금계산서에 적힌 세액을 그대로 둔다.
+        taxed = s_inv["supply"] - zero_inv
+        inv_tax = abs(taxed) // 10 * (-1 if taxed < 0 else 1)
+        out_tax = inv_tax + cc.get("tax", 0) + other.get("tax", 0)
         self.tax_rate(s_inv, zero_inv, cc, other)
         fa = {k: sum(a[k] for a in self.buys.get("fixed_assets", {}).values()) for k in ("supply", "tax")}
         for k in ("supply", "tax"):
@@ -226,7 +229,7 @@ class Filing:
         exempt = sum(r["amount"] for r in self.d.get("exempt_sales", []))
         ex = self.d.get("exempt_invoices", {})
         g = {
-            "매출과세세금계산서발급금액": s_inv["supply"] - zero_inv, "매출과세세금계산서발급세액": s_inv["tax"],
+            "매출과세세금계산서발급금액": s_inv["supply"] - zero_inv, "매출과세세금계산서발급세액": inv_tax,
             "매출과세카드현금발행금액": cc.get("supply", 0), "매출과세카드현금발행세액": cc.get("tax", 0),
             "매출과세기타금액": other.get("supply", 0), "매출과세기타세액": other.get("tax", 0),
             "매출영세율세금계산서발급금액": zero_inv, "매출영세율기타금액": zero_etc, "과세표준금액": out_amt, "산출세액": out_tax,

@@ -13,7 +13,7 @@ const events: string[] = [];
 const input = (id: string) => `<input type=file hidden onchange="fetch('/event/${id}')">`;
 const verify = '<button onclick="fetch(\'/event/verify\')">형식검증하기</button>';
 const form = (id: string) => `<h1>부가가치세 파일변환신고</h1>${input(id)}${verify}<button onclick="fetch('/event/submit')">제출</button>`;
-let popup = false;
+let popup = false, nested = false;
 const server = createServer((req, res) => {
   const path = req.url!;
   if (path.startsWith("/event/")) events.push(path.slice(7));
@@ -35,7 +35,9 @@ const server = createServer((req, res) => {
     "/expired": `로그인이 만료되었습니다. ${form("expired")}<script>setTimeout(()=>location.replace("/many"),300)</script>`,
     "/many": `${input("otherFile")}${form("ambiguous")}<script>setTimeout(()=>location.replace("/pdf"),300)</script>`,
     "/pdf": `${form("pdf").replace("type=file", 'type=file accept=".pdf"')}<script>setTimeout(()=>location.replace("/ready"),300)</script>`,
-    "/ready": form("vat"),
+    // 실제 화면의 제목을 모른다. 첨부 부품이 안쪽 화면에 따로 있고 제목에 세금 이름이 없는 경우도 넣는다.
+    "/ready": nested ? `전자파일변환 ${verify}<iframe src="/part"></iframe>` : form("vat"),
+    "/part": input("vat"),
   };
   res.setHeader("content-type", "text/html;charset=utf-8");
   res.end("<!doctype html><body>" + (pages[path] ?? ""));
@@ -60,8 +62,9 @@ afterAll(() => {
   vi.unstubAllEnvs();
   rmSync(dir, { recursive: true, force: true });
 });
-it.skipIf(!executable).each(["iframe", "popup"])("홈택스 %s · 로그인과 전환을 기다리고 부가세 파일만 한 번 선택한다", async kind => {
-  popup = kind === "popup";
+it.skipIf(!executable).each(["iframe", "popup", "안쪽 첨부"])("홈택스 %s · 로그인과 전환을 기다리고 부가세 파일만 한 번 선택한다", async kind => {
+  popup = kind !== "iframe";
+  nested = kind === "안쪽 첨부";
   events.length = 0;
   await bridge.uploadToHometax(file, popup ? { ...site, filing: site.home + "/direct" } : site, 75);
   for (let i = 0; i < 100 && bridge.uploadStep() !== "attached"; i++) await sleep(80);

@@ -119,9 +119,9 @@ async function open(site: Site) {
 
 interface Frame { session: string; context: number }
 interface Flow { root: string; moved: boolean; portal: number; beforeClick?: Set<string>; mine: number }
-interface Look { vatMenu: boolean; signedIn: boolean; expired: boolean; menu: boolean; candidate: boolean; occupied: boolean }
+interface Look { vatMenu: boolean; signedIn: boolean; expired: boolean; menu: boolean; vat: boolean; other: boolean; verify: number; files: number; free: boolean }
 
-// 한 번에 한 화면 안에서만 찾는다. 다른 프레임의 안내문과 첨부 칸을 짝짓지 않는다.
+// 화면마다 형식검증 단추와 첨부 칸을 센다. 고르는 일은 pick이 한다.
 // 파일 칸은 숨겨져 있을 수 있다. 검증 단추는 보여야 하며 파일 선택 전 비활성일 수 있다.
 const inspect = (action: "look" | "menu" | "file", ext: string) => `(() => {
   const visible = e => e.getClientRects().length && getComputedStyle(e).visibility === "visible";
@@ -132,21 +132,20 @@ const inspect = (action: "look" | "menu" | "file", ext: string) => `(() => {
   const controls = [...document.querySelectorAll("a,button,input[type=button],[role=button],[role=tab]")].filter(visible);
   const label = e => compact(e.value || e.innerText || "");
   const menus = controls.filter(e => /^파일변환신고(\\(회계프로그램\\)|회계프로그램)?$/.test(label(e)) && !e.matches(":disabled"));
-  const buttons = controls.filter(e => /^형식검증(하기)?$/.test(label(e)));
+  const buttons = controls.filter(e => /^(파일)?형식검증(하기)?$/.test(label(e)));
   const files = [...document.querySelectorAll("input[type=file]:not(:disabled)")];
   const input = files[0];
-  const vat = /부가가치세(과세)?(전자)?(파일)?변환신고/.test(text) &&
-    !/(종합소득세|법인세|원천세)(전자)?(파일)?변환신고/.test(text);
-  const accepts = !input?.accept || input.accept.split(",").some(a => [${JSON.stringify(ext)}, "*/*", "application/octet-stream"].includes(a.trim().toLowerCase()));
-  const candidate = !expired && accepts && vat && buttons.length === 1 && files.length === 1 &&
-    !input.multiple && (input.form ?? null) === (buttons[0].closest("form") ?? null);
-  if ("${action}" === "file") return candidate && !input.files.length ? input : null;
+  const title = compact(document.title), others = "(종합소득세|법인세|원천세|양도소득세)";
+  const other = new RegExp(others + "(전자)?(파일)?변환신고").test(text) || new RegExp(others + "신고").test(title);
+  const accepts = !input?.accept || input.accept.split(",").some(a => [${JSON.stringify(ext)}, "*/*", "*.*", "application/octet-stream"].includes(a.trim().toLowerCase()));
+  const free = files.length === 1 && accepts && !input.files.length;
+  if ("${action}" === "file") return free ? input : null;
   if ("${action}" === "menu") {
     if (expired || menus.length !== 1) return false;
     menus[0].click(); return true;
   }
   return { vatMenu: compact(document.title).includes("부가가치세신고>부가가치세과세신고"), signedIn: text.includes("로그아웃"), expired, menu: menus.length === 1,
-    candidate, occupied: candidate && !!input.files.length };
+    vat: /부가가치세/.test(text + title), other, verify: buttons.length, files: files.length, free };
 })()`;
 
 const evaluate = async (browser: Chrome, frame: Frame, file: string, action: "look" | "menu" | "file") =>
@@ -167,6 +166,24 @@ async function followPortal(browser: Chrome, frame: Frame, index: number) {
   return result.result?.value === true;
 }
 
+interface Seen { frame: Frame; look: Look; root: boolean; tab: number; under: Seen | null }
+
+/**
+ * 파일을 넣을 화면 하나. 부가세 메뉴에서 파일변환신고를 누른 다음에만 부른다.
+ * 형식검증 단추와 첨부 칸이 같은 화면에 하나씩 있으면 그 칸이고, 첨부 칸만 안쪽 화면에 따로 있으면 그 안쪽 칸이다. 둘 이상이면 고르지 않는다.
+ */
+function pick(seen: Seen[]): Frame | null {
+  const found: Seen[] = [];
+  for (const page of seen) {
+    const tab = seen.filter(s => s.tab === page.tab);
+    if (page.look.verify !== 1 || page.look.other || (page.root && !tab.some(s => s.look.vat))) continue;
+    if (page.look.files) { found.push(page); continue; }
+    const inside = tab.filter(s => { for (let up = s.under; up; up = up.under) if (up === page) return s.look.files > 0; return false; });
+    found.push(...inside.length ? inside : []);
+  }
+  return found.length === 1 && found[0]!.look.free ? found[0]!.frame : null;
+}
+
 async function advance(browser: Chrome, site: Site, file: string, flow: Flow): Promise<UploadStep> {
   const targets: Json[] = (await browser.send("Target.getTargets")).targetInfos;
   const root = targets.find(t => t.targetId === flow.root);
@@ -176,22 +193,24 @@ async function advance(browser: Chrome, site: Site, file: string, flow: Flow): P
   const popups = targets.filter(t => t.type === "page" && t.openerId === flow.root &&
     flow.beforeClick && !flow.beforeClick.has(t.targetId) && onSite(t.url, site));
   const sessions: string[] = [];
-  const seen: { frame: Frame; look: Look; root: boolean }[] = [];
+  const seen: Seen[] = [];
   try {
-    for (const target of [root, ...popups]) {
+    for (const [tab, target] of [root, ...popups].entries()) {
       const { sessionId: session } = await browser.send("Target.attachToTarget", { targetId: target.targetId, flatten: true });
       sessions.push(session);
       const { frameTree } = await browser.send("Page.getFrameTree", {}, session);
-      const walk = async (node: Json): Promise<void> => {
-        if (!onSite(node.frame.url, site)) return;
+      const walk = async (node: Json, under: Seen | null): Promise<void> => {
+        // 주소가 없는 안쪽 화면은 감싸는 화면의 것이다.
+        if (!onSite(node.frame.url, site) && !(under && node.frame.url === "about:blank")) return;
         const world = await browser.send("Page.createIsolatedWorld", { frameId: node.frame.id, worldName: "taxflow" }, session);
         const frame = { session, context: world.executionContextId };
         const look: Look | null = (await evaluate(browser, frame, file, "look")).value;
         if (!look) return;
-        seen.push({ frame, look, root: target === root });
-        for (const child of node.childFrames ?? []) await walk(child);
+        const here: Seen = { frame, look, root: target === root, tab, under };
+        seen.push(here);
+        for (const child of node.childFrames ?? []) await walk(child, here);
       };
-      await walk(frameTree);
+      await walk(frameTree, null);
     }
     if (flow.mine !== run) return "idle";
     if (!seen.some(s => s.root && s.look.signedIn) || seen.some(s => s.look.expired)) return "login";
@@ -208,9 +227,8 @@ async function advance(browser: Chrome, site: Site, file: string, flow: Flow): P
         new URL(root.url).searchParams.get("w2xPath") === "/ui/pp/index_pp.xml" &&
         await followPortal(browser, seen[0]!.frame, flow.portal)) flow.portal++;
     } else {
-      const options = seen.filter(s => s.look.candidate);
-      if (options.length !== 1 || options[0]!.look.occupied) return "menu";
-      const { frame } = options[0]!;
+      const frame = pick(seen);
+      if (!frame) return "menu";
       const { objectId } = await evaluate(browser, frame, file, "file");
       if (objectId && flow.mine === run) {
         await browser.send("DOM.setFileInputFiles", { objectId, files: [file] }, frame.session);

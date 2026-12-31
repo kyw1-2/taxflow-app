@@ -26,7 +26,7 @@ const messageOf = (error: unknown) => error instanceof Error ? error.message : "
 
 function NextStep({ block }: { block: string }) {
   if (/원본|업무용/.test(block)) return <Link className="button weak" to="/files?show=review">확인할 거래 보기</Link>;
-  if (/거래처|카드번호|전자|종이|까닭/.test(block)) return <Link className="button weak" to="/files">거래·증빙 확인</Link>;
+  if (/거래처|카드번호|전자|종이|까닭|10%/.test(block)) return <Link className="button weak" to="/files">거래·증빙 확인</Link>;
   if (/먼저 채워/.test(block)) return <Link className="button weak" to="/settings">사업자 정보 확인</Link>;
   return null;
 }
@@ -88,9 +88,8 @@ export function EfilePanel() {
   return <section className="card efile" aria-label="홈택스에 올리기">
     <h2>홈택스에 올리기</h2>
     {block ? <><p className="note">{block}</p><NextStep block={block} /></> : <>
-      <p className="note">부가세 정기 확정신고 파일을 만들어 선택해요. 홈택스 로그인·검증·제출은 직접 해 주세요.</p>
-      <p className="note">실제 홈택스 검증은 아직 확인하지 못했어요. 파일에는 주민등록번호가 들어 있고 암호화되지 않아요.</p>
-      {view.askPremises && <p className="note">사업장 면적·보증금·월세·기본경비 등은 0으로 들어가요. 실제와 다르면 홈택스에서 직접 작성해 주세요.</p>}
+      <p className="note">신고 숫자를 파일로 만들어 홈택스에 넣어요. 로그인과 검증, 제출은 직접 해요.</p>
+      {view.askPremises && <p className="note">사업장 면적, 보증금, 월세, 기본경비는 0으로 들어가요. 제출하기 전에 홈택스에서 고쳐 주세요.</p>}
       {view.zeroSales && <p role="status">이 기간 매출은 0원이에요. 빠진 매출이 있다면 먼저 자료를 올려 주세요.</p>}
       <form onSubmit={event => void submit(event)} onChange={event => setFilled(event.currentTarget.checkValidity())}>
         {!ready && <>
@@ -105,7 +104,7 @@ export function EfilePanel() {
                 <input name={name} inputMode="numeric" autoComplete="off" required pattern="\d{1,5}" title="숫자" /></label>)}
             </>}
           </div>
-          <p className="note">입력한 값은 이 컴퓨터에 저장해요. 바꾸려면 저장한 값을 지우고 다시 적으세요.</p>
+          <p className="note">이 컴퓨터에만 저장하고 다음부터 묻지 않아요. 만든 파일에도 주민등록번호가 들어가요.</p>
         </>}
         <div className="form-actions">
           <button type="submit" value="send" className="button big" disabled={!!busy || running || (!ready && !filled)}>{busy === "send" ? "파일 만드는 중" : view.zeroSales ? "매출 0원으로 홈택스에 올리기" : "홈택스에 올리기"}</button>

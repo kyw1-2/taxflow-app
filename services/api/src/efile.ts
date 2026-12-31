@@ -114,6 +114,9 @@ export function efileBlock(book: Book, today = todayKst()): string | null {
   if (general && calculateVat(book).review.some(reason => reason.includes("보류:"))) return "아직 확인할 내용이 있어요. 아래 안내를 먼저 풀어 주세요.";
   if (!general && sales.some(entry => entry.evidence === "tax_invoice" && entry.date <= `${book.period.year}-06-30`))
     return "상반기에 세금계산서를 발급해서 7월 예정신고 내역이 필요해요. 홈택스에서 직접 신고해 주세요.";
+  // 세액이 공급가액의 10%가 아닌 매출은 신고서에서 추정으로만 계산한다. 확정한 숫자처럼 파일에 넣지 않는다.
+  const odd = general ? sales.filter(entry => Math.abs(entry.supply - entry.vat * 10) > 10 && entry.vat !== 0) : [];
+  if (odd.length) return `부가세가 공급가액의 10%가 아닌 매출이 있어요: ${names(odd)}. 원본과 금액을 맞춰 주세요.`;
   const invoices = rows.filter(entry => entry.evidence === "tax_invoice" || entry.evidence === "invoice");
   // 합계표의 전자분과 그 외 명세는 서로 바꿔 쓸 수 없다. 구분이 없으면 기존 거래의 증빙 선택으로 연결한다.
   const unknown = invoices.filter(entry => entry.electronic === undefined);
@@ -195,9 +198,6 @@ export function efileInput(book: Book, settings: Settings, today: string) {
 
   if (!general) {
     const vat = simpleVat(book);
-    // 파일설명서 35~36쪽. 연 환산 납부면제이고 재고납부세액이 없는 파일에는 310을 쓸 수 없다.
-    const omitFiling = vat.exempt && vat.filingCredit > 0;
-    const credits = omitFiling ? Math.min(vat.output, vat.purchaseCredit + vat.issueCredit) : vat.credits;
     const blocked = buys.filter(entry => entry.evidence === "tax_invoice" && !eligiblePurchase(entry, book).ok);
     const { supply, tax } = sumOf(blocked);
     return {
@@ -210,14 +210,14 @@ export function efileInput(book: Book, settings: Settings, today: string) {
           ...(vat.slips ? { card_cash: { gross: slips } } : {}),
         },
         purchases: { ...tables, ...some("cards", Object.keys(cards), () => cards), ...some("non_deductible", blocked, () => ({ supply, tax })) },
-        credits: { ...(!omitFiling && vat.filingCredit ? { efiling: true } : {}), ...(vat.issueCredit ? { card_sales: vat.issueCredit } : {}) },
+        credits: { ...(vat.filingCredit ? { efiling: true } : {}), ...(vat.issueCredit ? { card_sales: vat.issueCredit } : {}) },
         ...(vat.prepaid ? { prepaid: { preliminary_notice: vat.prepaid } } : {}),
       },
       expect: { "I106000.17": {
         과세표준금액: vat.total, 산출세액: vat.output, "매입세금계산서등공제금액_21.7.1.이후": vat.purchases, "매입세금계산서등공제세액_21.7.1.이후": vat.purchaseCredit,
-        공제세액: credits, "예정부과(신고)세액": vat.prepaid, 실차감납부할세액: vat.payable!,
+        공제세액: vat.credits, "예정부과(신고)세액": vat.prepaid, 실차감납부할세액: vat.payable!,
       } },
-      payable: vat.payable!, notes: omitFiling ? ["납부의무가 면제돼 파일에서 전자신고 공제를 뺐어요. 실제 낼 세금은 같아요."] : [],
+      payable: vat.payable!, notes: [] as string[],
     };
   }
 
