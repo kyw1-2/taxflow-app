@@ -1,7 +1,8 @@
 import { bookkeepingDuty } from "./bookkeeping";
-import { calculateIncome, calculateVat, type IncomeReturn, type VatReturn } from "./tax";
+import { calculateIncome, calculateVat, incomeDue, type IncomeReturn, type VatReturn } from "./tax";
 import { annualRange, simpleVat } from "./annual";
 import { type Book, periodRange } from "./model";
+import type { PersonalReturn } from "./personal";
 
 /** 기한이 지난 뒤 이만큼 안에 신고하면 무신고가산세를 깎는다 (국세기본법 제48조②2). 1주일은 2027년에 신고하는 것부터다 (제22143호 부칙 제6조). */
 const CUTS = [{ days: 7, cut: 75 }, { months: 1, cut: 50 }, { months: 3, cut: 30 }, { months: 6, cut: 20 }];
@@ -53,4 +54,11 @@ export function lateBusiness(book: Book, id: string, today: string): Late | null
   if (id === "vat") return lateVat(calculateVat(book), periodRange(book.period).due, today);
   if (id === "vat-simple") return lateSimpleVat(simpleVat(book), annualRange(book).due, today);
   return id === "income" ? lateIncome(book, calculateIncome(book), today) : null;
+}
+
+/** 개인의 종합소득세. 월급에서 뗀 세금을 모르면 낼 세금도 몰라 말하지 않는다. 환급 신고는 여섯 달 뒤에도 할 수 있다. */
+export function latePersonal(result: PersonalReturn, today: string): Late | null {
+  if (result.filing !== "income_tax" || !result.ready || result.paidUnknown) return null;
+  const due = incomeDue(result.year), late = lateFiling(result.credits.efile - result.refund, due, today);
+  return late ?? (today > due && result.refund > 0 ? { until: due, cut: 0, penalty: 0 } : null);
 }

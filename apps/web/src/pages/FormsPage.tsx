@@ -2,7 +2,7 @@ import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronRight, Copy, Download, ExternalLink, FileArchive, FileSpreadsheet, Plus, Printer } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
-import { type FormView, type Missing, businessFilings, businessForms, businessMaterials, calculatePersonal, lateBusiness, materialPeriod, needsCheck, noticeAhead, periodLabel, periodRange, personalForms, personalMaterials } from "@taxflow/tax-core";
+import { type FormView, type Missing, businessFilings, businessForms, businessMaterials, calculatePersonal, lateBusiness, latePersonal, materialPeriod, needsCheck, noticeAhead, periodLabel, periodRange, personalForms, personalMaterials } from "@taxflow/tax-core";
 import { type Box, fileUrl, useBox } from "../lib/box";
 import { comma, won } from "../lib/format";
 import { Deadline } from "../ui/deadline";
@@ -272,7 +272,7 @@ function Detail({ forms, form, stamp, blanks, hasReport }: { forms: FormView[]; 
           {form.result && form.missing.some(item => item.key === "sales") && !box.business.entries.length && <p className="note">자료를 올리면 계산돼요. 판 것도 산 것도 없었다면 0원으로 신고해요.</p>}
           {kind === "exempt-status" && <p>부가세는 없고 종합소득세는 따로 신고해요.</p>}
           <p className="note"><Deadline date={form.due} kind={kind} /></p>
-          {form.result && box.mode === "business" && <LateNote late={lateBusiness(box.business, form.id, box.today)} refund={/환급|돌려받/.test(form.result.label)} />}
+          {form.result && <LateNote late={box.mode === "business" ? lateBusiness(box.business, form.id, box.today) : latePersonal(calculatePersonal(box.personal), box.today)} refund={/환급|돌려받/.test(form.result.label)} />}
           {!canSend && <FilingPath form={form} hasFile={false} />}
         </header>
         {form.estimateOnly && <p className="alert">{form.id === "income-simple" ? guess ? "프리랜서 수입을 통장에 받은 돈으로 어림해 예상액만 보여 드려요. 사업소득 원천징수영수증을 올리면 신고서를 만들어요." : `단순경비율을 쓸 수 없어 예상액만 보여 드려요. ${form.where}에서 직접 신고해 주세요.` : "신고서 작성에 필요한 내용을 아래에서 확인하세요."}</p>}

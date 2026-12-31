@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Link, useLocation } from "react-router-dom";
 import clsx from "clsx";
-import { RATE_NOTICE, calculatePersonal, freelanceTaxName, incomeDue, lateFiling, personalQuestions, personalSavings, settledRefund, yearPays } from "@taxflow/tax-core";
+import { RATE_NOTICE, calculatePersonal, freelanceTaxName, incomeDue, latePersonal, personalQuestions, personalSavings, settledRefund, yearPays } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { personalYears, won } from "../lib/format";
 import { Rolling } from "../ui/base";
@@ -100,9 +100,7 @@ export function PersonalHome() {
               ? <>회사 연말정산에서 이미 돌려받은 돈이 섞여 있어요. 원천징수영수증의 결정세액을 적으면 더 돌려받을 돈만 보여 드려요. <Link className="text-link" to="/files">급여 자료 확인</Link></>
               : left ? "회사 연말정산에서 빠진 공제가 있어요. 홈택스에서 직접 신고하면 돌려받아요."
               : "지금 자료로는 회사가 정한 세금보다 줄어들지 않아요. 빠뜨린 영수증이 있으면 올려 주세요."}</p>}
-            {may && !book.answers.lateFiling && (back && result.refund > 0
-              ? today > incomeDue(result.year) && <p className="hero-note">아직 신고하지 않았다면 기한이 지나도 환급 신고를 할 수 있어요.</p>
-              : <LateNote late={lateFiling(result.credits.efile - result.refund, incomeDue(result.year), today)} refund={false} />)}
+            <LateNote late={latePersonal(result, today)} refund={back} />
             {result.freelanceGuess && <p className="hero-note">{freelanceTaxName(result.year, book.answers.freelanceCode)} 수입은 통장에 받은 돈으로 어림했어요. 신고하려면 사업소득 원천징수영수증을 올려 주세요.</p>}
             {result.payMonths < 12 && <p className="hero-note">급여 {result.payMonths}개월치를 1년으로 환산했어요. <Link className="text-link" to="/settings#gross">실제 연봉 입력</Link></p>}
             {result.freelance > 0 && !asking && (!result.simpleOk || result.year !== RATE_NOTICE.year || !book.answers.freelanceCode || book.answers.bigFreelance === null) &&

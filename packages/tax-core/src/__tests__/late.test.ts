@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateIncome, calculateVat, createDemoBook, lateFiling, lateIncome, lateVat } from "../index";
+import { calculateIncome, latePersonal, calculatePersonal, calculateVat, createDemoBook, createDemoPersonal, lateFiling, lateIncome, lateVat } from "../index";
 
 it("기한 후 신고는 1주일 75%, 한 달 50%, 석 달 30%, 여섯 달 20%를 깎는다", () => {
   const at = (today: string) => lateFiling(1_000_000, "2027-05-31", today);
@@ -29,4 +29,15 @@ it("복식부기 의무자는 낼 세금이 없어도 매출의 0.07%", () => {
   const book = createDemoBook("2026-12-31"); book.profile.bizItem = "세무사"; book.answers.incomePrepaid = 90_000_000;
   const income = calculateIncome(book);
   expect(lateIncome(book, income, "2027-06-20")!.penalty).toBe(Math.floor(Math.floor(income.revenue * 7 / 10_000) / 2));
+});
+
+it("개인은 낼 세금을 알 때만 가산세를 말하고, 환급은 여섯 달 뒤에도 알린다", () => {
+  const result = { ...calculatePersonal(createDemoPersonal("2026-12-31")), year: 2026, ready: true, filing: "income_tax" as const, paidUnknown: false, refund: -480_000 };
+  result.credits = { ...result.credits, efile: 20_000 };
+  expect(latePersonal(result, "2027-05-31")).toBeNull();
+  expect(latePersonal(result, "2027-06-07")).toEqual({ until: "2027-06-07", cut: 75, penalty: 25_000 + 770 });
+  expect(latePersonal(result, "2027-12-20")).toBeNull();
+  expect(latePersonal({ ...result, paidUnknown: true }, "2027-06-07")).toBeNull();
+  expect(latePersonal({ ...result, refund: 300_000 }, "2028-03-01")).toMatchObject({ penalty: 0 });
+  expect(latePersonal({ ...result, filing: "year_end" }, "2027-06-07")).toBeNull();
 });
