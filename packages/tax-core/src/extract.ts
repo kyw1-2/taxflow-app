@@ -73,6 +73,10 @@ export type BundleCategory =
   | "pensionSavings"
   | "retirementPension"
   | "educationSpecial"
+  | "educationSelf"
+  | "educationUniv"
+  | "political"
+  | "hometown"
   | "personalPension"
   | "youthFund"
   | "employeeStock"
@@ -579,6 +583,33 @@ function noticePeriod(text: string, declared: Set<number>): Pick<Extraction, "ta
 
 const bundleTotal = /인별합계금액|총합계|납입금액합계|합계금액|합계/;
 
+/** 한 쪽에 여러 종류가 섞여 나오는 항목. 앞의 것부터 맞춰 본다. 부속학교와 학교 어린이집은 대학 이름이 있어도 초중고·취학 전이다. */
+const BUNDLE_ROWS: Partial<Record<BundleCategory, [RegExp, BundleCategory][]>> = {
+  education: [
+    [/유치원|어린이집|보육|초등|중학교|고등학교|초중고|학원|체육시설|교복|체험학습|수능|입학전형/, "education"],
+    // 대학원, 직업훈련, 학자금 상환은 본인만 공제받는다 (소득세법 제59조의4③2).
+    [/대학원|직업능력|직업훈련|학자금/, "educationSelf"],
+    [/대학|학점인정|독학학위/, "educationUniv"],
+  ],
+  donation: [[/정치자금/, "political"], [/고향사랑/, "hometown"], [/기부금|종교|법정|지정|특례|일반/, "donation"]],
+};
+
+/** 줄마다 종류를 읽어 나눈다. 줄 금액을 더해 쪽 합계와 1원까지 맞을 때만 믿는다. */
+function bundleRows(lines: string[], category: BundleCategory, total: number): [BundleCategory, number][] | null {
+  const kinds = BUNDLE_ROWS[category];
+  if (!kinds) return null;
+  const rows = lines.flatMap(line => {
+    const packed = compact(line), values = amountsIn(line);
+    const kind = kinds.find(([pattern]) => pattern.test(packed))?.[1];
+    return kind && values.length && !bundleTotal.test(packed) ? [{ kind, values }] : [];
+  });
+  for (const at of [-1, 0]) {
+    const picked = rows.map(({ kind, values }): [BundleCategory, number] => [kind, values.at(at)!]);
+    if (picked.length && picked.every(([, value]) => value >= 0) && picked.reduce((sum, [, value]) => sum + value, 0) === total) return picked;
+  }
+  return null;
+}
+
 /**
  * 연말정산 간소화 PDF: 쪽마다 [의료비], [신용카드] 같은 제목과 인별합계금액이 있다.
  * 카드 쪽은 일반·전통시장·대중교통·문화체육이 한 표에 같이 나온다.
@@ -619,7 +650,7 @@ export function extractBundle(pages: string[][]): BundleItem[] {
     }
     const amount = labelled(lines, bundleTotal);
     if (amount === null || amount < 0) return [];
-    if (amount && amount > 0) add(category, amount);
+    for (const [kind, value] of bundleRows(lines, category, amount) ?? [[category, amount] as const]) add(kind, value);
   }
   return [...sums].filter(([, amount]) => amount > 0).map(([category, amount]) => ({ category, amount }));
 }
