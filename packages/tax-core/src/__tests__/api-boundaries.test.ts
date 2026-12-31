@@ -77,3 +77,28 @@ it("비정상 입력과 요청 크기 제한", async () => {
   expect.soft((await c("GET","law?q=test&q=again")).statusCode).toBe(400);
   expect.soft((await c("POST","mode",{mode:"business"},{host:"localhost",origin:"https://localhost"})).statusCode).toBe(403);
 });
+
+it("백업 하나를 받는 동안 다른 방문자도 복원을 시작할 수 있다", async () => {
+  const transfer = await import("../../../../services/api/src/transfer");
+  const read = transfer.readBackup;
+  let entered!:()=>void, done!:()=>void;
+  const started = new Promise<void>(resolve=>{entered=resolve;});
+  const wait = new Promise<void>(resolve=>{done=resolve;});
+  const pending = vi.spyOn(transfer,"readBackup").mockImplementationOnce(async (...args)=>{
+    entered();
+    await wait;
+    return read(...args);
+  });
+  const restore = (owner:string)=>app.inject({method:"POST",url:"/api/restore",
+    headers:{cookie:"tf_box="+owner.repeat(48),"content-type":"multipart/form-data; boundary=b"},
+    payload:'--b\r\nContent-Disposition: form-data; name="file"; filename="incomplete.zip"\r\n\r\ntest\r\n--b--\r\n'});
+  try {
+    const first=restore("4").then(r=>r.statusCode);
+    await started;
+    expect((await restore("4")).statusCode).toBe(503);
+    expect.soft((await restore("5")).statusCode).toBe(400);
+    done();
+    expect(await first).toBe(400);
+    expect(app.initialConfig.requestTimeout).toBeGreaterThan(0);
+  } finally { done(); pending.mockRestore(); }
+});

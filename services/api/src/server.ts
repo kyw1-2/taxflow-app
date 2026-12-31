@@ -135,7 +135,7 @@ const clean = <T extends object>(value: T) =>
   Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as Partial<T>;
 
 export async function buildServer(): Promise<FastifyInstance> {
-  const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "warn" }, bodyLimit: 1024 * 1024, trustProxy: SHARED ? "127.0.0.1" : false });
+  const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "warn" }, bodyLimit: 1024 * 1024, requestTimeout: SHARED ? 180_000 : 0, trustProxy: SHARED ? "127.0.0.1" : false });
   await app.register(fastifyMultipart, { throwFileSizeLimit: false, limits: { fileSize: FILE_BYTES + 1, files: 50, fieldSize: 1024, fields: 4 } });
   app.addHook("onClose", closeOcr);
   app.addHook("onClose", closeHometax);
@@ -626,12 +626,12 @@ export async function buildServer(): Promise<FastifyInstance> {
       .header("Cache-Control", "no-store")
       .send(Readable.from(backup(visitor, workspace, mode), { objectMode: false }));
   });
-  // 백업 하나가 커서 한 번에 하나씩만 메모리에 올린다.
-  let restoring = false;
+  // 방문자당 하나, 공유 서버에서는 다른 방문자를 위해 한 자리 더 둔다.
+  const restoring = new Set<string | null>();
   app.post("/api/restore", async (request, reply) => {
     const visitor = visitorOf(request, reply);
-    if (restoring) throw new UserError("다른 백업을 넣는 중이에요. 잠시 뒤 다시 해 주세요.", 503);
-    restoring = true;
+    if (restoring.has(visitor) || restoring.size >= 2) throw new UserError("다른 백업을 넣는 중이에요. 잠시 뒤 다시 해 주세요.", 503);
+    restoring.add(visitor);
     try {
       const limit = backupLimit(visitor);
       let data: Buffer | undefined;
@@ -654,7 +654,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     } catch (error) {
       if (error instanceof ArchiveError) throw new UserError(error.message);
       throw error;
-    } finally { restoring = false; }
+    } finally { restoring.delete(visitor); }
   });
 
   app.get("/api/forms.pdf", async (request, reply) => {
