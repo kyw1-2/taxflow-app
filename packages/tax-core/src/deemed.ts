@@ -30,7 +30,7 @@ const trade = (book: Book) => {
   const text = `${bizType}/${bizItem}`;
   // 농산물을 그대로 되파는 매출이 섞이면 원재료만 골라낼 수 없다.
   if (OTHER.test(bizType) || (FOOD.test(text) && FACTORY.test(bizType))) return null;
-  if (CLUBS.has(code) || /유흥주점/.test(text)) return "club";
+  if (CLUBS.has(code) || /유흥주점/.test(text) || [bizType, bizItem].some(name => name.replace(/\s/g, "") === "과세유흥장소")) return "club";
   if (code) return code >= "552100" && code <= "553999" ? "food" : code >= "150000" && code <= "389999" ? "factory" : null;
   return FOOD.test(text) ? "food" : FACTORY.test(text) ? "factory" : null;
 };

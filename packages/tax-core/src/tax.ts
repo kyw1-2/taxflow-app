@@ -263,6 +263,9 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   };
 }
 
+// 소득세법 제45조③, 법률 제9270호 부칙 제4조, 제17757호 부칙 제7·30조
+export const lossPeriods = "2019년까지 생긴 손실은 10년, 2020년부터 생긴 손실은 15년 동안 뺄 수 있어요.";
+
 export interface IncomeReturn {
   year: number;
   review: string[];
@@ -410,7 +413,7 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   const allowed = Math.min(special, room);
   const donationOver = donated - allowed - Math.min(donated - special, Math.floor((room - allowed) * 3 / 10));
   const expenseTotal = spent - donationOver;
-  // 소득세법 제45조③: 장부로 신고할 때만 15년 안의 손실을 먼저 뺀다.
+  // 소득세법 제45조③: 장부로 신고할 때만 기한이 남은 손실을 먼저 뺀다.
   // 제45조①③: 남은 손실은 근로소득에서도 뺀다. 부동산임대업의 손실은 뺄 수 없다(②).
   const profit = revenue - expenseTotal, wageBefore = gross - wageDeduction(gross);
   const rental = book.profile.industryCode === "701201" || /부동산임대/.test((book.profile.bizType + book.profile.bizItem).replace(/\s/g, ""));
@@ -449,12 +452,12 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
     review.push(`직장에서 월세 공제를 받았다면 확인해 주세요. 사업소득까지 합친 소득이 4,500만원을 넘으면 공제율이 17%가 아니라 15%${income > 70_000_000 ? "이고, 7천만원을 넘으면 받을 수 없어요" : "예요"}.`);
   if (gross && answers.wageTax == null) review.push("직장에서 낸 소득세를 몰라 빼지 않았어요. 원천징수영수증을 올리거나 설정에 결정세액을 적어 주세요.");
   if (offset) review.push(`사업 손실 ${offset.toLocaleString("ko-KR")}원을 월급에서 뺐어요. 장부로 신고할 때만 되고, 남은 손실은 15년 동안 빠져요.`);
-  else if (profit < 0) review.push("장부상 결손금은 과세소득 0원으로 계산했어요. 다른 소득과의 통산 및 이월 여부를 확인해 주세요. 남은 손실은 다음 해 설정의 '이월결손금'에 적으면 15년 동안 빠져요.");
+  else if (profit < 0) review.push("올해는 손실이라 사업소득을 0원으로 계산했어요. 다른 소득에서 빼고 남은 손실은 다음 해 설정의 '이월결손금'에 적으면 15년 동안 빠져요.");
   if (equipment.used) review.push("장비는 비품·차량 기준인 5년 정률법으로 나눠 넣었어요. 업종 전용 기계라면 내용연수를 확인해 주세요.");
   if (equipment.property) review.push(`건물·토지 취득액 ${equipment.property.toLocaleString("ko-KR")}원은 비용에서 뺐어요. 건물은 감가상각비를 따로 확인해 주세요.`);
   if (donationOver) review.push(`한도를 넘은 기부금 ${donationOver.toLocaleString("ko-KR")}원은 비용에서 뺐어요. 일반기부금은 10년 동안 이월할 수 있어요.`);
   if (donated > special) review.push("기부금은 비종교단체 한도 30%로 셈했어요. 종교단체라면 10%예요.");
-  if (answers.carriedLoss) review.push("이월결손금은 공제 가능한 잔액을 적었다고 보고 올해 소득까지만 뺐어요. 발생 연도별 기한과 오래된 손실부터 썼는지 확인해 주세요. 주거용 건물 외의 부동산임대 손실은 해당 임대소득에서만 빼요.");
+  if (answers.carriedLoss) review.push(`이월결손금은 아직 쓸 수 있는 금액을 적었다고 보고 올해 소득까지만 뺐어요. ${lossPeriods} 주거용이 아닌 부동산을 빌려주고 생긴 손실은 그 임대소득에서만 빠져요.`);
   if ((expenses.entertain ?? 0) > 1_000_000 * opened)
     review.push("기업업무추진비는 중소기업 한도와 일반 매출 기준으로 추정했어요. 기업 구분·특수관계인 매출·적격증빙을 확인해 주세요.");
   if (yellowUmbrella && rental)

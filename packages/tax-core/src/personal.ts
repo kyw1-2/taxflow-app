@@ -764,7 +764,8 @@ export function itemStatus(item: DeductItem, book: PersonalBook, index?: ReturnT
   const { categories, payments } = index ?? bundleIndex(book);
   const has = item.category === "usage"
     ? payments.has(item.pay) || (item.sportsCandidate && categories.has("culture") && item.date >= SPORTS_START)
-    : categories.has(item.category) || (item.category === "medicalSelf" && categories.has("medicalFamily")) ||
+    : categories.has(item.category) || (book.year >= 2027 && item.category === "transit" && payments.has(item.pay)) ||
+      (item.category === "medicalSelf" && categories.has("medicalFamily")) ||
       ((item.category === "medicalFamily" || item.category === "postnatal") && categories.has("medicalSelf")) ||
       (item.category === "postnatal" && categories.has("medicalFamily"));
   if (has) return { ok: false, why: "같은 항목의 간소화 자료가 있어 중복 방지를 위해 뺐어요." };

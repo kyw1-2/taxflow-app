@@ -78,6 +78,14 @@ it("이월결손금은 올해 사업소득까지만 뺀다", () => {
   expect(buildSavings(next, "2026-06-30").find(item => item.id === "carried-loss")).toMatchObject({ action: { key: "carriedLoss" } });
 });
 
+it("이월결손금 안내는 2019년까지의 10년과 2020년부터의 15년을 구분한다", () => {
+  const b = shop(sell(30_000_000), sell(1_000_000, "2025-03-10"), buy({ total: 4_000_000, date: "2025-03-11" }));
+  const periods = /2019년.*10년.*2020년.*15년/;
+  expect(buildSavings(b, "2026-06-30").find(item => item.id === "carried-loss")?.steps.join()).toMatch(periods);
+  b.answers.carriedLoss = 3_000_000;
+  expect(calculateIncome(b).review.join()).toMatch(periods);
+});
+
 it.each([2025, 2026])("%i년 사업자: 이월결손금 뒤에 남은 한도만 초과 기부금에 쓰고 주거용 임대 예외를 구분한다", year => {
   const date = `${year}-04-30`;
   const b = shop(sell(5_000_000, date), ...(["political", "hometown"] as const).map(donation =>
@@ -108,6 +116,17 @@ it.each([2025, 2026])("%i년 사업자: 즉시상각 경계와 개업 예외, �
 
 describe("의제매입", () => {
   const rice = (total: number, patch: Partial<Entry> = {}) => buy({ total, account: "goods", evidence: "invoice", merchant: "농산", ...patch });
+  it.each([2025, 2026, 2027])("%i년 제42조 표: 과세유흥장소는 개인 음식점 우대율에서 제외한다", year => {
+    const date = `${year}-12-31`;
+    const b = shop(sell(10_000_000, date), rice(1_020_000, { date }));
+    b.period = { year, half: 2 };
+    b.profile.bizItem = "과세유흥장소";
+    expect(calculateVat(b).deemed).toMatchObject({ up: 2, credit: 20_000 });
+    b.profile.bizItem = "한식";
+    expect(calculateVat(b).deemed).toMatchObject({ up: 9, credit: 84_220 });
+    Object.assign(b.profile, { bizType: "제조업", bizItem: "도정업" });
+    expect(calculateVat(b).deemed).toMatchObject({ up: 6, credit: 57_735 });
+  });
   it("개인 음식점 9/109와 한도, 소득세 재료값 차감", () => {
     const book = shop(sell(50_000_000), rice(10_900_000), rice(1_090_000, { evidence: "card", merchant: "정육점" }));
     book.period = { year: 2026, half: 1 };
