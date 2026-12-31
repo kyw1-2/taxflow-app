@@ -130,6 +130,7 @@ export type DeductCategory =
   | "medicalSelf"
   | "medicalFamily"
   | "glasses"
+  | "postnatal"
   | "educationSelf"
   | "educationChild"
   | "educationUniv"
@@ -172,6 +173,7 @@ export const DEDUCT_LABEL: Record<DeductCategory, string> = {
   medicalSelf: "의료비(본인·6세 이하·65세 이상)",
   medicalFamily: "의료비(그 밖의 가족)",
   glasses: "안경·렌즈",
+  postnatal: "산후조리원",
   medicalRefund: "실손보험금 받은 돈",
   infertility: "난임시술비",
   insurance: "보장성 보험료",
@@ -395,6 +397,7 @@ export function cardDeduction(usage: CardUsage, gross: number, children: number,
 // ─── 영수증 분류 ────────────────────────────────────────────────
 
 const RULES: { category: DeductCategory; words: RegExp }[] = [
+  { category: "postnatal", words: /산후\s*조리/ },
   { category: "glasses", words: /안경|렌즈|옵티컬|옵틱|다비치|룩옵티컬/ },
   { category: "medicalSelf", words: /병원|의원|치과|한의원|약국|의료원|보건소|보청기/ },
   { category: "uniform", words: /교복|학생복|스마트학생복|엘리트학생복|아이비클럽/ },
@@ -409,6 +412,9 @@ const SPORTS = /헬스(?!케어)|피트니스|휘트니스|수영장|스포츠�
 const sportsTooEarly = (item: DeductItem) => item.category === "culture" &&
   (item.sportsCandidate || SPORTS.test(item.name)) && item.date < SPORTS_START;
 const sportsReview = "체육시설은 일반 결제로 계산했어요. 지정 수영장·체력단련장의 시설이용분만 원본과 대조한 뒤 문화체육으로 바꿔 주세요. 개인강습비·입회금은 제외해요.";
+
+/** 산후조리원 의료비 한도. 출산 한 번 기준이다. */
+export const POSTNATAL_CAP = 2_000_000;
 
 /** 카드로 내도 카드공제에서 빠지는 지출 (조특법 시행령 제121조의2 제6항) */
 const NOT_COUNTED = /보험료|국세|지방세|세무서|구청|시청|전기(?:요금|료)|한국전력|수도|도시가스|가스료|전화료|인터넷이용료|통신|SK텔레콤|SKT|\bKT\b|LG\s?U|관리비|하이패스|도로공사|도로통행료|상품권|면세점|자동차판매|(?:유치원|어린이집|학교|대학원|대학)\s*(?:등록금|수업료|입학금|보육비|공납금)/i;
@@ -714,7 +720,7 @@ export function ingestPersonalTable(book: PersonalBook, table: TableResult, docI
   };
 }
 
-const CARD_TOO: DeductCategory[] = ["usage", "medicalSelf", "medicalFamily", "glasses", "uniform"];
+const CARD_TOO: DeductCategory[] = ["usage", "medicalSelf", "medicalFamily", "glasses", "postnatal", "uniform"];
 
 /** 결제수단을 물어볼지. 다른 공제에서는 무엇으로 냈든 계산이 같고, 간소화 의료비는 여러 번 낸 돈의 합계라 하나를 고를 수 없다. */
 export const asksPay = (item: DeductItem) => item.category === "usage" || item.category === "culture" ||
@@ -754,7 +760,8 @@ export function itemStatus(item: DeductItem, book: PersonalBook, index?: ReturnT
   const has = item.category === "usage"
     ? payments.has(item.pay) || (item.sportsCandidate && categories.has("culture") && item.date >= SPORTS_START)
     : categories.has(item.category) || (item.category === "medicalSelf" && categories.has("medicalFamily")) ||
-      (item.category === "medicalFamily" && categories.has("medicalSelf"));
+      ((item.category === "medicalFamily" || item.category === "postnatal") && categories.has("medicalSelf")) ||
+      (item.category === "postnatal" && categories.has("medicalFamily"));
   if (has) return { ok: false, why: "같은 항목의 간소화 자료가 있어 중복 방지를 위해 뺐어요." };
   if (item.sportsCandidate && item.category === "culture") return { ok: true, why: "직접 선택한 문화체육 사용분이에요. 지정 사업자와 시설이용분을 확인해 주세요." };
   return { ok: true, why: item.reason };
@@ -1010,8 +1017,10 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const selfPaid = medicalSelf + Math.min(of("glasses"), 500_000 * people);
   const self = Math.max(0, selfPaid - refunded);
   const familyRefunded = Math.max(0, refunded - medicalSelf - of("glasses"));
-  const family = Math.max(0, of("medicalFamily") - familyRefunded);
-  const infertility = Math.max(0, infertilityPaid - Math.max(0, familyRefunded - of("medicalFamily")));
+  // 산후조리원은 출산 한 번에 200만원까지다 (시행령 제118조의5①7). 2023년까지는 총급여 7천만원 이하만.
+  const postnatal = year < 2024 && gross > 70_000_000 ? 0 : Math.min(of("postnatal"), POSTNATAL_CAP);
+  const family = Math.max(0, of("medicalFamily") + postnatal - familyRefunded);
+  const infertility = Math.max(0, infertilityPaid - Math.max(0, familyRefunded - of("medicalFamily") - postnatal));
   const familyOver = Math.min(7_000_000, Math.max(0, family - floor));
   const selfOver = Math.max(0, self - Math.max(0, floor - family));
   const infertilityOver = Math.max(0, infertility - Math.max(0, floor - family - self));
@@ -1019,6 +1028,7 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   if (infertilityPaid && inBundle) reviewReasons.add("난임시술비는 간소화 의료비에 이미 들어 있다고 보고 그만큼 빼서 30%로 계산했어요. 간소화에 없는 금액이면 의료비에도 더해 주세요.");
   if (refunded && of("medicalFamily") && (of("medicalSelf") || of("glasses")))
     reviewReasons.add("실손보험금은 본인 의료비부터 차감한 추정이에요. 실제 보전받은 사람별로 확인해 주세요.");
+  if (of("postnatal") > POSTNATAL_CAP) reviewReasons.add("산후조리원은 출산 한 번에 200만원까지만 의료비로 셈했어요. 한 해에 두 번 출산했다면 확인해 주세요.");
   if (of("glasses") > 500_000) reviewReasons.add("시력보정용 안경·렌즈는 대상자 한 명당 연 50만원까지예요. 구입자별 금액을 확인해 주세요.");
   if (of("medicalFamily") || book.items.some(i => i.source === "hometax" && i.category === "medicalSelf" && i.date.startsWith(String(year)) && !i.check))
     reviewReasons.add("의료비는 나이·소득 제한 없이 실제 부담한 금액 기준이에요. 맞벌이 중복과 일반 가족 700만원 한도, 본인·65세 이상 등 한도 예외를 확인해 주세요.");
@@ -1272,8 +1282,16 @@ export function personalSavings(book: PersonalBook, today: string): Saving[] {
         basis: law(basis(INCOME, "제52조")),
       });
     }
-    const medicalSum = (result.sums.medicalSelf ?? 0) + (result.sums.medicalFamily ?? 0) + (result.sums.glasses ?? 0);
+    const medicalSum = (result.sums.medicalSelf ?? 0) + (result.sums.medicalFamily ?? 0) + (result.sums.glasses ?? 0) + Math.min(result.sums.postnatal ?? 0, POSTNATAL_CAP);
     const floor = result.gross * 0.03;
+    if (!result.sums.postnatal && (answers.newborn ?? 0) > 0) {
+      push({
+        id: "postnatal", title: "산후조리원비 200만원까지 의료비로", why: "출산 한 번에 200만원까지예요. 의료비는 연봉의 3%를 넘는 만큼 15%를 돌려받아요.",
+        amount: gain(addItem("postnatal", POSTNATAL_CAP)), state: "check", action: { type: "answer", key: "item:postnatal" },
+        steps: ["간소화 자료의 의료비에 이미 들어 있으면 넣지 마세요.", "빠졌다면 조리원에서 이용자 이름이 적힌 영수증을 받아 올려 주세요."],
+        basis: law(basis(`${INCOME} 시행령`, "제118조의5")),
+      });
+    }
     if (!result.sums.glasses && medicalSum + 500_000 > floor) {
       push({
         id: "glasses", title: "안경·렌즈 영수증 챙기기", why: "간소화 자료에 자주 빠져요. 1명당 50만원까지 의료비로 인정돼요.",

@@ -171,3 +171,19 @@ test("카드 내역의 어린이 학원비를 따로 묶어 교육비로도 권�
   book.items.push({ id: "m", docIds: [], date: "2026-12-31", category: "educationChild", pay: null, amount: 280_000, source: "manual", name: "", reason: "" });
   expect(tip(book)).toBeUndefined();
 });
+
+test("산후조리원은 출산 한 번에 200만원까지 의료비로 세고, 간소화 의료비가 있으면 영수증을 겹쳐 세지 않는다", () => {
+  const book = createPersonalBook("2026-12-31");
+  Object.assign(book.answers, { job: "employee", gross: 50_000_000, withheld: 3_000_000, newborn: 1 });
+  const add = (category: "postnatal" | "medicalSelf" | "donation", amount: number, source: "receipt" | "hometax" | "manual") =>
+    book.items.push({ id: String(book.items.length), docIds: [], date: "2026-05-01", category, pay: source === "receipt" ? "card" : null, amount, source, name: "", reason: "" });
+  add("donation", 1_000_000, "manual");
+  // 연봉 5천만원의 3%인 150만원을 넘는 50만원의 15%
+  expect(personalSavings(book, "2027-01-05").find(item => item.id === "postnatal")).toMatchObject({ amount: 75_000 });
+  ingestPersonalTable(book, { rows: [{ date: "2026-05-02", merchant: "햇살산후조리원", hint: "", supply: 3_500_000, vat: 0, total: 3_500_000, direction: "purchase", evidence: "card" } as TableRow], skipped: 0 } as never, "d");
+  const result = calculatePersonal(book);
+  expect(result).toMatchObject({ sums: { postnatal: 3_500_000 }, credits: { medical: 75_000 }, card: { total: 3_500_000 } });
+  expect(result.reviewReasons.join()).toContain("출산 한 번에 200만원");
+  add("medicalSelf", 1_800_000, "hometax");
+  expect(calculatePersonal(book)).toMatchObject({ credits: { medical: 45_000 } });
+});

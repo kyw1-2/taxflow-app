@@ -23,7 +23,7 @@ export const PERSONAL_USE: Look = [UserRound, "grey"];
 export const PAY_LOOK: Look = [Wallet, "blue"];
 
 const DEDUCT: [RegExp, Look][] = [
-  [/^glasses/, [Glasses, "teal"]], [/^medical/, [HeartPulse, "red"]], [/^(education|uniform)/, [GraduationCap, "purple"]], [/^(rent|housing)/, [House, "purple"]],
+  [/^glasses/, [Glasses, "teal"]], [/^(medical|postnatal)/, [HeartPulse, "red"]], [/^(education|uniform)/, [GraduationCap, "purple"]], [/^(rent|housing)/, [House, "purple"]],
   [/^(donation|political|hometown)/, [HandHeart, "red"]], [/^(pension|retirement)/, [PiggyBank, "green"]], [/^(insurance|yellow)/, [Umbrella, "orange"]],
 ];
 export const deductLook = (category: DeductCategory): Look => DEDUCT.find(([name]) => name.test(category))?.[1] ?? [CreditCard, "blue"];

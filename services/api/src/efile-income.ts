@@ -424,7 +424,7 @@ export function incomeFile(book: PersonalBook, settings: IncomeSettings, today =
     add(record("54C110707", 150, 60, text(row.idNo, 13), text(row.name, 30), text(code!, 1), text(relation!, 20), flag(row.age >= 70), flag(row.disabled),
       flag(mine && r.extras.woman), flag(false), flag(mine && r.extras.single), text("1", 1), flag(true), flag(false), flag(row.role === "spouse"), text("1", 1),
       flag(mine ? c.insurance + c.insuranceDisabled + d.health > 0 : row.disabled && c.insuranceDisabled > 0),
-      flag(c.medical > 0 && !!(mine ? r.sums.medicalSelf || r.sums.glasses || r.sums.infertility : r.sums.medicalFamily)), flag(c.education > 0 && (mine ? !!r.sums.educationSelf : row.role === "child" && educationKids)),
+      flag(c.medical > 0 && !!(mine ? r.sums.medicalSelf || r.sums.glasses || r.sums.infertility : r.sums.medicalFamily || r.sums.postnatal)), flag(c.education > 0 && (mine ? !!r.sums.educationSelf : row.role === "child" && educationKids)),
       flag(mine && d.card > 0), flag(false), text("KR", 2)));
   }
   if (!onlyFreelance && special + relief - d.health > 0) {

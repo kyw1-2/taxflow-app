@@ -5,7 +5,7 @@ import { inPeriod, inYear } from "./ledger";
 import { needsCheck } from "./sales";
 import type { Book, Entry } from "./model";
 import { periodLabel, periodRange } from "./model";
-import { type PersonalBook, type SettledRefund, bundleIndex, calculatePersonal, itemStatus, personalQuestions, settledRefund } from "./personal";
+import { POSTNATAL_CAP, type PersonalBook, type SettledRefund, bundleIndex, calculatePersonal, itemStatus, personalQuestions, settledRefund } from "./personal";
 import { won } from "./parse";
 import { calculateIncome, calculateVat, incomeDue, vatDue, vatStatus } from "./tax";
 
@@ -460,7 +460,7 @@ export function personalForms(book: PersonalBook, today?: string): FormView[] {
     { no: "", label: "연금저축·IRP", amount: of("pensionSavings") + of("retirementPension"), tax: credits.pension },
     { no: "", label: "보장성 보험료", amount: of("insurance"), tax: credits.insurance },
     { no: "", label: "장애인전용 보험료", amount: of("insuranceDisabled"), tax: credits.insuranceDisabled },
-    { no: "", label: "의료비", amount: of("medicalSelf") + of("medicalFamily") + of("infertility") + Math.min(of("glasses"), 500_000 * result.people), tax: credits.medical },
+    { no: "", label: "의료비", amount: of("medicalSelf") + of("medicalFamily") + Math.min(of("postnatal"), POSTNATAL_CAP) + of("infertility") + Math.min(of("glasses"), 500_000 * result.people), tax: credits.medical },
     { no: "", label: "교육비", amount: of("educationSelf") + of("educationChild") + of("educationUniv") + of("uniform"), tax: credits.education },
     { no: "", label: "기부금", amount: of("donation"), tax: credits.donation },
     { no: "", label: "정치후원금", amount: of("political"), tax: credits.political },

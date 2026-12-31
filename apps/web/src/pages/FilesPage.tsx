@@ -573,7 +573,7 @@ function PaySheet({ pay, onClose }: { pay: Pay; onClose: () => void }) {
   );
 }
 
-const WRITABLE: DeductCategory[] = ["rent", "pensionSavings", "retirementPension", "housingSavings", "leaseLoan", "mortgage", "insurance", "insuranceDisabled", "medicalSelf", "medicalFamily", "infertility", "glasses", "educationSelf", "educationChild", "educationUniv", "uniform", "donation", "political", "hometown", "medicalRefund", "yellowUmbrella"];
+const WRITABLE: DeductCategory[] = ["rent", "pensionSavings", "retirementPension", "housingSavings", "leaseLoan", "mortgage", "insurance", "insuranceDisabled", "medicalSelf", "medicalFamily", "infertility", "postnatal", "glasses", "educationSelf", "educationChild", "educationUniv", "uniform", "donation", "political", "hometown", "medicalRefund", "yellowUmbrella"];
 function WriteSheet({ onClose }: { onClose: () => void }) {
   const { act, box } = useBox();
   const [category, setCategory] = useState<DeductCategory>("rent");

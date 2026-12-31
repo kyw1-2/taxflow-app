@@ -24,6 +24,7 @@ import {
   ledgerLines,
   periodRange,
   splitWageDeduction,
+  POSTNATAL_CAP,
 } from "@taxflow/tax-core";
 import { REPO_ROOT, type Workspace, todayKst } from "./store";
 
@@ -651,7 +652,9 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
   };
   upper(618, 41, of("insurance"));
   upper(665, 41, of("insuranceDisabled"));
-  upper(707, 37, of("medicalFamily"));
+  const postnatal = Math.min(all("postnatal"), POSTNATAL_CAP);
+  const [familyHometax, familyOther] = of("medicalFamily");
+  upper(707, 37, [familyHometax, familyOther + postnatal]);
   upper(789, 37, of("infertility"));
   const [selfHometax, selfOther] = of("medicalSelf");
   const glasses = all("glasses") ? Math.min(all("glasses"), 500_000 * r.people) : 0;
@@ -707,7 +710,7 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
   line(479, 0, r.bases.insurance + r.bases.insuranceDisabled, credits.insurance + credits.insuranceDisabled);
   paidAmount(501, all("medicalSelf") + glasses);
   paidAmount(527, all("infertility"));
-  paidAmount(560, all("medicalFamily"));
+  paidAmount(560, all("medicalFamily") + postnatal);
   paidAmount(577, all("medicalRefund"));
   line(594, 0, r.bases.medical, credits.medical);
   paidAmount(612, all("educationSelf"));
