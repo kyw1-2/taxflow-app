@@ -49,8 +49,8 @@ export interface PersonalBook {
   pays: Pay[];
   items: DeductItem[];
   docs: Doc[];
-  /** 종합소득세를 신고했다고 적은 해. 금액 계산에는 쓰지 않는다. */
-  filed?: number[];
+  /** 종합소득세를 신고했다고 적은 해와 그때 낼 세금. 금액 계산에는 쓰지 않는다. */
+  filed?: Record<string, number | null>;
 }
 
 export interface Person {

@@ -135,6 +135,8 @@ const key = z.string().regex(/^[\w-]{1,80}$/);
 const amount = z.number().refine(Number.isSafeInteger);
 const materialSkips = z.record(z.string(),z.array(key)).optional();
 const value = z.number().int().nonnegative().nullable();
+// 신고한 세금은 돌려받는 해에 음수다.
+const filed = z.record(z.string().max(20), z.number().int().nullable()).optional();
 const yes = z.boolean().nullable();
 const businessAnswers = z.looseObject({
   simpleVatPaid: value, simpleIndustry: z.enum(["15", "20", "25", "30", "40"]), taxpayerChanged: z.boolean(),
@@ -172,7 +174,7 @@ const businessSchema = z.looseObject({
   version:z.literal(2).optional(), demo:z.boolean().optional(), materialSkips,
   profile: z.object({taxpayer:z.enum(["general","exempt","simplified"]).optional()}).catchall(z.string()),
   answers:businessAnswers, pastAnswers:z.record(z.string(),businessAnswers).optional(),
-  pastVat:z.record(z.string(),value).optional(), vatFilingDates:z.record(z.string(),z.iso.date()).optional(), filed:z.array(z.string().max(20)).max(200).optional(), tenants:tenantsSchema.optional(),
+  pastVat:z.record(z.string(),value).optional(), vatFilingDates:z.record(z.string(),z.iso.date()).optional(), filed, tenants:tenantsSchema.optional(),
   learned: z.record(z.string(), z.looseObject({})),
   entries: z.array(z.looseObject({
     ...line, merchant: z.string(), direction: z.enum(["sale", "purchase"]), evidence: z.enum(Object.keys(EVIDENCE_LABEL)),
@@ -182,7 +184,7 @@ const businessSchema = z.looseObject({
 const personalSchema = z.looseObject({
   version:z.literal(2).optional(), demo:z.boolean().optional(), materialSkips,
   year, docs, person: z.record(z.string(),z.string()), answers:personalAnswers,
-  pastAnswers:z.record(z.string(),personalAnswers).optional(), filed:z.array(year).max(50).optional(),
+  pastAnswers:z.record(z.string(),personalAnswers).optional(), filed,
   pays: z.array(z.looseObject({ ...line, kind:z.enum(["yearly","freelance","payslip"]), payer:z.string(), payerNo:z.string().optional(), gross: amount, tax: amount, settledTax:amount.optional(), pension:amount, health:amount, employment:amount })).max(20_000),
   items: z.array(z.looseObject({ ...line, name: z.string(), category: z.enum(DEDUCT_CATEGORIES), amount })).max(200_000),
 });
@@ -195,8 +197,8 @@ export const hasBookData = (book: Book | PersonalBook) =>
   Object.values(book.pastAnswers ?? {}).some(a=>Object.values(a).some(v=>v!=null)) ||
   Object.keys(book.materialSkips ?? {}).length ||
   ("entries" in book ? book.entries.length || Object.entries(book.profile).some(([k,v])=>k==="taxpayer" ? v!=="general" : !!v) ||
-    Object.keys(book.vatFilingDates ?? {}).length || !!book.filed?.length || !!book.tenants?.length || Object.values(book.pastVat ?? {}).some(v=>v!=null) || Object.keys(book.learned).length :
-    book.items.length || book.pays.length || !!book.filed?.length || Object.values(book.person).some(Boolean) ||
+    Object.keys(book.vatFilingDates ?? {}).length || !!Object.keys(book.filed ?? {}).length || !!book.tenants?.length || Object.values(book.pastVat ?? {}).some(v=>v!=null) || Object.keys(book.learned).length :
+    book.items.length || book.pays.length || !!Object.keys(book.filed ?? {}).length || Object.values(book.person).some(Boolean) ||
     Object.values(book.pastEmployers ?? {}).some(p=>p.company || p.companyNo));
 
 /** 백업이나 예전 `.data` 폴더를 묶은 ZIP에서 장부를 읽는다. 끝까지 읽히고 계산까지 돼야 돌려준다. */

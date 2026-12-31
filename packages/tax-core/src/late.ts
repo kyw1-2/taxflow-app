@@ -1,6 +1,7 @@
 import { bookkeepingDuty } from "./bookkeeping";
 import { calculateIncome, calculateVat, incomeDue, vatStatus, type IncomeReturn, type VatReturn } from "./tax";
 import { inPeriod } from "./ledger";
+import { won } from "./parse";
 import { annualRange, simpleVat } from "./annual";
 import { type Book, isFiled, vatPeriod } from "./model";
 import type { PersonalReturn } from "./personal";
@@ -72,6 +73,13 @@ export function latePersonal(result: PersonalReturn, today: string): Late | null
   if (result.filing !== "income_tax" || !result.ready || result.paidUnknown) return null;
   const due = incomeDue(result.year), late = lateFiling(result.credits.efile - result.refund, due, today);
   return late ?? (today > due && result.refund > 0 ? { until: due, cut: 0, penalty: 0 } : null);
+}
+
+/** 신고했다고 적은 뒤 자료가 늘어 세금이 달라졌으면 할 일을 알린다. 세금은 낼 돈이 양수다 (국세기본법 제45조·제45조의2·제48조②1). */
+export function filedNote(was: number | null | undefined, now: number | null, due: string, today: string): string | null {
+  if (was == null || now == null || Math.abs(now - was) < 1000) return null;
+  return `신고한 뒤 세금이 ${won(Math.abs(now - was))} ${now > was ? "늘었어요" : "줄었어요"}. ${today <= due ? "기한 안에 다시 신고하면 돼요."
+    : now > was ? "홈택스에서 수정신고를 하세요. 빨리 할수록 가산세를 더 깎아 줘요." : "홈택스에서 경정청구를 하면 돌려받아요. 신고 기한부터 5년 안에 하면 돼요."}`;
 }
 
 /** 부가세 환급금이 들어오는 마지막 날. 신고 기한 뒤 30일이고, 장비 같은 설비를 샀으면 15일이다 (부가가치세법 제59조). */

@@ -149,8 +149,8 @@ it("신고했다는 표시는 열린 장부에만 적히고 되돌릴 수 있다
   expect((await send("PATCH","filed",{id:"vat",done:true})).statusCode).toBe(409);
   const year=(await send("GET","state")).json().personal.year;
   const marked=await send("PATCH","filed",{id:"personal",done:true});
-  expect(marked.json().personal.filed).toEqual([year]);
-  expect((await send("PATCH","filed",{id:"personal",done:false})).json().personal.filed).toEqual([]);
+  expect(Object.keys(marked.json().personal.filed)).toEqual([String(year)]);
+  expect((await send("PATCH","filed",{id:"personal",done:false})).json().personal.filed).toEqual({});
   await send("POST","mode",{mode:"business"});
   expect((await send("PATCH","filed",{id:"personal",done:true})).statusCode).toBe(409);
   expect((await send("PATCH","filed",{id:"other",done:true})).statusCode).toBe(400);

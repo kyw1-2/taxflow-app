@@ -807,7 +807,7 @@ export function settlePeriod(book: Book, today?: string): boolean {
   if (book.autoPeriod === undefined && ready.some(entry => inPeriod(entry, book.period))) return false;
   const due = today ? defaultPeriod(today) : null;
   // 신고를 마친 반기로는 돌아가지 않는다. 하반기를 마쳤으면 그해 소득세가 남아 그대로 둔다.
-  if (due && book.profile.taxpayer === "general" && book.filed?.includes(vatKey("general", due))) {
+  if (due && book.profile.taxpayer === "general" && book.filed?.[vatKey("general", due)] !== undefined) {
     if (due.half === 2 || (book.period.year === due.year && book.period.half === 2)) return false;
     selectPeriod(book, { year: due.year, half: 2 }, true);
     return true;

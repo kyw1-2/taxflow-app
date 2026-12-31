@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { businessFilings, businessMaterialScope, createDemoBook, isFiled, lateBusiness, lateSales, markFiled, settlePeriod } from "../index";
+import { businessFilings, businessMaterialScope, createDemoBook, isFiled, lateBusiness, lateSales, filedAmount, filedNote, markFiled, settlePeriod } from "../index";
 
 const shop = (half: 1 | 2 = 2) => { const book = createDemoBook("2026-12-31"); book.period = { year: 2026, half }; return book; };
 const ids = (book: ReturnType<typeof shop>, today: string) => businessFilings(book, today).map(filing => filing.id);
@@ -45,4 +45,20 @@ it("신고한 것은 늦었다고 하지 않고, 금액도 바꾸지 않는다",
   expect(lateBusiness(book, "income", "2027-06-10")).toBeNull();
   expect(ids(book, "2027-06-10")).toEqual(["income", "vat"]);
   expect(businessFilings(book).map(filing => filing.amount)).toEqual(before);
+});
+
+it("신고한 뒤 세금이 바뀌면 얼마가 달라졌고 무엇을 할지 알린다", () => {
+  const book = shop(), vat = () => businessFilings(book).find(filing => filing.id === "vat")!;
+  const note = (today: string) => filedNote(filedAmount(book, "vat"), vat().amount, vat().due, today);
+  expect(note("2027-03-01")).toBeNull();
+  markFiled(book, "vat", true, vat().amount);
+  expect(note("2027-03-01")).toBeNull();
+  const spent = book.entries.find(entry => entry.direction === "purchase" && entry.evidence === "tax_invoice" && entry.use === "business")!;
+  book.entries.push({ ...spent, id: "late", docIds: [], date: "2026-11-02", supply: 1_000_000, vat: 100_000, total: 1_100_000 });
+  expect(note("2027-01-20")).toBe("신고한 뒤 세금이 100,000원 줄었어요. 기한 안에 다시 신고하면 돼요.");
+  expect(note("2027-03-01")).toContain("경정청구");
+  book.entries.push({ ...book.entries.find(entry => entry.direction === "sale" && entry.evidence === "tax_invoice")!, id: "sale", docIds: [], date: "2026-11-02", supply: 3_000_000, vat: 300_000, total: 3_300_000 });
+  expect(note("2027-03-01")).toMatch(/200,000원 늘었어요.*수정신고/);
+  markFiled(book, "vat", true, vat().amount);
+  expect(note("2027-03-01")).toBeNull();
 });

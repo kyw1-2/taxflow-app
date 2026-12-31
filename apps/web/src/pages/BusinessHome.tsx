@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import clsx from "clsx";
-import { closedBefore, isFiled, periodRange, buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, depositsToAsk, lastYearIncomeDue, type IncomeReturn, lateBusiness, lateSales, paymentNotice, needsCheck, vatRefundBy } from "@taxflow/tax-core";
+import { closedBefore, filedAmount, filedNote, isFiled, periodRange, buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, depositsToAsk, lastYearIncomeDue, type IncomeReturn, lateBusiness, lateSales, paymentNotice, needsCheck, vatRefundBy } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { about, comma, day } from "../lib/format";
 import { PeriodPicker } from "../ui/period";
@@ -100,11 +100,12 @@ function Home({ onWrite }: { onWrite: () => void }) {
   // 신고를 마쳤다고 누르면 남은 신고로 넘어간다. 소득세는 신고가 열리는 5월부터 묻는다.
   const mark = (id: string, done: boolean) => void act("PATCH", "/api/filed", { id, done }, { undo: done ? "신고한 것으로 적었어요" : "되돌렸어요" });
   const unfile = (id: string) => <button type="button" className="text-link" onClick={() => mark(id, false)}>되돌리기</button>;
-  const filed = isFiled(book, first.id);
-  const canMark = !filed && today > end && (today <= due || !!late) && (first.id !== "income" || today >= `${book.period.year + 1}-05-01`);
+  const changed = (f: typeof first) => filedNote(filedAmount(book, f.id), f.amount, f.due, today);
+  const filed = isFiled(book, first.id), news = changed(first);
+  const canMark = !!news || !filed && today > end && (today <= due || !!late) && (first.id !== "income" || today >= `${book.period.year + 1}-05-01`);
   const deadlines = rest.map(f => <div key={f.id}>
     <dt>{vat && f.id === "income" ? "소득세 신고" : f.form ? <Link className="text-link" to={`/forms/${f.form}`}>{f.title}</Link> : f.title}</dt>
-    <dd>{isFiled(book, f.id) ? <>신고했어요 {unfile(f.id)}</> : f.due < today ? `${day(f.due)} 마감` : <Deadline date={f.due} kind={f.id} />}</dd>
+    <dd>{isFiled(book, f.id) ? <>{changed(f) ? "신고한 뒤 세금이 바뀌었어요" : "신고했어요"} {unfile(f.id)}</> : f.due < today ? `${day(f.due)} 마감` : <Deadline date={f.due} kind={f.id} />}</dd>
   </div>);
   const deposits: Ask[] = depositsToAsk(book, book.period).map(({ id, name }) => ({
     id: `deposit-${id}`, title: `${name || "이름을 안 적은 세입자"}에게 받은 보증금은 얼마예요?`, type: "money",
@@ -142,13 +143,13 @@ function Home({ onWrite }: { onWrite: () => void }) {
         {unsold && <p className="hero-note">판 돈 자료가 아직 없어요. 매출이 있으면 금액이 달라져요.</p>}
         {amount === null && <ReviewLinks reasons={first.review} />}
         <ReviewNotice />
-        {filed ? <p>신고했어요 {unfile(first.id)}</p> : <p className="hero-due"><Left date={due} today={today} /><Deadline date={due} kind={first.id} /></p>}
+        {filed ? <><p>신고했어요 {unfile(first.id)}</p>{news && <p className="hero-note">{news}</p>}</> : <p className="hero-due"><Left date={due} today={today} /><Deadline date={due} kind={first.id} /></p>}
         <LateNote late={late} refund={(amount ?? 0) < 0} />
         {first.id === "vat" && (amount ?? 0) < 0 && !unsold && today <= due && <p className="hero-note">신고하면 {day(vatRefundBy(book))}까지 환급금이 들어와요.</p>}
         {!vat && rest.length > 0 && <dl className="facts">{deadlines}</dl>}
         {bill}{lastYear}
         <Link to={(!vat || first.id === "income") && first.form ? `/forms/${first.form}` : "/forms"} className={clsx("button big wide", !ripe && "weak")}>{file && !filed ? "신고 파일 만들기" : "신고서 보기"}</Link>
-        {canMark && <button type="button" className="text-link filed" onClick={() => mark(first.id, true)}>신고했어요</button>}
+        {canMark && <button type="button" className="text-link filed" onClick={() => mark(first.id, true)}>{news ? "다시 신고했어요" : "신고했어요"}</button>}
       </section>
       <Questions key={book.period.year} asks={asks} title="남은 질문" />
       <HomeUploads><CashButton onClick={onWrite} /></HomeUploads>

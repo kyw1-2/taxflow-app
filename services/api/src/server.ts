@@ -18,6 +18,8 @@ import { isIncluded,
   addManual, businessMaterials, personalMaterials, materialPeriod,
   changeAnswers, changeProfile,
   annualRange,
+  businessFilings,
+  calculatePersonal,
   markFiled,
   vatPeriod,
   createBook,
@@ -567,9 +569,9 @@ export async function buildServer(): Promise<FastifyInstance> {
   app.patch("/api/filed", (request, reply) => undoable(request, reply, (ws, before) => {
     const { id, done } = parse(z.object({ id: z.enum(["vat", "vat-simple", "exempt-status", "income", "personal"]), done: z.boolean() }), request.body);
     return scoped(id === "personal" ? "personal" : "business", ({ business, personal }) => {
-      if (id !== "personal") return markFiled(business, id, done);
-      const rest = (personal.filed ?? []).filter(year => year !== personal.year);
-      personal.filed = done ? [...rest, personal.year] : rest;
+      if (id !== "personal") return markFiled(business, id, done, businessFilings(business).find(filing => filing.id === id)?.amount ?? null);
+      const { [personal.year]: _, ...rest } = personal.filed ?? {};
+      personal.filed = done ? { ...rest, [personal.year]: -calculatePersonal(personal).refund } : rest;
     })(ws, before);
   }));
   app.patch("/api/profile", (request, reply) =>

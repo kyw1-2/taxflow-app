@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Link, useLocation } from "react-router-dom";
 import clsx from "clsx";
-import { RATE_NOTICE, calculatePersonal, freelanceTaxName, incomeDue, latePersonal, personalQuestions, personalSavings, settledRefund, yearPays } from "@taxflow/tax-core";
+import { RATE_NOTICE, calculatePersonal, filedNote, freelanceTaxName, incomeDue, latePersonal, personalQuestions, personalSavings, settledRefund, yearPays } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { personalYears, won } from "../lib/format";
 import { Rolling } from "../ui/base";
@@ -76,8 +76,8 @@ export function PersonalHome() {
   // 2025년 단순경비율 신고만 파일로 넘길 수 있다. 답할 것이 남았으면 질문이 먼저다.
   const file = may && !box.shared && !result.freelanceGuess && result.simpleOk && result.year === 2025;
   // 종합소득세는 5월에 열린다. 신고했다고 적으면 남은 날과 늦은 신고 안내를 거둔다.
-  const filed = !!book.filed?.includes(book.year), late = filed ? null : latePersonal(result, today);
-  const canMark = result.ready && !filed && today >= `${book.year + 1}-05-01` && (settled ? settled.stage !== "wait" : may && (today <= incomeDue(book.year) || !!late));
+  const was = book.filed?.[book.year], filed = was !== undefined, news = filedNote(was, -result.refund, settled?.due ?? incomeDue(book.year), today), late = filed ? null : latePersonal(result, today);
+  const canMark = !!news || result.ready && !filed && today >= `${book.year + 1}-05-01` && (settled ? settled.stage !== "wait" : may && (today <= incomeDue(book.year) || !!late));
   const mark = (done: boolean) => void act("PATCH", "/api/filed", { id: "personal", done }, { undo: done ? "신고한 것으로 적었어요" : "되돌렸어요" });
   const family = questions.find(q => q.group === "family");
   const asks = questions.filter(q => !q.group || q === family).map(q => q === family
@@ -93,7 +93,7 @@ export function PersonalHome() {
             <h1><small>{pending && "확인 전 자료 제외 · "}{left !== null ? "더 돌려받을 소득세" : result.paidUnknown ? "예상 1년 소득세" : back ? "예상 환급액" : "예상 추가 납부액"}</small><b><Rolling value={left ?? (result.paidUnknown ? result.finalTax : Math.abs(result.refund))} /></b>원</h1>
             {result.paidUnknown && left === null && <p className="hero-note">월급에서 이미 뗀 세금을 빼기 전이에요. <Link className="text-link" to="/settings#withheld">뗀 세금 적기</Link></p>}
             <ReviewNotice />
-            {filed ? <p>신고했어요. 지방소득세는 따로예요. <button type="button" className="text-link" onClick={() => mark(false)}>되돌리기</button></p> : <p className="hero-due">
+            {filed ? <><p>신고했어요. 지방소득세는 따로예요. <button type="button" className="text-link" onClick={() => mark(false)}>되돌리기</button></p>{news && <p className="hero-note">{news}</p>}</> : <p className="hero-due">
               {settled ? settled.stage === "file" ? <><Left date={settled.due} today={today} /><Deadline date={settled.due} kind="settled" /></>
                 : settled.stage === "wait" ? "5월에 홈택스에서 직접 신고해요" : <Deadline date={settled.due} kind="settled" />
                 : may ? <><Left date={incomeDue(result.year)} today={today} /><Deadline date={incomeDue(result.year)} kind="income" /></> : `${result.year + 1}년 1~2월 회사 연말정산 기준`}
@@ -140,7 +140,7 @@ export function PersonalHome() {
           <><h1 className="hero-wait">소득 자료가 있어야<br />세금을 예상할 수 있어요</h1><ReviewNotice /><IncomeCorrection /></>
         )}
         <Link to="/forms" className={clsx("button big wide", (!result.ready || pending || questions.length > 0) && "weak")}>{file && result.ready && !filed ? "신고 파일 만들기" : "신고서 보기"}</Link>
-        {canMark && <button type="button" className="text-link filed" onClick={() => mark(true)}>신고했어요</button>}
+        {canMark && <button type="button" className="text-link filed" onClick={() => mark(true)}>{news ? "다시 신고했어요" : "신고했어요"}</button>}
       </section>
       <Questions key={`questions-${book.year}`} asks={asks} title="남은 질문" />
       <HomeUploads key={book.year} />
