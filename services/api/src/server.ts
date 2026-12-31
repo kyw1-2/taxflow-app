@@ -36,6 +36,7 @@ import { isIncluded,
 } from "@taxflow/tax-core";
 import { version } from "../package.json";
 import { renderExcel } from "./excel";
+import { exemptFiling, exemptInput } from "./efile-exempt";
 import { EfileError, buildEfile, efileView, forgetEfile, readEfile, saveEfileSettings } from "./efile";
 import { type FormId, FORM_FILES, renderAllForms, renderForm } from "./forms-pdf";
 import { downloadTask, HometaxError, hometaxView, keepLocked, loadHometax, receive, setHometax } from "./hometax";
@@ -333,6 +334,19 @@ export async function buildServer(): Promise<FastifyInstance> {
       throw error;
     }
   };
+  // 자료실 1282 Ⅰ.8. 암호화 전환용 원본은 서버에 남기거나 브라우저에 자동으로 넣지 않는다.
+  app.get("/api/efile-exempt", (request, reply) => efile(request, reply, async book => exemptFiling(book).view));
+  app.post("/api/efile-exempt", (request, reply) => efile(request, reply, async book => {
+    const today = todayKst();
+    const {view, file} = exemptFiling(book, parse(exemptInput, request.body), today);
+    reply.header("Cache-Control","no-store");
+    if (!file) return reply.code(422).send(view);
+    await checkFilingBook("business", book);
+    if (today !== todayKst()) throw new UserError("날짜가 바뀌었어요. 파일을 다시 만들어 주세요.",409);
+    return reply.header("Content-Type","application/octet-stream")
+      .header("Content-Disposition",'attachment; filename="' + file.filename + '"').send(file.bytes);
+  }));
+
   const efileState = async (book: Workspace["business"]) => ({ ...await efileView(book), step: uploadStep() });
   app.get("/api/efile", (request, reply) => efile(request, reply, efileState));
   // 같은 날의 파일명은 같다. 다른 탭의 요청도 창에서 선택 중인 파일을 바꾸지 못하게 한다.

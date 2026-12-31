@@ -1,0 +1,102 @@
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { businessForms, createBook, createPersonalBook, type Entry } from "../index";
+
+const today = "2027-02-10";
+const input = { ownerIdNo: "0101013" + "0".repeat(6), hometaxId: "fixture", scope: "single" };
+const dir = mkdtempSync(join(tmpdir(),"exempt-test-"));
+let app: Awaited<ReturnType<typeof import("../../../../services/api/src/server").buildServer>>;
+const url = "/api/efile-exempt";
+const post = (over = {}) => app.inject({ method:"POST", url, payload:{...input,...over} });
+beforeAll(async () => {
+  vi.stubEnv("TAXFLOW_DATA_DIR",dir);
+  vi.stubEnv("TAXFLOW_NO_AUTOSTART","1");
+  vi.stubEnv("TAXFLOW_SHARED","0");
+  vi.spyOn(Date,"now").mockReturnValue(Date.parse(today+"T00:00:00Z"));
+  app = await (await import("../../../../services/api/src/server")).buildServer();
+});
+afterAll(async () => {
+  await app?.close();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  rmSync(dir,{recursive:true,force:true});
+});
+
+function line(evidence:Entry["evidence"], total:number, direction: Entry["direction"]="sale", electronic?:boolean): Entry {
+  return {direction,evidence,total,supply:total,vat:0,electronic,id:String(total),date:"2026-10-12",merchant:"합성",account:"etc",use:"business",docIds:[],reason:"합성"};
+}
+function sample(){
+  const b=createBook(today);
+  b.period={year:2026,half:1};
+  Object.assign(b.profile,{taxpayer:"exempt",bizNo:"000-90-00001",name:"가상서점",owner:"가나",bizType:"소매업",bizItem:"도서",industryCode:"523511",openDate:"2026-03-03"});
+  b.entries=[line("card",12345),line("cash_receipt",7654),line("etc",-1),line("card",333,"purchase")];
+  return b;
+}
+function save(b=sample(),mode="business"){
+  writeFileSync(join(dir,"workspace.json"),JSON.stringify({version:2,business:b,personal:createPersonalBook(today),mode}));
+}
+it("1282 기본·수입 내역 독립 바이트 대조와 신고서 일치",async()=>{
+  const b=sample();save(b);
+  const r=await post();
+  expect(r.statusCode).toBe(200);
+  expect(r.headers["content-disposition"]).toContain("20270210C102400.01");
+  // 설명서 Ⅰ.3, Ⅱ.1. 별도 Python 표준 코덱과 손으로 센 위치만 사용한다.
+  execFileSync("python3",["-I","-B","-c",`
+import sys
+head, row, tail = sys.stdin.buffer.read().split(b"\\r\\n")
+assert len(head)==1000 and len(row)==200 and tail==b""
+assert head[:31]==b"11C1024000009000001   120260001"
+assert head[31:64]==b"fixture".ljust(20)+b"2027021000001"
+assert head[64:78]==b"0101013"+b"0"*6+b"Y"
+assert head[78:138]==b" "*60
+assert head[138:198]=="가상서점".encode("euc-kr").ljust(60)
+assert head[198:228]=="가나".encode("euc-kr").ljust(30)
+assert head[228:456]==b" "*228
+assert head[456:536]=="소매업".encode("euc-kr").ljust(30)+"도서".encode("euc-kr").ljust(50)
+assert head[536:587]==b"523511 202603032026123120260303        900020270210"
+assert head[587:647]==b"000000000019998"*2+b"0"*15+b"000000000019998"
+assert head[647:686]==b"0000000012345"+b"0"*13+b"-000000000001"
+assert head[686:761]==b"000000000000333"+b"0"*60
+assert head[761:896]==b"0"*28+b" "*20+b"0"*84+b"333"
+assert head[896:924]==b"ZZZZZZN000000000007654NNNNNN"
+assert head[924:]==b"0"*43+b"ZZZZ"+b" "*29
+assert row[:18]==b"15C102400523511 01" and row[18:98]==head[456:536]
+assert row[98:143]==head[587:632] and row[143:]==b" "*57
+`],{input:r.rawPayload});
+  const view=businessForms(b).find(f=>f.id==="exempt-status")!;
+  expect(view.result?.amount).toBe(19998);
+  expect(Number(r.rawPayload.toString("ascii",602,617))).toBe(view.result?.amount);
+});
+it("합계표는 실제 제출방법을 묻고 전자·종이 수취액을 나눈다",async()=>{
+  const b=sample();
+  b.entries.push(line("invoice",31,"sale",true),line("invoice",12,"purchase",false),line("invoice",54,"purchase",true),
+    line("tax_invoice",45,"purchase",true),line("tax_invoice",10,"purchase",false));save(b);
+  const need=await post();
+  expect(need.statusCode).toBe(422);
+  expect(need.json().missing.map((m:{key:string})=>m.key)).toEqual(["purchases","sales","taxPurchases"]);
+  const r=await post({purchases:"02",sales:"03",taxPurchases:"02"});
+  expect(r.statusCode).toBe(200);
+  const n=(a:number,b:number)=>Number(r.rawPayload.toString("ascii",a,b));
+  expect([n(602,617),n(660,673),n(686,701),n(701,716),n(716,731),n(731,746),n(746,761)]).toEqual([20029,31,454,54,12,45,10]);
+  expect(r.rawPayload.toString("ascii",896,902)).toBe("020302");
+});
+it("개인·검토표·미확인 거래와 누락값은 가짜 0을 쓰지 않는다",async()=>{
+  save(sample(),"personal");expect((await post()).statusCode).toBe(409);
+  const b=sample();b.profile.industryCode="940306";save(b);
+  expect((await post()).json().block).toContain("검토표");
+  save(); const state=(await app.inject({method:"GET",url})).json();
+  expect(state.missing.map((m:{key:string})=>m.key)).toEqual(["ownerIdNo","hometaxId","scope"]);
+  expect(JSON.stringify(state)).not.toContain(input.ownerIdNo);
+  for(const alter of ["check","long","encoding","asset","year"]){
+    const b=sample();
+    if(alter==="check") b.entries[0]!.check="확인";
+    if(alter==="long") b.profile.name="가".repeat(31);
+    if(alter==="encoding") b.profile.name="가😀";
+    if(alter==="asset") b.entries[0]!.account="asset";
+    if(alter==="year") b.period.year=2025;
+    save(b);expect((await post()).statusCode,alter).toBe(422);
+  }
+});
