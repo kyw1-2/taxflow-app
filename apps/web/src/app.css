@@ -220,6 +220,8 @@ svg { flex: none; }
 .question-main > p { color: var(--sub); }
 .question-main fieldset { margin-top: 18px; }
 .choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(7.5rem, 100%), 1fr)); gap: 8px; }
+.question .choices + .wide { margin-top: 8px; }
+.home:has(.hero .button.big:not(.weak)) .upload-bar { background: var(--accent-wash); color: var(--accent-ink); }
 .choices.many { grid-template-columns: repeat(auto-fill, minmax(min(9.375rem, 100%), 1fr)); }
 .choices .button, .counts .button { text-align: center; padding: 8px 12px; }
 .counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(4.75rem, 100%), 1fr)); gap: 8px; }

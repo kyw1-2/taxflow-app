@@ -245,7 +245,7 @@ export interface IncomeReturn {
   /** 여러 해에 나눠 넣어야 해서 이번 비용에서 뺀 장비 */
   assets: number;
   income: number;
-  deductions: { basic: number; pension: number; yellowUmbrella: number; total: number; people: number };
+  deductions: { basic: number; extra: number; extras: { elder: number; disabled: number; single: boolean; woman: boolean }; pension: number; yellowUmbrella: number; total: number; people: number };
   base: number;
   rate: number;
   /** 세율에서 빼는 누진공제 */
@@ -311,9 +311,14 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
   const { answers } = book;
   const people = 1 + (answers.dependents ?? answers.children ?? 0);
   const basic = people * BASIC_DEDUCTION;
+  // 소득세법 제51조①. 한부모와 부녀자는 겹치면 한부모만, 부녀자는 종합소득금액 3천만원까지.
+  const single = answers.single === true && people > 1;
+  const extras = { elder: Math.min(answers.elder ?? 0, people), disabled: Math.min(answers.disabled ?? 0, people),
+    single, woman: !single && answers.woman === true && income <= 30_000_000 };
+  const extra = extras.elder * 1_000_000 + extras.disabled * 2_000_000 + (single ? 1_000_000 : 0) + (extras.woman ? 500_000 : 0);
   const yellowUmbrella = Math.min(income, answers.yellowUmbrella ?? 0, yellowUmbrellaCap(income, year));
   // 소득세법 제51조의3③: 인적공제·조특법 소득공제 차감 후 남은 금액까지만 적용.
-  const pension = Math.min(answers.nationalPension ?? 0, Math.max(0, income - basic - yellowUmbrella));
+  const pension = Math.min(answers.nationalPension ?? 0, Math.max(0, income - basic - extra - yellowUmbrella));
   const review = [...gifts.review];
   if (revenue < expenseTotal) review.push("장부상 결손금은 과세소득 0원으로 계산했어요. 다른 소득과의 통산 및 이월 여부를 확인해 주세요.");
   if (assets) review.push(`고정자산 취득액 ${assets.toLocaleString("ko-KR")}원은 비용에서 뺐어요. 감가상각비를 확인해 주세요.`);
@@ -321,7 +326,7 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
     review.push("기업업무추진비는 중소기업 한도와 일반 매출 기준으로 추정했어요. 기업 구분·특수관계인 매출·적격증빙을 확인해 주세요.");
   if (yellowUmbrella && (book.profile.industryCode === "701201" || /부동산임대/.test((book.profile.bizType + book.profile.bizItem).replace(/\s/g, ""))))
     review.push("노란우산은 임대소득을 빼기 전 추정액이에요. 가입 시기와 부동산임대 소득 제외·안분을 확인해 주세요.");
-  const deductionTotal = Math.min(income, basic + pension + yellowUmbrella);
+  const deductionTotal = Math.min(income, basic + extra + pension + yellowUmbrella);
   const base = Math.max(0, income - deductionTotal);
   const { rate, minus } = bracketOf(base);
   const tax = incomeTaxOn(base);
@@ -351,7 +356,7 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
     entertainOver,
     assets,
     income,
-    deductions: { basic, pension, yellowUmbrella, total: deductionTotal, people },
+    deductions: { basic, extra, extras, pension, yellowUmbrella, total: deductionTotal, people },
     base,
     rate,
     minus,

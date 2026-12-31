@@ -380,6 +380,7 @@ export function businessForms(book: Book): FormView[] {
     lines: keep([
       { no: "19", label: "종합소득금액", amount: income.income, strong: true },
       { no: "", label: `기본공제 ${deductions.people}명`, amount: deductions.basic },
+      { no: "", label: "추가공제(70세 이상·장애인·부녀자·한부모)", amount: deductions.extra },
       { no: "", label: "국민연금", amount: deductions.pension },
       { no: "", label: "노란우산", amount: deductions.yellowUmbrella },
       { no: "20", label: "소득공제 합계", amount: deductions.total },

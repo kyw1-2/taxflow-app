@@ -1438,3 +1438,77 @@ export async function incomeFile({ page, base, state, seed, look }) {
     if (chromePath === undefined) delete process.env.TAXFLOW_CHROME_PATH; else process.env.TAXFLOW_CHROME_PATH = chromePath;
   }
 }
+
+/** 연도·업종·날짜처럼 앱이 알 수 있는 것은 사용자가 다시 고르지 않는다. */
+export async function smooth({ page, base, state, seed, today, api, look }) {
+  const { createPersonalBook } = await import("@taxflow/tax-core");
+  const now = Number(today.slice(0, 4)), before = now - 3;
+  state.mode = "personal";
+  state.personal = createPersonalBook(today);
+  await seed();
+  await page.goto(base);
+  const year = page.getByLabel("소득 연도");
+  assert.notEqual(await year.inputValue(), String(before));
+  const card = `카드이용내역\n이용일,가맹점,이용금액,승인번호\n${before}-05-02,마트,5000,666666\n`;
+  await page.getByTestId("file-input").setInputFiles({ name: "카드.csv", mimeType: "text/csv", buffer: Buffer.from(card) });
+  await page.getByText(`소득 연도를 ${before}년으로 맞췄어요`).waitFor();
+  assert.equal(await year.inputValue(), String(before));
+  // 직접 고른 연도는 다시 옮기지 않는다.
+  await year.selectOption(String(now));
+  await page.waitForFunction(value => document.querySelector("select.year")?.value === value, String(now));
+  await page.getByTestId("file-input").setInputFiles({ name: "카드2.csv", mimeType: "text/csv", buffer: Buffer.from(card.replace("666666", "777777")) });
+  await page.locator(".report .good").waitFor();
+  assert.equal((await api("/api/state")).personal.year, now);
+
+  state.personal = createPersonalBook(today);
+  state.personal.year = 2025;
+  state.personal.pays.push({ id: "f", docIds: [], kind: "freelance", date: "2025-07-01", payer: "합성미디어", gross: 20_000_000, tax: 600_000, pension: 0, health: 0, employment: 0 });
+  await seed();
+  await page.goto(base);
+  await page.getByRole("heading", { name: "어떤 일을 하세요?" }).waitFor();
+  await page.getByRole("button", { name: "9개 더 보기" }).click();
+  await look("jobs");
+  await page.getByRole("button", { name: "보험설계사" }).click();
+  await page.getByText(/3,600만원 이상/).waitFor();
+  Object.assign(state.personal.answers, { job: "freelancer", freelanceCode: "940906", bigFreelance: false, spouse: false, olderChildren: 0,
+    youngerChildren: 0, parents: 0, siblings: 0, elder: 0, disabled: 0, woman: false, married: false });
+  await seed();
+  await page.goto(base);
+  const next = page.getByRole("link", { name: "신고 파일 만들기" });
+  assert.doesNotMatch(await next.getAttribute("class"), /weak/);
+  await look("personal-next");
+  await next.click();
+  await page.getByRole("heading", { name: "알아 두세요" }).waitFor();
+  await look("personal-notes");
+
+  state.mode = "business";
+  const rows = state.business.entries.filter(e => e.direction === "purchase" && !e.check && !e.gift).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 2);
+  for (const row of rows) Object.assign(row, { merchant: "합성 문구", merchantNo: "", edited: false, account: "supplies", use: "business" });
+  await seed();
+  await page.goto(`${base}/files`);
+  const months = page.getByLabel("볼 달");
+  const pick = await months.locator("option").nth(1).textContent();
+  await months.selectOption({ label: pick });
+  assert.deepEqual(await page.locator(".month h2").allTextContents(), [pick]);
+  await look("months");
+  await months.selectOption("");
+  await page.locator(".rows").getByText("합성 문구").first().click();
+  await page.getByRole("dialog").getByRole("button", { name: "개인용" }).click();
+  await page.getByText("같은 거래처 1건도 똑같이 바꿨어요").waitFor();
+  await page.keyboard.press("Escape");
+
+  await page.getByText("거래 직접 적기").click();
+  const date = page.locator("dialog [name=date]");
+  await page.getByRole("button", { name: "다음 날" }).click();
+  assert.equal(await date.inputValue(), today);
+  await page.getByRole("button", { name: "하루 전" }).click();
+  await page.locator("[name=total]:focus").fill("31000");
+  await look("day-step");
+  await page.keyboard.press("Enter");
+  await page.getByText(/총 1건/).waitFor();
+  const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+  assert.equal(await date.inputValue(), yesterday);
+  assert.ok((await api("/api/state")).business.entries.some(e => e.manual && e.total === 31_000 && e.date === yesterday));
+  await page.goto(`${base}/settings`);
+  await look("settings-money");
+}

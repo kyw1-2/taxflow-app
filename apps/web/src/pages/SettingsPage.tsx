@@ -23,8 +23,8 @@ const MONEY: { key: keyof Answers; label: string }[] = [
 ];
 const COUNT: [string, string][] = Array.from({ length: 21 }, (_, n) => [String(n), `${n}명`]);
 
-function Count({ label, value, onChange }: { label: string; value: number | null; onChange: (value: number) => void }) {
-  return <Choice label={label} value={value === null ? null : String(value)} options={COUNT} onChange={v => onChange(Number(v))} />;
+function Count({ id, label, value, onChange }: { id?: string; label: string; value: number | null; onChange: (value: number) => void }) {
+  return <Choice id={id} label={label} value={value === null ? null : String(value)} options={COUNT} onChange={v => onChange(Number(v))} />;
 }
 function Choice({ id, label, value, options, onChange, wide }: { id?: string; wide?: boolean; label: string; value: string | null; options: [string, string][]; onChange: (value: string) => void }) {
   const selected = options.find(([key]) => key === value)?.[1];
@@ -82,6 +82,10 @@ function BusinessSettings() {
         <div className="grid" key={periodLabel(period)}>
           <Count label="부양가족 수(나 빼고)" value={answers.dependents} onChange={(dependents) => answer({ dependents })} />
           <Count label={`${childCutoff(period.year)}년까지 태어난 기본공제 대상 자녀`} value={answers.children} onChange={(children) => answer({ children })} />
+          <Count id="elder" label="나와 공제받는 가족 중 70세 이상" value={answers.elder ?? null} onChange={(elder) => answer({ elder })} />
+          <Count label="나와 공제받는 가족 중 장애인 · 중증환자" value={answers.disabled ?? null} onChange={(disabled) => answer({ disabled })} />
+          <Choice label="배우자 없이 자녀 양육" value={answers.single == null ? null : String(answers.single)} options={YES} onChange={(value) => answer({ single: value === "true" })} />
+          <Choice label="배우자가 있는 여성 · 가족을 부양하는 여성 세대주" value={answers.woman == null ? null : String(answers.woman)} options={YES} onChange={(value) => answer({ woman: value === "true" })} />
           {MONEY.filter(({ key }) => general || key !== "vatPrepaid").map(({ key, label }) => <Field key={key} id={key} label={label} money value={answers[key] === null ? "" : comma(answers[key] as number)} onSave={(value) => act("PATCH", "/api/answers", { [key]: toNumber(value) })} />)}
           <Choice label="직접 전자신고 예정" value={String(answers.selfFiling !== false)} options={YES} onChange={(value) => answer({ selfFiling: value === "true" })} />
           {profile.taxpayer !== "exempt" && <Choice id="consumerFacing" label="카드 공제 대상 업종·직전 연도 공급가액 10억원 이하" value={answers.consumerFacing === null ? null : String(answers.consumerFacing)} options={YES} onChange={(value) => answer({ consumerFacing: value === "true" })} />}

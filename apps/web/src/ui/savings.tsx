@@ -50,6 +50,7 @@ function ActionArea({ saving, box }: { saving: Saving; box: Box }) {
   if (action.type === "entries") return <button type="button" className="button" onClick={() => navigate(`/files?show=${action.filter}`)}>해당 거래 보기</button>;
   if (action.type !== "answer") return null;
 
+  if (action.key === "extra") return <button type="button" className="button" onClick={() => navigate("/settings#elder")}>해당하는 것 고르기</button>;
   if (action.key.startsWith("item:")) {
     const category = action.key.slice(5) as DeductCategory;
     const now = box.personal.items.find((item) => item.source === "manual" && item.date.startsWith(String(box.personal.year)) && item.category === category)?.amount;
@@ -91,7 +92,7 @@ const NEXT = { answer: "금액을 적으면 계산돼요", upload: "자료를 �
 export function savingHint(saving: Saving, today: string) {
   const { action, amount, deadline, state } = saving;
   const left = deadline && state !== "done" ? Math.round((Date.parse(deadline) - Date.parse(today)) / 86_400_000) : null;
-  const count = action.type === "answer" && ["children", "dependents", "parents"].includes(action.key);
+  const count = action.type === "answer" && ["children", "dependents", "parents", "extra"].includes(action.key);
   return <span className="saving-hint">
     {amount ? <b>{state === "done" ? won(amount) : about(amount)}</b> : <span>{count ? "인원을 고르면 계산돼요" : NEXT[action.type]}</span>}
     {left !== null && left >= 0 && left <= 31 && <span className="badge red">{dday(left)}</span>}

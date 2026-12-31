@@ -185,3 +185,17 @@ describe("신고서", () => {
     expect(businessForms(simple).some((form) => form.id === "vat")).toBe(false);
   });
 });
+
+it("사업자 소득세도 경로·장애인·한부모·부녀자 추가공제를 받는다", () => {
+  const book = createDemoBook("2026-12-31");
+  book.answers = { ...book.answers, dependents: 2, children: 0 };
+  const extra = (patch: Partial<typeof book.answers>) => calculateIncome({ ...book, answers: { ...book.answers, ...patch } });
+  const none = extra({});
+  const all = extra({ elder: 1, disabled: 9, single: true, woman: true });
+  // 100만 + 200만 × 3명(나와 가족 둘) + 한부모 100만. 부녀자는 겹쳐서 빠진다.
+  expect(all.deductions).toMatchObject({ extra: 8_000_000, extras: { disabled: 3, single: true, woman: false } });
+  expect(all.base).toBe(none.base - 8_000_000);
+  expect(extra({ single: true, dependents: 0 }).deductions.extra).toBe(0);
+  expect(none.income).toBeGreaterThan(30_000_000);
+  expect(extra({ woman: true }).deductions.extra).toBe(0);
+});

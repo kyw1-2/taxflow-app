@@ -29,7 +29,7 @@ const DEDUCT: [RegExp, Look][] = [
 export const deductLook = (category: DeductCategory): Look => DEDUCT.find(([name]) => name.test(category))?.[1] ?? [CreditCard, "blue"];
 
 const SAVING: Record<string, Look> = {
-  pension: [PiggyBank, "green"], "yellow-umbrella": [Umbrella, "orange"], children: [Baby, "orange"], dependents: [Users, "teal"], parents: [Users, "teal"],
+  pension: [PiggyBank, "green"], "yellow-umbrella": [Umbrella, "orange"], children: [Baby, "orange"], dependents: [Users, "teal"], "family-extra": [Users, "teal"], parents: [Users, "teal"],
   review: [Search, "blue"], "cash-receipt-switch": [Receipt, "green"], "simple-receipt": [Receipt, "purple"], "health-insurance": [HeartPulse, "red"],
   "national-pension": [ShieldCheck, "blue"], startup: [Sprout, "green"], bookkeeping: [BookOpen, "purple"], depreciation: [Monitor, "purple"], efile: [Monitor, "blue"],
   glasses: [Glasses, "teal"], housing: [House, "purple"], rent: [House, "purple"], hometown: [Gift, "red"], "small-business": [Store, "teal"], "small-company": [BriefcaseBusiness, "teal"],

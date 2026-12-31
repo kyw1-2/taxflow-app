@@ -338,6 +338,19 @@ export function buildSavings(book: Book, today: string): Saving[] {
       });
     }
 
+    if ([answers.elder, answers.disabled, answers.single, answers.woman].every(value => value == null)) {
+      list.push({
+        id: "family-extra",
+        title: "경로·장애인·한부모 추가 공제",
+        why: "나와 공제받는 가족 중 70세 이상은 100만원, 장애인·중증환자는 200만원을 더 빼 줘요. 한부모는 100만원, 부녀자는 50만원이에요.",
+        amount: null,
+        state: "check",
+        action: { type: "answer", key: "extra" },
+        steps: ["암처럼 늘 치료가 필요한 중증환자도 병원에서 장애인증명서를 받으면 돼요.", "부녀자 공제는 종합소득금액이 3천만원 이하일 때만 돼요. 한부모와 겹치면 한부모만 받아요."],
+        basis: [basis(INCOME, "제51조")],
+      });
+    }
+
     list.push(...reductions(book, income.tax, income.finalTax, year));
 
     list.push({

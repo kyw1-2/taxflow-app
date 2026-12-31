@@ -550,7 +550,15 @@ async function income(book: Book, { add }: Draft): Promise<void> {
     three.text(268, 315, r.deductions.people - 1, { align: "center" });
     three.money(440, 315, (r.deductions.people - 1) * 1_500_000);
   }
-  three.money(440, 517, r.deductions.basic);
+  const { extras } = r.deductions;
+  for (const [y, n, each] of [[353, extras.elder, 1_000_000], [391, extras.disabled, 2_000_000]] as const) {
+    if (!n) continue;
+    three.text(268, y, n, { align: "center" });
+    three.money(440, y, n * each);
+  }
+  if (extras.woman) three.money(440, 429, 500_000);
+  if (extras.single) three.money(440, 470, 1_000_000);
+  three.money(440, 517, r.deductions.basic + r.deductions.extra);
   three.money(802, 218, r.deductions.pension);
   if (r.deductions.yellowUmbrella) {
     three.text(52, 894, "제86조의3(소기업·소상공인 공제부금)");

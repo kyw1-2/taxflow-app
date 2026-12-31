@@ -170,6 +170,11 @@ export interface Answers {
   selfFiling?: boolean;
   children: number | null;
   dependents: number | null;
+  /** 소득세법 제51조 추가공제. 나를 포함한 기본공제 대상 중 70세 이상·장애인 수 */
+  elder?: number | null;
+  disabled?: number | null;
+  single?: boolean | null;
+  woman?: boolean | null;
   pensionSavings: number | null;
   retirementPension: number | null;
   yellowUmbrella: number | null;
