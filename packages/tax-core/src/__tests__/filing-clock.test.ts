@@ -97,3 +97,24 @@ it("5월 31일 일요일은 다음 날까지 정기, 그 뒤에는 정기 파일
   const late=await make("efile-income",{send:false});
   expect(late.json().made?.filename).toBe("20260602.C110700.04");
 });
+
+it("한국 자정부터 새해 현금 매출을 받고 백업과 세무 자료 이름을 바꾼다",async()=>{
+  const ws=fixture();
+  save(ws);
+  const enter=()=>make("entries",{direction:"sale",date:"2027-01-01",total:11000,evidence:"etc"});
+  const checkDate=async(expected:string)=>{
+    for(const path of ["backup.zip","bundle.zip"]){
+      const r=await get(path);
+      expect(r.statusCode,path).toBe(200);
+      expect(decodeURIComponent(String(r.headers["content-disposition"]))).toContain(expected+".zip");
+    }
+  };
+  clock("2026-12-31T14:59:59.999");
+  expect((await enter()).statusCode).toBe(400);
+  await checkDate("2026-12-31");
+  clock("2026-12-31T15:00:00.000");
+  const saved=await enter();
+  expect(saved.statusCode).toBe(200);
+  expect(saved.json().business.entries[0].date).toBe("2027-01-01");
+  await checkDate("2027-01-01");
+},15000);
