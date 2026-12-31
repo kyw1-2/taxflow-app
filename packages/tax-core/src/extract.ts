@@ -63,6 +63,8 @@ export type BundleCategory =
   | "culture"
   | "medical"
   | "medicalRefund"
+  | "glasses"
+  | "postnatal"
   | "insurance"
   | "insuranceDisabled"
   | "leaseLoan"
@@ -321,7 +323,7 @@ function afterLabel(lines: string[], label: RegExp, stop?: RegExp): string {
 
 export function detectType(text: string): DocType {
   const t = compact(text);
-  if (/소득[·ㆍ・･.]?세액공제증명서류|소득공제증명서류|연말정산간소화/.test(t)) return "year_end_bundle";
+  if (/소득(?:[·ㆍ・･.]?세액|\(세액\))공제증명서류|소득공제증명서류|연말정산간소화/.test(t)) return "year_end_bundle";
   if (/근로소득원천징수영수증/.test(t)) return "wage_statement";
   if (/사업소득원천징수영수증|거주자의사업소득|사업소득지급명세서/.test(t)) return "freelance_statement";
   if (/진료비.{0,8}(영수증|계산서)|약제비.{0,8}(영수증|계산서)|요양기관/.test(t)) return "medical_receipt";
@@ -596,40 +598,98 @@ const BUNDLE_ROWS: Partial<Record<BundleCategory, [RegExp, BundleCategory][]>> =
   donation: [[/정치자금/, "political"], [/고향사랑/, "hometown"], [/기부금|종교|법정|지정|특례|일반/, "donation"]],
 };
 
-/** 줄마다 종류를 읽어 나눈다. 줄 금액을 더해 쪽 합계와 1원까지 맞을 때만 믿는다. */
+/** 줄 끝에 나란히 선 금액 칸들 */
+const tailMoney = (line: string) => (line.match(/(?:(?:^|\s)(?:\d{1,3}(?:,\d{3})+|\d{1,3}))+\s*$/)?.[0].trim().split(/\s+/) ?? []).map(text => Number(text.replace(/,/g, "")));
+
+/** 줄마다 종류를 읽어 나눈다. 줄 금액을 더해 합계와 1원까지 맞을 때만 믿는다. 보험은 종류와 금액이 다른 줄에 있기도 하다. */
 function bundleRows(lines: string[], category: BundleCategory, total: number): [BundleCategory, number][] | null {
   const kinds = BUNDLE_ROWS[category];
   if (!kinds) return null;
-  const rows = lines.flatMap(line => {
-    const packed = compact(line), values = amountsIn(line);
-    const kind = kinds.find(([pattern]) => pattern.test(packed))?.[1];
-    return kind && values.length && !bundleTotal.test(packed) ? [{ kind, values }] : [];
-  });
-  for (const at of [-1, 0]) {
-    const picked = rows.map(({ kind, values }): [BundleCategory, number] => [kind, values.at(at)!]);
-    if (picked.length && picked.every(([, value]) => value >= 0) && picked.reduce((sum, [, value]) => sum + value, 0) === total) return picked;
+  const rows: { kind?: BundleCategory; values: number[] }[] = [];
+  let above: BundleCategory | undefined;
+  for (const line of lines) {
+    const packed = compact(line);
+    if (/^[■[［]/.test(packed) || bundleTotal.test(packed)) continue;
+    const values = tailMoney(line), kind = kinds.find(([pattern]) => pattern.test(packed))?.[1] ?? above;
+    above = values.length ? undefined : kind;
+    if (values.length) rows.push({ kind, values });
+  }
+  // 기부금은 끝에 공제대상 금액과 기부장려금이 더 있다. 모든 줄에서 같은 칸을 본다.
+  for (const at of [-1, -2, -3]) {
+    const picked = rows.flatMap(({ kind, values }): [BundleCategory, number][] => kind && values.at(at) !== undefined ? [[kind, values.at(at)!]] : []);
+    if (picked.length && picked.reduce((sum, [, value]) => sum + value, 0) === total) return picked;
   }
   return null;
 }
 
+const personTotal = /^인별합계금액/;
+
+/** 그 쪽(한 사람)의 합계. 없으면 null, 숫자를 믿을 수 없으면 NaN */
+function pageTotal(lines: string[]): number | null {
+  const own = lines.filter(line => personTotal.test(compact(line)));
+  if (own.length === 1) {
+    // 기부금 합계 = 공제대상 + 기부장려금 신청금액
+    const [whole, deductible, given, ...more] = tailMoney(own[0]!);
+    if (given !== undefined && !more.length && whole === deductible! + given) return deductible!;
+  }
+  if (suspectField(own.length ? own : lines, bundleTotal)) return NaN;
+  return labelled(lines, own.length ? personTotal : bundleTotal);
+}
+
+const CARD_KINDS: [RegExp, "general" | "market" | "transit" | "culture"][] =
+  [[/^일반/, "general"], [/^전통시장/, "market"], [/^대중교통/, "transit"], [/^(?:문화체육|도서|공연)/, "culture"]];
+
+/** 카드 쪽의 종류별 금액. 집계표(머리글 아래 금액 줄, 빈칸은 -)나 카드사별 줄에서 읽고, 합계와 맞을 때만 믿는다. */
+function cardParts(lines: string[], total: number | null) {
+  const sum = (parts: [string, number][]) => {
+    const out = { general: 0, market: 0, transit: 0, culture: 0 };
+    for (const [kind, value] of parts) out[kind as keyof typeof out] += value;
+    return { ...out, whole: parts.reduce((acc, [, value]) => acc + value, 0) };
+  };
+  const at = lines.findIndex(line => /^일반전통시장대중교통.*합계/.test(compact(line)));
+  if (at >= 0) {
+    const heads = compact(lines[at]!).match(/일반|전통시장|대중교통|도서[^합]*|문화체육[^합]*|합계/g) ?? [];
+    const cells = (lines[at + 1] ?? "").trim().split(/\s+/).map(text => /^[-–]$/.test(text) ? 0 : /^(?:\d{1,3}(?:,\d{3})+|\d{1,3})$/.test(text) ? Number(text.replace(/,/g, "")) : NaN);
+    const parts = sum(heads.slice(0, -1).map((head, i) => [CARD_KINDS.find(([pattern]) => pattern.test(head))![1], cells[i]!]));
+    if (cells.length === heads.length && parts.whole === cells.at(-1) && (total === null || total === parts.whole)) return parts;
+  }
+  const rows = sum(lines.flatMap((line): [string, number][] => {
+    const [, head, money] = line.match(/(?:^|\s)(일반|전통시장|대중교통|(?:도서|문화체육)\S*(?:\s\S*공연\S*)?)(?:\s*거래)?\s+(\d{1,3}(?:,\d{3})+|\d{1,3})$/) ?? [];
+    return head ? [[CARD_KINDS.find(([pattern]) => pattern.test(head))![1], Number(money!.replace(/,/g, ""))]] : [];
+  }));
+  return total !== null && rows.whole === total ? rows : null;
+}
+
 /**
- * 연말정산 간소화 PDF: 쪽마다 [의료비], [신용카드] 같은 제목과 인별합계금액이 있다.
+ * 연말정산 간소화 PDF: 쪽마다 [의료비], [신용카드] 같은 제목이 있고, 한 사람의 마지막 쪽에 인별합계금액이 있다.
  * 카드 쪽은 일반·전통시장·대중교통·문화체육이 한 표에 같이 나온다.
  */
 export function extractBundle(pages: string[][]): BundleItem[] {
   const sums = new Map<BundleCategory, number>();
   const add = (category: BundleCategory, amount: number) =>
     sums.set(category, (sums.get(category) ?? 0) + amount);
+  // 줄이 많으면 여러 쪽으로 이어지고 합계는 마지막 쪽에만 있다.
+  let held: { title: string; lines: string[] } | null = null;
   for (const page of pages) {
-    const title = compact(page.slice(0, 8).join(" "));
-    const bracket = title.match(/[[［]([^\]］]+)[\]］]/)?.[1] ?? title;
+    const heading = compact(page.slice(0, 8).join(" "));
+    const own = heading.match(/[[［]([^\]］]+)[\]］]/)?.[1];
+    const bracket: string = own ?? (held ? held.title : heading);
     const category = BUNDLE_LABELS.find(([pattern]) => pattern.test(bracket))?.[1];
+    if (held && held.title !== bracket) return [];
     if (!category) continue;
     const isPay = category === "card" || category === "debit" || category === "cash";
-    const lines = page.map(tidyLine);
-    if (suspectField(lines, bundleTotal)) return [];
+    const lines: string[] = [...(held?.lines ?? []), ...page.map(tidyLine)];
+    held = null;
+    const amount = pageTotal(lines);
+    if (Number.isNaN(amount)) return [];
+    const parts = isPay ? cardParts(lines, amount) : null;
+    if (parts) {
+      add(category, parts.general); add("market", parts.market); add("transit", parts.transit); add("culture", parts.culture);
+      continue;
+    }
+    if (amount === null) { held = { title: bracket, lines }; continue; }
     if (isPay) {
-      let parts = 0;
+      let known = 0;
       for (const label of [/^일반/, /^전통시장/, /^대중교통/, /^(문화체육|도서|공연)/]) {
         if (suspectField(lines, label)) return [];
       }
@@ -638,22 +698,31 @@ export function extractBundle(pages: string[][]): BundleItem[] {
         const values = amountsIn(line);
         const value = values[values.length - 1];
         if (!value || value < 0) continue;
-        if (/^전통시장/.test(packed)) { add("market", value); parts += value; }
-        else if (/^대중교통/.test(packed)) { add("transit", value); parts += value; }
-        else if (/^(문화체육|도서|공연)/.test(packed)) { add("culture", value); parts += value; }
+        if (/^전통시장/.test(packed)) { add("market", value); known += value; }
+        else if (/^대중교통/.test(packed)) { add("transit", value); known += value; }
+        else if (/^(문화체육|도서|공연)/.test(packed)) { add("culture", value); known += value; }
       }
       const general = lines.find((line) => /^일반/.test(compact(line)) && amountsIn(line).length > 0);
-      const whole = labelled(lines, bundleTotal);
-      if (whole === null || parts > whole) return [];
-      const generalValue = general ? amountsIn(general).at(-1)! : Math.max(0, whole - parts);
-      if (generalValue < 0 || generalValue + parts !== whole) return [];
+      if (known > amount) return [];
+      const generalValue = general ? amountsIn(general).at(-1)! : Math.max(0, amount - known);
+      if (generalValue < 0 || generalValue + known !== amount) return [];
       add(category, generalValue);
       continue;
     }
-    const amount = labelled(lines, bundleTotal);
-    if (amount === null || amount < 0) return [];
+    if (amount < 0) return [];
+    if (category === "medical") {
+      // 의료비 쪽은 의료비, 안경구입비, 산후조리원, 전체 순서로 합계가 네 줄이다.
+      const part = (label: RegExp) => suspectField(lines, label) ? NaN : labelled(lines, label) ?? 0;
+      const glasses = part(/^안경(?:구입비)?인별합계금액/), postnatal = part(/^산후조리원인별합계금액/);
+      if (!(glasses >= 0 && postnatal >= 0 && glasses + postnatal <= amount)) return [];
+      add("medical", amount - glasses - postnatal);
+      add("glasses", Math.min(glasses, 500_000)); // 한 사람에 50만원까지 (시행령 제118조의5①). 쪽마다 한 사람이다.
+      add("postnatal", postnatal);
+      continue;
+    }
     for (const [kind, value] of bundleRows(lines, category, amount) ?? [[category, amount] as const]) add(kind, value);
   }
+  if (held) return [];
   return [...sums].filter(([, amount]) => amount > 0).map(([category, amount]) => ({ category, amount }));
 }
 

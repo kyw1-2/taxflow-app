@@ -466,6 +466,8 @@ const BUNDLE_MAP: Record<BundleCategory, Pick<DeductItem, "category" | "pay">> =
   culture: { category: "culture", pay: "card" },
   medical: { category: "medicalSelf", pay: null },
   medicalRefund: { category: "medicalRefund", pay: null },
+  glasses: { category: "glasses", pay: null },
+  postnatal: { category: "postnatal", pay: null },
   insurance: { category: "insurance", pay: null },
   insuranceDisabled: { category: "insuranceDisabled", pay: null },
   leaseLoan: { category: "leaseLoan", pay: null },
