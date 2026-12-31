@@ -85,6 +85,8 @@ export interface VatReturn {
   payable: number;
   /** 아직 넣지 못한 공제가 있어 신고 파일을 만들면 안 된다. */
   held: boolean;
+  /** 같은 해 상반기에 이미 받은 전자세금계산서 발급 공제 */
+  eInvoiceUsed: number;
   outputVat: number;
   inputVat: number;
   /** 의제매입세액 계산 내역. 받을 수 없거나 정할 수 없으면 null */
@@ -163,6 +165,27 @@ function issueCredit(book: Book, slips: Entry[], limit: number, review: string[]
   if (credit && unseen) conditions.push(`${year}년 상반기 신고 때 카드 매출 공제를 ${Math.floor((cap - credit) / 10_000).toLocaleString("ko-KR")}만원 넘게 받았다면 넘은 만큼 줄어요.`);
   if (credit && conditions.length) notes.push(conditions.join(" "));
   return only(credit, issued);
+}
+
+/**
+ * 전자세금계산서 발급 세액공제. 발급한 다음 날까지 전송한 한 장에 200원, 한 해 100만원까지 (부가가치세법 제47조, 시행령 제89조).
+ * 홈택스 목록에서 발급일과 전송일을 모두 읽은 것만 센다.
+ */
+function eInvoiceCredit(book: Book, sales: Entry[], limit: number, notes: string[]) {
+  const { year, half } = book.period;
+  const none = { line: only(0), used: 0 };
+  if (book.profile.taxpayer !== "general") return none;
+  const nextDay = (date: string) => filingDay(new Date(Date.parse(date) + 86_400_000).toISOString().slice(0, 10));
+  const { count } = sum(sales.filter(e => e.evidence === "tax_invoice" && e.electronic && e.issuedOn && e.sentOn
+    && e.issuedOn <= "2027-12-31" && e.sentOn <= nextDay(e.issuedOn)));
+  if (!count || limit <= 0) return none;
+  const prior = sum(book.entries.filter(e => e.direction === "sale" && e.date.startsWith(`${year - 1}-`) && !isIncluded(e))).supply;
+  if (prior >= 300_000_000) return none;
+  const used = half === 2 ? calculateVat(book, { year, half: 1 }).lines["58"]!.vat : 0;
+  const credit = Math.max(0, Math.min(count * 200, 1_000_000 - used, limit));
+  if (credit) notes.push(`전자세금계산서 ${count}장의 발급 공제 ${credit.toLocaleString("ko-KR")}원을 넣었어요.`
+    + (book.profile.openDate.startsWith(`${year}-`) ? "" : ` ${year - 1}년 매출이 면세를 더해 3억원 이상이면 받을 수 없어요.`));
+  return { line: { supply: 0, vat: credit, count }, used };
 }
 
 /**
@@ -261,9 +284,11 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
       efile = vatFilingCredit(period.year, filingDate);
     }
   }
-  const line19 = only(efile);
+  const line57 = only(efile);
   const line20 = mixed ? only(0) : issueCredit(book, taxableSlips, net - efile, review, notes);
-  const line21 = only(efile + line20.vat);
+  const { line: line58, used: eInvoiceUsed } = eInvoiceCredit(book, sales, net - efile - line20.vat, notes);
+  const line19 = only(efile + line58.vat);
+  const line21 = only(line19.vat + line20.vat);
   const line24 = only(book.answers.vatPrepaid ?? 0);
   const fines = book.profile.taxpayer === "general" ? lateInvoices(book, [...sales.filter(e => e.evidence === "tax_invoice"), ...invoices], due) : { issued: only(0), received: only(0) };
   const line29 = only(fines.issued.vat + fines.received.vat);
@@ -278,12 +303,13 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
     notes,
     held: held || review.some(reason => reason.startsWith(creditHeld)),
     gifts,
+    eInvoiceUsed,
     lines: {
       "1": line1, "3": line3, "4": line4, "5": line5, "9": line9,
       "10": line10, "12": line12, "15": line15, "16": line16, "17": line17, "18": line18,
       "net": only(net),
       "19": line19, "20": line20, "21": line21, "24": line24, "29": line29, "30": only(payable),
-      "44": line44, "45": line45, "46": line46, "52": line15, "53": line17, "56": line17, "57": line19, "63": line19, "65": fines.issued, "66": fines.received, "84": line29,
+      "44": line44, "45": line45, "46": line46, "52": line15, "53": line17, "56": line17, "57": line57, "58": line58, "63": line19, "65": fines.issued, "66": fines.received, "84": line29,
     },
     payable,
     outputVat: line9.vat,

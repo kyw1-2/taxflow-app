@@ -95,7 +95,7 @@ it("고정 씨앗 사업자 1000건 · 순서, 반기, 환급, 절세, 신고서
     assert(income.finalTax >= 0 && income.payable >= -income.prepaid, msg);
     assert.equal(income.tax-income.credits.total, income.finalTax, msg);
     assert.equal(income.payable, income.finalTax-income.prepaid, msg);
-    assert.equal(vat.payable, vat.outputVat-vat.inputVat-vat.lines["21"]!.vat-vat.lines["24"]!.vat, msg);
+    assert.equal(vat.payable, vat.outputVat-vat.inputVat-vat.lines["21"]!.vat-vat.lines["24"]!.vat+vat.lines["29"]!.vat, msg);
     assert(-vat.payable <= vat.inputVat + vat.lines["24"]!.vat + vat.lines["19"]!.vat, msg);
     const forms = businessForms(book);
     const annual = forms.find(x => x.id === "income")!;

@@ -345,6 +345,7 @@ async function vat(book: Book, { add }: Draft): Promise<void> {
     two.money(908, y, lines[no]!.vat);
   }
   two.money(908, 678, lines["57"]!.vat);
+  two.money(908, 699, lines["58"]!.vat);
   two.money(908, 787, lines["63"]!.vat);
   for (const [no, y] of [["65", 849], ["66", 867], ["84", 1197]] as const) {
     if (no !== "84") two.money(681, y, lines[no]!.vat && lines[no]!.supply);

@@ -258,7 +258,8 @@ export function efileInput(book: Book, settings: Settings, today: string) {
         ...some("electronic", exempt.electronic, () => exemptSum(exempt.electronic)),
         ...some("paper", exempt.paper, () => exempt.paper.map(party => ({ business_no: digits(party.no), name: fit(party.name, 40) || "거래처", count: party.count, amount: party.supply }))),
       } })),
-      credits: { ...(lines["57"]!.vat ? { efiling: true } : {}), ...(lines["20"]!.vat ? { card_sales: lines["20"]!.vat } : {}) },
+      credits: { ...(lines["57"]!.vat ? { efiling: true } : {}), ...(lines["20"]!.vat ? { card_sales: lines["20"]!.vat } : {}),
+        ...(lines["58"]!.vat ? { e_invoice: { count: lines["58"]!.count, credit: lines["58"]!.vat, already_used: vat.eInvoiceUsed, limit: 1_000_000, small_business: true } } : {}) },
       ...(lines["24"]!.vat ? { prepaid: { preliminary_notice: lines["24"]!.vat } } : {}),
       ...(lines["29"]!.vat ? { penalties: { items: ([["B3100", lines["65"]!], ["B3200", lines["66"]!]] as const).filter(([, line]) => line.vat)
         .map(([code, line]) => ({ code, base: line.supply, amount: line.vat })) } } : {}),

@@ -354,6 +354,26 @@ it("늦게 발급하거나 받은 세금계산서의 가산세를 신고서와 �
   expect(rows.filter(row => row.record === "VAT.13").map(({ fields }) => [fields["가산세코드"], Number(fields["가산세액"])])).toEqual([["B3100", 5_000], ["B3200", 5_001]]);
 });
 
+it("제때 전송한 전자세금계산서에 한 장 200원씩, 상반기에 받은 것까지 한 해 100만원만 공제한다", async () => {
+  const sent = { issuedOn: "2026-11-27", sentOn: "2026-11-30", direction: "sale", account: "sales" } as const; // 28일은 토요일이다.
+  const book = demo(next => {
+    for (let i = 0; i < 3; i++) buy(next, sent);
+    buy(next, { ...sent, sentOn: "2026-12-01" });
+    buy(next, { ...sent, sentOn: undefined });
+  });
+  const vat = calculateVat(book);
+  expect([vat.lines["57"]!.vat, vat.lines["58"]!.vat, vat.lines["19"]!.vat]).toEqual([5_000, 600, 5_600]);
+  const made = await build(book), rows = read(made.path);
+  expect(made.payable).toBe(vat.payable);
+  expect(rows.find(row => row.record === "I103100.17")!.fields).toMatchObject({ 직전기3억미만개인사업자여부: "Y" });
+  const many = (date: string, count: number) => Array.from({ length: count }, (_, i): Entry => ({ ...book.entries.at(-3)!, id: `${date}${i}`, date }));
+  book.entries.push(...many("2026-05-10", 3_000), ...many("2026-11-10", 3_000));
+  expect(calculateVat(book, { year: 2026, half: 1 }).lines["58"]!.vat).toBe(600_000);
+  expect([calculateVat(book).lines["58"]!.vat, calculateVat(book).eInvoiceUsed]).toEqual([400_000, 600_000]);
+  book.entries.push({ ...book.entries.at(-1)!, id: "prior", date: "2025-05-10", supply: 300_000_000, vat: 30_000_000, total: 330_000_000 });
+  expect(calculateVat(book).lines["58"]!.vat).toBe(0);
+});
+
 it("아직 넣지 못한 공제가 있으면 파일을 만들지 않는다", async () => {
   await expect(build(demo(book => { book.answers.consumerFacing = null; }))).rejects.toThrow("아직 확인할 내용이 있어요");
   await expect(build(demo(book => { book.vatFilingDates = { "2026-2": "2026-12-31" }; }))).rejects.toThrow("아직 확인할 내용이 있어요");
