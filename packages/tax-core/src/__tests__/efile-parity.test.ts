@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { expect, it } from "vitest";
-import { businessFilings, businessForms, createBook, createPersonalBook, type Entry } from "../index";
+import { businessFilings, businessForms, calculateVat, createBook, createPersonalBook, type Entry } from "../index";
 import { efileBlock, efileInput } from "../../../../services/api/src/efile";
 import { renderForm } from "../../../../services/api/src/forms-pdf";
 import type { Workspace } from "../../../../services/api/src/store";
@@ -51,6 +51,12 @@ function ledgers() {
       }
       if (!simple && random(2)) add("purchase", "tax_invoice", 11 * (1 + random(3_000_000)), "asset");
       if (!simple && random(2)) add("purchase", "tax_invoice", 110_000, "entertain");
+      // 음식점·제조업의 면세 재료. 계산서와 부가세 0원짜리 카드를 섞고 한도를 넘는 장부도 만든다.
+      if (!simple && ["음식점", "제조업"].includes(bizType)) for (const evidence of ["invoice", "card"] as const) {
+        add("purchase", evidence, 1 + random(i % 3 ? 9_000_000 : 60_000_000), "goods");
+        const food = b.entries.at(-1)!;
+        Object.assign(food, { supply: food.total, vat: 0, ...(evidence === "invoice" && { electronic: true }) });
+      }
     }
     const state: Workspace = { version: 2, mode: "business", business: b, personal: createPersonalBook(date) };
     return { state, simple, today };
@@ -102,6 +108,9 @@ async function pdfCells(data: Uint8Array) {
 it("합성 장부 240개 · 홈, 신고서 표, 저장한 PDF와 101·102를 원 단위로 대조한다", async () => {
   const books = ledgers(), files = decode(books);
   expect(files).toHaveLength(size);
+  const deemed = books.map(({ state }) => calculateVat(state.business).deemed).filter(d => d !== null);
+  expect(deemed.length).toBeGreaterThan(20);
+  expect(deemed.some(d => d.amount > d.limit) && deemed.some(d => d.amount < d.limit)).toBe(true);
   for (const [index, { state, today, simple }] of books.entries()) {
     const id = simple ? "vat-simple" : "vat";
     const form = businessForms(state.business).find(f => f.id === id)!;
