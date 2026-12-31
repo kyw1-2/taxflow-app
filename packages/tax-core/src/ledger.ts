@@ -725,7 +725,15 @@ export const inYear = (entry: Entry, year: number) => !entry.check && entry.date
  */
 export function settlePeriod(book: Book, today?: string): boolean {
   const ready = book.entries.filter((entry) => !entry.check);
-  if (!ready.length || book.autoPeriod === false) return false;
+  if (book.autoPeriod === false) return false;
+  // 2월 초의 면세사업자는 아직 지난해 사업장현황을 신고한다. 빈 장부도 그해를 연다.
+  if (today && !book.entries.length && book.autoPeriod && book.profile.taxpayer === "exempt" && today <= filingDay(today.slice(0, 4) + "-02-10")) {
+    const year = Number(today.slice(0, 4)) - 1;
+    if (book.period.year === year) return false;
+    selectPeriod(book, { year, half: 2 }, true);
+    return true;
+  }
+  if (!ready.length) return false;
   // 기존 장부에서 직접 선택 여부를 알 수 없으면 표시 중인 거래를 우선한다.
   if (book.autoPeriod === undefined && ready.some(entry => inPeriod(entry, book.period))) return false;
   const due = today ? defaultPeriod(today) : null;

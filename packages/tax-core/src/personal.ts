@@ -21,7 +21,7 @@ import {
 } from "./rates";
 import type { Saving } from "./savings";
 import type { TableResult } from "./table";
-import { daysUntil } from "./tax";
+import { daysUntil, incomeDue } from "./tax";
 
 /** 개인(직장인·프리랜서) 장부. 사업자 장부와 저장 파일부터 다르다. */
 export interface PersonalBook {
@@ -256,7 +256,7 @@ export function createPersonalBook(today: string): PersonalBook {
   return {
     version: 2,
     demo: false,
-    year: month <= 5 ? year - 1 : year,
+    year: month <= 5 || today <= incomeDue(year - 1) ? year - 1 : year,
     person: { name: "", company: "", companyNo: "", mobile: "", address: "" },
     answers: { ...EMPTY },
     pays: [],

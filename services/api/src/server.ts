@@ -516,6 +516,7 @@ export async function buildServer(): Promise<FastifyInstance> {
         patch.bizNo = formatBizNo(patch.bizNo);
       }
       changeProfile(business, patch);
+      if (patch.taxpayer) settlePeriod(business, todayKst());
     })));
   app.patch("/api/period", (request, reply) =>
     change(request, reply, scoped("business", ({ business }) => { selectPeriod(business, parse(periodSchema, request.body)); })));
