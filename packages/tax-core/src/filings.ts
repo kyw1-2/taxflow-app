@@ -1,6 +1,7 @@
 import { annualRange, exemptStatus, simpleVat } from "./annual";
 import { inYear } from "./ledger";
 import { filingDay, type Book } from "./model";
+import { certifiedDuty } from "./bookkeeping";
 import { calculateIncome, calculateVat, incomeDue, vatDue } from "./tax";
 
 /** 이 사업자가 해야 하는 신고 하나. 가까운 것부터 준다. */
@@ -41,7 +42,7 @@ export function businessFilings(book: Book, today?: string): Filing[] {
     list.push({ id: "exempt-status", title: "사업장현황신고", ...annualRange(book), amount: null, form: "exempt-status",
       note: "부가세 없이 수입금액을 신고해요.", review: exemptStatus(book).review });
   }
-  list.push({ id: "income", title: "종합소득세", start: `${income.year}-01-01`, end: `${income.year}-12-31`, due: incomeDue(income.year),
+  list.push({ id: "income", title: "종합소득세", start: `${income.year}-01-01`, end: `${income.year}-12-31`, due: income.due,
     amount: book.entries.some(entry => inYear(entry, income.year)) ? income.payable : null, form: "income", note: null, review: income.review });
   // 1월에 상반기를 골라 보는 사람에게는 고른 부가세를 그대로 보여 준다.
   const last = profile.taxpayer === "general" ? vatDue({ ...period, half: 2 }) : list[0]!.due;
@@ -59,7 +60,7 @@ export function noticeAhead(book: Book, key: string, today: string): boolean {
 
 /** 올해 장부를 보는 동안 놓치기 쉬운 지난해 종합소득세의 기한. 지난해 거래가 있거나, 아직 아무것도 올리지 않은 지난해 이전 개업자에게만 알린다. */
 export function lastYearIncomeDue(book: Book, today: string): string | null {
-  const last = Number(today.slice(0, 4)) - 1, due = incomeDue(last);
+  const last = Number(today.slice(0, 4)) - 1, due = incomeDue(last, certifiedDuty(book, last)?.sure);
   const had = book.entries.length ? book.entries.some(entry => !entry.dateMissing && inYear(entry, last)) : book.profile.openDate <= `${last}-12-31`;
   return book.period.year === last + 1 && today <= due && had ? due : null;
 }

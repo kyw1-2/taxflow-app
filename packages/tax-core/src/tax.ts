@@ -6,7 +6,7 @@ import { donationKind, inPeriod, inYear } from "./ledger";
 import { isIncluded, PAID_INVOICE } from "./sales";
 import { giftAdjustment, giftIncome } from "./gift";
 import { depositInterest, letsProperty } from "./rent";
-import { bookkeepingDuty } from "./bookkeeping";
+import { bookkeepingDuty, certifiedDuty } from "./bookkeeping";
 import { type ReliefKind, reliefOffer } from "./relief";
 import { parseDate } from "./parse";
 import {
@@ -373,6 +373,8 @@ export interface IncomeReturn {
   ownTax: number;
   /** 세액감면. 고르지 않았거나 대상이 아니면 0원 */
   relief: { kind: ReliefKind; rate: number; amount: number } | null;
+  /** 신고 기한. 성실신고확인서를 내는 사업자는 한 달 길다. */
+  due: string;
   credits: { wage: number; work: number; child: number; birth: number; marriage: number; political: number; hometown: number; pensionAccount: number; pensionRate: number; standard: number; efile: number; care: number; rent: number; careBase: number; rentBase: number; total: number };
   finalTax: number;
   /** 농어촌특별세. 조특법 제122조의3 공제액의 20% */
@@ -519,7 +521,8 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   // 소득세법 제51조의3③: 인적공제·조특법 소득공제 차감 후 남은 금액까지만 적용.
   const pension = Math.min(pensionPaid, Math.max(0, income - basic - extra - paidAtWork - yellowUmbrella));
   const duty = revenue > 0 ? bookkeepingDuty(book, year) : null;
-  const review = [...(duty && duty.kind !== "simple" ? [duty.note] : []), ...gifts.review];
+  const certified = certifiedDuty(book, year);
+  const review = [...(certified ? [certified.note] : []), ...(duty && duty.kind !== "simple" ? [duty.note] : []), ...gifts.review];
   if (gross && [answers.wageCard, answers.wageHousing, answers.wageCredits].every(value => value == null))
     review.push("직장에서 연말정산한 카드·주택자금·보험·의료비·교육비·월세 공제는 아직 안 뺐어요. 설정의 '직장 월급'에 적으면 세금이 줄어요.");
   if (atWork("wageCredits") && income > 45_000_000)
@@ -636,6 +639,7 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
     minus,
     tax,
     ownTax: tax - wageShare,
+    due: incomeDue(year, certified?.sure),
     relief,
     credits,
     finalTax,
@@ -652,4 +656,4 @@ export function daysUntil(date: string, today: string): number {
 }
 
 export const vatDue = (period: Period) => periodRange(period).due;
-export const incomeDue = (year: number) => filingDay(`${year + 1}-05-31`);
+export const incomeDue = (year: number, certified = false) => filingDay(`${year + 1}-${certified ? "06-30" : "05-31"}`);

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  bookkeepingDuty, buildSavings, calculateIncome, calculateVat, createBook, createPersonalBook, personalSavings, type Book, type Entry,
+  bookkeepingDuty, buildSavings, businessFilings, businessForms, certifiedDuty, calculateIncome, calculateVat, createBook, createPersonalBook, personalSavings, type Book, type Entry,
 } from "../index";
 
 const today = "2026-10-01";
@@ -120,4 +120,24 @@ it("복식부기 의무자를 업종과 지난해 매출로 가린다", () => {
   expect(calculateIncome(full, 2026).review.join()).not.toContain("복식부기");
   expect(duty("음식점업", { 2026: 200_000_000 }, "2026-03-01")).toMatchObject({ kind: "simple", note: expect.stringContaining("2027년 장부부터") });
   expect(duty("서비스업", { 2026: 10 }, "2026-03-01", "세무사업").kind).toBe("double");
+});
+
+it("매출이 큰 사업자에게 성실신고확인서와 6월 말 기한을 알린다", () => {
+  const shop = (bizType: string, supply: number, bizItem = "") => {
+    const book = business();
+    Object.assign(book.profile, { bizType, bizItem, openDate: "2015-01-01" });
+    book.entries = [{ ...book.entries[0]!, id: "big", date: "2026-08-01", direction: "sale", account: "sales", supply, vat: 0, total: supply, check: undefined }];
+    return book;
+  };
+  const sure = (...args: Parameters<typeof shop>) => certifiedDuty(shop(...args), 2026)?.sure;
+  // 소득세법 시행령 제133조①: 도소매 15억원, 음식점 7억5천만원, 서비스업 5억원
+  expect([sure("도매 및 소매업", 1_499_999_999), sure("도매 및 소매업", 1_500_000_000)]).toEqual([undefined, true]);
+  expect([sure("음식점업", 749_999_999, "한식"), sure("음식점업", 750_000_000, "한식")]).toEqual([undefined, true]);
+  expect([sure("보건업", 499_999_999, "치과의원"), sure("보건업", 500_000_000, "치과의원")]).toEqual([undefined, true]);
+  expect(sure("소매업, 서비스업", 600_000_000)).toBe(false);
+  const book = shop("음식점업", 800_000_000, "한식");
+  expect(calculateIncome(book, 2026).review.join()).toContain("성실신고확인서");
+  expect(businessForms(book).find(form => form.id === "income")!.due).toBe("2027-06-30");
+  expect(businessFilings(book).find(item => item.id === "income")!.due).toBe("2027-06-30");
+  expect(businessFilings(shop("음식점업", 700_000_000, "한식")).find(item => item.id === "income")!.due).toBe("2027-05-31");
 });

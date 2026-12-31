@@ -371,7 +371,7 @@ export function businessForms(book: Book): FormView[] {
     title: "간편장부 소득금액계산서·비용명세서",
     official: "소득세법 시행규칙 별지 제74호서식과 부표",
     where: "종합소득세 신고서와 함께 제출",
-    due: incomeDue(year),
+    due: income.due,
     result: { label: balance < 0 ? "사업 손실" : "사업으로 번 돈", amount: Math.abs(balance) },
     lines: keep([
       { no: "13", label: "판 돈 합계", amount: ledger.revenue, strong: true },
@@ -396,7 +396,7 @@ export function businessForms(book: Book): FormView[] {
     title: "종합소득세 신고서",
     official: "소득세법 시행규칙 별지 제40호서식(1)",
     where: "홈택스 → 세금신고 → 종합소득세 → 일반 신고",
-    due: incomeDue(year),
+    due: income.due,
     result: { label: income.payable >= 0 ? "낼 소득세" : "돌려받을 소득세", amount: Math.abs(income.payable) },
     lines: keep([
       ...(income.carriedLoss || income.wage.gross ? [{ no: "", label: "사업소득금액", amount: Math.max(0, balance) }] : []),
