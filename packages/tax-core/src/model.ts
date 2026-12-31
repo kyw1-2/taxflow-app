@@ -352,10 +352,17 @@ export function defaultPeriod(today: string): Period {
 /** 국세기본법 제5조. 주말과 설 연휴에 걸린 정기 신고일을 보정한다. */
 export function filingDay(date: string): string {
   if (date === "2025-01-25") return "2025-01-31";
+  // 거래마다 같은 날짜로 불린다. 1만 건 장부에서 절세 계산의 대부분이 이 날짜 셈이었다.
+  const known = workdays.get(date);
+  if (known) return known;
   const d = new Date(date + "T00:00:00Z");
   while ([0, 6].includes(d.getUTCDay())) d.setUTCDate(d.getUTCDate() + 1);
-  return d.toISOString().slice(0, 10);
+  const day = d.toISOString().slice(0, 10);
+  if (workdays.size > 5000) workdays.clear();
+  workdays.set(date, day);
+  return day;
 }
+const workdays = new Map<string, string>();
 
 export function vatKey(type: Profile["taxpayer"], { year, half }: Period) {
   return year + "-" + (type === "general" ? half : type);
