@@ -160,12 +160,13 @@ const docs = z.array(z.looseObject({
 })).max(MAX_DOCS);
 const year = z.number().int().min(2000).max(2100);
 const written = (max: number) => z.string().trim().max(max);
-export const tenantsSchema = z.array(z.object({
+export const tenantSchema = z.object({
   id: z.string().min(1).max(40),
   name: written(30), no: z.string().regex(/^(\d{10})?$/), floor: z.string().regex(/^[BML\d,-]{0,10}$/), unit: written(10), area: z.string().regex(/^(\d{1,7}(\.\d{1,2})?)?$/),
   deposit: z.number().int().min(0).max(1_000_000_000_000).nullable(), rent: z.number().int().min(0).max(1_000_000_000_000).nullable(),
   from: z.iso.date().optional(), to: z.iso.date().optional(),
-})).max(300);
+});
+const tenantsSchema = z.array(tenantSchema).max(300);
 const businessSchema = z.looseObject({
   period: z.object({ year, half: z.union([z.literal(1), z.literal(2)]) }), docs,
   version:z.literal(2).optional(), demo:z.boolean().optional(), materialSkips,

@@ -35,6 +35,7 @@ import { isIncluded,
   removeDoc,
   reconcileLedger,
   removePersonalDoc,
+  suggestedTenants,
 } from "@taxflow/tax-core";
 import { version } from "../package.json";
 import { exemptFiling, exemptInput, invoiceFiling, invoiceInput } from "./efile-exempt";
@@ -62,7 +63,7 @@ import {
   withWorkspace,
 } from "./store";
 import { ArchiveError, FILE_BYTES } from "./archive";
-import { backup, backupLimit, bundle, hasBookData, inheritLedger, readBackup, tenantsSchema } from "./transfer";
+import { backup, backupLimit, bundle, hasBookData, inheritLedger, readBackup, tenantSchema } from "./transfer";
 import { type UploadResult, ingestUpload, markRemoved, refreshTables } from "./upload";
 
 const WEB_DIST = process.env.TAXFLOW_WEB_DIST
@@ -75,6 +76,7 @@ const UNDO_MS = 30_000;
 const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 
 const money = z.number().int().min(0).max(1_000_000_000_000);
+const tenantPatch = tenantSchema.omit({ id: true, from: true, to: true }).partial().extend({ from: z.iso.date().nullish(), to: z.iso.date().nullish() });
 const signed = z.number().int().min(-1_000_000_000_000).max(1_000_000_000_000);
 const text = z.string().trim().max(120);
 const date = z.iso.date().regex(/^20/);
@@ -523,8 +525,20 @@ export async function buildServer(): Promise<FastifyInstance> {
     })));
   app.patch("/api/answers", (request, reply) =>
     undoable(request, reply, scoped("business", ({ business }) => { changeAnswers(business, clean(parse(answersSchema, request.body))); })));
-  app.patch("/api/tenants", (request, reply) =>
-    undoable(request, reply, scoped("business", ({ business }) => { business.tenants = parse(tenantsSchema, request.body); })));
+  // 바뀐 칸만 받는다. 목록을 통째로 받으면 빠르게 이어 적은 칸이 앞의 칸을 지운다.
+  app.patch("/api/tenants/:id", (request, reply) => undoable(request, reply, scoped("business", ({ business }) => {
+    const id = idOf(request), list = business.tenants ?? [];
+    const patch = parse(tenantPatch, request.body);
+    const row = list.find(t => t.id === id) ?? suggestedTenants(business, business.period).find(t => t.id === id)
+      ?? { id, name: "", no: "", floor: "", unit: "", area: "", deposit: null, rent: null };
+    const next = parse(tenantSchema, { ...row, ...patch, from: patch.from === null ? undefined : patch.from ?? row.from, to: patch.to === null ? undefined : patch.to ?? row.to });
+    if (next.from && next.to && next.to < next.from) throw new UserError("나간 날이 들어온 날보다 빨라요.");
+    if (!list.includes(row) && list.length >= 300) throw new UserError("세입자는 300곳까지 적을 수 있어요.");
+    business.tenants = list.includes(row) ? list.map(t => t === row ? next : t) : [...list, next];
+  })));
+  app.delete("/api/tenants/:id", (request, reply) => undoable(request, reply, scoped("business", ({ business }) => {
+    business.tenants = (business.tenants ?? []).filter(t => t.id !== idOf(request));
+  })));
   app.patch("/api/vat-filing-date", (request, reply) =>
     change(request, reply, scoped("business", ({ business }) => {
       const body = parse(periodSchema.extend({ date: date.nullable() }), request.body);

@@ -52,7 +52,7 @@ export function lettings(book: Book, period: Period): Let[] {
 
 /** 세금계산서를 끊어 준 상대 중 아직 세입자 목록에 없는 곳 */
 export function suggestedTenants(book: Book, period: Period): Tenant[] {
-  const known = new Set((book.tenants ?? []).map(t => t.no)), found = new Map<string, Tenant>();
+  const known = new Set((book.tenants ?? []).flatMap(t => [t.id, t.no])), found = new Map<string, Tenant>();
   for (const e of invoicesOf(book, period)) {
     const no = (e.merchantNo ?? "").replace(/\D/g, "");
     if (no.length === 10 && !known.has(no)) found.set(no, { id: no, name: e.merchant.slice(0, 30), no, floor: "", unit: "", area: "", deposit: null, rent: amountOf(book, e) });

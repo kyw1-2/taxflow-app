@@ -126,7 +126,9 @@ export function CountButtons({ label, value, onPick }: { label: string; value?: 
 }
 
 /** 바깥을 누르거나 다른 칸으로 옮기면 저장되는 입력 칸 */
-export function Field({ id, label, value, onSave, type = "text", hint, money, wide, placeholder }: {
+export function Field({ id, label, value, onSave, type = "text", hint, money, wide, placeholder, clearable }: {
+  /** 날짜를 다시 비울 수 있는 칸 */
+  clearable?: boolean;
   label: string;
   value: string;
   onSave: (value: string) => unknown;
@@ -159,7 +161,7 @@ export function Field({ id, label, value, onSave, type = "text", hint, money, wi
         aria-invalid={!!error} aria-describedby={error || hint ? hintId : undefined}
         onBlur={async (event) => {
           if (!dirty.current) return;
-          if (!event.currentTarget.validity.valid || (type === "date" && !text && value)) {
+          if (!event.currentTarget.validity.valid || (type === "date" && !clearable && !text && value)) {
             setError("형식을 확인해 주세요. 변경 내용이 저장되지 않았어요.");
           } else {
             const version = draft.current;

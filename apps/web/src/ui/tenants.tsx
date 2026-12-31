@@ -12,18 +12,16 @@ export function areaOf(text: string) {
   return String(Math.round(number * (text.includes("평") ? 400 / 121 : 1) * 100) / 100);
 }
 
+// randomUUID는 https가 아닌 주소에서 없다.
+const newId = () => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+
 /** 상가 임대인의 세입자. 이름·번호·월세는 올린 세금계산서에서 미리 채운다. */
 export function Tenants() {
   const { box, act } = useBox();
   const book = box.business, stored = book.tenants ?? [];
   const rows = [...stored, ...suggestedTenants(book, book.period)];
-  const save = (list: Tenant[], undo?: string) => act("PATCH", "/api/tenants", list, undo ? { undo } : undefined);
-  const edit = (row: Tenant, patch: Partial<Tenant>) =>
-    save(stored.some(t => t.id === row.id) ? stored.map(t => t.id === row.id ? { ...t, ...patch } : t) : [...stored, { ...row, ...patch }]);
-  const dates = ({ from, to }: Tenant, patch: { from?: string; to?: string }) => {
-    const next = { from, to, ...patch };
-    return { from: next.from || undefined, to: next.to || undefined };
-  };
+  const edit = (row: Tenant, patch: Partial<Omit<Tenant, "from" | "to">> & { from?: string | null; to?: string | null }) =>
+    act("PATCH", `/api/tenants/${encodeURIComponent(row.id)}`, patch);
   return (
     <section className="card" id="tenants">
       <h2>세입자</h2>
@@ -43,14 +41,14 @@ export function Tenants() {
           <details className="more" open={!!(row.from || row.to)}>
             <summary>이 기간에 들어오거나 나갔어요</summary>
             <div className="grid tight">
-              <Field label="들어온 날" type="date" value={row.from ?? ""} onSave={from => edit(row, dates(row, { from }))} />
-              <Field label="나간 날" type="date" value={row.to ?? ""} onSave={to => edit(row, dates(row, { to }))} />
+              <Field label="들어온 날" type="date" clearable value={row.from ?? ""} onSave={from => edit(row, { from: from || null })} />
+              <Field label="나간 날" type="date" clearable value={row.to ?? ""} onSave={to => edit(row, { to: to || null })} />
             </div>
           </details>
-          {stored.some(t => t.id === row.id) && <button type="button" className="button quiet" onClick={() => void save(stored.filter(t => t.id !== row.id), "세입자를 지웠어요.")}>{row.name || "이 세입자"} 지우기</button>}
+          {stored.some(t => t.id === row.id) && <button type="button" className="button quiet" onClick={() => void act("DELETE", `/api/tenants/${encodeURIComponent(row.id)}`, undefined, { undo: "세입자를 지웠어요." })}>{row.name || "이 세입자"} 지우기</button>}
         </fieldset>
       ))}
-      <button type="button" className="button quiet" onClick={() => void save([...stored, { id: crypto.randomUUID(), name: "", no: "", floor: "", unit: "", area: "", deposit: null, rent: null }])}>세입자 추가</button>
+      <button type="button" className="button quiet" onClick={() => void act("PATCH", `/api/tenants/${newId()}`, {})}>세입자 추가</button>
     </section>
   );
 }

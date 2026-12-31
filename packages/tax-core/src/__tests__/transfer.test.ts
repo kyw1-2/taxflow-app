@@ -366,12 +366,20 @@ it("세무사 묶음에서 한 공제 항목에 모인 여러 달 개인 카드 
 });
 
 it("세입자 목록을 저장하고 백업에서 되살린다", async () => {
-  const tenants = [{ id: "t1", name: "합성상사", no: "1208147521", floor: "B1", unit: "", area: "85.5", deposit: 30_000_000, rent: 1_000_000, to: "2026-08-31" }];
   await send("POST", "/api/mode", { mode: "business" });
-  expect((await send("PATCH", "/api/tenants", tenants)).statusCode).toBe(200);
-  expect((await send("PATCH", "/api/tenants", [{ ...tenants[0], floor: "2층" }])).statusCode).toBe(400);
+  const row = { name: "합성상사", no: "1208147521", floor: "B1", unit: "", area: "85.5", deposit: 30_000_000, rent: 1_000_000, to: "2026-08-31" };
+  const listed = async () => (await send("GET", "/api/state")).json().business.tenants;
+  // 여러 칸을 거의 동시에 저장해도 서로 지우지 않는다.
+  const replies = await Promise.all(Object.entries(row).map(([key, value]) => send("PATCH", "/api/tenants/t1", { [key]: value })));
+  expect(replies.map(reply => reply.statusCode)).toEqual(replies.map(() => 200));
+  expect(await listed()).toEqual([{ id: "t1", ...row }]);
+  expect((await send("PATCH", "/api/tenants/t1", { floor: "2층" })).statusCode).toBe(400);
+  expect((await send("PATCH", "/api/tenants/t1", { from: "2026-09-01" })).statusCode).toBe(400);
   const saved = (await send("GET", "/api/backup.zip")).rawPayload;
-  expect((await send("PATCH", "/api/tenants", [])).statusCode).toBe(200);
+  expect((await send("PATCH", "/api/tenants/t1", { to: null })).statusCode).toBe(200);
+  expect((await listed())[0]).not.toHaveProperty("to");
+  expect((await send("DELETE", "/api/tenants/t1")).statusCode).toBe(200);
+  expect(await listed()).toEqual([]);
   expect((await sendFile("/api/restore", "backup.zip", saved)).statusCode).toBe(200);
-  expect(JSON.stringify((await send("GET", "/api/state")).json())).toContain(JSON.stringify(tenants));
+  expect(await listed()).toEqual([{ id: "t1", ...row }]);
 });
