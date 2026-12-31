@@ -7,7 +7,7 @@ import {
   type DeductCategory, type DeductItem, type Doc, type Entry, type Pay,
   ACCOUNTS, DEDUCT_CATEGORIES, DEDUCT_LABEL, DOC_LABEL, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, asksPay, itemLabel, itemStatus, unconfirmedCulture, vatStatus,
   giftDecision, GIFT_SOURCE, RENTAL_CASE,
-  isIncluded, isSaleOverlap, needsCheck, SALES_INCLUDED, isDeliveryApp,
+  isIncluded, isSaleOverlap, needsCheck, SALES_INCLUDED, isDeliveryApp, annualRange, periodOf, periodRange,
 } from "@taxflow/tax-core";
 import { useUpload } from "../lib/upload";
 import { useBox, useUndo } from "../lib/box";
@@ -326,7 +326,12 @@ export function CashButton({ onClick }: { onClick: () => void }) {
 export function CashEntry({ onClose }: { onClose: () => void }) {
   const { box, act } = useBox();
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState({ count: 0, total: 0 });
+  const [saved, setSaved] = useState({ count: 0, total: 0, date: "" });
+  // 끝난 기간을 신고하는 중이면(기한 전) 오늘이 아니라 그 기간의 마지막 날부터 적는다. 1월에 적은 12월 매출이 다음 신고로 넘어가지 않게 한다.
+  const { period, profile } = box.business;
+  const range = profile.taxpayer === "general" ? periodRange(period) : annualRange(box.business);
+  const first = range.end < box.today && box.today <= range.due ? range.end : box.today;
+  const outside = saved.date && (saved.date < (profile.taxpayer === "general" ? range.start : `${period.year}-01-01`) || saved.date > range.end) ? periodOf(saved.date) : null;
   const overlaps = box.business.entries.filter(e => manualOnly(e) && isSaleOverlap(e)).length;
   const entry = useRef<HTMLFormElement>(null);
   // 저장하는 동안 잠근 칸이 다시 열린 뒤에 초점을 옮긴다.
@@ -336,7 +341,7 @@ export function CashEntry({ onClose }: { onClose: () => void }) {
   // 며칠치 매출을 이어 적을 때 달력을 다시 열지 않는다. 오늘 뒤로는 넘어가지 않는다.
   const step = (days: number) => {
     const date = entry.current!.querySelector<HTMLInputElement>("[name=date]")!;
-    if (!date.value) date.value = box.today;
+    if (!date.value) date.value = first;
     else if (days > 0) date.stepUp();
     else date.stepDown();
     entry.current!.querySelector<HTMLInputElement>("[name=total]")!.focus();
@@ -355,7 +360,7 @@ export function CashEntry({ onClose }: { onClose: () => void }) {
     });
     setBusy(false);
     if (ok) {
-      setSaved({ count: saved.count + 1, total });
+      setSaved({ count: saved.count + 1, total, date: String(data.get("date")) });
       amount.value = "";
       form.querySelector<HTMLInputElement>("[name=merchant]")!.value = "";
     }
@@ -371,7 +376,7 @@ export function CashEntry({ onClose }: { onClose: () => void }) {
           {Object.entries(EVIDENCE_LABEL).map(([key, label]) => <option value={key} key={key}>{key === "etc" ? "현금 · 기타" : label}</option>)}
         </select></label>
       </div>
-      <label className="field"><span>거래일</span><input type="date" name="date" required defaultValue={box.today} max={box.today} /></label>
+      <label className="field"><span>거래일</span><input type="date" name="date" required defaultValue={first} max={box.today} /></label>
       <div className="day-step">
         <button type="button" className="button quiet" onClick={() => step(-1)}>하루 전</button>
         <button type="button" className="button quiet" onClick={() => step(1)}>다음 날</button>
@@ -379,6 +384,7 @@ export function CashEntry({ onClose }: { onClose: () => void }) {
       <label className="field"><span>거래처 (선택)</span><input name="merchant" maxLength={120} autoComplete="off" placeholder="예: 하루 현금 매출" /></label>
       <button type="submit" className="button big" disabled={busy}>저장</button>
       {saved.count > 0 && <p role="status" className="vat-line ok">{won(saved.total)} 저장했어요 · 총 {saved.count}건</p>}
+      {outside && <p className="alert">{outside.year}년{profile.taxpayer === "general" ? (outside.half === 1 ? " 상반기" : " 하반기") : ""} 신고에 들어가요. 지금 보는 신고에는 넣지 않았어요.</p>}
       {saved.count > 0 && overlaps > 0 && <p role="status" className="alert">올린 매출과 겹칠 수 있는 {overlaps}건은 계산에서 뺐어요. <Link className="text-link" to="/files?show=review" onClick={onClose}>확인할 거래 보기</Link></p>}
     </fieldset></form>
   </Sheet>;

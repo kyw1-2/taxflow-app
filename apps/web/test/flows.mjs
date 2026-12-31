@@ -317,7 +317,7 @@ export async function copyForms({ page, base, seed, look }) {
 }
 
 export async function cash({ page, base, state, today, seed, api, look }) {
-  const { createBook } = await import("@taxflow/tax-core");
+  const { createBook, periodRange } = await import("@taxflow/tax-core");
   const sent = [];
   state.business = createBook(today);
   await seed();
@@ -332,7 +332,9 @@ export async function cash({ page, base, state, today, seed, api, look }) {
   await amount.press("Enter");
   await page.getByText(/총 1건/).waitFor();
   assert.equal(await amount.inputValue(), "");
-  assert.deepEqual(sent, [{ direction: "sale", date: today, total: 18000, evidence: "etc", merchant: "" }]);
+  // 신고 기한 전이면 끝난 기간의 마지막 날로 시작한다.
+  const { end, due } = periodRange(state.business.period), first = end < today && today <= due ? end : today;
+  assert.deepEqual(sent, [{ direction: "sale", date: first, total: 18000, evidence: "etc", merchant: "" }]);
   await amount.fill("26000");
   await page.getByLabel("거래처 (선택)").fill("합성상사");
   await page.getByRole("button", { name: "저장", exact: true }).click();
@@ -378,6 +380,7 @@ export async function overlap({ page, base, seed, today, api, look }) {
   const sheet = page.getByRole("dialog");
   await sheet.getByLabel("증빙").selectOption("card");
   await sheet.getByLabel("거래처 (선택)").fill("합성 거래");
+  await sheet.getByLabel("거래일").fill(today);
   await sheet.locator("[name=total]").fill("110000");
   await sheet.getByRole("button", { name: "저장" }).click();
   await sheet.getByText(/겹칠 수 있는 1건은 계산에서 뺐어요/).waitFor();
@@ -1501,6 +1504,7 @@ export async function smooth({ page, base, state, seed, today, api, look }) {
 
   await page.getByText("거래 직접 적기").click();
   const date = page.locator("dialog [name=date]");
+  await date.fill(today);
   await page.getByRole("button", { name: "다음 날" }).click();
   assert.equal(await date.inputValue(), today);
   await page.getByRole("button", { name: "하루 전" }).click();
