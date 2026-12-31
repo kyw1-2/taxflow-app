@@ -16,7 +16,7 @@ export interface Material {
   skippable: boolean;
 }
 
-import { appliedOf, periodRange, vatKey } from "./model";
+import { appliedOf, periodRange, vatKey, vatPeriod } from "./model";
 import { yearPays } from "./personal";
 import { profileReady } from "./ledger";
 
@@ -39,7 +39,7 @@ function item(id: string, title: string, why: string, how: string, state: Materi
 // 받을 자료 목록과 신고서에서 같은 기간·개업일·신고 여부를 사용한다.
 export function businessMaterialScope(book: Book, today: string) {
   // 해가 바뀌고 부가세 기한도 지나면 남은 신고는 종합소득세라 한 해 자료가 필요하다.
-  const vat = periodRange(book.period);
+  const vat = vatPeriod(book);
   const now = today <= vat.due || Number(today.slice(0,4)) === book.period.year;
   const { start, end } = book.profile.taxpayer === "general" && now ? vat :
     { start: book.period.year + "-01-01", end: book.period.year + "-12-31" };

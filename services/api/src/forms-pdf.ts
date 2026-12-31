@@ -22,7 +22,7 @@ import {
   exemptInvoices,
   groupInvoices,
   ledgerLines,
-  periodRange,
+  vatPeriod,
   splitWageDeduction,
   POSTNATAL_CAP,
 } from "@taxflow/tax-core";
@@ -171,7 +171,7 @@ const split = (date: string) => date.split("-").map((part) => String(Number(part
 
 function filingRange(book: Book) {
   if (book.profile.taxpayer !== "general") return annualRange(book);
-  const { start, end } = periodRange(book.period);
+  const { start, end } = vatPeriod(book);
   const opened = book.profile.openDate;
   return { start: opened > start && opened <= end ? opened : start, end };
 }

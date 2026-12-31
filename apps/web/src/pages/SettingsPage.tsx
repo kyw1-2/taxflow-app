@@ -13,7 +13,7 @@ import { UploadReportCard } from "../ui/upload";
 
 const PROFILE: { key: keyof Profile; label: string; type?: "date" | "email" | "tel"; hint?: string; wide?: true }[] = [
   { key: "name", label: "상호" }, { key: "owner", label: "대표자 이름" }, { key: "bizNo", label: "사업자등록번호", wide: true }, { key: "birth", label: "생년월일", type: "date" },
-  { key: "openDate", label: "개업일", type: "date" }, { key: "address", label: "사업장 주소", wide: true }, { key: "bizType", label: "업태" }, { key: "bizItem", label: "종목" },
+  { key: "openDate", label: "개업일", type: "date" }, { key: "closeDate", label: "폐업일 (닫았을 때만)", type: "date" }, { key: "address", label: "사업장 주소", wide: true }, { key: "bizType", label: "업태" }, { key: "bizItem", label: "종목" },
   { key: "industryCode", label: "업종코드" }, { key: "phone", label: "사업장 전화", type: "tel" }, { key: "mobile", label: "휴대전화", type: "tel" }, { key: "email", label: "이메일", type: "email", wide: true },
 ];
 const PLACEHOLDER: Partial<Record<keyof Profile, string>> = {
@@ -86,7 +86,7 @@ function BusinessSettings() {
       <section className="card">
         <h2>사업자 정보</h2>
         <div className="grid tight pair">
-          {PROFILE.map(({ key, label, type, hint, wide }) => key === "industryCode" ? <IndustryField key={key} value={profile.industryCode} bizType={profile.bizType} bizItem={profile.bizItem} onSave={(industryCode) => act("PATCH", "/api/profile", { industryCode })} /> : <Field id={key} key={key} placeholder={PLACEHOLDER[key]} label={label} type={type} hint={hint} wide={wide} value={profile[key]} onSave={(value) => act("PATCH", "/api/profile", { [key]: value })} />)}
+          {PROFILE.map(({ key, label, type, hint, wide }) => key === "industryCode" ? <IndustryField key={key} value={profile.industryCode} bizType={profile.bizType} bizItem={profile.bizItem} onSave={(industryCode) => act("PATCH", "/api/profile", { industryCode })} /> : <Field id={key} key={key} placeholder={PLACEHOLDER[key]} label={label} type={type} hint={hint} wide={wide} value={profile[key] ?? ""} onSave={(value) => act("PATCH", "/api/profile", { [key]: value })} />)}
         </div>
       </section>
       <section className="card">

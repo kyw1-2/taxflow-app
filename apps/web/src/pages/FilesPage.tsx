@@ -3,11 +3,10 @@ import { ChevronRight, CircleAlert, Plus, Search, Trash2 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import clsx from "clsx";
 import { toast } from "sonner";
-import {
-  type DeductCategory, type DeductItem, type Doc, type Entry, type Pay,
+import { vatPeriod, type DeductCategory, type DeductItem, type Doc, type Entry, type Pay,
   ACCOUNTS, DEDUCT_CATEGORIES, DEDUCT_LABEL, DOC_LABEL, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, asksPay, itemLabel, itemStatus, unconfirmedCulture, vatStatus,
   giftDecision, GIFT_SOURCE, RENTAL_CASE,
-  isIncluded, isSaleOverlap, needsCheck, SALES_INCLUDED, isDeliveryApp, annualRange, periodOf, periodRange,
+  isIncluded, isSaleOverlap, needsCheck, SALES_INCLUDED, isDeliveryApp, annualRange, periodOf,
 } from "@taxflow/tax-core";
 import { useUpload } from "../lib/upload";
 import { useBox, useUndo } from "../lib/box";
@@ -329,7 +328,7 @@ export function CashEntry({ onClose }: { onClose: () => void }) {
   const [saved, setSaved] = useState({ count: 0, total: 0, date: "" });
   // 끝난 기간을 신고하는 중이면(기한 전) 오늘이 아니라 그 기간의 마지막 날부터 적는다. 1월에 적은 12월 매출이 다음 신고로 넘어가지 않게 한다.
   const { period, profile } = box.business;
-  const range = profile.taxpayer === "general" ? periodRange(period) : annualRange(box.business);
+  const range = profile.taxpayer === "general" ? vatPeriod(box.business) : annualRange(box.business);
   const first = range.end < box.today && box.today <= range.due ? range.end : box.today;
   const outside = saved.date && (saved.date < (profile.taxpayer === "general" ? range.start : `${period.year}-01-01`) || saved.date > range.end) ? periodOf(saved.date) : null;
   const overlaps = box.business.entries.filter(e => manualOnly(e) && isSaleOverlap(e)).length;

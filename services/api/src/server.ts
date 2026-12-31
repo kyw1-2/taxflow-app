@@ -17,7 +17,8 @@ import { isIncluded,
   type Evidence,
   addManual, businessMaterials, personalMaterials, materialPeriod,
   changeAnswers, changeProfile,
-  periodRange,
+  annualRange,
+  vatPeriod,
   createBook,
   selectPersonalYear,
   selectPeriod,
@@ -102,7 +103,7 @@ const answersSchema = z.object({
   vatPrepaid: money.nullable(), consumerFacing: z.boolean().nullable(), vehicle: z.enum(["passenger", "deductible"]).nullable(),
 }).partial();
 const profileSchema = z.object({
-  name: text, owner: text, bizNo: text, birth: text, openDate: text, address: text, bizType: text, bizItem: text, industryCode: text,
+  name: text, owner: text, bizNo: text, birth: text, openDate: text, closeDate: text, address: text, bizType: text, bizItem: text, industryCode: text,
   phone: text, mobile: text, email: text, taxOffice: text, taxpayer: z.enum(["general", "simplified", "exempt"]),
 }).partial();
 const periodSchema = z.object({ year: z.number().int().min(2020).max(2035), half: z.union([z.literal(1), z.literal(2)]) });
@@ -556,7 +557,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     change(request, reply, scoped("business", ({ business }) => {
       const body = parse(periodSchema.extend({ date: date.nullable() }), request.body);
       const annual = business.profile.taxpayer === "simplified";
-      if (body.date && body.date <= (annual ? body.year + "-12-31" : periodRange(body).end)) throw new UserError("해당 반기가 끝난 뒤의 신고일을 입력해 주세요.");
+      if (body.date && body.date <= (annual ? annualRange({ ...business, period: body }) : vatPeriod(business, body)).end) throw new UserError("해당 반기가 끝난 뒤의 신고일을 입력해 주세요.");
       const key = body.year + "-" + (annual ? "simplified" : body.half);
       business.vatFilingDates ??= {};
       if (body.date) business.vatFilingDates[key] = body.date;

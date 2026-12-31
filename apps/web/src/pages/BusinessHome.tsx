@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import clsx from "clsx";
-import { buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, depositsToAsk, lastYearIncomeDue, type IncomeReturn, lateBusiness, lateSales, needsCheck, vatRefundBy } from "@taxflow/tax-core";
+import { closedBefore, periodRange, buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, depositsToAsk, lastYearIncomeDue, type IncomeReturn, lateBusiness, lateSales, needsCheck, vatRefundBy } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { about, comma, day } from "../lib/format";
 import { PeriodPicker } from "../ui/period";
@@ -42,7 +42,7 @@ function Home({ onWrite }: { onWrite: () => void }) {
   const { hash } = useLocation();
   const { business: book, today } = box;
   const view = useMemo(() => ({
-    filings: businessFilings(book, today), vat: book.profile.taxpayer === "general" ? calculateVat(book) : null,
+    filings: businessFilings(book, today), vat: book.profile.taxpayer === "general" && !closedBefore(book, periodRange(book.period).start) ? calculateVat(book) : null,
     income: calculateIncome(book), questions: buildQuestions(book),
     savings: buildSavings(book, today).filter((saving) => saving.state !== "done" && saving.id !== "review").slice(0, 3),
   }), [book, today]);

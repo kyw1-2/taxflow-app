@@ -1,8 +1,8 @@
 import { bookkeepingDuty } from "./bookkeeping";
-import { calculateIncome, calculateVat, incomeDue, vatDue, vatStatus, type IncomeReturn, type VatReturn } from "./tax";
+import { calculateIncome, calculateVat, incomeDue, vatStatus, type IncomeReturn, type VatReturn } from "./tax";
 import { inPeriod } from "./ledger";
 import { annualRange, simpleVat } from "./annual";
-import { type Book, periodRange } from "./model";
+import { type Book, vatPeriod } from "./model";
 import type { PersonalReturn } from "./personal";
 
 /** 기한이 지난 뒤 이만큼 안에 신고하면 무신고가산세를 깎는다 (국세기본법 제48조②2). 1주일은 2027년에 신고하는 것부터다 (제22143호 부칙 제6조). */
@@ -54,7 +54,7 @@ export const lateIncome = (book: Book, income: IncomeReturn, today: string) =>
 
 /** 사업자 장부에서 고른 기간의 신고가 늦었는지. 낼 세금이 없는 사업장현황신고에는 무신고가산세가 없다. */
 export function lateBusiness(book: Book, id: string, today: string): Late | null {
-  if (id === "vat") return lateVat(calculateVat(book), periodRange(book.period).due, today);
+  if (id === "vat") return lateVat(calculateVat(book), vatPeriod(book).due, today);
   if (id === "vat-simple") return lateSimpleVat(simpleVat(book), annualRange(book).due, today);
   return id === "income" ? lateIncome(book, calculateIncome(book), today) : null;
 }
@@ -68,7 +68,7 @@ export function latePersonal(result: PersonalReturn, today: string): Late | null
 
 /** 부가세 환급금이 들어오는 마지막 날. 신고 기한 뒤 30일이고, 장비 같은 설비를 샀으면 15일이다 (부가가치세법 제59조). */
 export function vatRefundBy(book: Book): string {
-  const general = book.profile.taxpayer === "general", due = general ? vatDue(book.period) : annualRange(book).due;
+  const general = book.profile.taxpayer === "general", due = general ? vatPeriod(book).due : annualRange(book).due;
   const early = general && book.entries.some(e => e.direction === "purchase" && e.account === "asset" && e.vat > 0 && inPeriod(e, book.period) && vatStatus(e, book).ok);
   return after(due, { days: early ? 15 : 30 });
 }

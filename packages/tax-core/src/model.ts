@@ -163,6 +163,8 @@ export interface Profile {
   bizNo: string;
   birth: string;
   openDate: string;
+  /** 폐업했으면 그날. 부가세 기간과 기한이 앞당겨진다. */
+  closeDate?: string;
   address: string;
   bizType: string;
   bizItem: string;
@@ -394,6 +396,20 @@ export function periodRange(period: Period): { start: string; end: string; due: 
         due: filingDay(`${period.year + 1}-01-25`),
       };
 }
+
+/** 폐업한 달의 다음 달 25일 (부가가치세법 제49조①·제67조①) */
+export function closingDue(closed: string): string {
+  const [year, month] = closed.split("-").map(Number) as [number, number];
+  return filingDay(new Date(Date.UTC(year, month, 25)).toISOString().slice(0, 10));
+}
+
+/** 이 장부의 부가세 신고 기간. 그 안에 폐업했으면 폐업일에 끝나고 기한도 당겨진다 (제5조③). */
+export function vatPeriod({ profile, period }: Pick<Book, "profile" | "period">, of: Period = period) {
+  const range = periodRange(of), closed = profile.closeDate ?? "";
+  return closed >= range.start && closed <= range.end ? { ...range, end: closed, due: closingDue(closed) } : range;
+}
+/** 이 날이 시작되기 전에 이미 문을 닫았는지 */
+export const closedBefore = ({ profile }: Pick<Book, "profile">, start: string) => !!profile.closeDate && profile.closeDate < start;
 
 export function periodOf(date: string): Period {
   return { year: Number(date.slice(0, 4)), half: Number(date.slice(5, 7)) <= 6 ? 1 : 2 };

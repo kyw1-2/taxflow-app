@@ -5,7 +5,7 @@ import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promise
 import path from "node:path";
 import {
   type Book, type Entry, annualRange, businessForms, calculateVat, cardSlips, eligiblePurchase, exemptInvoices, groupInvoices, inScope,
-  type InvoiceParty, isIncluded, offTenPercent, periodRange, sentLate, simpleVat, vatRefundBy, vatStatus,
+  type InvoiceParty, isIncluded, offTenPercent, periodRange, sentLate, simpleVat, vatPeriod, vatRefundBy, vatStatus,
   lettings, letsProperty,
 } from "@taxflow/tax-core";
 import { DATA_DIR, REPO_ROOT, todayKst } from "./store";
@@ -93,7 +93,8 @@ export function efileBlock(book: Book, today = todayKst()): string | null {
   const { profile, answers } = book;
   if (profile.taxpayer === "exempt") return "면세사업자는 부가세 신고 파일이 없어요.";
   const general = profile.taxpayer === "general";
-  const { start, end } = general ? periodRange(book.period) : annualRange(book);
+  const { start, end } = general ? vatPeriod(book) : annualRange(book);
+  if (end === profile.closeDate) return `폐업한 달의 부가세는 파일로 만들 수 없어요. 홈택스 부가세 신고에서 폐업일을 적고 아래 숫자를 옮겨 적어 주세요.`;
   const form = businessForms(book).find(item => item.id === (general ? "vat" : "vat-simple"));
   if (!form) return "이 기간에는 부가세 신고서가 없어요.";
   if (book.period.year < 2026) return "2026년 신고분부터 만들 수 있어요.";

@@ -1,8 +1,8 @@
 import { annualRange, exemptStatus, simpleVat } from "./annual";
 import { inYear } from "./ledger";
-import { filingDay, type Book } from "./model";
+import { closedBefore, filingDay, vatPeriod, type Book } from "./model";
 import { certifiedDuty } from "./bookkeeping";
-import { calculateIncome, calculateVat, incomeDue, vatDue } from "./tax";
+import { calculateIncome, calculateVat, incomeDue } from "./tax";
 
 /** 이 사업자가 해야 하는 신고 하나. 가까운 것부터 준다. */
 export interface Filing {
@@ -29,11 +29,12 @@ export function businessFilings(book: Book, today?: string): Filing[] {
   const { period, profile } = book;
   const income = calculateIncome(book);
   const list: Filing[] = [];
-  if (profile.taxpayer === "general") {
+  const range = profile.taxpayer === "general" ? vatPeriod(book) : annualRange(book);
+  if (closedBefore(book, profile.taxpayer === "general" ? range.start : `${period.year}-01-01`)) {
+    // 문을 닫은 뒤에는 부가세 신고가 없다. 그해 소득세만 남는다.
+  } else if (profile.taxpayer === "general") {
     const vat = calculateVat(book);
-    const first = period.half === 1;
-    list.push({ id: "vat", title: `${first ? "상" : "하"}반기 부가세`, start: `${period.year}-${first ? "01-01" : "07-01"}`, end: `${period.year}-${first ? "06-30" : "12-31"}`,
-      due: vatDue(period), amount: vat.payable, form: "vat", note: null, review: vat.review });
+    list.push({ id: "vat", title: `${period.half === 1 ? "상" : "하"}반기 부가세`, ...range, amount: vat.payable, form: "vat", note: null, review: vat.review });
   } else if (profile.taxpayer === "simplified") {
     const vat = simpleVat(book);
     list.push({ id: "vat-simple", title: "간이과세자 부가세", ...annualRange(book), amount: vat.payable, form: "vat-simple",
@@ -45,7 +46,7 @@ export function businessFilings(book: Book, today?: string): Filing[] {
   list.push({ id: "income", title: "종합소득세", start: `${income.year}-01-01`, end: `${income.year}-12-31`, due: income.due,
     amount: book.entries.some(entry => inYear(entry, income.year)) ? income.payable : null, form: "income", note: null, review: income.review });
   // 1월에 상반기를 골라 보는 사람에게는 고른 부가세를 그대로 보여 준다.
-  const last = profile.taxpayer === "general" ? vatDue({ ...period, half: 2 }) : list[0]!.due;
+  const last = profile.taxpayer === "general" ? vatPeriod(book, { ...period, half: 2 }).due : list[0]!.due;
   if (today && Number(today.slice(0, 4)) > period.year && today > last) list.reverse();
   return list;
 }

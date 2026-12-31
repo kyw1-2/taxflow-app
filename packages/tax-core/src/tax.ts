@@ -1,5 +1,5 @@
 import type { AccountCode, Book, Entry, Period } from "./model";
-import { appliedOf, filingDay, periodRange, selectPeriod } from "./model";
+import { appliedOf, filingDay, periodRange, selectPeriod, vatPeriod } from "./model";
 import { depreciation } from "./assets";
 import { deemedInput, exemptGoods, type Deemed } from "./deemed";
 import { donationKind, inPeriod, inYear } from "./ledger";
@@ -330,7 +330,8 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   }
 
   const active = line9.supply !== 0 || line16.supply !== 0;
-  const { due, end } = periodRange(period);
+  const { due, end } = vatPeriod(book, period);
+  if (end === book.profile.closeDate) review.push("폐업할 때 남은 재고와 장비는 시가로 매출에 넣어야 해요. 살 때 부가세를 공제받은 것만요. 여기에는 넣지 않았어요.");
   const filingDate = book.vatFilingDates?.[`${period.year}-${period.half}`] ?? due;
   let efile = 0, held = false;
   if (active && book.answers.selfFiling !== false && book.profile.taxpayer === "general") {

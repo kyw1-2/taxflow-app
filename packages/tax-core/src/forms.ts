@@ -6,7 +6,7 @@ import { annualEvidence, annualRange, exemptStatus, simpleVat } from "./annual";
 import { inPeriod, inYear } from "./ledger";
 import { needsCheck } from "./sales";
 import type { Book, Entry } from "./model";
-import { filingDay, periodLabel, periodRange } from "./model";
+import { filingDay, closedBefore, periodLabel, vatPeriod } from "./model";
 import { POSTNATAL_CAP } from "./rates";
 import { type PersonalBook, RATE_NOTICE, type SettledRefund, bundleIndex, calculatePersonal, itemStatus, personalQuestions, settledRefund } from "./personal";
 import { won } from "./parse";
@@ -263,19 +263,20 @@ export function businessForms(book: Book): FormView[] {
   const forms: FormView[] = [];
 
   const annual = profile.taxpayer !== "general";
-  const range = annual ? annualRange(book) : periodRange(book.period);
-  if (annual && range.start <= range.end) {
+  const range = annual ? annualRange(book) : vatPeriod(book);
+  const shut = closedBefore(book, annual ? `${year}-01-01` : range.start);
+  if (annual && !shut && range.start <= range.end) {
     const need = profile.taxpayer === "exempt" && !sales ? [{ key: "sales", label: "매출 자료(카드 매출, 계산서)", kind: "upload" as const }] : noSales;
     forms.push(annualForm(book, [...identity, ...need, ...review]));
   }
-  if (profile.taxpayer === "general" && (!profile.openDate || profile.openDate <= range.end)) {
+  if (profile.taxpayer === "general" && !shut && (!profile.openDate || profile.openDate <= range.end)) {
     const exempt = exemptInvoices(book);
     forms.push({
       id: "vat",
       title: "부가가치세 신고서",
       official: "부가가치세법 시행규칙 별지 제21호서식",
       where: "홈택스 → 세금신고 → 부가가치세 → 정기신고(확정)",
-      due: vatDue(book.period),
+      due: range.due,
       result: { label: vat.payable >= 0 ? "낼 부가세" : "돌려받을 부가세", amount: Math.abs(vat.payable) },
       lines: keep([
         { no: "1", label: "세금계산서로 판 돈", amount: at("1").supply, tax: at("1").vat },
@@ -314,7 +315,7 @@ export function businessForms(book: Book): FormView[] {
     });
 
   }
-  if (!profile.openDate || profile.openDate <= range.end) {
+  if (!shut && (!profile.openDate || profile.openDate <= range.end)) {
     const slips = cardSlips(book);
     if (slips.total.count > 0) {
       forms.push({

@@ -1,7 +1,7 @@
 import { depositInterest, letsProperty } from "./rent";
 import { inYear } from "./ledger";
 import { needsCheck, SALES_INCLUDED } from "./sales";
-import { appliedOf, filingDay, type Book, type Entry } from "./model";
+import { appliedOf, closingDue, filingDay, type Book, type Entry } from "./model";
 import { cardIssueRule, vatFilingCredit } from "./rates";
 import { calculateVat, consumerReview, consumerTrade, eInvoiceDuty, eligiblePurchase, lateInvoices, sentInTime } from "./tax";
 
@@ -52,12 +52,16 @@ export function annualRange(book: Book) {
   const year = book.period.year;
   const start = year + "-01-01";
   const open = book.profile.openDate;
-  return { start: open > start ? open : start, end: year + "-12-31",
-    due: filingDay(String(year + 1) + (book.profile.taxpayer === "exempt" ? "-02-10" : "-01-25")) };
+  const closed = book.profile.closeDate ?? "", shut = closed >= start && closed <= year + "-12-31";
+  // 사업장현황신고는 폐업해도 다음 해 2월 10일까지다.
+  return { start: open > start ? open : start, end: shut ? closed : year + "-12-31",
+    due: shut && book.profile.taxpayer !== "exempt" ? closingDue(closed) : filingDay(String(year + 1) + (book.profile.taxpayer === "exempt" ? "-02-10" : "-01-25")) };
 }
 
 export const gross = (rows: Entry[]) => rows.reduce((n, e) => n + e.total, 0);
-const months = (b: Book, year: number) => b.profile.openDate?.startsWith(year + "-") ? 13 - Number(b.profile.openDate.slice(5, 7)) : 12;
+/** 그해 장사한 달수. 새로 열었거나 닫은 해의 매출은 열두 달로 환산한다 (제69조③). */
+const months = ({ profile: { openDate, closeDate } }: Book, year: number) =>
+  (closeDate?.startsWith(year + "-") ? Number(closeDate.slice(5, 7)) : 12) - (openDate?.startsWith(year + "-") ? Number(openDate.slice(5, 7)) - 1 : 0);
 const perThousand = (n: number, rate: number) => Number(BigInt(n) * BigInt(rate) / 1000n);
 const slip = (e: Entry) => e.evidence === "card" || e.evidence.startsWith("cash_receipt");
 
@@ -105,6 +109,7 @@ export function simpleVat(book: Book) {
   const issuing = halves.flatMap((rule, i) => rule === "세금계산서 원칙" ? [["상반기", "하반기"][i]!] : []);
   const notes = issuing.length ? [`${issuing.length === 2 ? "올해는" : issuing[0] + "에는"} 세금계산서를 발급하는 간이과세자예요.${consumer ? " 소비자 상대 가게라 사업자 손님이 달라고 할 때 발급하면 돼요." : ""}`] : [];
   const blocked = annualReview(book);
+  if (end === book.profile.closeDate) notes.push("폐업할 때 남은 재고와 장비는 시가로 매출에 넣어야 해요. 살 때 부가세를 공제받은 것만요. 여기에는 넣지 않았어요.");
   if (mixed) blocked.push("업종마다 부가가치율이 달라요. 매출을 업종별로 나눠 주세요.");
   else if (!rate) blocked.push("등록증의 업종을 골라 주세요.");
   if (year < 2022) blocked.push("간이과세 신고는 2022년부터 셈해요.");
