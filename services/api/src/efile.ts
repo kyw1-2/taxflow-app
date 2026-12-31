@@ -260,7 +260,7 @@ export function efileInput(book: Book, settings: Settings, today: string) {
         ...some("tax_invoices", Object.keys(saleInvoices), () => saleInvoices),
         ...(slips.card || slips.cash_receipt ? { card_cash: { supply: lines["3"]!.supply, tax: lines["3"]!.vat, gross: slips } } : {}),
         ...(lines["4"]!.supply || lines["4"]!.vat ? { other: { supply: lines["4"]!.supply, tax: lines["4"]!.vat } } : {}),
-        // 장부로 소득세를 신고하면 보증금 이자는 수입금액에 들어가지 않는다.
+        // 소득세는 보증금 이자를 따로 셈하므로(소득세법 시행령 제53조③) 수입금액에서 뺀다.
         ...(vat.depositInterest ? { excluded_from_income: vat.depositInterest } : {}),
       },
       ...rentals,

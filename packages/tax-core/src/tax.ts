@@ -529,6 +529,10 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   if (answers.carriedLoss) review.push(`이월결손금은 아직 쓸 수 있는 금액을 적었다고 보고 올해 소득까지만 뺐어요. ${lossPeriods} 주거용이 아닌 부동산을 빌려주고 생긴 손실은 그 임대소득에서만 빠져요.`);
   if ((expenses.entertain ?? 0) > 1_000_000 * opened)
     review.push("거래처 접대비는 중소기업 한도로 셈했어요. 중소기업이 아니거나 가족·특수관계 회사에 판 매출이 많으면 한도가 줄어요. 카드·현금영수증·세금계산서로 낸 것인지 봐 주세요.");
+  // 소득세법 제25조①, 시행령 제53조③2·④2: 장부면 건물값(토지 제외)을 넘는 보증금에만, 추계면 보증금 전부에 이자를 붙인다. 건물값을 몰라 최대 금액만 알린다.
+  const halves = book.profile.taxpayer === "general" ? [1, 2] as const : [2] as const;
+  const deemedRent = halves.reduce((n, half) => n + depositInterest(book, { year, half }).supply, 0);
+  if (deemedRent) review.push(`보증금 이자는 소득세에도 더할 수 있어요. 보증금이 건물값(땅값 빼고)보다 크면 넘는 만큼에 연 이자를 곱해 더하고, 경비율로 신고하면 ${deemedRent.toLocaleString("ko-KR")}원을 모두 더해요. 여기에는 넣지 않았어요.`);
   if (yellowUmbrella && rental)
     review.push("부동산 임대소득이 있으면 노란우산 공제가 줄어들 수 있어요. 가입한 때에 따라 셈이 달라서 여기서는 줄이지 않았어요.");
   // 신고서의 소득공제 합계는 각 줄을 더한 값이다. 소득보다 커도 자르지 않고 과세표준만 0원이 된다.

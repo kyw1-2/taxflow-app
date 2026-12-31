@@ -1,4 +1,4 @@
-import { depositInterest } from "./rent";
+import { depositInterest, letsProperty } from "./rent";
 import { inYear } from "./ledger";
 import { needsCheck, SALES_INCLUDED } from "./sales";
 import { appliedOf, filingDay, type Book, type Entry } from "./model";
@@ -62,7 +62,7 @@ function reference(b: Book, year: number) {
   const rows = b.entries.filter(e => e.direction === "sale" && e.date.startsWith(year + "-") && e.check !== SALES_INCLUDED);
   if (!rows.length || rows.some(e => e.check)) return "기준 자료 없음";
   const sales = gross(rows);
-  const limit = b.profile.industryCode === "701201" || /부동산임대|과세유흥/.test(activity(b)) ? 48_000_000 : year < 2023 ? 80_000_000 : 104_000_000;
+  const limit = letsProperty(b) || /과세유흥/.test(activity(b)) ? 48_000_000 : year < 2023 ? 80_000_000 : 104_000_000;
   if (sales >= limit * months(b, year) / 12) return "과세유형 전환 확인";
   return sales >= 4_000_000 * months(b, year) ? "세금계산서 원칙" : "영수증";
 }

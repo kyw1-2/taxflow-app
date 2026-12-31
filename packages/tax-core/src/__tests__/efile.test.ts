@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { SALES_INCLUDED, calculateVat, createDemoBook, lettings, suggestedTenants, simpleVat, type Book, type Entry } from "@taxflow/tax-core";
+import { SALES_INCLUDED, calculateIncome, calculateVat, createDemoBook, lettings, suggestedTenants, simpleVat, type Book, type Entry } from "@taxflow/tax-core";
 
 // 모두 지어낸 값이다.
 let efile: typeof import("../../../../services/api/src/efile");
@@ -442,6 +442,8 @@ it("간이과세 임대인도 보증금 이자와 임대 명세서를 넣는다"
   const book = landlord([tenant]);
   // 1억원 × 3.1% × 365일 ÷ 365일
   expect(simpleVat(book)).toMatchObject({ depositInterest: 3_100_000, total: 13_200_000 + 3_100_000 });
+  expect(calculateIncome(book).review.some(line => line.includes("3,100,000원을 모두 더해요"))).toBe(true);
+  expect(calculateIncome(landlord([{ ...tenant, deposit: 0 }])).review.some(line => line.includes("보증금"))).toBe(false);
   const rows = read((await build(book)).path);
   expect(rows.find(row => row.record === "I103600.17")!.fields).toMatchObject({ 임대료수입보증금이자합계: 3_100_000, 임대료수입월세등합계: 13_200_000 });
 });
