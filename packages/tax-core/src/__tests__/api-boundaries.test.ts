@@ -99,7 +99,7 @@ it("백업 하나를 받는 동안 다른 방문자도 복원을 시작할 수 �
     expect.soft((await restore("5")).statusCode).toBe(400);
     done();
     expect(await first).toBe(400);
-    expect(app.initialConfig.requestTimeout).toBeGreaterThan(0);
+    expect(app.server.requestTimeout).toBeGreaterThan(0);
   } finally { done(); pending.mockRestore(); }
 });
 
