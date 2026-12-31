@@ -76,9 +76,7 @@ function issueRules(book: Book) {
 export function needsConsumerAnswer(book: Book) {
   if (book.answers.consumerFacing !== null || book.profile.taxpayer === "exempt") return false;
   if (book.profile.taxpayer === "general") return calculateVat(book).review.includes(consumerReview);
-  const { consumer, halves } = issueRules(book);
-  return book.entries.some(e => inYear(e, book.period.year) && e.direction === "sale" &&
-    slip(e) && consumer === null && halves[Number(e.date.slice(5, 7)) > 6 ? 1 : 0] !== "영수증");
+  return simpleVat(book).consumerNeeded;
 }
 
 export function annualReview(book: Book) {
@@ -128,7 +126,6 @@ export function simpleVat(book: Book) {
       blocked.push("상반기 세금계산서가 있어요. 고지액 대신 예정신고 세액을 확인해 주세요.");
   }
   const issued = gross(slips.filter(e => consumer || halves[Number(e.date.slice(5, 7)) > 6 ? 1 : 0] === "영수증"));
-  if (needsConsumerAnswer(book) && !blocked.length) blocked.push("카드·현금영수증 발행 공제 대상인지 골라 주세요.");
   const filingDate = book.vatFilingDates?.[year + "-simplified"] ?? due;
   if (filingDate <= end || filingDate > due) blocked.push("정기 확정신고 기간을 확인해 주세요.");
   const exempt = total < 4_000_000 * months(book, year);
@@ -136,6 +133,12 @@ export function simpleVat(book: Book) {
   const output = blocked.length ? 0 : perThousand(total, Number(rate));
   const purchaseCredit = blocked.length ? 0 : perThousand(purchases, 5);
   const filingCredit = book.answers.selfFiling === false ? 0 : Math.min(vatFilingCredit(year, filingDate), Math.max(0, output - purchaseCredit));
+  // 제46조②·제63조⑥: 발행공제 전 잔액이 없으면 업종에 관계없이 공제액은 0원이다.
+  // 다른 사유로 계산을 보류한 0은 확정된 잔액이 아니므로 기존 질문을 유지한다.
+  const noRoom = !blocked.length && output <= purchaseCredit + filingCredit;
+  const consumerNeeded = consumer === null && !noRoom &&
+    slips.some(e => halves[Number(e.date.slice(5, 7)) > 6 ? 1 : 0] !== "영수증");
+  if (consumerNeeded && !blocked.length) blocked.push("카드·현금영수증 발행 공제 대상인지 골라 주세요.");
   const rule = cardIssueRule(year);
   const issueCredit = Math.min(Math.max(0, output - purchaseCredit - filingCredit), rule.cap,
     perThousand(Math.max(0, issued), Math.round(rule.rate * 1000)));
@@ -143,7 +146,7 @@ export function simpleVat(book: Book) {
   const payable = blocked.length ? null : (exempt ? 0 : output - credits) - prepaid;
   if (payable !== null && exempt) notes.push("납부의무가 면제돼도 신고해야 해요. 이미 낸 세금은 실제 납부액을 확인하세요.");
   return { rate, total, notice, invoice: gross(invoiced), slips: gross(slips), issued, output, purchases, purchaseCredit, filingCredit,
-    issueCredit, credits, prepaid, exempt, payable, notes, review: [...blocked, ...review] };
+    consumerNeeded, issueCredit, credits, prepaid, exempt, payable, notes, review: [...blocked, ...review] };
 }
 
 /** 제19호 뒷면 작성방법 3. 같은 매출의 카드와 계산서는 계산서에 한 번만 적는다. */

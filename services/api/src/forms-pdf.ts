@@ -638,7 +638,7 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
     two.money(740, y, amount, { width: 101 });
     two.money(914, y, deduction, { width: 69 });
   };
-  summary(257, r.deductions.pension, r.deductions.pension);
+  summary(257, r.pensionPaid, r.deductions.pension);
   summary(375, r.deductions.health, r.deductions.health);
   two.money(740, 833, all("housingSavings"), { width: 101 });
   summary(855, all("housingSavings"), r.deductions.housing);
@@ -750,8 +750,13 @@ async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
   one.text(265, 131, person.name, { size: 9, width: 350 });
   one.text(265, 152, person.address, { width: 350, size: 8 });
   one.text(765, 173, person.mobile, { size: 8 });
-  one.ring(208, 191);
-  one.ring(474, 191);
+  if (r.freelance) {
+    one.ring(208, 191);
+    one.ring(474, 191);
+  } else if (r.gross) {
+    one.ring(208, 210); // ⑧ 40 비사업자
+    one.ring(489, 210); // ⑨ 3 비사업자
+  }
   one.ring(703, 190);
   amount(311, r.income, true);
   amount(338, deductions.total, true);
@@ -789,7 +794,7 @@ async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
   one.money(722, 981, saving, { width: 34 });
   amount(965, credits.pension - savingCredit);
   amount(981, savingCredit);
-  one.money(722, 1045, sums.donation ?? 0);
+  one.money(722, 1045, r.bases.donation);
   amount(1045, credits.donation);
   amount(1140, credits.standard);
   const splitTenth = (sum: number, credit: number): [number, number] => {
@@ -837,7 +842,7 @@ async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
         sheet.text(92, 42, "별지  근로소득명세 (계속)");
       }
       const y = 193 + (i%6)*20;
-      sheet.text(119,y,"50",{align:"center"});
+      sheet.text(119,y,"51",{align:"center"}); // 제40호(4) 작성방법 15.가.1) 국내 원천징수 근로소득
       sheet.text(176,y,i+1,{align:"center",width:48});
       sheet.text(244,y,p.payer || (wages.length===1 ? person.company : ""),{align:"center",width:78});
       sheet.text(345,y,p.payerNo || (wages.length===1 && (!p.payer || p.payer===person.company) ? person.companyNo : ""),{align:"center",width:115});
@@ -850,7 +855,7 @@ async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
     cell(383, deductions.housing);
     cell(448, deductions.card);
     cell(492, wageDeductions);
-    cell(559, r.reduction);
+    cell(581, r.reduction); // (101) 조특법 제30조 중소기업 취업자 감면
     cell(625, r.reduction);
     cell(670, credits.wage);
     cell(692, r.bases.insurance);
@@ -920,7 +925,7 @@ export async function renderForm(id: FormId, workspace: Workspace, today = today
   const { year, half } = workspace.business.period;
   const annual = workspace.business.profile.taxpayer !== "general" || id === "ledger" || id === "income";
   const label = workspace.mode === "personal" ? `${workspace.personal.year}년` : annual ? `${year}년` : `${year}년 ${half}기`;
-  return renderPages(workspace, [form], FORM_FILES[id].name, today, label + " ");
+  return renderPages(workspace, [form], id === "income-simple" ? form.title : FORM_FILES[id].name, today, label + " ");
 }
 
 // 묶음 안에서는 글꼴과 계산 결과를 공유한다. 완성한 PDF를 다시 열어 복사하지 않는다.

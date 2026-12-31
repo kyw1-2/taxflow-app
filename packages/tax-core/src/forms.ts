@@ -363,7 +363,7 @@ export function businessForms(book: Book): FormView[] {
     ]),
     missing: [...identity, ...yearReview, ...(profile.taxpayer === "simplified" && book.answers.simpleVatPaid == null
       ? [{ kind: "answer" as const, key: "simpleVatPaid", label: year + "년에 실제 낸 부가세 중 장부에 없는 금액", optional: true }] : [])],
-    notes: income.assets ? [`장비 ${won(income.assets)}은 감가상각비를 직접 계산해 넣어야 해요.`] : [],
+    notes: [],
   });
 
   const { answers } = book;
@@ -401,14 +401,13 @@ export function businessForms(book: Book): FormView[] {
       ...ask("nationalPension", "올해 낸 국민연금"), ...ask("healthInsurance", "올해 낸 건강보험료"),
       ...ask("yellowUmbrella", "올해 낸 노란우산"), ...ask("pensionSavings", "올해 넣은 연금저축"), ...ask("incomePrepaid", "11월에 낸 중간예납"),
     ],
-    notes: ["지방소득세(소득세의 10%)는 위택스에서 따로 신고해요."],
+    notes: ["이 금액은 국세예요. 개인지방소득세는 공제·감면과 이미 낸 지방세를 확인해 위택스에서 따로 신고해요."],
   });
   for (const form of forms) {
     const annual = form.id === "income" || form.id === "ledger";
     if (annual) {
-      if (balance < 0) form.notes.push("장부에는 손실을 음수로 적고, 세금 계산에는 소득을 0원으로 넣었어요. 결손금 신고와 이월 여부를 확인해 주세요.");
       if (income.gifts.revenue) form.notes.push(`소득세법 제25조②에 따라 총수입에 재고 소비·지급 가액 ${won(income.gifts.revenue)}을 포함했어요.`);
-      form.notes.push(...income.gifts.review.map(reason => `검토 필요: ${reason}`));
+      form.notes.push(...income.review.map(reason => `검토 필요: ${reason}`));
     }
     const pending = book.entries.filter(e => needsCheck(e) && (e.dateMissing || (annual ? e.date.startsWith(`${year}-`) : e.date >= range.start && e.date <= range.end))).length;
     if (pending) form.missing.unshift({ kind: "review", key: "ocr", label: `원본 확인 전 계산에서 제외한 거래 ${pending}건` });
@@ -472,12 +471,13 @@ export function personalForms(book: PersonalBook): FormView[] {
       ],
     }];
   }
+  const wageOnly = result.gross > 0 && !result.freelance;
   return [{
     id: "income-simple",
     estimateOnly: !result.simpleOk,
-    title: result.simpleOk ? "종합소득세 신고서(단순경비율)" : "종합소득세 예상 계산",
+    title: !result.simpleOk ? "종합소득세 예상 계산" : wageOnly ? "종합소득세 신고서(근로소득 합산)" : "종합소득세 신고서(단순경비율)",
     official: "소득세법 시행규칙 별지 제40호서식(4)",
-    where: result.simpleOk ? "홈택스 → 세금신고 → 종합소득세 → 모두채움/단순경비율 신고" : "장부 또는 기준경비율로 신고할지 확인해 주세요.",
+    where: wageOnly ? "홈택스 → 세금신고 → 종합소득세" : result.simpleOk ? "홈택스 → 세금신고 → 종합소득세 → 모두채움/단순경비율 신고" : "장부 또는 기준경비율로 신고할지 확인해 주세요.",
     due: incomeDue(year),
     result: result.ready ? refund : null,
     lines: keep([
@@ -490,7 +490,7 @@ export function personalForms(book: PersonalBook): FormView[] {
       { no: "32", label: "세율", text: `${Math.round(result.rate * 100)}%` },
       { no: "33", label: "산출세액", amount: result.tax, strong: true },
       { no: "참고", label: "산출세액 중 근로소득분", amount: result.wageTax },
-      { no: "100", label: "중소기업 취업자 감면", amount: result.reduction },
+      { no: "101", label: "중소기업 취업자 감면", amount: result.reduction },
       { no: "35", label: "근로소득자 감면 합계", amount: result.reduction },
       { no: "36", label: "세액공제 합계", amount: credits.total },
       { no: "48", label: "결정세액", amount: result.finalTax, strong: true },
@@ -501,8 +501,8 @@ export function personalForms(book: PersonalBook): FormView[] {
     notes: [
       ...(result.simpleOk ? [] : ["단순경비율을 쓸 수 없는 수입이라 '사업자' 모드에서 비용 영수증을 모아 장부로 신고하는 편이 유리해요."]),
       ...reviews,
-      ...((of("political") > 100_000 || of("hometown") > 100_000) ? ["사업자의 정치·고향사랑기부금은 종류별 10만원까지만 세액공제했어요. 초과분의 필요경비 처리는 별도로 확인하세요."] : []),
-      ...(year > 2025 ? [`${year}년 경비율은 아직 고시 전이라 2025년 비율로 어림했어요.`] : []),
+      ...(result.freelance && (of("political") > 100_000 || of("hometown") > 100_000) ? ["사업자의 정치·고향사랑기부금은 종류별 10만원까지만 세액공제했어요. 초과분의 필요경비 처리는 별도로 확인하세요."] : []),
+      ...(year > 2025 && result.freelance ? [`${year}년 경비율은 아직 고시 전이라 2025년 비율로 어림했어요.`] : []),
       "주민등록번호는 출력한 뒤 직접 적어 주세요. 업로드 원본에는 남아 있어요.",
     ],
   }];
