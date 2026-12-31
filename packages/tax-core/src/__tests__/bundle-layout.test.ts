@@ -49,6 +49,9 @@ test("여러 쪽으로 이어진 보험은 마지막 쪽 합계로 읽고 종류
   const last = page(title, ...holder, "장애인보장성 가상생명 스마트가상보험1701", "104-91-36*** 320171000000 580125-******* 이가상 1,320,000", "인별합계금액 2,040,000");
   const rent = page("월세액", "인별합계금액 6,000,000");
   expect(read(page(title, ...holder, ...more), last, rent)).toEqual({ insurance: 720_000, insuranceDisabled: 1_320_000, rent: 6_000_000 });
+  // PDF 표에서 세로로 가운데 맞춘 금액은 종류와 증권번호 사이에 혼자 한 줄로 나온다.
+  expect(read(page(title, ...holder, "보장성 가상손해보험 (무)가상운전자보험5", "720,000", "202-81-48*** 20260000001 850101-******* 김가상",
+    "장애인보장성 가상생명 스마트가상보험1701", "1,320,000", "104-91-36*** 320171000000 580125-******* 이가상", "인별합계금액 2,040,000"))).toEqual({ insurance: 720_000, insuranceDisabled: 1_320_000 });
   // 합계가 끝내 없으면 일부만 담지 않는다.
   expect(read(page(title, ...holder, ...more), rent)).toEqual({});
   expect(read(rent, page(title, ...holder, ...more))).toEqual({});
