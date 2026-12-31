@@ -362,3 +362,18 @@ it("간이과세자도 제때 보낸 전자세금계산서 한 장에 200원을 
   b.entries[0]!.total = 40_000_000;
   expect(simpleVat(b).invoiceCredit).toBe(0);
 });
+
+it("간이과세자가 늦게 발급한 세금계산서는 납부가 면제돼도 공급가액의 1%를 가산세로 낸다", () => {
+  const b = store();
+  b.answers.vatPrepaid = 0;
+  b.entries = [row(60_000_000, { id: "last", date: "2025-03-02" }),
+    row(1_100_000, { id: "late", date: "2026-08-04", supply: 1_000_000, vat: 100_000, evidence: "tax_invoice", electronic: true, issuedOn: "2026-09-11", sentOn: "2026-09-11" }),
+    row(1_100_000, { id: "fine", date: "2026-08-04", supply: 1_000_000, vat: 100_000, evidence: "tax_invoice", electronic: true, issuedOn: "2026-09-10", sentOn: "2026-09-10" })];
+  expect(simpleVat(b)).toMatchObject({ exempt: true, payable: 10_000, late: { count: 1, vat: 10_000 } });
+  const form = businessForms(b).find(f => f.id === "vat-simple")!;
+  expect(form.result).toEqual({ label: "낼 부가세", amount: 10_000 });
+  expect(form.lines.find(l => l.no === "28")!.tax).toBe(10_000);
+  b.entries.push(row(60_000_000, { id: "sale", date: "2026-08-04" }));
+  const v = simpleVat(b);
+  expect(v.payable).toBe(v.output - v.credits + 10_000);
+});

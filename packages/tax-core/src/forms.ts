@@ -226,7 +226,7 @@ function annualForm(book: Book, missing: Missing[]): FormView {
   return {
     id: "vat-simple", title: "간이과세자 부가가치세 신고서", official: "부가가치세법 시행규칙 별지 제44호서식",
     where: "홈택스 부가가치세 정기신고", due, missing, estimateOnly: dueTax === null,
-    result: dueTax === null ? null : { label: dueTax < 0 ? "돌려받을 부가세" : v.exempt ? "납부의무 면제" : "낼 부가세", amount: Math.abs(dueTax) },
+    result: dueTax === null ? null : { label: dueTax < 0 ? "돌려받을 부가세" : v.exempt && !v.late.vat ? "납부의무 면제" : "낼 부가세", amount: Math.abs(dueTax) },
     lines: dueTax === null ? [] : keep([
       { no: String(row), label: "공급대가 × " + v.rate + "% × 10%", amount: v.total, tax: v.output },
       { no: "13", label: "과세표준과 매출세액", amount: v.total, tax: v.output, strong: true },
@@ -236,6 +236,7 @@ function annualForm(book: Book, missing: Missing[]): FormView {
       { no: "22", label: "카드·현금영수증 발행 공제", amount: v.issued, tax: v.issueCredit },
       { no: "24", label: "공제 합계", tax: v.credits, strong: true },
       { no: "26", label: "예정부과 또는 예정신고", tax: v.prepaid },
+      { no: "28", label: "늦은 세금계산서 가산세", amount: v.late.supply, tax: v.late.vat },
       { no: "29", label: v.exempt ? "납부의무 면제 적용 후" : "차감 납부할 세액", tax: dueTax, strong: true },
       { no: String(base), label: "세금계산서 발급", amount: v.invoice },
       { no: String(base + 2), label: "카드·현금영수증 발행", amount: v.slips },

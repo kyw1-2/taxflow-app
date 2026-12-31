@@ -202,7 +202,7 @@ function eInvoiceCredit(book: Book, sales: Entry[], limit: number, notes: string
  * 늦게 발급하거나 받은 세금계산서의 가산세 (부가가치세법 제34조③, 제60조②1·⑦1, 시행령 제75조3·제108조⑤).
  * 발급일을 아는 것만 센다. 확정신고기한이 지난 뒤 발급된 것은 이 신고서에서 다루지 않는다.
  */
-function lateInvoices(book: Book, invoices: Entry[], due: string) {
+export function lateInvoices(book: Book, invoices: Entry[], due: string) {
   const late = invoices.filter(e => {
     if (!e.issuedOn || e.supply <= 0 || e.issuedOn > due) return false;
     const [year, month] = [Number(e.date.slice(0, 4)), Number(e.date.slice(5, 7))];

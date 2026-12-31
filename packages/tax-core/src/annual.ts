@@ -3,7 +3,7 @@ import { inYear } from "./ledger";
 import { needsCheck, SALES_INCLUDED } from "./sales";
 import { appliedOf, filingDay, type Book, type Entry } from "./model";
 import { cardIssueRule, vatFilingCredit } from "./rates";
-import { calculateVat, consumerReview, eligiblePurchase, sentInTime } from "./tax";
+import { calculateVat, consumerReview, eligiblePurchase, lateInvoices, sentInTime } from "./tax";
 
 export const industries = {
   "15": "소매·재생재료 수집 판매·음식점",
@@ -149,21 +149,24 @@ export function simpleVat(book: Book) {
     slips.some(e => halves[Number(e.date.slice(5, 7)) > 6 ? 1 : 0] !== "영수증");
   if (consumerNeeded && !blocked.length) blocked.push("카드·현금영수증 발행 공제 대상인지 골라 주세요.");
   // 제63조④: 세금계산서를 발급하는 간이과세자도 한 장에 200원, 한 해 100만원까지. 새로 열었거나 지난 매출이 4,800만원 미만이면 발급 대상이 아니다(제36조①2).
-  const sent = book.profile.openDate >= year + "-01-01" ? 0
-    : sentInTime(invoiced.filter(e => halves[Number(e.date.slice(5, 7)) > 6 ? 1 : 0] !== "영수증"));
+  const mine = book.profile.openDate >= year + "-01-01" ? [] : invoiced.filter(e => halves[Number(e.date.slice(5, 7)) > 6 ? 1 : 0] !== "영수증");
+  const sent = sentInTime(mine);
+  // 제68조의2①: 늦게 발급한 가산세(제60조②1)는 일반과세자와 같다. 납부의무 면제(제69조①)는 제63조② 세액만이라 가산세는 남는다.
+  const late = blocked.length ? { vat: 0, count: 0, supply: 0 } : lateInvoices(book, mine, due).issued;
+  if (late.vat) notes.push(`작성일의 다음 달 10일이 지나서 발급한 세금계산서 ${late.count}장의 가산세 ${late.vat.toLocaleString("ko-KR")}원을 넣었어요.`);
   const room = exempt ? 0 : Math.max(0, output - purchaseCredit - filingCredit);
   const invoiceCredit = Math.min(room, 1_000_000, sent * 200);
-  if (!blocked.length && invoiceCredit) notes.push(`전자세금계산서 ${sent}장의 발급 공제 ${invoiceCredit.toLocaleString("ko-KR")}원을 넣었어요. 발급세액공제신고서도 함께 내야 하고, 신고 파일에는 들어 있어요.`);
+  if (!blocked.length && invoiceCredit) notes.push(`전자세금계산서 ${sent}장의 발급 공제 ${invoiceCredit.toLocaleString("ko-KR")}원을 넣었어요. 발급세액공제신고서도 함께 내요. 신고 파일로 내면 들어 있어요.`);
   else if (!blocked.length && room && invoiced.some(e => e.electronic && !(e.issuedOn && e.sentOn)))
     notes.push("전자세금계산서를 보내서 받는 공제는 홈택스의 세금계산서 목록을 올리면 넣어요.");
   const rule = cardIssueRule(year);
   const issueCredit = Math.min(Math.max(0, output - purchaseCredit - filingCredit - invoiceCredit), rule.cap,
     perThousand(Math.max(0, issued), Math.round(rule.rate * 1000)));
   const credits = Math.min(output, purchaseCredit + filingCredit + invoiceCredit + issueCredit);
-  const payable = blocked.length ? null : (exempt ? 0 : output - credits) - prepaid;
-  if (payable !== null && exempt) notes.push(`매출이 적어 낼 부가세가 없어요. 신고는 해야 해요.${prepaid || book.answers.vatPrepaid == null ? " 7월에 낸 부가세가 있으면 돌려받아요." : ""}`);
+  const payable = blocked.length ? null : (exempt ? 0 : output - credits) - prepaid + late.vat;
+  if (payable !== null && exempt) notes.push(`매출이 적어 낼 부가세가 없어요.${late.vat ? " 가산세만 내요." : ""} 신고는 해야 해요.${prepaid || book.answers.vatPrepaid == null ? " 7월에 낸 부가세가 있으면 돌려받아요." : ""}`);
   return { rate, total, depositInterest: interest.supply, notice, invoice: gross(invoiced), slips: gross(slips), issued, output, purchases, purchaseCredit, filingCredit,
-    consumerNeeded, sent, invoiceCredit, issueCredit, credits, prepaid, exempt, payable, notes, review: [...blocked, ...review] };
+    consumerNeeded, sent, invoiceCredit, issueCredit, credits, late, prepaid, exempt, payable, notes, review: [...blocked, ...review] };
 }
 
 /** 제19호 뒷면 작성방법 3. 같은 매출의 카드와 계산서는 계산서에 한 번만 적는다. */

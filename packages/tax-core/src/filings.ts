@@ -37,7 +37,7 @@ export function businessFilings(book: Book, today?: string): Filing[] {
   } else if (profile.taxpayer === "simplified") {
     const vat = simpleVat(book);
     list.push({ id: "vat-simple", title: "간이과세자 부가세", ...annualRange(book), amount: vat.payable, form: "vat-simple",
-      note: vat.payable !== null && vat.exempt ? "납부의무 면제 · 신고는 필요해요." : null, review: vat.review });
+      note: vat.payable !== null && vat.exempt ? `납부의무 면제 · ${vat.late.vat ? "가산세만 내요." : "신고는 필요해요."}` : null, review: vat.review });
   } else {
     list.push({ id: "exempt-status", title: "사업장현황신고", ...annualRange(book), amount: null, form: "exempt-status",
       note: "부가세 없이 수입금액을 신고해요.", review: exemptStatus(book).review });
