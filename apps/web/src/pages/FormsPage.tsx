@@ -4,7 +4,7 @@ import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { vatPeriod, type FormView, type Missing, businessFilings, businessForms, businessMaterials, calculatePersonal, lateBusiness, latePersonal, materialPeriod, needsCheck, noticeAhead, periodLabel, periodRange, personalForms, personalMaterials } from "@taxflow/tax-core";
 import { type Box, fileUrl, useBox } from "../lib/box";
-import { comma, won } from "../lib/format";
+import { comma, day, won } from "../lib/format";
 import { Deadline } from "../ui/deadline";
 import { LateNote } from "../ui/late";
 import { materialTitle } from "../ui/materials";
@@ -231,12 +231,14 @@ function FilingPath({ form, hasFile }: { form: FormView; hasFile: boolean }) {
   const route = form.settled ? settledRoute(form.settled) : routes[form.id === "income" && form.title.includes("단순경비율") ? "income-simple" : form.id];
   if (!route) return <p className="note">{form.where}</p>;
   // 기한이 지나면 홈택스에서 고르는 메뉴가 다르다.
+  const late = !form.settled && /^(vat|income)/.test(form.id) && today > form.due;
   const path = !form.settled && today > form.due ? route[0].replace("정기신고", "기한후신고") : route[0];
   return <><p className="filing-path">
     <b>홈택스</b> → {path}{form.id === "deduction" && !form.settled && " (회사에서 간편제출을 쓰는 경우)"}{" "}
     <a className="text-link" href={route[1]} target="_blank" rel="noreferrer">국세청 안내</a>
   </p>
   <a className="button weak" href="https://hometax.go.kr" target="_blank" rel="noreferrer">홈택스 열기<ExternalLink size={18} aria-hidden /></a>
+  {late && <p className="note">이미 신고했는데 빠뜨린 공제가 있다면 {Number(form.due.slice(0, 4)) + 5}년 {day(form.due)}까지 경정청구로 돌려받을 수 있어요. 덜 냈다면 수정신고로 고치세요.</p>}
   {form.settled ? <p className="note">{form.settled === "wait" && "5월 1일부터 신고할 수 있어요. "}회사가 낸 연말정산 내역을 불러온 뒤, 아래에서 달라진 공제만 고치세요.</p>
     : form.id !== "deduction" && <p className="note">{hasFile ? "아래 숫자를 복사해 홈택스 칸에 붙여 넣으세요." : "홈택스는 PDF를 신고서로 받지 않아요. 아래 숫자를 복사해 홈택스 칸에 붙여 넣으세요."}</p>}</>;
 }
