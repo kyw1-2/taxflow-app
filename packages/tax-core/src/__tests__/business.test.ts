@@ -12,8 +12,17 @@ const receipt = (lines: string[]): Extraction => extractDocument([lines]);
 describe("과세기간", () => {
   it("1월에는 지난해 하반기를 신고한다", () => {
     expect(defaultPeriod("2027-01-10")).toEqual({ year: 2026, half: 2 });
-    expect(defaultPeriod("2026-07-01")).toEqual({ year: 2026, half: 2 });
+    expect(defaultPeriod("2026-07-28")).toEqual({ year: 2026, half: 2 });
     expect(daysUntil("2026-12-31", "2026-12-29")).toBe(2);
+  });
+  it("7월에는 신고 기한까지 상반기를 신고한다", () => {
+    expect(defaultPeriod("2026-07-01")).toEqual({ year: 2026, half: 1 });
+    expect(defaultPeriod("2026-07-27")).toEqual({ year: 2026, half: 1 });
+    // 7월에 쓴 영수증이 신고 중인 상반기를 밀어내지 않는다.
+    const book = createBook("2026-07-10");
+    put(book, [row({ date: "2026-05-01" }), row({ date: "2026-07-03", merchant: "합성문구" })]);
+    settlePeriod(book, "2026-07-10");
+    expect(book.period).toEqual({ year: 2026, half: 1 });
   });
   it("올린 자료의 기간으로 옮긴다", () => {
     const book = createBook(TODAY);

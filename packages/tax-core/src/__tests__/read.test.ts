@@ -140,6 +140,12 @@ describe("표 파일", () => {
     expect(t.rows[2]!.total).toBe(-11000);
     expect(t.skipped).toBe(0);
   });
+  it("공제 여부가 있으면 파일 이름과 관계없이 산 돈으로 읽는다", () => {
+    const t = parseTable([["승인일시", "카드번호", "가맹점사업자번호", "가맹점명", "공급가액", "세액", "합계", "공제여부결정"],
+      ["2026-07-03 12:00:00", "1234-****-****-5678", SHOP, "다이소", "10,000", "1,000", "11,000", "공제"]], "7월.csv")!;
+    expect(t).toMatchObject({ unsure: false });
+    expect(t.rows[0]).toMatchObject({ direction: "purchase", registered: true });
+  });
   it("부가세 열이 없는 카드사 파일", () => {
     const t = parseTable([["이용일자", "이용하신 곳", "이용금액"], ["2026.07.03", "스타벅스 강남", "11,000"]], "카드이용내역.csv")!;
     expect(t.rows[0]).toMatchObject({ total: 11000, vat: 0, vatMissing: true });

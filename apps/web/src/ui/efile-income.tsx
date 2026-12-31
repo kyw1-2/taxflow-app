@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type FocusEventHandler, type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Download, ExternalLink } from "lucide-react";
 import { toast } from "sonner";
@@ -34,7 +34,7 @@ function IdNo({ name, label, saved }: { name: string; label: string; saved: bool
   return <label className="field"><span>{label}</span>
     <input name={name} type="password" inputMode="numeric" autoComplete="off" required={!saved} placeholder={saved ? SAVED : undefined} pattern="\d{6}-?\d{7}" maxLength={14} title="숫자 13자리" /></label>;
 }
-function Text({ name, label, value = "", wide, ...rest }: { wide?: boolean; name: string; label: string; value?: string; pattern?: string; title?: string; inputMode?: "numeric"; maxLength?: number; required?: boolean; placeholder?: string }) {
+function Text({ name, label, value = "", wide, ...rest }: { wide?: boolean; name: string; label: string; value?: string; pattern?: string; title?: string; inputMode?: "numeric"; maxLength?: number; required?: boolean; placeholder?: string; onBlur?: FocusEventHandler<HTMLInputElement> }) {
   return <label className={wide ? "field wide" : "field"}><span>{label}</span><input name={name} defaultValue={value} autoComplete="off" autoCapitalize="none" spellCheck={false} required maxLength={60} {...rest} /></label>;
 }
 function Pick({ name, label, value, options }: { name: string; label: string; value: string; options: [string, string][] }) {
@@ -45,7 +45,7 @@ const Part = ({ title, children }: { title: string; children: ReactNode }) =>
 const DISABLED: [string, string][] = [["", "해당 없음"], ["yes", "장애인 · 중증환자"]];
 
 /** 종합소득세 신고 파일을 만들어 홈택스 창에 넣는다. 모르는 값만 한 번 묻고 이 컴퓨터에 둔다. */
-export function IncomeEfilePanel() {
+export function IncomeEfilePanel({ onAskName }: { onAskName: (asks: boolean) => void }) {
   const { box, act } = useBox();
   const [view, setView] = useState<View | null>(null);
   const [busy, setBusy] = useState<"send" | "file" | "forget" | "late" | null>(null);
@@ -65,6 +65,12 @@ export function IncomeEfilePanel() {
   }, [running, load]);
   const asking = !!view && (!view.ready || edit);
   useEffect(() => { setFilled(form.current?.checkValidity() ?? false); }, [view?.slots.length, view?.ready, asking]);
+  // 이름은 PDF에도 쓰여 칸을 벗어나면 저장한다. 저장돼도 묻는 동안에는 칸을 그대로 둔다.
+  const shown = asking && !view.block && !(view.late && !view.lateFiling);
+  const [asked, setAsked] = useState(false);
+  const noName = !box.personal.person.name.trim();
+  useEffect(() => { if (!shown) setAsked(false); else if (noName) setAsked(true); }, [shown, noName]);
+  useEffect(() => { onAskName(shown && (asked || noName)); return () => onAskName(false); }, [shown, asked, noName, onAskName]);
   if (!view) return null;
   const { person } = box.personal;
 
@@ -80,6 +86,7 @@ export function IncomeEfilePanel() {
       if (asking) {
         const blank = Object.fromEntries((["name", "mobile", "address"] as const).filter(key => !person[key].trim()).map(key => [key, text(key)]));
         if (Object.keys(blank).length) saved = await act("PATCH", "/api/personal", { person: blank });
+        if (saved) setAsked(false);
         for (const [i, payer] of view.payers.entries()) {
           for (const id of payer.ids) if (saved) saved = await act("PATCH", `/api/pays/${id}`, {
             ...(payer.name.trim() ? {} : { payer: text(`payer-name-${i}`) }), ...(payer.no ? {} : { payerNo: text(`payer-no-${i}`) }) });
@@ -134,7 +141,10 @@ export function IncomeEfilePanel() {
         {asking && <>
           <p className="note">국세청이 신고한 사람과 공제받는 가족을 확인하는 데 필요해요. 주민등록번호는 이 컴퓨터에만 저장하고 다음부터 묻지 않아요. 만든 파일에도 들어가요.</p>
           <Part title="나">
-            {!person.name.trim() && <Text name="name" label="이름" />}
+            {(noName || asked) && <Text name="name" label="이름" value={person.name} onBlur={event => {
+              const name = event.currentTarget.value.trim();
+              if (name && name !== person.name) void act("PATCH", "/api/personal", { person: { name } });
+            }} />}
             <IdNo name="idNo" label="주민등록번호" saved={view.idSet} />
             <Text name="hometaxId" label="홈택스 아이디" value={view.hometaxId} maxLength={20} pattern="[!-~]+" title="영문과 숫자" />
             {!person.mobile.trim() && <Text name="mobile" label="휴대전화" inputMode="numeric" pattern="[\d\s-]{9,14}" title="숫자" maxLength={14} />}

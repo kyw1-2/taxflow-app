@@ -9,6 +9,7 @@ import { Deadline } from "../ui/deadline";
 import { materialTitle } from "../ui/materials";
 import { IncomeCorrection, ReviewLinks } from "../ui/review";
 import { UploadReportCard } from "../ui/upload";
+import { suggestIndustry } from "../lib/industry";
 import { EfilePanel } from "../ui/efile";
 import { IncomeEfilePanel } from "../ui/efile-income";
 import { useUpload } from "../lib/upload";
@@ -18,20 +19,26 @@ import { CountButtons, MoneyForm, TextForm } from "../ui/base";
 const PLACEHOLDER: Record<string, string> = { bizNo: "숫자 10자리", birth: "1990-01-31", openDate: "2024-03-02", industryCode: "숫자 6자리" };
 
 function MissingProfile({ items }: { items: Missing[] }) {
-  const { act } = useBox();
+  const { box, act } = useBox();
   const { busy: uploading, pick, progress } = useUpload();
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   // 등록증을 뒤늦게 올려 채워진 칸이나 비워 둔 칸은 덮어쓰지 않는다.
   const filled = items.filter(({ key }) => draft[key]?.trim());
-  const save = async (event: FormEvent) => {
-    event.preventDefault();
-    if (busy || !filled.length) return;
+  const { bizType, bizItem } = box.business.profile;
+  const codes = items.some(item => item.key === "industryCode") ? suggestIndustry(bizType || draft.bizType || "", bizItem || draft.bizItem || "") : [];
+  const send = async (patch: Record<string, string>) => {
+    if (busy) return;
     setBusy(true);
-    const patch = Object.fromEntries(filled.map(({ key }) => [key, draft[key]!.trim()]));
     if (await act("PATCH", "/api/profile", patch)) setDraft({});
     setBusy(false);
   };
+  const save = (event: FormEvent) => {
+    event.preventDefault();
+    if (filled.length) void send(Object.fromEntries(filled.map(({ key }) => [key, draft[key]!.trim()])));
+  };
+  // 남은 빈칸이 업종코드뿐이면 고르는 것으로 저장까지 끝난다.
+  const choose = (code: string) => items.length === 1 ? void send({ industryCode: code }) : setDraft({ ...draft, industryCode: code });
   return <li>
     {items.some(item => item.key === "bizNo") && items.some(item => item.key === "name") &&
       <button type="button" className="button quiet" disabled={!!uploading || !!filled.length} onClick={pick}>{progress || "사업자등록증으로 채우기"}</button>}
@@ -39,9 +46,14 @@ function MissingProfile({ items }: { items: Missing[] }) {
       <fieldset className="profile-fields" disabled={busy}>
         {items.map(({ key, label }) => <label key={key} className="field">
           <span>{label}</span>
-          <input name={key} inputMode={key === "bizNo" ? "numeric" : undefined} placeholder={PLACEHOLDER[key]}
+          <input name={key} inputMode={key === "bizNo" || key === "industryCode" ? "numeric" : undefined} placeholder={PLACEHOLDER[key]}
             value={draft[key] ?? ""} onChange={e => setDraft({ ...draft, [key]: e.target.value })} />
         </label>)}
+        {items.some(item => item.key === "industryCode") && <div className="industry-codes">
+          {codes.length > 0 && <div className="chips wrap" role="group" aria-label="업종코드 고르기">{codes.map(({ code, name }) =>
+            <button key={code} type="button" className="chip" aria-pressed={draft.industryCode === code} onClick={() => choose(code)}>{name} {code}</button>)}</div>}
+          <p className="note">{codes.length > 0 ? "등록한 업종과 같은 것을 고르세요. " : ""}등록한 코드는 홈택스에 로그인해 사업자등록 정보에서 볼 수 있어요.</p>
+        </div>}
         <button className="button" type="submit" disabled={!filled.length}>적은 칸 저장</button>
       </fieldset>
     </form>
@@ -102,7 +114,7 @@ function Remaining({ form, fields, hasReport }: { form: FormView; fields: Missin
     target?.scrollIntoView({ block: target.matches(".notes") ? "start" : "center" });
   };
   if (!reviews.length && !fields.length && !first && !upload && !notes && !docs.length && !hasReport) {
-    return <p>{form.estimateOnly ? "아래 예상 계산을 세무사와 확인하세요." : form.id === "deduction" ? "공제신고서를 확인하고 회사에 내세요." : "아래 표와 홈택스 금액을 대조한 뒤 신고하세요."}</p>;
+    return <p className="ready">{form.estimateOnly ? "아래 예상 계산을 세무사와 확인하세요." : form.id === "deduction" ? "공제신고서를 확인하고 회사에 내세요." : "아래 표와 홈택스 금액을 대조한 뒤 신고하세요."}</p>;
   }
   const go = <ChevronRight size={20} aria-hidden />;
   return <section className="card remaining" aria-label="신고 전에 남은 일">
@@ -223,17 +235,20 @@ function FilingPath({ form, hasFile }: { form: FormView; hasFile: boolean }) {
   {form.id !== "deduction" && <p className="note">{hasFile ? "아래 숫자를 복사해 홈택스 칸에 붙여 넣으세요." : "홈택스는 PDF를 신고서로 받지 않아요. 아래 숫자를 복사해 홈택스 칸에 붙여 넣으세요."}</p>}</>;
 }
 
-function Detail({ forms, form, stamp, missing, hasReport }: { forms: FormView[]; form: FormView; stamp: string; missing: Missing[]; hasReport: boolean }) {
+function Detail({ forms, form, stamp, blanks, hasReport }: { forms: FormView[]; form: FormView; stamp: string; blanks: Missing[]; hasReport: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const url = `/api/forms/${form.id}.pdf`;
   const kind = deadlineKind(form.id);
   const pending = form.missing.find(item => item.key === "ocr");
-  const profile = missing.filter(item => item.kind === "profile");
   const { box } = useBox();
   const guess = box.mode === "personal" && calculatePersonal(box.personal).freelanceGuess;
   const hasIncomeFile = !box.shared && form.id === "income-simple" && !form.estimateOnly;
   const hasFile = !box.shared && (form.id === "vat" || form.id === "vat-simple");
+  // 홈택스에 올릴 때 이름을 물으면 같은 화면에서 두 번 묻지 않는다.
+  const [asksName, setAsksName] = useState(false);
+  const missing = hasIncomeFile && asksName ? blanks.filter(item => item.key !== "name") : blanks;
   const canSend = hasFile || hasIncomeFile;
+  const profile = missing.filter(item => item.kind === "profile");
   const print = () => {
     const target = frame.current;
     // 휴대폰처럼 미리보기가 없는 화면에서는 PDF를 새 창으로 연다.
@@ -263,7 +278,7 @@ function Detail({ forms, form, stamp, missing, hasReport }: { forms: FormView[];
           </section>
         )}
         {hasFile && <EfilePanel />}
-        {hasIncomeFile && <IncomeEfilePanel />}
+        {hasIncomeFile && <IncomeEfilePanel onAskName={setAsksName} />}
         {!form.estimateOnly && <div className="form-actions">
           <button type="button" className={canSend ? "button big quiet" : "button big"} onClick={print}><Printer size={20} aria-hidden /> 서식 인쇄</button>
           <a className="button big quiet" href={`${url}?download=1`}><Download size={20} aria-hidden /> PDF 받기</a>
@@ -336,6 +351,9 @@ export function FormsPage() {
   }, [box]);
   if (!form) return <div className="page"><p className="nothing">이 기간에 해당하는 신고서가 없어요. <Link className="text-link" to="/settings">신고 기간 확인</Link></p><Downloads forms={forms} /></div>;
   const fields = form.missing.filter(item => item.kind !== "review" && item.kind !== "upload");
+  // 부가세 신고 파일에는 업종코드가 꼭 필요하다. 신고할 때가 되면 설정까지 가지 않고 여기서 묻는다.
+  if (form.id === "vat" && !box.shared && box.today > periodRange(box.business.period).end && !/^\d{6}$/.test(box.business.profile.industryCode.replace(/\D/g, "")))
+    fields.push({ kind: "profile", key: "industryCode", label: "업종코드" });
   const hasReport = !!report?.results.some(item => item.status === "failed" || item.reason === "password");
   return (
     <div className="page wide filing-page">
@@ -343,7 +361,7 @@ export function FormsPage() {
       {forms.length > 1 && <nav className="chips wrap form-tabs" aria-label="신고서 고르기">
         {forms.map((item) => <Link key={item.id} to={`/forms/${item.id}`} replace className="chip" title={item.title} aria-current={item.id === form.id ? "page" : undefined}>{TAB[item.id] ?? item.title}</Link>)}
       </nav>}
-      <Detail key={form.id} forms={forms} form={form} stamp={stamp} missing={fields} hasReport={hasReport} />
+      <Detail key={form.id} forms={forms} form={form} stamp={stamp} blanks={fields} hasReport={hasReport} />
     </div>
   );
 }

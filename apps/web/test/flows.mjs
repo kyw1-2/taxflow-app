@@ -145,6 +145,7 @@ export async function remaining({ page, base, state, seed }) {
   const book = state.business = createDemoBook("2025-12-31");
   book.entries = book.entries.filter(row => row.use !== "ask");
   book.answers.vatPrepaid = 0;
+  book.profile.industryCode = "552303";
   book.docs[0].status = "failed";
   await seed();
   await page.goto(`${base}/forms/vat`);

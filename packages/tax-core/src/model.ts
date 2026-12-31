@@ -290,11 +290,11 @@ export const DOC_LABEL: Record<DocType, string> = {
   unknown: "알 수 없는 파일",
 };
 
-/** 신고 마감까지 가장 가까운 과세기간. 1월에는 지난해 2기를 신고한다. */
+/** 지금 신고할 과세기간. 1월에는 지난해 2기를, 7월에는 신고 기한까지 그해 1기를 신고한다. */
 export function defaultPeriod(today: string): Period {
   const [year = 2026, month = 1] = today.split("-").map(Number);
   if (month === 1) return { year: year - 1, half: 2 };
-  return { year, half: month <= 6 ? 1 : 2 };
+  return { year, half: month <= 6 || today <= filingDay(`${year}-07-25`) ? 1 : 2 };
 }
 
 /** 국세기본법 제5조. 주말과 설 연휴에 걸린 정기 신고일을 보정한다. */

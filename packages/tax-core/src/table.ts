@@ -168,6 +168,8 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
   if (/매입|사용내역|이용내역|지출|이용대금명세서|카드청구명세서|카드이용명세서/.test(key(label))) fileDirection = "purchase";
 
   if (fileDirection === null && cardUse(headerText)) fileDirection = "purchase";
+  // 공제 여부는 산 쪽에만 붙는다. 홈택스 사업용 카드 파일은 이름을 바꿔 올려도 산 돈으로 읽는다.
+  if (fileDirection === null && !isInvoice && columns.has("deduct")) fileDirection = "purchase";
   if (cashSales || merchantSales) fileDirection = "sale";
   const result: TableRow[] = [];
   const headingLines = rows.slice(0, header.index).map(row => row.map(key).join(" "));
