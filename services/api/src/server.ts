@@ -59,7 +59,7 @@ import {
   withWorkspace,
 } from "./store";
 import { ArchiveError, FILE_BYTES } from "./archive";
-import { backup, backupLimit, bundle, inheritLedger, readBackup } from "./transfer";
+import { backup, backupLimit, bundle, hasBookData, inheritLedger, readBackup } from "./transfer";
 import { type UploadResult, ingestUpload, markRemoved, refreshTables } from "./upload";
 
 const WEB_DIST = process.env.TAXFLOW_WEB_DIST
@@ -567,8 +567,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     change(request, reply, (workspace) => {
       const { mode } = parse(modeSchema, request.body);
       const book = mode === "personal" ? workspace.personal : workspace.business;
-      const manual = mode === "personal" ? workspace.personal.items.length > 0 || workspace.personal.answers.gross !== null : workspace.business.entries.length > 0;
-      if ((manual || book.docs.length > 0) && !book.demo) throw new UserError("내 자료가 있어서 예시를 열지 않았어요.", 409);
+      if (!book.demo && hasBookData(book)) throw new UserError("내 자료가 있어서 예시를 열지 않았어요.", 409);
       workspace.mode = mode;
       if (mode === "personal") workspace.personal = createDemoPersonal(todayKst());
       else workspace.business = createDemoBook(todayKst());

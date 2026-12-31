@@ -179,6 +179,15 @@ const fileSchema = z.looseObject({
   version: z.literal(2), mode: z.enum(["business", "personal"]).nullish(), business: businessSchema.optional(), personal: personalSchema.optional(),
 });
 
+export const hasBookData = (book: Book | PersonalBook) =>
+  book.docs.length || Object.values(book.answers).some(v=>v!=null) ||
+  Object.values(book.pastAnswers ?? {}).some(a=>Object.values(a).some(v=>v!=null)) ||
+  Object.keys(book.materialSkips ?? {}).length ||
+  ("entries" in book ? book.entries.length || Object.entries(book.profile).some(([k,v])=>k==="taxpayer" ? v!=="general" : !!v) ||
+    Object.keys(book.vatFilingDates ?? {}).length || Object.values(book.pastVat ?? {}).some(v=>v!=null) || Object.keys(book.learned).length :
+    book.items.length || book.pays.length || Object.values(book.person).some(Boolean) ||
+    Object.values(book.pastEmployers ?? {}).some(p=>p.company || p.companyNo));
+
 /** 백업이나 예전 `.data` 폴더를 묶은 ZIP에서 장부를 읽는다. 끝까지 읽히고 계산까지 돼야 돌려준다. */
 export async function readBackup(data: Buffer, limit: number) {
   const files = members(data, limit);
@@ -234,19 +243,11 @@ export async function readBackup(data: Buffer, limit: number) {
   const today = todayKst();
   const next: Partial<Pick<Workspace, "business" | "personal">> = {};
   // 예전 폴더에는 두 장부가 같이 있다. 쓰지 않은 빈 쪽은 지금 장부를 지우지 않게 뺀다.
-  const used = (book: Book | PersonalBook) =>
-    book.docs.length || Object.values(book.answers).some(v=>v!=null) ||
-    Object.values(book.pastAnswers ?? {}).some(a=>Object.values(a).some(v=>v!=null)) ||
-    Object.keys(book.materialSkips ?? {}).length ||
-    ("entries" in book ? book.entries.length || Object.entries(book.profile).some(([k,v])=>k==="taxpayer" ? v!=="general" : !!v) ||
-      Object.keys(book.vatFilingDates ?? {}).length || Object.values(book.pastVat ?? {}).some(v=>v!=null) || Object.keys(book.learned).length :
-      book.items.length || book.pays.length || Object.values(book.person).some(Boolean) ||
-      Object.values(book.pastEmployers ?? {}).some(p=>p.company || p.companyNo));
-  if (renamed.business && (parsed.mode === "business" || used(renamed.business))) {
+  if (renamed.business && (parsed.mode === "business" || hasBookData(renamed.business))) {
     const empty = createBook(today);
     next.business = { ...empty, ...renamed.business, profile: { ...empty.profile, ...renamed.business.profile }, answers: { ...empty.answers, ...renamed.business.answers } };
   }
-  if (renamed.personal && (parsed.mode === "personal" || used(renamed.personal))) {
+  if (renamed.personal && (parsed.mode === "personal" || hasBookData(renamed.personal))) {
     const empty = createPersonalBook(today);
     next.personal = { ...empty, ...renamed.personal, person: { ...empty.person, ...renamed.personal.person }, answers: { ...empty.answers, ...renamed.personal.answers } };
   }

@@ -1,0 +1,75 @@
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import path from "node:path";
+import type { FastifyInstance } from "fastify";
+
+const fault = vi.hoisted(() => ({ full: false, originals: 0 }));
+vi.mock("node:fs/promises", async importOriginal => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...fs, writeFile: async (...args: Parameters<typeof fs.writeFile>) => {
+    const file = String(args[0]);
+    if ((fault.full && file.endsWith(".tmp")) ||
+        (file.includes(path.sep+"originals"+path.sep) && fault.originals && --fault.originals === 0)) {
+      await fs.writeFile(file,"partial");
+      throw Object.assign(new Error("full"), { code: "ENOSPC" });
+    }
+    return fs.writeFile(...args);
+  }};
+});
+
+let dir: string, app: FastifyInstance;
+beforeAll(async () => {
+  dir = await mkdtemp(path.join(process.cwd(),".durability-"));
+  vi.stubEnv("TAXFLOW_DATA_DIR",dir);
+  vi.stubEnv("TAXFLOW_NO_AUTOSTART","1");
+  vi.stubEnv("TAXFLOW_SHARED","0");
+  vi.stubEnv("LOG_LEVEL","silent");
+  app = await (await import("../../../../services/api/src/server")).buildServer();
+});
+afterAll(async () => {
+  await app?.close();
+  await rm(dir,{recursive:true,force:true});
+  vi.unstubAllEnvs();
+});
+const post = (route:string,payload?:object) => app.inject({method:"POST",url:"/api/"+route,payload});
+function upload(route:string,name:string,data:Buffer|string) {
+  return app.inject({method:"POST",url:"/api/"+route,headers:{"content-type":"multipart/form-data; boundary=b"},
+    payload:Buffer.concat([Buffer.from('--b\r\nContent-Disposition: form-data; name="file"; filename="'+name+'"\r\n\r\n'),Buffer.from(data),Buffer.from("\r\n--b--\r\n")])});
+}
+const snapshot = async () => [await readFile(path.join(dir,"workspace.json"),"utf8"),(await readdir(path.join(dir,"originals"))).sort()];
+const csv = (n:number) => "카드이용내역\n이용일,가맹점,이용금액,승인번호\n2025-05-01,합성,11000,"+n;
+
+it("동시 업로드와 두 번째 원본 복원 실패, 저장 공간 부족 뒤 되돌리기 재시도", async () => {
+  await post("mode",{mode:"business"});
+  await Promise.all([111111,222222].map(n=>upload("documents",n+".csv",csv(n))));
+  expect((await app.inject("/api/state")).json().business.docs).toHaveLength(2);
+  const zip = (await app.inject("/api/backup.zip")).rawPayload;
+  await post("clear",{mode:"business"});
+  await upload("documents","single.csv",csv(333333));
+  const before = await snapshot();
+  fault.originals = 2;
+  expect((await upload("restore","ledger.zip",zip)).statusCode).toBeGreaterThanOrEqual(500);
+  expect(await snapshot()).toEqual(before);
+  const restored = await upload("restore","ledger.zip",zip);
+  expect(restored.json().business.docs).toHaveLength(2);
+  const saved = await snapshot();
+  fault.full = true;
+  try { expect((await post("undo")).statusCode).toBeGreaterThanOrEqual(500); }
+  finally { fault.full = false; }
+  expect(await snapshot()).toEqual(saved);
+  expect((await post("undo")).json().business.docs[0].name).toBe("single.csv");
+  expect((await snapshot())[1]).toEqual(before[1]);
+});
+
+it("파일 없이 직접 입력한 상호와 개인 답변을 예시로 덮지 않는다", async () => {
+  for (const mode of ["business","personal"]) {
+    await post("mode",{mode});
+    await post("clear",{mode});
+    const business = mode==="business";
+    const saved = await app.inject({method:"PATCH",url:business?"/api/profile":"/api/personal",
+      payload:business?{name:"합성가게"}:{answers:{job:"freelancer"}}});
+    expect(saved.statusCode).toBe(200);
+    expect.soft((await post("demo",{mode})).statusCode).toBe(409);
+    expect.soft((await app.inject("/api/state")).json()[mode].demo).toBe(false);
+  }
+});
