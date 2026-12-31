@@ -7,17 +7,18 @@ const card = (...rows: (number|string)[][]) => parseTable([
 const approval = ["2026-07-30","문구점",11000,"승인","123456"];
 const refund = ["2026-08-02","문구점",11000,"승인취소","123456"];
 
-it("단독 취소와 역순 재대조", () => {
+it("산 돈의 단독 취소는 그대로 빼고, 원승인이 오면 0원이 된다", () => {
   const book = bookOf();
   const rows = card(refund);
   expect(rows[0]?.check).toContain("원승인");
   addEntries(book, entriesFromTable(book, rows, "d2"));
-  expect(inYear(book.entries[0]!,2026)).toBe(false);
+  expect(inYear(book.entries[0]!,2026)).toBe(true);
   addEntries(book, entriesFromTable(book, card(approval), "d1"));
   expect(book.entries.filter(e => inYear(e,2026)).reduce((n,e) => n+e.total,0)).toBe(0);
   expect(book.entries[0]?.check).toBeFalsy();
   removeDoc(book,"d1");
-  expect(book.entries[0]?.check).toBeTruthy();
+  expect(book.entries[0]).toMatchObject({ total: -11000 });
+  expect(book.entries[0]?.check).toBeFalsy();
 });
 
 it("부분취소 잔액·원승인번호·기존 음수", () => {

@@ -87,7 +87,7 @@ it("날짜가 며칠 다른 같은 승인과 한 글자 잘못 읽은 이름은 
 
 it("원래 결제가 없는 취소 한 줄 때문에 개인 카드 내역 전체를 버리지 않는다", () => {
   const book = createPersonalBook("2026-12-30");
-  const table = card([["이용일", "이용가맹점", "이용금액", "취소여부"], ["2026-07-01", "행복상회", "11,000", ""], ["2026-07-02", "다른상회", "3,000", "Y"]]);
+  const table = card([["이용일", "이용가맹점", "이용금액", "승인구분"], ["2026-07-01", "행복상회", "11,000", ""], ["2026-07-02", "다른상회", "3,000", "취소"]]);
   const { doc } = ingestPersonalTable(book, table, "a");
   expect([doc.status, book.items[0]!.amount]).toEqual(["done", 8_000]);
   expect(doc.message).toContain("취소 1건");

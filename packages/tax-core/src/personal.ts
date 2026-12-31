@@ -389,6 +389,7 @@ const methodOf = (evidence: string, debit?: boolean): PayMethod | null =>
 
 export function classifyPersonal(name: string, evidence: string, debit?: boolean, date?: string | null): Pick<DeductItem, "category" | "pay" | "reason" | "sportsCandidate"> {
   const pay = methodOf(evidence, debit);
+  if (evidence === "etc" && /월세|임대료|임차료/.test(name)) return { category: "rent", pay: null, reason: "통장에서 보낸 월세예요." };
   const blocked = name.match(NOT_COUNTED)?.[0];
   if (blocked && !namesAnotherShop(name, blocked)) return { category: "none", pay: null, reason: `'${blocked}'은 공제에서 빠지는 지출이에요.` };
   const sports = pay && name.match(SPORTS)?.[0];
@@ -668,7 +669,7 @@ export function ingestPersonalTable(book: PersonalBook, table: TableResult, docI
     if (row.date > group.date) group.date = row.date;
     groups.set(key, group);
   }
-  const items = [...groups.values()].map(({ count, ...item }) => ({ ...item, name: item.name || `카드 내역 ${count}건` }));
+  const items = [...groups.values()].map(({ count, ...item }) => ({ ...item, name: item.name || `${table.rows.every((row) => row.bank) ? "통장 이체" : "카드 내역"} ${count}건` }));
   if (items.length === 0) return failDoc("table", `${book.year}년에 쓴 내역이 없어요.`);
   book.items.push(...items);
   return {

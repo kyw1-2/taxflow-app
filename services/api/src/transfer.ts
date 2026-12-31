@@ -81,7 +81,7 @@ export function bundle(visitor: string | null, book: Book | PersonalBook, report
     const annual = ("source" in row && row.source === "hometax") || ("kind" in row && row.kind === "yearly");
     const dated = !row.dateMissing && /^20\d\d-\d\d-\d\d$/.test(row.date);
     const purchases = "category" in row ? (row as CardItem).purchases : undefined;
-    const aggregate = ("sales" in row && row.sales?.month) || ("category" in row && !purchases && /^카드 내역 \d+건$/.test(row.name));
+    const aggregate = ("sales" in row && row.sales?.month) || ("category" in row && !purchases && /^(?:카드 내역|통장 이체) \d+건$/.test(row.name));
     const who = "merchant" in row ? row.merchant : "payer" in row ? row.payer : purchases?.[0]?.merchant || row.name;
     const amount = "total" in row ? row.total : "gross" in row ? row.gross : row.amount;
     for (const id of row.docIds) {

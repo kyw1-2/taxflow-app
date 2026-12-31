@@ -277,7 +277,8 @@ export const SALES_OVERLAP = "같은 달의 다른 매출 자료에 들어 있�
 export const SALES_INCLUDED = "다른 매출 자료에 이미 들어 있어 한 번만 셈했어요.";
 /** 겹치는 것이 분명해 뺀 줄은 사용자가 할 일이 아니다. */
 export const PAID_INVOICE = "같은 곳의 세금계산서로 이미 넣은 금액이라 한 번만 셈했어요.";
-export const isIncluded = (row: { check?: string }) => row.check === SALES_INCLUDED || row.check === PAID_INVOICE;
+export const PAID_BANK = "다른 증빙으로 이미 넣은 금액이라 한 번만 셈했어요.";
+export const isIncluded = (row: { check?: string }) => row.check === SALES_INCLUDED || row.check === PAID_INVOICE || row.check === PAID_BANK;
 export const needsCheck = (row: { check?: string }) => !!row.check && !isIncluded(row);
 
 const priority: Record<SalesInfo["source"], number> = {

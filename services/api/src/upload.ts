@@ -6,8 +6,8 @@ import {
   type DeductItem,
   type TableRow,
   createBook, createPersonalBook,
+  bankPages,
   classifyPersonal,
-  reconcileCards,
   addEntries,
   entriesFromTable,
   extractDocument,
@@ -69,14 +69,8 @@ const failure = (message: string): Outcome => ({ type: "unknown", status: "faile
 export type CardItem = DeductItem & { purchases?: CardRecord[] };
 function reconcilePersonal(personal: Workspace["personal"]) {
   const items: CardItem[] = personal.items;
-  reconcileCards(items.flatMap(item => item.purchases ?? []));
-  for (const item of items) {
-    if (!item.purchases) continue;
-    if (item.check === REFUND_CHECK) delete item.check;
-    if (item.purchases.some(row => row.check === REFUND_CHECK)) {
-      item.check ??= REFUND_CHECK;
-    }
-  }
+  // 원래 결제가 없는 취소도 쓴 돈에서 그대로 뺀다. 공제가 줄어드는 쪽이라 원본을 더 받지 않아도 된다.
+  for (const item of items) if (item.check === REFUND_CHECK) delete item.check;
 }
 
 /** 승인이나 원본이 추가·삭제되면 파일 목록에도 지금 보류된 이유만 보여 준다. */
@@ -125,9 +119,26 @@ function transactionTables(read: Sheet, name: string, own: string, { source, byN
   });
 }
 
+/** 통장 내역에서 넣지 않은 돈을 이유별로 알린다. */
+function bankFields(rows: TableRow[], deposits: { count: number; total: number }) {
+  const line = (label: string, count: number, total: number) => count ? [{ label, value: `${count}건 ${total.toLocaleString("ko-KR")}원` }] : [];
+  const of = (use: TableRow["bank"], label: string) => {
+    const group = rows.filter(row => row.bank === use);
+    return line(label, group.length, group.reduce((sum, row) => sum + row.total, 0));
+  };
+  return [
+    ...of("cost", "비용으로 본 이체"), ...of("card", "카드 결제 (카드 내역에서 셈해요)"),
+    ...of("tax", "세금·연금·건강보험 (납부확인서로 올려 주세요)"), ...of("own", "내 계좌·대출 원금·현금 인출"),
+    ...of("person", "이름만 있는 이체 (비용이면 직접 적어 주세요)"),
+    ...line("입금 (현금 매출이면 직접 적어 주세요)", deposits.count, deposits.total),
+  ];
+}
+
 function apply(workspace: Workspace, read: ReadResult, name: string, docId: string, checked?: ReturnType<typeof transactionTables>): Outcome {
   const today = todayKst();
   const { business, personal } = workspace;
+  const statement = read.kind === "pages" ? bankPages(read.pages) : null;
+  if (statement) read = { kind: "table", sheets: [statement], names: [""] };
   if (read.kind === "pages") {
     const found = extractDocument(read.pages);
     return workspace.mode === "personal"
@@ -136,7 +147,7 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
   }
   const tables = checked ?? transactionTables(read, name, workspace.mode === "personal" ? "" : business.profile.bizNo);
   if (tables.length === 0) {
-    return failure("거래일과 금액이 있는 카드 이용내역이나 결제수단별 부가세 신고 자료를 엑셀로 받아 올려 주세요.");
+    return failure("거래일과 금액이 있는 카드 이용내역, 통장 거래내역이나 결제수단별 부가세 신고 자료를 엑셀로 받아 올려 주세요.");
   }
   const issue = [...new Set(tables.flatMap(t => t.issue ? [t.issue] : []))].join(" ");
   if (issue && !tables.some(t => t.rows.length)) return failure(issue);
@@ -146,10 +157,12 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
     const pending = rows.find(r => r.check && r.check !== REFUND_CHECK);
     const skipped = tables.reduce((n,t) => n + t.skipped - (t.explained ?? 0), 0);
     if (pending || skipped) return failure((pending?.check ?? `읽지 못한 행이 ${skipped}건 있어요.`) + " 표 전체를 반영하지 않았어요.");
+    const deductible = (row: TableRow) => !row.bank || row.bank !== "card" && classifyPersonal(`${row.merchant} ${row.hint}`, row.evidence).category !== "none";
+    const unused = rows.filter(row => !deductible(row)).length;
     const groups = new Map<string, TableRow[]>();
     let purchasesCount = 0;
     for (const row of rows) {
-      if (row.direction !== "purchase") continue;
+      if (row.direction !== "purchase" || !deductible(row)) continue;
       const year = Number(row.date.slice(0,4));
       purchasesCount++;
       const picked = classifyPersonal(`${row.merchant} ${row.hint}`, row.evidence, row.debit, row.date);
@@ -158,7 +171,7 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key)!.push(row);
     }
-    if (!purchasesCount) return failure("개인 지출 내역이 없어요.");
+    if (!purchasesCount) return failure(unused ? "통장에서 월세나 병원비처럼 공제되는 이체를 찾지 못했어요. 카드로 쓴 돈은 카드 내역으로 올려 주세요." : "개인 지출 내역이 없어요.");
     const staged: CardItem[] = [];
     const parts = [...groups.values()].map(group => {
       const year = Number(group[0]!.date.slice(0,4));
@@ -177,12 +190,12 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
     personal.items.push(...staged);
     return {
       ...parts[0]!, status: issue ? "check" : "done",
-      summary: `개인 지출 ${purchasesCount}건을 공제 종류별로 나눴어요.`, issue,
+      summary: `개인 지출 ${purchasesCount}건을 공제 종류별로 나눴어요.${unused ? ` 공제와 상관없는 이체 ${unused}건은 뺐어요.` : ""}`, issue,
       fields: parts.flatMap(part => part.fields.map(field => ({ ...field, label: `${part.year}년 ${field.label}` }))),
       entryCount: parts.reduce((n, part) => n + part.entryCount, 0),
     };
   }
-  const entries: Entry[] = tables.flatMap((table, sheet) => entriesFromTable(business, table.rows, docId).map(entry => {
+  const entries: Entry[] = tables.flatMap((table, sheet) => entriesFromTable(business, table.rows.filter(row => !row.bank || row.bank === "cost" && row.merchant !== business.profile.owner), docId).map(entry => {
     if (entry.sales) entry.sales.sheet = sheet;
     if (entry.check === REFUND_CHECK) delete entry.check;
     if (table.unsure) entry.check ??= "매출·매입 방향이 불분명해요. 원본의 거래처와 거래 구분을 확인해 주세요.";
@@ -191,14 +204,19 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
   }));
   const { added, duplicates, rowIds } = addEntries(business, entries);
   const skipped = tables.reduce((acc, table) => acc + table.skipped, 0);
+  const voided = tables.reduce((acc, table) => acc + (table.voided ?? 0), 0);
   const summary = [
-    tables.map(table => table.title).join(", "),
+    tables.map(table => table.deposits ? `통장에서 비용 ${table.rows.filter(row => row.bank === "cost").length}건을 찾았어요` : table.title).join(", "),
     duplicates ? `이미 있던 ${duplicates}건은 한 번만 셈했어요` : "",
     skipped ? `읽지 못한 ${skipped}줄은 뺐어요` : "",
+    voided ? `취소된 결제 ${voided}건은 넣지 않았어요` : "",
   ].filter(Boolean).join(" · ");
+  const banks = tables.filter(table => table.deposits);
   return {
     type: "table", status: "done", summary, message: summary, issue,
-    fields: [],
+    fields: banks.length ? bankFields(banks.flatMap(table => table.rows), {
+      count: banks.reduce((sum, table) => sum + table.deposits!.count, 0), total: banks.reduce((sum, table) => sum + table.deposits!.total, 0),
+    }) : [],
     entryCount: added.length,
     duplicateCount: duplicates,
     rowIds: duplicates ? rowIds : undefined,

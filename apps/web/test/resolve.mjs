@@ -130,17 +130,14 @@ export async function refundRoute({page,base,state,seed,api}) {
   await seed();
   await page.goto(base+"/files");
   const file=(name,date,amount)=>({name:name+".csv",mimeType:"text/csv",buffer:Buffer.from("카드이용내역\n이용일,가맹점,이용금액,승인번호\n"+date+",합성상점,"+amount+",123456")});
-  await page.getByTestId("file-input").setInputFiles(file("취소","2026-09-02",-11000));
-  await page.getByRole("link",{name:"원본 확인하기"}).click();
-  await page.locator(".rows button").first().click();
-  const sheet=page.getByRole("dialog");
-  const upload=sheet.getByRole("button",{name:"원승인 내역 올리기"});
-  assert.equal(await upload.count(),1,"음수 확인 대신 원승인 파일 받기");
-  const opening=page.waitForEvent("filechooser");
-  await upload.click();
-  const response=page.waitForResponse("**/api/documents");
-  await (await opening).setFiles(file("승인","2026-09-01",11000));
-  await response;
+  const send=async(...args)=>{
+    const response=page.waitForResponse("**/api/documents");
+    await page.getByTestId("file-input").setInputFiles(file(...args));
+    await response;
+  };
+  await send("취소","2026-09-02",-11000);
+  assert.deepEqual((await api("/api/state")).personal.items.map(i=>[i.amount,!!i.check]),[[-11000,false]],"원래 결제가 없는 취소도 묻지 않고 뺀다");
+  await send("승인","2026-09-01",11000);
   const after=(await api("/api/state")).personal;
   assert.equal(after.items.length,2);
   assert.ok(after.items.every(i=>!i.check));

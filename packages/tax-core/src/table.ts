@@ -1,4 +1,5 @@
 import { cardUse, isSalesReport, salesTable, settlementWarning, type SalesInfo } from "./sales";
+import { bankTable, type BankFlow, type BankUse } from "./bank";
 import type { Direction, Evidence } from "./model";
 import { bareDate, formatBizNo, isBizNo, parseDate, parseWon } from "./parse";
 
@@ -26,6 +27,8 @@ export interface TableRow {
   vatMissing?: boolean;
   vatBlocked?: string;
   debit?: boolean;
+  /** 통장에서 나간 돈의 쓰임 */
+  bank?: BankUse;
 }
 
 export interface TableResult {
@@ -36,6 +39,10 @@ export interface TableResult {
   explained?: number;
   /** 매출인지 매입인지 파일만으로 알 수 없었던 경우 */
   unsure: boolean;
+  /** 통장에 들어온 돈. 판 돈인지 알 수 없어 장부에 넣지 않는다. */
+  deposits?: BankFlow;
+  /** 결제와 취소가 한 줄에 있어 아예 넣지 않은 결제 */
+  voided?: number;
 }
 
 type Column =
@@ -129,6 +136,9 @@ function findHeader(rows: Cell[][]): Header | null {
 
 /** 홈택스·카드사에서 내려받은 표를 알아서 해석한다. 파일 종류를 고를 필요가 없다. */
 export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): TableResult | null {
+  // 카카오뱅크처럼 "거래금액" 한 칸만 있는 통장 내역을 카드 내역으로 읽지 않게 먼저 본다.
+  const bank = bankTable(rows, fileName);
+  if (bank) return bank;
   const report = salesTable(rows, fileName);
   if (report) return report;
   const header = findHeader(rows);
@@ -177,6 +187,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
     return null;
   }
   let skipped = 0;
+  const flipped = new Set<TableRow>();
   const voids: { row: TableRow; amount: number; date: string; cancelled: boolean }[] = [];
   for (const row of body) {
     if (!row || row.every((cell) => key(cell) === "")) continue;
@@ -292,6 +303,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
       vatBlocked: /불공제|선택불가|공제불가/.test(deduct) ? "홈택스에서 공제 대상이 아니라고 표시된 거래예요." : undefined,
       debit: isDebit || undefined,
     });
+    if (cancelled && !voided && total < 0 && (parseWon(at(row, amount)) ?? 1) > 0) flipped.add(result[result.length - 1]!);
     if (voided) voids.push({ row: result[result.length - 1]!, amount: Math.min(voided, total), date: voidDate && voidDate >= date ? voidDate : date, cancelled });
   }
   for (const { row, amount, date, cancelled } of voids) {
@@ -303,7 +315,8 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
     if (paid) Object.assign(row, refund);
     else result.splice(result.indexOf(row) + 1, 0, refund);
   }
-  if (!result.length && !issues.size) return null;
+  const voided = settleFlags(result, flipped, (columns.get("status") ?? []).some(i => key(rows[header.index]?.[i]) === "취소여부"));
+  if (!result.length && !issues.size && !voided) return null;
   reconcileCards(result);
   const direction = result[0]?.direction === "sale" ? "매출" : "매입";
   const kind = isInvoice ? (isFreeInvoice ? "계산서" : "세금계산서") : isCash ? "현금영수증" : "카드";
@@ -312,9 +325,36 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
     rows: result,
     skipped,
     explained,
+    voided: voided || undefined,
     issue: [...issues].join(" ") || undefined,
     unsure: fileDirection === null && !(own && isInvoice),
   };
+}
+
+/**
+ * 취소 표시가 붙은 양수 금액은 카드사마다 뜻이 다르다. 결제 줄에 표시만 덧붙인 것인지, 취소 줄이 따로 있는 것인지 파일 전체를 보고 정한다.
+ * 결제와 취소가 한 줄인 파일이면 쓴 돈이 없으므로 줄을 빼고, 뺀 건수를 돌려준다.
+ */
+function settleFlags(rows: TableRow[], flipped: Set<TableRow>, flag: boolean): number {
+  const same = (a: TableRow, b: TableRow) => a.total === -b.total && sameCard(a.cardNo, b.cardNo) &&
+    (!!a.approvalNo && !!b.approvalNo && [a.approvalNo, a.originalApprovalNo].some(no => !!no && approvalKey(no) === approvalKey(b.approvalNo!)) || a.merchant === b.merchant);
+  const marked = [...flipped].filter(row => row.direction === "purchase" && row.evidence === "card");
+  if (!marked.length) return 0;
+  const others = rows.filter(row => !flipped.has(row));
+  const lone: TableRow[] = [];
+  let paired = 0;
+  for (const row of marked) {
+    // 원래 결제와 취소 줄에 모두 표시가 있으면 양수 줄은 원래 결제다.
+    if (others.some(other => other.total === row.total && same({ ...row, total: -row.total }, other))) {
+      [row.supply, row.vat, row.total] = [-row.supply, -row.vat, -row.total];
+      paired += 1;
+    } else if (others.some(other => other.date <= row.date && same(row, other))) paired += 1;
+    else lone.push(row);
+  }
+  if (paired || !flag && lone.length < 3) return 0;
+  const drop = new Set(lone);
+  rows.splice(0, rows.length, ...rows.filter(row => !drop.has(row)));
+  return lone.length;
 }
 
 export const REFUND_CHECK = "짝이 되는 원승인을 확인할 수 없어요. 승인 내역도 올려 주세요.";

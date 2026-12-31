@@ -7,7 +7,7 @@ import fastifyMultipart from "@fastify/multipart";
 import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { z } from "zod";
-import { PAID_INVOICE,
+import { isIncluded,
   DEDUCT_CATEGORIES,
   EVIDENCE_LABEL,
   EXPENSE_ACCOUNTS,
@@ -431,7 +431,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       const original = business.entries.find((e) => e.id === idOf(request));
       if (original) {
         const { supply, vat, date, direction, merchant } = { ...original, ...patch };
-        if (original.check && original.check !== PAID_INVOICE && patch.confirm && (!patch.date || !patch.direction || !patch.merchant || !patch.supply || patch.vat === undefined)) {
+        if (original.check && !(isIncluded(original) && original.direction === "purchase") && patch.confirm && (!patch.date || !patch.direction || !patch.merchant || !patch.supply || patch.vat === undefined)) {
           throw new UserError("원본의 날짜·거래처·구분·금액을 함께 확인해 주세요.");
         }
         if ((!original.check || patch.confirm) && (!merchant || !supply || (patch.date && date > todayKst()) ||

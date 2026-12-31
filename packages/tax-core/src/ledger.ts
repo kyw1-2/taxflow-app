@@ -1,4 +1,5 @@
-import { isIncluded, isSalesReport, PAID_INVOICE, reconcileSales, SALES_OVERLAP } from "./sales";
+import { PAYROLL } from "./bank";
+import { isIncluded, isSalesReport, PAID_BANK, PAID_INVOICE, reconcileSales, SALES_OVERLAP } from "./sales";
 import { ACCOUNTS, classify, isVatExcludedMerchant } from "./accounts";
 import { FOREIGN_RECEIPT } from "./extract";
 import type { Extraction } from "./extract";
@@ -100,6 +101,8 @@ function toEntry(book: Book, draft: Draft, docId: string): Entry {
 /** 같은 거래가 카드 영수증 사진과 홈택스 목록에 둘 다 있어도 한 번만 넣는다. */
 export function isSame(a: Entry, b: Entry): boolean {
   if (a.date !== b.date || a.direction !== b.direction || a.total !== b.total) return false;
+  // 이체와 증빙은 자료가 달라도 거래가 하나다. 합치지 않고 증빙을 남긴다(reconcileBank).
+  if (!a.bank !== !b.bank) return false;
   // 월 합계가 먼저 올라와 보류된 승인도 다른 파일의 같은 승인과 연결해야 한다.
   if ([a,b].some(row => row.check && !overlapping(row.check) && row.check !== REFUND_CHECK && row.check !== CONFLICT)) return false;
   // 수기 매출은 월 합계일 수 있어 원본에 합치지 않고 별도로 대조한다.
@@ -154,6 +157,37 @@ function reconcilePurchases(entries: Entry[]) {
     const paid = (cards.get(invoice.total) ?? []).filter(e => !e.check && !e.separateSale && sameShop(e, invoice) && dayGap(e.date, invoice.date) <= 31 &&
       !refunds.some(r => r.date >= e.date)).sort((a, b) => dayGap(a.date, invoice.date) - dayGap(b.date, invoice.date))[0];
     if (paid) paid.check = PAID_INVOICE;
+  }
+}
+
+/** 세금계산서나 영수증이 있는 지출을 통장에서도 읽었으면 이체 쪽을 뺀다. 이름이 달라도 분류와 금액이 같으면 같은 지출로 본다. */
+function reconcileBank(entries: Entry[]) {
+  const transfers = entries.filter(e => e.bank && !e.check && !e.separateSale && e.use !== "personal");
+  if (!transfers.length) return;
+  const papers = entries.filter(e => !e.bank && e.direction === "purchase" && e.total > 0 && (!e.check || e.check === PAID_INVOICE) && !(e.manual && !e.docIds.length));
+  // 급여대장은 세금을 떼기 전 금액이고 통장은 뗀 뒤 금액이라 달로 맞춘다. 다음 달에 주는 곳도 있다.
+  const months = new Set(papers.filter(e => e.account === "payroll").flatMap(e => {
+    const [year = 0, month = 0] = e.date.split("-").map(Number);
+    return [e.date.slice(0, 7), month === 12 ? `${year + 1}-01` : `${year}-${String(month + 1).padStart(2, "0")}`];
+  }));
+  const byTotal = new Map<number, Entry[]>();
+  for (const e of papers) if (e.account !== "payroll" && !e.check) byTotal.set(e.total, [...(byTotal.get(e.total) ?? []), e]);
+  const used = new Set<Entry>();
+  const pairs = transfers.flatMap(transfer => {
+    if (transfer.account === "payroll") {
+      if (months.has(transfer.date.slice(0, 7))) transfer.check = PAID_BANK;
+      return [];
+    }
+    return (byTotal.get(transfer.total) ?? []).flatMap(paper => {
+      const gap = dayGap(transfer.date, paper.date);
+      const alike = sameShop(transfer, paper) || transfer.use === "ask" || transfer.account === paper.account;
+      return alike && gap <= (["tax_invoice", "invoice"].includes(paper.evidence) ? 31 : 7) ? [{ transfer, paper, gap }] : [];
+    });
+  });
+  for (const { transfer, paper } of pairs.sort((a, b) => a.gap - b.gap)) {
+    if (transfer.check || used.has(paper)) continue;
+    transfer.check = PAID_BANK;
+    used.add(paper);
   }
 }
 
@@ -226,11 +260,13 @@ export function reconcileLedger(book: Book) {
   for (const row of refunds) cards.push(row);
   const match = () => {
     reconcileCards(cards);
-    for (const row of refunds) if (row.check === REFUND_CHECK && row.sales?.refundConfirmed) delete row.check;
+    // 산 돈의 취소는 원래 결제가 없어도 비용과 공제를 줄이는 쪽이라 그대로 뺀다. 판 돈의 취소만 원본을 확인한다.
+    for (const row of cards) if (row.check === REFUND_CHECK && (row.direction === "purchase" || row.sales?.refundConfirmed)) delete row.check;
   };
   match();
   reconcileSales(book.entries);
   reconcilePurchases(book.entries);
+  reconcileBank(book.entries);
   settleManual(book);
   // 입력 순서에 따라 마지막 한 줄만 빠지지 않도록 같은 해·방향·부호의 거래를 함께 대조한다.
   const sums = new Map<string, number>();
@@ -351,7 +387,16 @@ export function settleManual(book: Book) {
 }
 
 export const entriesFromTable = (book: Book, rows: TableRow[], docId: string): Entry[] =>
-  rows.map(({ debit: _debit, ...row }) => toEntry(book, row, docId));
+  rows.map(({ debit: _debit, bank, ...row }) => {
+    const entry = toEntry(book, row, docId);
+    if (!bank) return entry;
+    entry.bank = true;
+    if (entry.reason.startsWith("지난번에")) return entry;
+    if (PAYROLL.test(`${row.merchant} ${row.hint}`)) Object.assign(entry, { account: "payroll", use: "business", reason: "통장에서 보낸 급여예요." });
+    // 기부금은 영수증이 있어야 비용이 된다.
+    else if (entry.account === "donation") Object.assign(entry, { use: "ask", reason: "기부금 영수증이 있을 때만 비용이 돼요." });
+    return entry;
+  });
 
 export interface Ingested {
   doc: Pick<Doc, "type" | "status" | "message" | "fields" | "entryCount" | "duplicateCount" | "applied">;

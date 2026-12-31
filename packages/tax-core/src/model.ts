@@ -88,6 +88,8 @@ export interface Entry {
   /** 읽은 값이 서로 맞지 않아 사람이 한 번 봐야 하는 경우 */
   check?: string;
   dateMissing?: boolean;
+  /** 통장 내역에서 읽은 이체 */
+  bank?: true;
   /** 사용자가 고친 항목은 다시 자동 분류하지 않는다. */
   edited?: boolean;
   gift?: InventoryUse | null;
