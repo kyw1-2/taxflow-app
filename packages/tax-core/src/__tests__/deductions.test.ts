@@ -108,6 +108,17 @@ it.each([2025, 2026])("%i년 사업자: 즉시상각 경계와 개업 예외, �
 
 describe("의제매입", () => {
   const rice = (total: number, patch: Partial<Entry> = {}) => buy({ total, account: "goods", evidence: "invoice", merchant: "농산", ...patch });
+  it.each([2025, 2026, 2027])("%i년 제42조 표: 과세유흥장소는 개인 음식점 우대율에서 제외한다", year => {
+    const date = `${year}-12-31`;
+    const b = shop(sell(10_000_000, date), rice(1_020_000, { date }));
+    b.period = { year, half: 2 };
+    b.profile.bizItem = "과세유흥장소";
+    expect(calculateVat(b).deemed).toMatchObject({ up: 2, credit: 20_000 });
+    b.profile.bizItem = "한식";
+    expect(calculateVat(b).deemed).toMatchObject({ up: 9, credit: 84_220 });
+    Object.assign(b.profile, { bizType: "제조업", bizItem: "도정업" });
+    expect(calculateVat(b).deemed).toMatchObject({ up: 6, credit: 57_735 });
+  });
   it("개인 음식점 9/109와 한도, 소득세 재료값 차감", () => {
     const book = shop(sell(50_000_000), rice(10_900_000), rice(1_090_000, { evidence: "card", merchant: "정육점" }));
     book.period = { year: 2026, half: 1 };
