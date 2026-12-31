@@ -391,7 +391,7 @@ export const entriesFromTable = (book: Book, rows: TableRow[], docId: string): E
     const entry = toEntry(book, row, docId);
     if (!bank) return entry;
     entry.bank = true;
-    if (entry.reason.startsWith("지난번에")) return entry;
+    if (entry.use === "personal" || entry.reason.startsWith("지난번에")) return entry;
     if (PAYROLL.test(`${row.merchant} ${row.hint}`)) Object.assign(entry, { account: "payroll", use: "business", reason: "통장에서 보낸 급여예요." });
     // 기부금은 영수증이 있어야 비용이 된다.
     else if (entry.account === "donation") Object.assign(entry, { use: "ask", reason: "기부금 영수증이 있을 때만 비용이 돼요." });

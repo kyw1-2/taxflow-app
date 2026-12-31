@@ -220,6 +220,10 @@ export interface ClassifyInput {
 
 export function classify({ merchant, hint = "", supply, evidence }: ClassifyInput): Classification {
   const text = `${merchant} ${hint}`;
+  const household = text.match(/개인용(?!\s*(?:컴퓨터|PC))|개인지출|가족\s*여행|자녀\s*(?:학용품|학원비|용돈)|자택\s*(?:월세|관리비)|비급여\s*(?:진료|치료)/i);
+  if (household || (evidence === "etc" && /주택담보대출/.test(text) && !/사업용|사업자금/.test(text))) {
+    return { account: "etc", use: "personal", reason: "가계 지출로 보여 사업 비용에서 뺐어요." };
+  }
   if (supply > ASSET_LIMIT && DURABLE.test(text) && !INSTANT_EXPENSE.test(text)) {
     return {
       account: "asset",
