@@ -724,7 +724,7 @@ export function extractDocument(pages: string[][]): Extraction {
       return { ...base, taxYear: undefined, ...period, amount: amount ?? 0, check };
     }
     default:
-      if (/승인취소|취소전표|매출취소|결제취소|취소금액|반품영수증/.test(packed)) {
+      if (/승인취소|취소전표|매출취소|결제취소|취소금액|반품영수증|(?:거래구분|승인구분|거래유형|거래상태)[:：]?부분취소/.test(packed)) {
         return { ...base, total: 0, supply: 0, vat: 0, check: "취소 영수증은 자동 반영하지 않아요. 카드사 내역 파일을 올려 주세요." };
       }
       if (pages.filter((page) => /합계|결제금액|승인금액/.test(compact(page.join("")))).length > 1) {
