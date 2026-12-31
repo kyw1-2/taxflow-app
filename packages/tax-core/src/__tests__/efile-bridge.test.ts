@@ -111,3 +111,15 @@ it.skipIf(!executable)("첨부를 기다리던 중 장부가 바뀌면 이전 �
     expect(events).not.toContain("vat");
   } finally { await app.close(); }
 },12000);
+
+it.skipIf(!executable)("로그인을 기다리다 한국 날짜가 바뀌면 전날 신고 파일을 넣지 않는다",async()=>{
+  const now=vi.spyOn(Date,"now").mockReturnValue(Date.parse("2027-01-25T14:59:59Z"));
+  try {
+    events.length=0;
+    await bridge.uploadToHometax(file,site,75);
+    now.mockReturnValue(Date.parse("2027-01-25T15:00:00Z"));
+    for(let i=0;i<80 && !["attached","late"].includes(bridge.uploadStep());i++) await sleep(80);
+    expect(bridge.uploadStep()).toBe("late");
+    expect(events).not.toContain("vat");
+  } finally { now.mockRestore(); }
+},15000);
