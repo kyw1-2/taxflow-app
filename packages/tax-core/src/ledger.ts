@@ -144,21 +144,18 @@ const sameApproval = (a: Entry, b: Entry) => a.direction === "purchase" && b.dir
   !!a.approvalNo && !!b.approvalNo && digits(a.approvalNo).length >= 6 && approvalKey(a.approvalNo) === approvalKey(b.approvalNo) &&
   a.total === b.total && !differentMerchants(a, b) && sameCard(a.cardNo, b.cardNo) && dayGap(a.date, b.date) <= 7 && !a.dateMissing && !b.dateMissing;
 
-const sameShop = (a: Entry, b: Entry) => a.merchantNo && b.merchantNo ? digits(a.merchantNo) === digits(b.merchantNo)
-  : merchantKey(a.merchant).length >= 2 && merchantKey(a.merchant) === merchantKey(b.merchant);
-
 /** 세금계산서를 받고 카드로 낸 거래는 자료가 두 장이다. 비용과 매입세액을 두 번 넣지 않게 카드 쪽을 뺀다. */
 function reconcilePurchases(entries: Entry[]) {
   const ready = entries.filter(e => e.direction === "purchase" && !e.check && e.use !== "personal");
   const invoices = ready.filter(e => ["tax_invoice", "invoice"].includes(e.evidence) && e.total > 0);
   if (!invoices.length) return;
-  const cards = new Map<number, Entry[]>();
-  for (const e of ready) if (["card", "cash_receipt"].includes(e.evidence)) cards.set(e.total, [...(cards.get(e.total) ?? []), e]);
-  for (const invoice of invoices.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))) {
-    const refunds = (cards.get(-invoice.total) ?? []).filter(e => sameShop(e, invoice));
-    const paid = (cards.get(invoice.total) ?? []).filter(e => !e.check && !e.separateSale && sameShop(e, invoice) && dayGap(e.date, invoice.date) <= 31 &&
-      !refunds.some(r => r.date >= e.date)).sort((a, b) => dayGap(a.date, invoice.date) - dayGap(b.date, invoice.date))[0];
-    if (paid) paid.check = PAID_INVOICE;
+  const cards = ready.filter(e => ["card", "cash_receipt"].includes(e.evidence) && (e.total < 0 || !e.separateSale));
+  invoices.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+  for (const { take } of paymentCandidates(invoices, cards, false)) {
+    for (let gap = 0; gap <= 31; gap++) {
+      const paid = take(gap);
+      if (paid) { paid.check = PAID_INVOICE; break; }
+    }
   }
 }
 
@@ -172,14 +169,28 @@ function reconcileBank(entries: Entry[]) {
     const [year = 0, month = 0] = e.date.split("-").map(Number);
     return [e.date.slice(0, 7), month === 12 ? `${year + 1}-01` : `${year}-${String(month + 1).padStart(2, "0")}`];
   }));
-  // 금액·날짜별로 같은 가게 또는 계정의 증빙을 원래 순서대로 꺼낸다.
+  const pending = paymentCandidates(transfers.filter(e => {
+    if (e.account !== "payroll") return true;
+    if (months.has(e.date.slice(0, 7))) e.check = PAID_BANK;
+    return false;
+  }), papers.filter(e => e.account !== "payroll" && !e.check), true);
+  // 기존과 같은 우선순위: 날짜 차이 → 이체 순서 → 증빙 순서. 모든 쌍을 만들지 않는다.
+  for (let gap = 0; gap <= 31; gap++) {
+    for (const { target, take } of pending) {
+      if (!target.check && take(gap)) target.check = PAID_BANK;
+    }
+  }
+}
+
+/** 금액·날짜별로 같은 가게 또는 계정의 증빙을 원래 순서대로 한 번씩 꺼낸다. */
+function paymentCandidates(targets: Entry[], papers: Entry[], bank: boolean) {
   // 가맹점 번호가 양쪽에 있으면 이름이 같아도 번호로만 대조한다.
-  const transferAmounts = new Set(transfers.map(e => e.total));
-  const byName = transfers.some(e => !e.merchantNo) || papers.some(e => !e.merchantNo);
+  const amounts = new Set(targets.map(e => e.total));
+  const byName = targets.some(e => !e.merchantNo) || papers.some(e => !e.merchantNo);
   const keys = (e: Entry, paper: boolean) => {
-    if (!paper && e.use === "ask") return ["all"];
-    const list: string[] = [e.account];
-    if (paper) list.push("all");
+    if (bank && !paper && e.use === "ask") return ["all"];
+    const list: string[] = bank ? [e.account] : [];
+    if (bank && paper) list.push("all");
     if (e.merchantNo) list.push("id/" + digits(e.merchantNo));
     if (!byName) return list;
     const name = merchantKey(e.merchant);
@@ -191,11 +202,18 @@ function reconcileBank(entries: Entry[]) {
   };
   const day = (e: Entry) => Date.parse(e.date) / 86_400_000;
   const byTotal = new Map<number, Map<number, Map<string, number[]>>>();
+  const refunds = new Map<number, Map<string, number>>();
   for (let i = papers.length - 1; i >= 0; i--) {
     const e = papers[i]!;
-    if (e.account === "payroll" || e.check || !transferAmounts.has(e.total)) continue;
+    if (!amounts.has(Math.abs(e.total))) continue;
     const at = day(e);
     if (!Number.isFinite(at)) continue;
+    if (e.total < 0) {
+      if (!refunds.has(-e.total)) refunds.set(-e.total, new Map());
+      const last = refunds.get(-e.total)!;
+      for (const key of keys(e, true)) last.set(key, Math.max(at, last.get(key) ?? -Infinity));
+      continue;
+    }
     if (!byTotal.has(e.total)) byTotal.set(e.total, new Map());
     const days = byTotal.get(e.total)!;
     if (!days.has(at)) days.set(at, new Map());
@@ -205,37 +223,34 @@ function reconcileBank(entries: Entry[]) {
       groups.get(key)!.push(i);
     }
   }
-  const pending = transfers.flatMap(transfer => {
-    if (transfer.account === "payroll") {
-      if (months.has(transfer.date.slice(0, 7))) transfer.check = PAID_BANK;
-      return [];
-    }
-    const days = byTotal.get(transfer.total);
-    return days ? [{ transfer, days, at: day(transfer), match: keys(transfer, false) }] : [];
-  });
-  // 기존과 같은 우선순위: 날짜 차이 → 이체 순서 → 증빙 순서. 모든 쌍을 만들지 않는다.
   const used = new Set<number>();
-  for (let gap = 0; gap <= 31; gap++) {
-    for (const { transfer, days, at, match } of pending) {
-      if (transfer.check) continue;
+  return targets.flatMap(target => {
+    const days = byTotal.get(target.total);
+    if (!days) return [];
+    const at = day(target), match = keys(target, false);
+    const last = refunds.get(target.total);
+    const refunded = Math.max(...match.map(key => last?.get(key) ?? -Infinity));
+    const take = (gap: number) => {
       let best = Infinity;
       for (const date of gap ? [at - gap, at + gap] : [at]) {
+        if (date <= refunded) continue;
         const groups = days.get(date);
         if (!groups) continue;
         for (const key of match) {
           const stack = groups.get(key);
           while (stack?.length) {
             const i = stack[stack.length - 1]!;
-            if (used.has(i) || (gap > 7 && !["tax_invoice", "invoice"].includes(papers[i]!.evidence))) stack.pop();
+            if (used.has(i) || (bank && gap > 7 && !["tax_invoice", "invoice"].includes(papers[i]!.evidence))) stack.pop();
             else { best = Math.min(best, i); break; }
           }
         }
       }
-      if (best === Infinity) continue;
-      transfer.check = PAID_BANK;
+      if (best === Infinity) return;
       used.add(best);
-    }
-  }
+      return papers[best];
+    };
+    return [{ target, take }];
+  });
 }
 
 /** 이름을 묶는 규칙이 바뀌어도 사용자가 고른 분류를 이어 쓴다. */
