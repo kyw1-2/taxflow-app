@@ -11,6 +11,8 @@ export interface SalesInfo {
   /** 짝이 없는 카드 취소를 원본과 대조해 확인했다. */
   refundConfirmed?: true;
   tax?: "taxable" | "exempt";
+  /** 과세 매출이 한 줄도 없는 스마트스토어 자료. 세금계산서를 발급하지 않는 간이과세자는 상품과 상관없이 모두 면세로 적혀 나온다. */
+  allExempt?: true;
   /** 배달앱·오픈마켓·결제대행사 이름으로 결제된 돈. 홈택스의 신용카드 자료에는 들어 있지 않다. */
   agency?: boolean;
 }
@@ -148,6 +150,20 @@ function stacked(upper: string[], lower: string[]) {
   });
 }
 
+/** 스마트스토어의 현금영수증은 소득공제·지출증빙·발행 제외 세 칸이다. 발행 제외는 2025-10-29 거래부터 생겼다. */
+function cashColumns(upper: string[], lower: string[]) {
+  const receipt: number[] = [], excluded: number[] = [];
+  let group = "";
+  upper.forEach((s, i) => {
+    if (s) group = s;
+    if (!group.startsWith("현금영수증")) return;
+    const part = (group.slice(5) + (lower[i] ?? "")).replace(/[()[\]]/g, "");
+    if (part === "소득공제" || part === "지출증빙") receipt.push(i);
+    else if (part === "발행제외") excluded.push(i);
+  });
+  return receipt.length ? { receipt, excluded } : null;
+}
+
 // 홈택스 화면 예시와 열 이름은 data/forms/SALES.md에 정리한다.
 // 분기 표지 대신 결제수단을 대조할 수 있는 월별 표를 읽는다.
 const cardFields = ["승인년월", "자료구분", "매출액계", "신용카드결제", "구매전용카드결제", "비과세금액"];
@@ -211,13 +227,18 @@ export function salesTable(rows: Cell[][], fileName: string): TableResult | null
     }
     if (!raw.some(x => /판매|환불|매출|현금영수증|신용카드|실매출|과세|면세/.test(x))) continue;
     let h = raw.map(normalizeCard);
+    // "현금영수증(소득공제)"처럼 한 줄로 적은 제목도 같은 표다.
+    let cash = cashColumns(h, []);
+    if (cash) h = h.map((s, k) => k === cash!.receipt[0] ? "현금영수증" : s);
     let layout = shape(h);
     if (!layout && rows[i + 1]) {
       h = stacked(raw, rows[i + 1]!.map(clean));
       layout = shape(h);
       if (layout) i++;
+      cash ??= cashColumns(raw, rows[i]!.map(clean));
     }
     if (!layout) continue;
+    if (layout === smart) cash ??= cashColumns(h, (rows[i + 1] ?? []).map(clean));
     const source = layout === eats ? "쿠팡이츠" : layout === smart ? "스마트스토어" : "포스";
     const dateFields = h.filter(s => dates.test(s));
     if (repeated(h, [...layout, "주문번호", "StoreID", ...dateFields])) return result(source, [], guide);
@@ -240,15 +261,21 @@ export function salesTable(rows: Cell[][], fileName: string): TableResult | null
       }
       const values = columns.map(k => clean(r[k]) ? parseWon(r[k]) : 0);
       if (values.includes(null)) { invalid = true; continue; }
-      const [a, b, c, d, e, f] = values as [number, number, number, number, number, number];
+      let [a, b, c, d, e, f] = values as [number, number, number, number, number, number];
       if (layout === eats) {
         const amounts = [a - Math.abs(d), b - Math.abs(e), c - Math.abs(f)];
         split(data, period, { source, order: clean(r[order]) || undefined, store: clean(r[store]) || undefined }, amounts,
           a < 0 || b < 0 || c < 0 ? "판매와 환불의 부호를 확인해 주세요." : undefined);
       } else if (layout === smart) {
-        const check = a + b !== c + d + e ? "과세·면세 합계와 결제수단 합계가 달라요." : a && b ? "과세와 면세를 결제수단별로 나눠 확인해 주세요." : undefined;
-        if (check && !c && !d && !e) invalid = true;
+        const all = r[h.indexOf("총매출금액")];
+        const parts = [cash?.receipt ?? [], cash?.excluded ?? []].map(list => list.map(k => clean(r[k]) ? parseWon(r[k]) : 0));
+        if (parts.flat().includes(null) || (clean(all) && parseWon(all) !== a + b)) { invalid = true; continue; }
+        const [receipt, unissued] = parts.map(list => list.reduce<number>((n, x) => n + x!, 0)) as [number, number];
+        if (cash) d = receipt;
+        const check = a + b !== c + d + e + unissued ? "과세·면세 합계와 결제수단 합계가 달라요." : a && b ? "과세와 면세를 결제수단별로 나눠 확인해 주세요." : undefined;
+        if (check && !c && !d && !e && !unissued) invalid = true;
         split(data, period, { source, tax: b ? "exempt" : "taxable" }, [c, d, e], check);
+        split(data, period, { source, tax: b ? "exempt" : "taxable" }, [0, 0, unissued], check ?? "스마트스토어가 현금영수증을 발행하지 않은 현금 매출이에요. 직접 발행해서 홈택스 자료에 들어 있는지 확인해 주세요.");
       } else {
         if (a !== b + c + d) { invalid = true; continue; }
         const posSale = { source, store: clean(r[store]) || undefined } as const;
@@ -256,6 +283,7 @@ export function salesTable(rows: Cell[][], fileName: string): TableResult | null
         if (c || d) split(data, period, posSale, [0, 0, c + d], "현금영수증 발행 여부와 간편결제 수단을 확인해 주세요.");
       }
     }
+    if (layout === smart && data.every(row => row.sales?.tax === "exempt")) for (const row of data) row.sales!.allExempt = true;
     return result(source, data, invalid || !data.length ? source + "에서 매출 날짜와 결제수단별 금액이 보이는 내역을 다시 받아 주세요." : undefined);
   }
   return null;

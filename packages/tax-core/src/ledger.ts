@@ -57,7 +57,14 @@ function grossSale(book: Book, e: Entry) {
   }
   const mismatch = "자료의 과세·면세 구분과 사업자 유형을 확인해 주세요.";
   if (e.sales?.tax && !e.edited) {
-    if ((e.sales.tax === "exempt") !== (book.profile.taxpayer === "exempt")) e.check ??= mismatch;
+    const small = !!e.sales.allExempt && book.profile.taxpayer === "simplified";
+    if (e.sales.allExempt) {
+      e.vat = small ? Math.round(e.total / 11) : 0;
+      e.supply = e.total - e.vat;
+    }
+    if (small) {
+      if (e.check === mismatch) delete e.check;
+    } else if ((e.sales.tax === "exempt") !== (book.profile.taxpayer === "exempt")) e.check ??= mismatch;
     else if (e.check === mismatch) delete e.check;
   }
   if (e.direction !== "sale" || !e.grossConfirmed || !e.vatMissing || e.evidence === "tax_invoice" || e.edited) return;

@@ -43,6 +43,21 @@ it("과면세가 섞이거나 총액이 맞지 않는 줄은 근거가 있는 �
   expect(b.entries.some(e => e.check?.includes("합계"))).toBe(true);
 });
 
+it("스마트스토어가 모두 면세로 적어 준 간이과세자의 매출은 과세로 센다. 과세가 섞인 자료와 다른 유형은 그대로 확인한다", () => {
+  const head = [["세금신고기준일", "총 매출금액", "과세매출금액", "면세매출금액", "신용카드 매출전표", "현금영수증", "", "", "기타"],
+    ["", "", "", "", "", "소득공제", "지출증빙", "발행 제외", ""]];
+  const free = ["2026-11-02", 33000, 0, 33000, 11000, 10000, 1000, 0, 11000], taxed = ["2026-11-03", 11000, 11000, 0, 11000, 0, 0, 0, 0];
+  const small = store("simplified");
+  put(small, [...head, free], "부가세신고내역.xlsx");
+  expect(small.entries.map(e => [e.evidence, e.total, e.vat, e.check])).toEqual([["card", 11000, 1000, undefined], ["cash_receipt", 11000, 1000, undefined], ["etc", 11000, 1000, undefined]]);
+  const mixed = store("simplified");
+  put(mixed, [...head, free, taxed], "부가세신고내역.xlsx");
+  expect(mixed.entries.filter(e => e.check)).toHaveLength(3);
+  const general = store("general");
+  put(general, [...head, free], "부가세신고내역.xlsx");
+  expect(general.entries.every(e => e.check && e.vat === 0)).toBe(true);
+});
+
 it("토스페이먼츠는 결제수단 상세와 소계를 한 번만 센다", () => {
   const b = store();
   put(b, [["조회기간", "2026년 9월"], ["구분", "결제수단", "합계"], ["신용·체크카드", "신용·체크카드", 21449], ["", "신용·체크카드 합계", 21449],
