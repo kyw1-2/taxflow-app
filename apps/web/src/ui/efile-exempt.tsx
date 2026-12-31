@@ -4,6 +4,7 @@ import { Download, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { TAX_OFFICES } from "@taxflow/tax-core";
 import { call, useBox } from "../lib/box";
+import { EfileLost } from "./efile-lost";
 
 interface View { block: string | null; missing: { key: string; label: string }[]; notes: string[]; canUnregister: boolean; canCreator: boolean }
 interface InvoiceView { block: string | null; missing: { key: string; label: string }[]; electronicIds: string[] }
@@ -18,6 +19,7 @@ const won = (text: string) => Number(text.replaceAll(",", ""));
 export function ExemptFilePanel() {
   const { box } = useBox();
   const [view, setView] = useState<View | null>(null);
+  const [lost, setLost] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const [unregistered, setUnregistered] = useState(false);
@@ -29,9 +31,9 @@ export function ExemptFilePanel() {
   const load = useCallback(() => Promise.all([
     call<View>("GET", "/api/efile-exempt", undefined, box.mode).then(setView),
     call<InvoiceView>("GET", "/api/efile-exempt/invoices", undefined, box.mode).then(setInvoice),
-  ]).catch(() => undefined), [box.mode]);
+  ]).catch(() => setLost(true)), [box.mode]);
   useEffect(() => { void load(); }, [box.business, load]);
-  if (!view) return null;
+  if (!view) return lost ? <EfileLost title="신고 파일로 받기" retry={() => void load()} /> : null;
   // 홈택스에서 직접 적어야 하는 계산서가 있으면 본 신고 파일만 만든다.
   const canInvoice = !!invoice && !invoice.block && invoice.missing.every(item => LATER.includes(item.key));
   const withInvoices = sheet === "02" && canInvoice;

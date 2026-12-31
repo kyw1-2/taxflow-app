@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { Download, ExternalLink } from "lucide-react";
 import { toast } from "sonner";
 import { call, useBox } from "../lib/box";
+import { EfileLost } from "./efile-lost";
 import { won } from "../lib/format";
 
 type Step = "idle" | "login" | "menu" | "attached" | "closed" | "late";
@@ -48,13 +49,14 @@ const DISABLED: [string, string][] = [["", "해당 없음"], ["yes", "장애인 
 export function IncomeEfilePanel({ onAskName }: { onAskName: (asks: boolean) => void }) {
   const { box, act } = useBox();
   const [view, setView] = useState<View | null>(null);
+  const [lost, setLost] = useState(false);
   const [busy, setBusy] = useState<"send" | "file" | "forget" | "late" | null>(null);
   const [problem, setProblem] = useState("");
   const [edit, setEdit] = useState(false);
   const [filled, setFilled] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const load = useCallback(() => call<View>("GET", "/api/efile-income", undefined, box.mode)
-    .then(next => setView(now => ({ ...next, made: now?.made }))).catch(() => undefined), [box.mode]);
+    .then(next => setView(now => ({ ...next, made: now?.made }))).catch(() => setLost(true)), [box.mode]);
   // 장부가 바뀌면 만들 수 있는지도 다시 본다. 앞서 만든 파일은 옛 숫자라 내려받지 않게 한다.
   useEffect(() => { setView(now => now && { ...now, made: undefined }); void load(); }, [box.personal, load]);
   const running = view?.step === "login" || view?.step === "menu" || view?.step === "attached";
@@ -71,7 +73,7 @@ export function IncomeEfilePanel({ onAskName }: { onAskName: (asks: boolean) => 
   const noName = !box.personal.person.name.trim();
   useEffect(() => { if (!shown) setAsked(false); else if (noName) setAsked(true); }, [shown, noName]);
   useEffect(() => { onAskName(shown && (asked || noName)); return () => onAskName(false); }, [shown, asked, noName, onAskName]);
-  if (!view) return null;
+  if (!view) return lost ? <EfileLost retry={() => void load()} /> : null;
   const { person } = box.personal;
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {

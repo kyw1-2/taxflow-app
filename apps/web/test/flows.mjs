@@ -1307,8 +1307,14 @@ export async function efile({ page, base, state, seed, look }) {
   let fake;
   try {
     assert.equal((await page.request.get(`${base}/api/forms/constructor.pdf`)).status(), 404);
+    // 상태를 한 번 못 받아도 올리는 칸이 사라지지 않고, 그 자리에서 다시 불러온다.
+    await page.route("**/api/efile", route => route.abort());
     await page.goto(`${base}/forms/vat`);
     const card = page.getByRole("region", { name: "홈택스에 올리기", exact: true }), send = card.getByRole("button", { name: "홈택스에 올리기" });
+    await card.getByRole("alert").waitFor();
+    await look("efile-lost", card);
+    await page.unroute("**/api/efile");
+    await card.getByRole("button", { name: "다시 불러오기" }).click();
     await card.getByLabel("대표자 주민등록번호").fill("900101-1234567");
     assert.match(await card.innerText(), /로그인과 검증, 제출은 직접/);
     assert.match(await card.innerText(), /검증.*제출/);
