@@ -244,3 +244,55 @@ it("통장에서 대표자 이름으로 빠진 이체는 비용 안내에서도 
   expect(docs[0].message).toContain("비용 1건");
   expect(docs[0].fields).toContainEqual({label:"비용으로 본 이체",value:"1건 33,000원"});
 });
+
+async function syntheticWorkbook(sheets=1) {
+  const XLSX=await import("xlsx");
+  const book=XLSX.utils.book_new();
+  book.Workbook={WBProps:{date1904:true}};
+  for(let i=1;i<=sheets;i++) {
+    const sheet=XLSX.utils.aoa_to_sheet([["이용일","가맹점명","이용금액","승인번호"],
+      [{t:"n",v:44775.75,z:"mm/dd"},"서점"+i,11000*i,String(900000+i)]]);
+    XLSX.utils.book_append_sheet(book,sheet,"카드이용내역"+i);
+  }
+  return XLSX.write(book,{type:"buffer",compression:true}) as Buffer;
+}
+
+it("잘린 엑셀·빈 파일·잠긴 PDF·중첩 ZIP 뒤에도 자모 이름의 1904 엑셀 30시트를 모두 읽는다",async()=>{
+  await mode("business");
+  await app.inject({method:"POST",url:"/api/clear",payload:{mode:"business"}});
+  const book=await syntheticWorkbook(30);
+  const {default:JSZip}=await import("jszip");
+  const inner=await new JSZip().file("hidden.csv",header+"2026-02-01,내부,500,910010").generateAsync({type:"nodebuffer"});
+  const archive=await new JSZip().file("inside.zip",inner).file("카드이용내역.xlsx".normalize("NFD"),book).generateAsync({type:"nodebuffer"});
+  for(const [name,bytes,why] of [
+    ["bad.xlsx",book.subarray(0,-64),/손상|깨졌/],["zero.xlsx",Buffer.alloc(0),/빈 파일/],
+    ["locked.csv",lockedPdf,/암호/],
+  ] as const) {
+    const result=(await formFile(name,bytes)).json().results[0];
+    expect(result.status).toBe("failed");
+    expect(result.message).toMatch(why);
+    if(name==="locked.csv") expect(result.reason).toBe("password");
+  }
+  const {results,state}=(await formFile("files.zip",archive)).json();
+  expect(results[0]).toMatchObject({status:"failed",message:expect.stringContaining("안쪽 ZIP")});
+  expect(results[1]).toMatchObject({name:"카드이용내역.xlsx",status:"done"});
+  expect(state.business.entries).toHaveLength(30);
+  expect(state.business.entries.every((e:{date:string})=>e.date==="2026-08-03")).toBe(true);
+  expect(state.business.entries.reduce((n:number,e:{total:number})=>n+e.total,0)).toBe(5115000);
+  expect((await app.inject("/api/state")).statusCode).toBe(200);
+},20000);
+
+it("CSV로 잘못 이름 붙인 엑셀을 내용으로 읽고 다른 ZIP은 엑셀로 오인하지 않는다",async()=>{
+  await mode("business");
+  await app.inject({method:"POST",url:"/api/clear",payload:{mode:"business"}});
+  const filename="카드이용내역.csv".normalize("NFD");
+  const {results,state}=(await formFile(filename,await syntheticWorkbook())).json();
+  expect(results[0]).toMatchObject({name:"카드이용내역.csv",status:"done"});
+  expect(state.business.docs[0].ext).toBe("xlsx");
+  expect(state.business.entries).toMatchObject([{date:"2026-08-03",total:11000}]);
+  const {default:JSZip}=await import("jszip");
+  const zip=await new JSZip().file("memo.txt","sample").generateAsync({type:"nodebuffer"});
+  const other=(await formFile("other.xlsx",zip)).json();
+  expect(other.results[0]).toMatchObject({status:"failed",message:expect.stringMatching(/엑셀|ZIP/)});
+  expect(other.state.business.entries).toHaveLength(1);
+});
