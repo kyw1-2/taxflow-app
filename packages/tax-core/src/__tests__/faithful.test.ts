@@ -65,3 +65,14 @@ test("신고서 줄을 더하면 낼 세금이 되고, 한 번 답하면 다시 
   expect(tip.amount).toBe(1_020_000 - 204_000 - 70_000);
   expect(buildSavings(shop(80_000_000, {}), "2027-01-01").find(item => item.id === "faithful")!.amount).toBe(50_000);
 });
+
+test("둘 다 받으면 농어촌특별세만 늘 때는 월세나 의료비·교육비 하나만 받는다", () => {
+  const owed = (rentPaid: number) => {
+    const r = calculateIncome(shop(18_000_000, { faithful: true, medicalSelf: 4_000_000, rentPaid, pensionSavings: 6_000_000 }));
+    return { rent: r.credits.rent, care: r.credits.care, owed: r.finalTax + r.ruralTax };
+  };
+  expect(owed(0)).toEqual({ rent: 0, care: 519_000, owed: 103_800 });
+  // 51만원 × 20%가 51만 9천원 × 20%보다 적다.
+  expect(owed(3_000_000)).toEqual({ rent: 510_000, care: 0, owed: 102_000 });
+  expect(owed(6_000_000)).toEqual(owed(0));
+});

@@ -20,6 +20,7 @@ import {
   incomeTaxOn,
   pensionCreditBase,
   minimumTax,
+  pensionNote,
   umbrellaNote,
   umbrellaWithinMinimum,
   yellowUmbrellaCap,
@@ -1131,6 +1132,8 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   };
   const finalTax = tax - reduction - credits.total;
   if (yellow < yellowPaid && finalTax > 0) reviewReasons.add(umbrellaNote(yellowPaid, yellow));
+  const pensionLeft = pensionNote(of("pensionSavings") + of("retirementPension"), pensionCredit, pensionRate);
+  if (pensionLeft) reviewReasons.add(pensionLeft);
   return {
     year, wageTax, reviewReasons: [...reviewReasons], filing, gross, payMonths: yearly.length || answers.gross !== null || months === 0 ? 12 : months,
     wageIncome, freelance, freelanceExpense, freelanceIncome, simpleOk, income, pensionPaid, people, sums, card,

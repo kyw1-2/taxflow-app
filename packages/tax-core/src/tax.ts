@@ -18,6 +18,7 @@ import {
   incomeTaxOn,
   pensionCreditBase,
   minimumTax,
+  pensionNote,
   umbrellaNote,
   umbrellaWithinMinimum,
   yellowUmbrellaCap,
@@ -479,7 +480,7 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   const filing = answers.selfFiling === false ? 0 : incomeFilingCredit(year);
   const pensionWanted = Math.floor(pensionCreditBase(answers.pensionSavings ?? 0, answers.retirementPension ?? 0) * Math.round(pensionRate * 100) / 100);
   const living = livingCredit(answers, income, businessIncome + ownCarried, people - 1, year);
-  const finish = (claim: boolean) => {
+  const finish = (takeCare: boolean, takeRent: boolean) => {
     let rest = left, room = minimumRoom;
     const use = (value: number, limited = false) => {
       const used = Math.max(0, Math.min(rest, limited ? room : rest, value));
@@ -487,10 +488,10 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
       if (limited) room -= used;
       return used;
     };
-    const care = claim ? use(living.care, true) : 0;
-    const rent = claim ? use(living.rent, true) : 0;
+    const care = takeCare ? use(living.care, true) : 0;
+    const rent = takeRent ? use(living.rent, true) : 0;
     // 소득세법 제59조의4⑨2: 성실사업자는 12만원, 위 공제를 신청하면 표준세액공제는 없다.
-    const standard = claim || insurance + housing + work ? 0 : use(gross ? 130_000 : answers.faithful ? 120_000 : 70_000);
+    const standard = takeCare || takeRent || insurance + housing + work ? 0 : use(gross ? 130_000 : answers.faithful ? 120_000 : 70_000);
     const efile = use(filing, true);
     // 소득세법 제61조③: 전체 공제 초과액만큼 연금계좌 공제를 받지 않은 것으로 본다.
     const pensionAccount = use(pensionWanted);
@@ -498,9 +499,11 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
     const ruralTax = Math.floor((care + rent) * 20 / 100);
     return { care, rent, standard, efile, pensionAccount, ruralTax, owed: rest + ruralTax };
   };
-  const plain = finish(false);
-  const claimed122 = living.care + living.rent > 0 ? finish(true) : plain;
-  const { care, rent, standard, efile, pensionAccount, ruralTax } = claimed122.owed < plain.owed ? claimed122 : plain;
+  // 농어촌특별세가 붙어 둘 다 받는 것보다 하나만 받는 편이 나을 때가 있다.
+  const { care, rent, standard, efile, pensionAccount, ruralTax } = ([[true, true], [true, false], [false, true]] as const)
+    .filter(([a, b]) => (!a || living.care > 0) && (!b || living.rent > 0))
+    .map(([a, b]) => finish(a, b))
+    .reduce((best, way) => way.owed < best.owed ? way : best, finish(false, false));
   if (answers.faithful) review.push(...living.review, care + rent
     ? `월세·의료비·교육비 공제 ${(care + rent).toLocaleString("ko-KR")}원에는 농어촌특별세 20%(${ruralTax.toLocaleString("ko-KR")}원)가 붙어요. 그래도 표준세액공제보다 유리해서 골랐어요.`
     : gross ? "월세·의료비·교육비는 받지 않는 편이 나아요." : "성실사업자 표준세액공제 12만원을 적용했어요.");
@@ -508,6 +511,8 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
     total: wage + work + child + birth + marriage + political + hometown + pensionAccount + standard + efile + care + rent };
   const finalTax = tax - credits.total;
   if (yellowUmbrella < umbrellaPaid && finalTax > 0) review.push(umbrellaNote(umbrellaPaid, yellowUmbrella));
+  const pensionLeft = pensionNote((answers.pensionSavings ?? 0) + (answers.retirementPension ?? 0), pensionAccount, pensionRate);
+  if (pensionLeft) review.push(pensionLeft);
   const prepaid = (answers.incomePrepaid ?? 0) + atWork("wageTax");
   return {
     year,

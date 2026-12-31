@@ -105,6 +105,13 @@ export function umbrellaWithinMinimum(room: number, wanted: number, share = 1): 
 export const umbrellaNote = (wanted: number, used: number) =>
   `노란우산 ${wanted.toLocaleString("ko-KR")}원 중 ${used.toLocaleString("ko-KR")}원만 뺐어요. 노란우산을 빼도 원래 세금의 35%는 내야 하는 최저한세 때문이고, 남은 금액은 다음 해로 넘어가지 않아요.`;
 
+/** 소득세법 시행령 제118조의3: 공제받지 못한 연금계좌 납입액은 신청하면 다음 해 납입으로 돌린다. 적은 금액은 알리지 않는다. */
+export function pensionNote(paid: number, credit: number, rate: number): string | null {
+  const left = paid - Math.ceil(credit / rate);
+  return left < 100_000 ? null
+    : `연금저축·IRP에 넣은 ${paid.toLocaleString("ko-KR")}원 중 ${left.toLocaleString("ko-KR")}원은 이번에 공제받지 못했어요. 가입한 금융회사에 신청하면 다음 해에 넣은 돈으로 돌려 공제받을 수 있어요.`;
+}
+
 /** 신용카드매출전표 발행세액공제 (부가가치세법 제46조, 시행령 제88조) */
 export function cardIssueRule(year: number): { rate: number; cap: number } {
   return year <= 2027 ? { rate: 0.013, cap: 10_000_000 } : { rate: 0.01, cap: 5_000_000 };
