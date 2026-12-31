@@ -673,7 +673,8 @@ export async function hometax({ page, base, state, today, seed, api, look, downl
   });
   await drop("홈택스 넷.csv", cash("08"));
   await Promise.race([received.promise, page.waitForTimeout(10000).then(() => assert.fail("새 파일이 오지 않음"))]);
-  const name = page.getByLabel("상호", { exact: true });
+  // 이름 옆의 ‘저장했어요’는 읽히는 이름에 들어가지 않는다.
+  const name = page.getByRole("textbox", { name: "상호", exact: true });
   await name.fill("나중에 저장한 상호");
   await Promise.all([page.waitForResponse("**/api/profile"), name.blur()]);
   resume.resolve();
