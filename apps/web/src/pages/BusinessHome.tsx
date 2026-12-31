@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import clsx from "clsx";
-import { closedBefore, periodRange, buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, depositsToAsk, lastYearIncomeDue, type IncomeReturn, lateBusiness, lateSales, needsCheck, vatRefundBy } from "@taxflow/tax-core";
+import { closedBefore, periodRange, buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, depositsToAsk, lastYearIncomeDue, type IncomeReturn, lateBusiness, lateSales, paymentNotice, needsCheck, vatRefundBy } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { about, comma, day } from "../lib/format";
 import { PeriodPicker } from "../ui/period";
@@ -51,12 +51,17 @@ function Home({ onWrite }: { onWrite: () => void }) {
   const lastYear = lastDue && <p className="hero-note">{last}년 종합소득세는 {day(lastDue)}까지예요.
     <button type="button" className="text-link" onClick={() => void act("PATCH", "/api/period", { year: last, half: 2 })}>{last}년 보기</button></p>;
 
+  const notice = paymentNotice(book, today);
+  const bill = notice && <p className="hero-note">{notice.id === "income"
+    ? `소득세 중간예납 고지서가 왔다면 ${day(notice.due)}까지 내세요. 상반기 소득세가 지난해의 30%보다 적으면 고지서 대신 신고해도 돼요.`
+    : `부가세 고지서가 왔다면 ${day(notice.due)}까지 내세요. ${notice.less ? "올린 매출이 지난 반기의 3분의 1보다 적어요. 맞다면 고지서 대신 예정신고로 줄일 수 있어요." : "고지서를 올려 두면 다음 신고에서 빼 줘요."}`}</p>;
+
   if (hash !== "#questions" && !book.docs.length && !book.entries.length) {
     return (
       <div className="page empty">
         <UploadReportCard />
         <p role="heading" aria-level={1}><PeriodPicker /> 신고 자료</p>
-        {lastYear}
+        {bill}{lastYear}
         <UploadHero title="사업 자료 올리기" hint="영수증 사진, 카드 내역, 세금계산서, 사업자등록증을 함께 올려도 돼요." />
         <HomeUploads empty><CashButton onClick={onWrite} /></HomeUploads>
         <p className="empty-help">
@@ -136,7 +141,7 @@ function Home({ onWrite }: { onWrite: () => void }) {
         <LateNote late={late} refund={(amount ?? 0) < 0} />
         {first.id === "vat" && (amount ?? 0) < 0 && !unsold && today <= due && <p className="hero-note">신고하면 {day(vatRefundBy(book))}까지 환급금이 들어와요.</p>}
         {!vat && rest.length > 0 && <dl className="facts">{deadlines}</dl>}
-        {lastYear}
+        {bill}{lastYear}
         <Link to={(!vat || first.id === "income") && first.form ? `/forms/${first.form}` : "/forms"} className={clsx("button big wide", !ripe && "weak")}>{file ? "신고 파일 만들기" : "신고서 보기"}</Link>
       </section>
       <Questions key={book.period.year} asks={asks} title="남은 질문" />

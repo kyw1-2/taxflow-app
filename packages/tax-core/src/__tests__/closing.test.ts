@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { annualRange, businessFilings, businessForms, businessMaterialScope, calculateVat, createDemoBook, lateBusiness, simpleVat, vatPeriod } from "../index";
+import { annualRange, businessFilings, businessForms, businessMaterialScope, calculateVat, createDemoBook, lateBusiness, paymentNotice, simpleVat, vatPeriod } from "../index";
 import { efileBlock } from "../../../../services/api/src/efile";
 
 const shop = (closeDate: string, taxpayer: "general" | "simplified" | "exempt" = "general") => {
@@ -45,4 +45,40 @@ it("간이과세자는 한 해, 면세사업자는 다음 해 2월 10일 그대�
 
 it("폐업일을 적지 않으면 그대로다", () => {
   expect(vatPeriod(shop(""))).toEqual({ start: "2026-07-01", end: "2026-12-31", due: "2027-01-25" });
+});
+
+it("고지서로 내는 달에만, 지난 기간에 장사한 사람에게만 알린다", () => {
+  const book = createDemoBook("2026-12-31"), at = (day: string) => paymentNotice(book, day);
+  const like = book.entries.find(entry => entry.direction === "sale")!;
+  const sale = (date: string, supply: number) => ({ ...like, id: date, date, supply, vat: supply / 10, total: supply * 1.1 });
+  book.profile.openDate = "";
+  book.entries = [sale("2026-08-03", 60_000_000)];
+  book.period = { year: 2027, half: 1 };
+  // 2027년 4월 25일은 일요일이다.
+  expect(at("2027-04-01")).toEqual({ id: "vat", due: "2027-04-26", less: false });
+  expect(at("2027-04-27")).toBeNull();
+  expect(at("2027-03-31")).toBeNull();
+  expect(at("2027-11-10")).toEqual({ id: "income", due: "2027-11-30", less: false });
+  book.entries.push(sale("2027-02-03", 20_000_000));
+  expect(at("2027-04-01")!.less).toBe(false); // 딱 3분의 1은 '미달'이 아니다.
+  book.entries[1] = sale("2027-02-03", 19_000_000);
+  expect(at("2027-04-01")!.less).toBe(true);
+  book.answers.vatPrepaid = 0;
+  expect(at("2027-04-01")).toBeNull();
+  book.answers.vatPrepaid = null;
+  book.profile.closeDate = "2027-03-10";
+  expect(at("2027-04-01")).toBeNull();
+  book.profile.closeDate = "";
+  book.profile.taxpayer = "simplified";
+  expect(at("2027-04-01")).toBeNull();
+  expect(at("2027-07-05")).toEqual({ id: "vat", due: "2027-07-26", less: false });
+  book.profile.taxpayer = "exempt";
+  expect(at("2027-07-05")).toBeNull();
+  // 그해에 연 가게에는 오지 않는다.
+  book.profile.taxpayer = "general";
+  book.entries = [sale("2027-02-03", 20_000_000)];
+  book.profile.openDate = "2027-02-01";
+  expect(at("2027-04-01")).toBeNull();
+  expect(at("2027-11-10")).toBeNull();
+  expect(at("2027-10-05")!.due).toBe("2027-10-25");
 });

@@ -1,6 +1,6 @@
 import { annualRange, exemptStatus, simpleVat } from "./annual";
 import { inYear } from "./ledger";
-import { closedBefore, filingDay, vatPeriod, type Book } from "./model";
+import { closedBefore, filingDay, vatKey, vatPeriod, type Book } from "./model";
 import { certifiedDuty } from "./bookkeeping";
 import { calculateIncome, calculateVat, incomeDue } from "./tax";
 
@@ -82,4 +82,28 @@ export function payReport(book: Book, today: string): PayReport | null {
   if (sum <= 0 || today > open.due) return null;
   const { rate, ...rest } = open;
   return { ...rest, paid: sum, penalty: Math.floor(sum * rate / 10_000) };
+}
+
+export interface PaymentNotice { id: "vat" | "income"; due: string; /** 석 달 매출이 지난 반기의 3분의 1보다 적어 고지서 대신 신고할 수 있다 */ less: boolean }
+
+/** 신고가 아니라 고지서로 내는 달. 부가세 예정고지(부가가치세법 제48조③·제66조①)와 소득세 중간예납(소득세법 제65조①). 낸 세금을 적었으면 묻지 않는다. */
+export function paymentNotice(book: Book, today: string): PaymentNotice | null {
+  const { profile, answers, period } = book;
+  const year = Number(today.slice(0, 4)), month = Number(today.slice(5, 7));
+  const income = month === 11, simple = profile.taxpayer === "simplified";
+  if (!income && (profile.taxpayer === "exempt" || !(simple ? [7] : [4, 10]).includes(month))) return null;
+  const due = filingDay(`${today.slice(0, 7)}-${income ? 30 : 25}`), closed = closedBefore(book, today);
+  // 지난 기간에 장사한 사람에게만 온다.
+  const from = income || simple || month === 4 ? `${year}-01-01` : `${year}-07-01`;
+  const sold = (start: string, end: string) => book.entries.reduce((sum, entry) =>
+    entry.direction === "sale" && !entry.check && !entry.dateMissing && entry.date >= start && entry.date < end ? sum + entry.supply : sum, 0);
+  const last = month === 4 ? `${year - 1}-07-01` : `${from.slice(0, 5)}01-01`;
+  const before = sold(simple || income ? `${year - 1}-01-01` : last, from);
+  if (today > due || closed || !(before > 0 || (profile.openDate && profile.openDate < from))) return null;
+  const key = vatKey(profile.taxpayer, { year, half: month === 4 ? 1 : 2 });
+  const paid = income ? (period.year === year ? answers : book.pastAnswers?.[year])?.incomePrepaid
+    : key === vatKey(profile.taxpayer, period) ? answers.vatPrepaid : book.pastVat?.[key];
+  if (paid != null) return null;
+  const now = income || simple ? 0 : sold(from, `${today.slice(0, 7)}-01`);
+  return { id: income ? "income" : "vat", due, less: now > 0 && now * 3 < before };
 }
