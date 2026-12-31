@@ -161,9 +161,13 @@ test("카드 내역의 어린이 학원비를 따로 묶어 교육비로도 권�
   ingestPersonalTable(book, { rows: [row("한빛피아노학원", 150_000), row("튼튼태권도", 130_000), row("서울운전학원", 700_000), row("합성마트", 40_000)], skipped: 0 } as never, "d");
   expect(book.items.map(item => [item.name, item.amount])).toEqual([["학원비 2건", 280_000], ["카드 내역 2건", 740_000]]);
   const tip = (b: typeof book) => personalSavings(b, "2027-01-05").find(item => item.id === "academy");
+  // 특별공제가 표준세액공제 13만원보다 적으면 학원비를 더해도 줄어드는 세금이 없어 권하지 않는다.
+  expect(tip(book)).toBeUndefined();
+  const give = (b: typeof book) => { b.items.push({ id: "g", docIds: [], date: `${b.year}-12-31`, category: "donation", pay: null, amount: 1_000_000, source: "manual", name: "", reason: "" }); return b; };
+  give(book);
   expect(tip(book)).toMatchObject({ title: "어린 자녀 학원비 28만원을 교육비로도 넣기", amount: 42_000 });
   expect(tip(book)!.why).toContain("초등 2학년");
-  expect(tip(year(2025))!.why).not.toContain("초등 2학년");
+  expect(tip(give(year(2025)))!.why).not.toContain("초등 2학년");
   book.items.push({ id: "m", docIds: [], date: "2026-12-31", category: "educationChild", pay: null, amount: 280_000, source: "manual", name: "", reason: "" });
   expect(tip(book)).toBeUndefined();
 });
