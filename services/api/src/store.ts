@@ -128,8 +128,22 @@ async function readWorkspace(visitor: string | null): Promise<Workspace> {
     refreshLearned(parsed.business);
     return parsed;
   } catch {
-    throw new WorkspaceError("장부를 읽지 못해 저장을 멈췄어요. 원본을 그대로 두었어요. 장부 파일과 백업을 확인해 주세요.");
+    throw new WorkspaceError("장부 파일을 읽지 못해 저장을 멈췄어요. 파일은 그대로 두었어요.");
   }
+}
+
+/** 읽지 못하는 장부를 지우지 않고 옆으로 옮긴다. 사용자가 고른 때만 부르며, 읽히는 장부는 건드리지 않는다. */
+export function setAside(visitor: string | null) {
+  return queued(visitor, async () => {
+    try {
+      await readWorkspace(visitor);
+    } catch (error) {
+      if (!(error instanceof WorkspaceError)) throw error;
+      const file = stateFile(visitor);
+      await rename(file, `${file}.broken-${Date.now()}`);
+      revision++;
+    }
+  });
 }
 
 export async function syncDirectory(dir: string) {

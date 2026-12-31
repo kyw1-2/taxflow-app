@@ -50,7 +50,7 @@ h2 { font-size: 1.25rem; }
 b, strong { font-weight: 700; }
 svg { flex: none; }
 :focus-visible { outline: 3px solid var(--accent-ink); outline-offset: 2px; }
-.boot { min-height: 100dvh; display: grid; place-content: center; justify-items: center; gap: 16px; }
+.boot { min-height: 100dvh; display: grid; place-content: center; justify-items: center; gap: 16px; padding: 24px; text-align: center; word-break: keep-all; }
 .skip { position: absolute; left: -999px; }
 .skip:focus { left: 16px; top: 12px; z-index: 30; background: var(--card); padding: 10px 16px; border-radius: var(--r-s); }
 

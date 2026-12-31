@@ -17,7 +17,7 @@ export interface Box {
 
 export class ConnectionError extends Error {}
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) { super(message); }
+  constructor(message: string, readonly status: number, readonly unreadable = false) { super(message); }
 }
 
 // 변경 번호는 해당 응답을 보여 주는 동안에만 사용한다. 다른 탭의 직전 작업은 취소하지 않는다.
@@ -37,9 +37,9 @@ export async function call<T>(method: string, url: string, body?: unknown, mode?
   } catch {
     throw new ConnectionError("연결이 끊겼어요. 연결 상태를 확인한 뒤 다시 시도해 주세요.");
   }
-  const data = (await response.json().catch(() => null)) as (T & { message?: string }) | null;
+  const data = (await response.json().catch(() => null)) as (T & { message?: string; unreadable?: boolean }) | null;
   if (!data) throw new ConnectionError("저장 결과를 받지 못했어요. 연결 상태를 확인해 주세요.");
-  if (!response.ok) throw new ApiError(data.message ?? "처리하지 못했어요. 잠시 뒤 다시 해 주세요.", response.status);
+  if (!response.ok) throw new ApiError(data.message ?? "처리하지 못했어요. 잠시 뒤 다시 해 주세요.", response.status, data.unreadable);
   const also = Number(response.headers.get("X-TaxFlow-Also"));
   if (also) alsoOf.set(data, also);
   const action = response.headers.get("X-TaxFlow-Undo");
@@ -67,7 +67,7 @@ const Context = createContext<BoxContext | null>(null);
 
 export function BoxProvider({ children }: { children: ReactNode }) {
   const [box, setBox] = useState<Box | null>(null);
-  const [problem, setProblem] = useState("");
+  const [problem, setProblem] = useState<Error | null>(null);
   const latest = useRef<Box | null>(null);
   const queue = useRef(Promise.resolve());
   const reading = useRef(Promise.resolve());
@@ -92,13 +92,13 @@ export function BoxProvider({ children }: { children: ReactNode }) {
     return run;
   }, [publish]);
   const attempt = useRef(0);
-  const load = useCallback(() => {
+  const load = useCallback((fresh = false) => {
     const ticket = ++attempt.current;
-    setProblem("");
-    call<Box>("GET", "/api/state").then(next => { if (ticket === attempt.current) publish(next); },
-      (error: Error) => { if (ticket === attempt.current) setProblem(error.message); });
+    setProblem(null);
+    (fresh ? call<Box>("POST", "/api/set-aside") : call<Box>("GET", "/api/state")).then(next => { if (ticket === attempt.current) publish(next); },
+      (error: Error) => { if (ticket === attempt.current) setProblem(error); });
   }, [publish]);
-  useEffect(load, [load]);
+  useEffect(() => load(), [load]);
 
   const self = useRef<BoxContext["act"] | null>(null);
   const act = useCallback<BoxContext["act"]>(async (method, url, body, done) => {
@@ -139,7 +139,12 @@ export function BoxProvider({ children }: { children: ReactNode }) {
   if (!value) {
     return (
       <main className="boot" aria-live="polite">
-        {problem ? (<><p>{problem}</p><button type="button" className="button" onClick={load}>다시 연결</button></>) : null}
+        {problem && <p>{problem.message}</p>}
+        {problem instanceof ApiError && problem.unreadable ? <>
+          <p>읽지 못한 파일은 지우지 않고 따로 남겨요. 백업 ZIP이 있으면 설정의 ‘장부 옮기기’에서 넣을 수 있어요.</p>
+          <button type="button" className="button" onClick={() => load(true)}>새 장부로 계속하기</button>
+          <button type="button" className="button quiet" onClick={() => load()}>다시 읽기</button>
+        </> : problem && <button type="button" className="button" onClick={() => load()}>다시 연결</button>}
       </main>
     );
   }

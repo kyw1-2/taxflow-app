@@ -52,6 +52,7 @@ import {
   type Workspace, type UndoAction, type Mode,
   isVisitorId,
   loadWorkspace,
+  setAside,
   newVisitorId,
   readOriginal,
   sweepVisitors,
@@ -237,6 +238,12 @@ export async function buildServer(): Promise<FastifyInstance> {
     reply.header("Cache-Control", "no-store");
     return view(await loadWorkspace(visitorOf(request, reply)));
   });
+  app.post("/api/set-aside", async (request, reply) => {
+    const visitor = visitorOf(request, reply);
+    await setAside(visitor);
+    return view(await loadWorkspace(visitor));
+  });
+
   app.post("/api/mode", (request, reply) =>
     change(request, reply, (workspace) => { workspace.mode = parse(modeSchema, request.body).mode; }));
 
@@ -718,7 +725,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   });
 
   app.setErrorHandler((error: FastifyError | UserError, request, reply) => {
-    if (error instanceof WorkspaceError) return reply.code(409).send({ message: error.message });
+    if (error instanceof WorkspaceError) return reply.code(409).send({ message: error.message, unreadable: true });
     if (error instanceof CapacityError) return reply.code(507).send({ message: error.message });
     if (error instanceof HometaxError) return reply.code(409).send({ message: error.message });
     if (error instanceof UserError) return reply.code(error.status).send({ message: error.message });

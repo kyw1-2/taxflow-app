@@ -87,5 +87,15 @@ it("깨진 장부를 빈 장부로 교체하거나 오류에 본문을 남기지
       expect(await readFile(file,"utf8")).toBe(raw);
       expect(log).not.toHaveBeenCalled();
     }
+    // 사용자가 고르면 읽지 못한 파일을 남긴 채 새 장부로 잇고, 읽히는 장부는 옮기지 않는다.
+    const raw = await readFile(file, "utf8");
+    await store.setAside(null);
+    await store.withWorkspace(null, ws => { ws.mode = "personal"; });
+    await store.setAside(null);
+    expect((await store.loadWorkspace(null)).mode).toBe("personal");
+    const kept = (await readdir(dir)).filter(name => name.startsWith("workspace.json.broken-"));
+    expect(kept).toHaveLength(1);
+    expect(await readFile(path.join(dir, kept[0]!), "utf8")).toBe(raw);
+    await rm(path.join(dir, kept[0]!));
   } finally { log.mockRestore(); }
 });
