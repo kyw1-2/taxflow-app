@@ -5,7 +5,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import fastifyMultipart from "@fastify/multipart";
 import fastifyStatic from "@fastify/static";
-import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import Fastify, { LogController, type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { z } from "zod";
 import { isIncluded,
   DEDUCT_CATEGORIES,
@@ -135,7 +135,7 @@ const clean = <T extends object>(value: T) =>
   Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as Partial<T>;
 
 export async function buildServer(): Promise<FastifyInstance> {
-  const app = Fastify({ disableRequestLogging: true, logger: { level: process.env.LOG_LEVEL ?? "warn" }, bodyLimit: 1024 * 1024, requestTimeout: SHARED ? 180_000 : 0, trustProxy: SHARED ? "127.0.0.1" : false });
+  const app = Fastify({ logController: new LogController({ disableRequestLogging: true }), logger: { level: process.env.LOG_LEVEL ?? "warn" }, bodyLimit: 1024 * 1024, requestTimeout: SHARED ? 180_000 : 0, trustProxy: SHARED ? "127.0.0.1" : false });
   await app.register(fastifyMultipart, { throwFileSizeLimit: false, limits: { fileSize: FILE_BYTES + 1, files: 50, fieldSize: 1024, fields: 4 } });
   app.addHook("onClose", closeOcr);
   app.addHook("onClose", closeHometax);
