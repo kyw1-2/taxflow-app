@@ -102,3 +102,18 @@ it("백업 하나를 받는 동안 다른 방문자도 복원을 시작할 수 �
     expect(app.initialConfig.requestTimeout).toBeGreaterThan(0);
   } finally { done(); pending.mockRestore(); }
 });
+
+it("처리 오류에 포함된 합성 계좌번호는 응답과 로그에서 빠진다", async () => {
+  const test = await (await import("../../../../services/api/src/server")).buildServer();
+  const logs:string[]=[];
+  const account = "000-0000-0000-000";
+  test.get("/fault", async request => {
+    request.log.error = (...args:unknown[]) => { logs.push(args.map(String).join(" ")); };
+    throw new Error("statement "+account);
+  });
+  try {
+    const reply=await test.inject("/fault");
+    expect(reply.statusCode).toBe(500);
+    expect(reply.body+logs.join("")).not.toContain(account);
+  } finally { await test.close(); }
+});

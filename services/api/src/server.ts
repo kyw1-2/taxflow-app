@@ -135,7 +135,7 @@ const clean = <T extends object>(value: T) =>
   Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as Partial<T>;
 
 export async function buildServer(): Promise<FastifyInstance> {
-  const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "warn" }, bodyLimit: 1024 * 1024, requestTimeout: SHARED ? 180_000 : 0, trustProxy: SHARED ? "127.0.0.1" : false });
+  const app = Fastify({ disableRequestLogging: true, logger: { level: process.env.LOG_LEVEL ?? "warn" }, bodyLimit: 1024 * 1024, requestTimeout: SHARED ? 180_000 : 0, trustProxy: SHARED ? "127.0.0.1" : false });
   await app.register(fastifyMultipart, { throwFileSizeLimit: false, limits: { fileSize: FILE_BYTES + 1, files: 50, fieldSize: 1024, fields: 4 } });
   app.addHook("onClose", closeOcr);
   app.addHook("onClose", closeHometax);
@@ -189,7 +189,7 @@ export async function buildServer(): Promise<FastifyInstance> {
         undoing.delete(visitor);
         void withWorkspace(visitor,(workspace,before) => {
           if (before && before.actionId !== id) workspace.before = before;
-        }).catch(error => app.log.error(error));
+        }).catch(() => app.log.error("되돌리기 정리 실패"));
       },UNDO_MS).unref());
     }};
   };
@@ -715,7 +715,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     const code = (error as FastifyError).code;
     if (code === "FST_REQ_FILE_TOO_LARGE") return reply.code(413).send({ message: "파일 하나는 25MB까지 올릴 수 있어요." });
     if (code === "FST_FILES_LIMIT") return reply.code(413).send({ message: "한 번에 50개까지 올릴 수 있어요." });
-    request.log.error(error);
+    request.log.error({ route: request.routeOptions.url, method: request.method }, "요청 처리 실패");
     const status = (error as FastifyError).statusCode;
     return reply.code(status && status < 500 ? status : 500).send({ message: "처리하지 못했어요. 잠시 뒤 다시 해 주세요." });
   });
