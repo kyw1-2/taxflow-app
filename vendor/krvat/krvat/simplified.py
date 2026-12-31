@@ -5,7 +5,7 @@
 """
 from .checks import check_records, total, val
 from .codec import encode_file
-from .filing import Filing, digits
+from .filing import E_INVOICE_CREDIT, Filing, digits
 from .inputs import DATE, INPUT_SCHEMA, WON, arr, obj, text, validate
 from .issues import KrvatError, issue
 
@@ -64,6 +64,7 @@ SIMPLIFIED_SCHEMA = {
         "credits": obj({
             "efiling": {"type": "boolean", "description": "본인이 직접 전자신고하는지. 공제액(최대 5,000원)은 납부할 세액에 맞춰 계산한다"},
             "card_sales": {**WON, "description": "신용카드매출전표등 발행세액공제. 율과 연간 한도를 직접 확인해 금액으로 넣는다"},
+            "e_invoice": P["credits"]["properties"]["e_invoice"],
         }),
         "prepaid": obj({"preliminary_notice": {**WON, "description": "예정부과(고지)세액"}}),
         "refund_account": P["refund_account"],
@@ -127,6 +128,7 @@ class Simplified(Filing):
         self.card_sales()
         self.card_purchases()
         self.tax_invoices(s_inv, b_inv)
+        self.e_invoice_credit()
         self.rentals()
         if self.errors:
             raise KrvatError(self.errors)
@@ -186,9 +188,15 @@ class Simplified(Filing):
         if self.card_credit and not self.issued:
             self.err("CREDIT_NOT_ALLOWED", "카드·현금영수증 매출이 없는데 발행세액공제가 있습니다.", "$.credits.card_sales", got=self.card_credit)
         self.exempt = below_threshold(base, self.start, self.end)
-        left = payable(out_tax - in_credit - self.card_credit, 0, self.exempt)
+        self.e_invoice = c.get("e_invoice", {})  # 법 제63조 제4항
+        issued = self.e_invoice.get("credit", 0)
+        if issued:
+            top = max(0, min(self.e_invoice["count"] * E_INVOICE_CREDIT, self.e_invoice["limit"] - self.e_invoice.get("already_used", 0)))
+            if issued > top:
+                self.err("CREDIT_LIMIT", "전자세금계산서 발급세액공제가 한도보다 큽니다.", "$.credits.e_invoice.credit", got=issued, expected=f"{top} 이하")
+        left = payable(out_tax - in_credit - self.card_credit - issued, 0, self.exempt)
         self.efile = min(EFILING_CREDIT, left) if c.get("efiling") else 0
-        credit = min(in_credit + self.card_credit + self.efile, out_tax)  # 서식 (24)란: (13)란 세액을 한도로(법 제63조 제6항)
+        credit = min(in_credit + self.card_credit + issued + self.efile, out_tax)  # 서식 (24)란: (13)란 세액을 한도로(법 제63조 제6항)
         notice = self.input.get("prepaid", {}).get("preliminary_notice", 0)
         acct = self.input.get("refund_account", {})
         excluded = sum(r.get("excluded_from_income", 0) for r in self.rows)
@@ -211,14 +219,14 @@ class Simplified(Filing):
 
         for r in self.rows:
             put("01", sum(r.get(k, 0) for k in SALES_KINDS) - r.get("excluded_from_income", 0), r)
-        for code, amount in (("02", g["기타수입금액합계"]), ("04", self.card_credit), ("07", self.efile)):  # 설명서 1992~2030줄
+        for code, amount in (("02", g["기타수입금액합계"]), ("04", self.card_credit), ("07", self.efile + self.e_invoice.get("credit", 0))):  # 설명서 1992~2030줄
             if amount:
                 put(code, amount)
         for r in self.input.get("exempt_sales", []):
             put("08", r["amount"], r)
 
     def credits(self, g):
-        for code, amount, tax in (("310", 0, self.efile), ("421", self.issued, self.card_credit)):
+        for code, amount, tax in (("310", 0, self.efile), ("321", 0, self.e_invoice.get("credit", 0)), ("421", self.issued, self.card_credit)):
             if tax:
                 self.add("VAT.14", 자료구분="14", 서식코드="I106000", 공제감면코드=code, 등록일련번호=1, 공제감면금액=amount, 공제감면세액=tax)
 

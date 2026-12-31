@@ -179,6 +179,19 @@ it("간이 음식점 납부면제 · 재고납부세액이 없으면 310 공제�
   expect(rows.some(r => r.record === "I104400.14")).toBe(true);
 });
 
+it("간이과세자의 전자세금계산서 발급 공제를 321과 공제신고서에 적는다", async () => {
+  const book = foodSales(66_000_000);
+  const [sale] = book.entries;
+  for (const day of ["02", "03", "04"]) book.entries.push({ ...sale!, id: `i${day}`, date: `2026-11-${day}`, evidence: "tax_invoice", electronic: true,
+    supply: 1_000_000, vat: 100_000, total: 1_100_000, merchant: "합성상사", merchantNo: "1208147521", issuedOn: `2026-11-${day}`, sentOn: `2026-11-${day}` });
+  const vat = simpleVat(book), made = await build(book), rows = read(made.path);
+  expect([vat.sent, vat.invoiceCredit, made.payable]).toEqual([3, 600, vat.payable]);
+  expect(Number(rows.find(r => r.fields["공제감면코드"] === "321")!.fields["공제감면세액"])).toBe(600);
+  const report = rows.find(r => r.record === "I103100.17")!.fields;
+  expect([report["전자세금계산서발급건수"], report["해당공제세액"]].map(Number)).toEqual([3, 600]);
+  expect(Number(rows.find(r => r.fields["수입금액종류구분코드"] === "07")!.fields["수입금액"])).toBe(600 + vat.filingCredit);
+});
+
 it("번호 띄어쓰기·하이픈이 달라도 같은 거래처와 카드별 한 줄로 합친다", async () => {
   const book = demo();
   book.entries = book.entries.filter(e => e.direction === "purchase" && e.use === "business").slice(0, 1);

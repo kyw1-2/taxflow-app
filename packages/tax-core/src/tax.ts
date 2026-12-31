@@ -172,6 +172,13 @@ function issueCredit(book: Book, slips: Entry[], limit: number, review: string[]
   return only(credit, issued);
 }
 
+/** 발급한 다음 날까지 전송한 전자세금계산서 장수. 발급일과 전송일을 모두 아는 것만 센다. */
+export function sentInTime(sales: Entry[]): number {
+  const nextDay = (date: string) => filingDay(new Date(Date.parse(date) + 86_400_000).toISOString().slice(0, 10));
+  return sales.filter(e => e.evidence === "tax_invoice" && e.electronic && e.issuedOn && e.sentOn
+    && e.issuedOn <= "2027-12-31" && e.sentOn <= nextDay(e.issuedOn)).length;
+}
+
 /**
  * 전자세금계산서 발급 세액공제. 발급한 다음 날까지 전송한 한 장에 200원, 한 해 100만원까지 (부가가치세법 제47조, 시행령 제89조).
  * 홈택스 목록에서 발급일과 전송일을 모두 읽은 것만 센다.
@@ -180,9 +187,7 @@ function eInvoiceCredit(book: Book, sales: Entry[], limit: number, notes: string
   const { year, half } = book.period;
   const none = { line: only(0), used: 0 };
   if (book.profile.taxpayer !== "general") return none;
-  const nextDay = (date: string) => filingDay(new Date(Date.parse(date) + 86_400_000).toISOString().slice(0, 10));
-  const { count } = sum(sales.filter(e => e.evidence === "tax_invoice" && e.electronic && e.issuedOn && e.sentOn
-    && e.issuedOn <= "2027-12-31" && e.sentOn <= nextDay(e.issuedOn)));
+  const count = sentInTime(sales);
   if (!count || limit <= 0) return none;
   const prior = sum(book.entries.filter(e => e.direction === "sale" && e.date.startsWith(`${year - 1}-`) && !isIncluded(e))).supply;
   if (prior >= 300_000_000) return none;

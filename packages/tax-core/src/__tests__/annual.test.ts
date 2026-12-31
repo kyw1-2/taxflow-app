@@ -341,3 +341,24 @@ it("40% 업종도 공식 (9)와 업종명세 (58)~(62)에 적는다", () => {
   expect(form.lines.find(l => l.no === "62")).toMatchObject({ label: "업종별 합계", amount: 50_000_000 });
   expect(form.lines.some(l => l.no === "10" || l.no === "63" || l.no === "67")).toBe(false);
 });
+
+it("간이과세자도 제때 보낸 전자세금계산서 한 장에 200원을 공제받는다", () => {
+  const invoice = (id: string, patch: Partial<Entry> = {}) => row(1_100_000, { id, date: "2026-09-04", supply: 1_000_000, vat: 100_000,
+    evidence: "tax_invoice", electronic: true, issuedOn: "2026-09-04", sentOn: "2026-09-05", ...patch });
+  const b = store();
+  b.answers.vatPrepaid = 0;
+  b.entries = [row(60_000_000, { id: "last", date: "2025-03-02" }), row(60_000_000, { id: "sale", date: "2026-08-04" }),
+    invoice("a"), invoice("b", { issuedOn: "2026-10-02", sentOn: "2026-10-05" }), // 토요일 다음 월요일
+    invoice("late", { sentOn: "2026-09-08" }), invoice("paper", { electronic: false }), invoice("unread", { sentOn: undefined })];
+  const v = simpleVat(b);
+  expect([v.sent, v.invoiceCredit]).toEqual([2, 400]);
+  expect(v.notes.join()).toContain("전자세금계산서 2장");
+  expect(v.payable).toBe(v.output - v.filingCredit - 400);
+  expect(businessForms(b).find(f => f.id === "vat-simple")!.lines.find(l => l.no === "20")!.tax).toBe(400);
+  // 올해 연 가게와 지난해 매출이 4,800만원보다 적은 가게는 세금계산서를 발급하지 않는다(제36조①2)
+  b.profile.openDate = "2026-02-01";
+  expect(simpleVat(b).invoiceCredit).toBe(0);
+  b.profile.openDate = "2018-01-01";
+  b.entries[0]!.total = 40_000_000;
+  expect(simpleVat(b).invoiceCredit).toBe(0);
+});

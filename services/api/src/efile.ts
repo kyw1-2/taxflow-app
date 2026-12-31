@@ -228,7 +228,8 @@ export function efileInput(book: Book, settings: Settings, today: string) {
         },
         ...rentals,
         purchases: { ...tables, ...some("cards", Object.keys(cards), () => cards), ...some("non_deductible", blocked, () => ({ supply, tax })) },
-        credits: { ...(vat.filingCredit ? { efiling: true } : {}), ...(vat.issueCredit ? { card_sales: vat.issueCredit } : {}) },
+        credits: { ...(vat.filingCredit ? { efiling: true } : {}), ...(vat.issueCredit ? { card_sales: vat.issueCredit } : {}),
+          ...(vat.invoiceCredit ? { e_invoice: { count: vat.sent, credit: vat.invoiceCredit, limit: 1_000_000, small_business: true } } : {}) },
         ...(vat.prepaid ? { prepaid: { preliminary_notice: vat.prepaid } } : {}),
       },
       expect: { "I106000.17": {

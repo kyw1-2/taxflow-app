@@ -200,7 +200,7 @@ async function simplified(book: Book, { add }: Draft, lines: FormLine[], today: 
   sheet.text(825, 246, p.mobile, { width: 84 });
   sheet.text(246, 262, p.address, { width: 305 });
   sheet.text(682, 262, p.email, { width: 225 });
-  const rows: Record<string, number> = { 5: 379, 6: 396, 7: 413, 8: 436, 9: 481, 13: 569, 15: 603, 19: 669, 22: 719, 24: 752, 26: 786, 29: 836 };
+  const rows: Record<string, number> = { 5: 379, 6: 396, 7: 413, 8: 436, 9: 481, 13: 569, 15: 603, 19: 669, 20: 686, 22: 719, 24: 752, 26: 786, 29: 836 };
   const detail = await add(2);
   detail.digits([235, 258, 278, 314, 334, 370, 390, 410, 430, 450], 171, p.bizNo);
   for (const line of lines) {

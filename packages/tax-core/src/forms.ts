@@ -232,6 +232,7 @@ function annualForm(book: Book, missing: Missing[]): FormView {
       { no: "13", label: "과세표준과 매출세액", amount: v.total, tax: v.output, strong: true },
       { no: "15", label: "매입 세금계산서·전표 수취 공제", amount: v.purchases, tax: v.purchaseCredit },
       { no: "19", label: "전자신고 공제", tax: v.filingCredit },
+      { no: "20", label: "전자세금계산서 발급 공제", tax: v.invoiceCredit },
       { no: "22", label: "카드·현금영수증 발행 공제", amount: v.issued, tax: v.issueCredit },
       { no: "24", label: "공제 합계", tax: v.credits, strong: true },
       { no: "26", label: "예정부과 또는 예정신고", tax: v.prepaid },

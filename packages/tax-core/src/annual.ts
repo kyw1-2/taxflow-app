@@ -3,7 +3,7 @@ import { inYear } from "./ledger";
 import { needsCheck, SALES_INCLUDED } from "./sales";
 import { appliedOf, filingDay, type Book, type Entry } from "./model";
 import { cardIssueRule, vatFilingCredit } from "./rates";
-import { calculateVat, consumerReview, eligiblePurchase } from "./tax";
+import { calculateVat, consumerReview, eligiblePurchase, sentInTime } from "./tax";
 
 export const industries = {
   "15": "소매·재생재료 수집 판매·음식점",
@@ -126,7 +126,6 @@ export function simpleVat(book: Book) {
   if (book.entries.some(e => e.date.startsWith(year + "-") && needsCheck(e))) review.push("확인 중인 거래는 합계에서 뺐어요.");
   if (interest.ask) review.push(interest.ask);
   if (interest.supply) notes.push(`매출에는 세입자 보증금의 이자 ${interest.supply.toLocaleString("ko-KR")}원이 들어 있어요.`);
-  if (invoiced.some(e => e.electronic)) notes.push("전자세금계산서를 보내서 받는 공제는 넣지 않았어요. 기한 안에 보냈다면 (20)에 직접 적어 주세요.");
   const prepaid = book.answers.vatPrepaid ?? 0;
   const notice = book.docs.some(d => appliedOf(d).some(a => a.key === "vatPrepaid" && !a.half && a.year === year));
   if (invoiced.some(e => e.date <= year + "-06-30")) {
@@ -149,14 +148,22 @@ export function simpleVat(book: Book) {
   const consumerNeeded = consumer === null && !noRoom &&
     slips.some(e => halves[Number(e.date.slice(5, 7)) > 6 ? 1 : 0] !== "영수증");
   if (consumerNeeded && !blocked.length) blocked.push("카드·현금영수증 발행 공제 대상인지 골라 주세요.");
+  // 제63조④: 세금계산서를 발급하는 간이과세자도 한 장에 200원, 한 해 100만원까지. 새로 열었거나 지난 매출이 4,800만원 미만이면 발급 대상이 아니다(제36조①2).
+  const sent = book.profile.openDate >= year + "-01-01" ? 0
+    : sentInTime(invoiced.filter(e => halves[Number(e.date.slice(5, 7)) > 6 ? 1 : 0] !== "영수증"));
+  const room = exempt ? 0 : Math.max(0, output - purchaseCredit - filingCredit);
+  const invoiceCredit = Math.min(room, 1_000_000, sent * 200);
+  if (!blocked.length && invoiceCredit) notes.push(`전자세금계산서 ${sent}장의 발급 공제 ${invoiceCredit.toLocaleString("ko-KR")}원을 넣었어요. 발급세액공제신고서도 함께 내야 하고, 신고 파일에는 들어 있어요.`);
+  else if (!blocked.length && room && invoiced.some(e => e.electronic && !(e.issuedOn && e.sentOn)))
+    notes.push("전자세금계산서를 보내서 받는 공제는 홈택스의 세금계산서 목록을 올리면 넣어요.");
   const rule = cardIssueRule(year);
-  const issueCredit = Math.min(Math.max(0, output - purchaseCredit - filingCredit), rule.cap,
+  const issueCredit = Math.min(Math.max(0, output - purchaseCredit - filingCredit - invoiceCredit), rule.cap,
     perThousand(Math.max(0, issued), Math.round(rule.rate * 1000)));
-  const credits = Math.min(output, purchaseCredit + filingCredit + issueCredit);
+  const credits = Math.min(output, purchaseCredit + filingCredit + invoiceCredit + issueCredit);
   const payable = blocked.length ? null : (exempt ? 0 : output - credits) - prepaid;
   if (payable !== null && exempt) notes.push(`매출이 적어 낼 부가세가 없어요. 신고는 해야 해요.${prepaid || book.answers.vatPrepaid == null ? " 7월에 낸 부가세가 있으면 돌려받아요." : ""}`);
   return { rate, total, depositInterest: interest.supply, notice, invoice: gross(invoiced), slips: gross(slips), issued, output, purchases, purchaseCredit, filingCredit,
-    consumerNeeded, issueCredit, credits, prepaid, exempt, payable, notes, review: [...blocked, ...review] };
+    consumerNeeded, sent, invoiceCredit, issueCredit, credits, prepaid, exempt, payable, notes, review: [...blocked, ...review] };
 }
 
 /** 제19호 뒷면 작성방법 3. 같은 매출의 카드와 계산서는 계산서에 한 번만 적는다. */
