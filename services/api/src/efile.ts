@@ -5,7 +5,7 @@ import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promise
 import path from "node:path";
 import {
   type Book, type Entry, annualRange, businessForms, calculateVat, cardSlips, eligiblePurchase, exemptInvoices, groupInvoices, inScope,
-  type InvoiceParty, isIncluded, periodRange, simpleVat, vatStatus,
+  type InvoiceParty, isIncluded, offTenPercent, periodRange, simpleVat, vatStatus,
 } from "@taxflow/tax-core";
 import { DATA_DIR, REPO_ROOT, todayKst } from "./store";
 
@@ -118,7 +118,7 @@ export function efileBlock(book: Book, today = todayKst()): string | null {
   if (!general && sales.some(entry => entry.evidence === "tax_invoice" && entry.date <= `${book.period.year}-06-30`))
     return "상반기에 세금계산서를 발급해서 7월 예정신고 내역이 필요해요. 홈택스에서 직접 신고해 주세요.";
   // 세액이 공급가액의 10%가 아닌 매출은 신고서에서 추정으로만 계산한다. 확정한 숫자처럼 파일에 넣지 않는다.
-  const odd = general ? sales.filter(entry => Math.abs(entry.supply - entry.vat * 10) > 10 && entry.vat !== 0) : [];
+  const odd = general ? sales.filter(entry => offTenPercent(entry) && entry.vat !== 0) : [];
   if (odd.length) return `부가세가 공급가액의 10%가 아닌 매출이 있어요: ${names(odd)}. 원본과 금액을 맞춰 주세요.`;
   const invoices = rows.filter(entry => entry.evidence === "tax_invoice" || entry.evidence === "invoice");
   // 합계표의 전자분과 그 외 명세는 서로 바꿔 쓸 수 없다. 구분이 없으면 기존 거래의 증빙 선택으로 연결한다.

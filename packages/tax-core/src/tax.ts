@@ -102,7 +102,10 @@ const plus = (...items: Money2[]): Money2 => ({
 // 부가가치세법 제46조①: 판매자가 발급한 현금영수증은 구매자의 소득공제용도 포함한다.
 const isSlip = (entry: Entry) => entry.evidence === "card" || entry.evidence === "cash_receipt" || entry.evidence === "cash_receipt_personal";
 // 공급가액 × 10%와 세액 차이가 1원을 넘으면 혼합결제 또는 오인식 가능성. 법정 허용오차가 아니다.
-const mixedSlip = (entry: Entry) => entry.vatMissing || Math.abs(entry.supply - entry.vat * 10) > 10;
+// 월 합계는 건마다 끊은 세액을 더한 값이라 5,000원에 1원꼴로 더 봐준다.
+export const offTenPercent = (entry: Entry) =>
+  Math.abs(entry.supply - entry.vat * 10) > 10 * (1 + (entry.sales?.month ? Math.floor(Math.abs(entry.total) / 5000) : 0));
+const mixedSlip = (entry: Entry) => entry.vatMissing || offTenPercent(entry);
 
 export const consumerReview = "발행공제 보류: 부가가치세법 시행령 제73조의 대상 업종인지 확인해 주세요.";
 
