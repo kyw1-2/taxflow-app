@@ -491,8 +491,27 @@ function readTable(buffer: Buffer, ext: string, passwords: string[]): Extract<Re
 
 const startsWith = (buffer: Buffer, ...bytes: number[]) => bytes.every((byte, index) => buffer[index] === byte);
 
+// 이름이 바뀐 통합 문서만 찾는다. 내부 ZIP의 문자열은 보지 않고 압축 해제는 checkArchive 뒤에 한다.
+function workbookPackage(b: Buffer): boolean {
+  if (!startsWith(b,0x50,0x4b,3,4)) return false;
+  const end = b.lastIndexOf(Buffer.from("504b0506","hex"));
+  if (end<0 || end+22>b.length || end+22+b.readUInt16LE(end+20)!==b.length) return false;
+  let at=b.readUInt32LE(end+16);
+  const count=b.readUInt16LE(end+10);
+  if (count>2048 || at+b.readUInt32LE(end+12)!==end) return false;
+  for(let i=0;i<count;i++) {
+    if (at+46>end || b.readUInt32LE(at)!==0x02014b50) return false;
+    const length=b.readUInt16LE(at+28);
+    if (length===15 && b.toString("latin1",at+46,at+61)==="xl/workbook.xml") return true;
+    at+=46+length+b.readUInt16LE(at+30)+b.readUInt16LE(at+32);
+  }
+  return false;
+}
+
 /** 확장자가 없거나 틀려도 내용으로 알아본다. */
 export function sniff(buffer: Buffer, name: string): string {
+  const ext = path.extname(name).slice(1).toLowerCase();
+  if (ext !== "xlsx" && ext !== "xlsm" && workbookPackage(buffer)) return "xlsx";
   if (buffer.subarray(0, 1024).includes("%PDF-")) return "pdf";
   if (startsWith(buffer, 0x47,0x49,0x46,0x38)) return "gif";
   if (startsWith(buffer, 0x42,0x4d) && buffer.length >= 26 && buffer.readUInt32LE(2) === buffer.length) return "bmp";
@@ -501,7 +520,7 @@ export function sniff(buffer: Buffer, name: string): string {
   if (startsWith(buffer, 0x89, 0x50, 0x4e, 0x47)) return "png";
   if (buffer.subarray(4, 12).toString("latin1").match(/^ftyp(hei|mif|hev|avif)/)) return "heic";
   if (buffer.subarray(8, 12).toString("latin1") === "WEBP") return "webp";
-  return path.extname(name).slice(1).toLowerCase();
+  return ext;
 }
 
 async function decode(buffer: Buffer, name: string, passwords: string[]): Promise<ReadResult> {

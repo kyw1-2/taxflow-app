@@ -224,14 +224,17 @@ export interface UndoAction { id: string; cancelled?: boolean; saved(): void }
 /** 같은 장부를 동시에 고치지 않도록 한 줄로 세운다. 되돌릴 장부는 이번 변경에만 넘기고 비운다. */
 export function withWorkspace<T>(visitor: string | null, work: (workspace: Workspace, before: Workspace["before"]) => Promise<T> | T, action?: UndoAction, committed?: () => void): Promise<T> {
   return queued(visitor, async () => {
-    const snapshot = action && snapshots.has(action);
+    const snapshot = action && snapshots.get(action);
     if (action) snapshots.delete(action);
     const workspace = await readWorkspace(visitor);
     const before = originalIds(workspace);
     const undo = workspace.before;
     delete workspace.before;
     try {
-      const previous = action && undo?.actionId !== action.id ? structuredClone(workspace) : undefined;
+      // 업로드 앞에서 따로 읽은 장부를 재사용한다. 다른 프로세스가 쓴 변경도 저장 직전의 값과 대조한다.
+      const previous = !action || undo?.actionId === action.id ? undefined
+        : snapshot && snapshot.visitor === visitor && snapshot.revision === revision && isDeepStrictEqual(snapshot.workspace, workspace)
+          ? snapshot.workspace : structuredClone(workspace);
       const result = await work(workspace, undo);
       if (action) {
         if (previous && isDeepStrictEqual(previous,workspace)) return result;

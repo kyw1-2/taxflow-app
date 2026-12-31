@@ -37,7 +37,7 @@ import { isIncluded,
   removePersonalDoc,
 } from "@taxflow/tax-core";
 import { version } from "../package.json";
-import { exemptFiling, exemptInput } from "./efile-exempt";
+import { exemptFiling, exemptInput, invoiceFiling, invoiceInput } from "./efile-exempt";
 import { EfileError, buildEfile, efileBlock, efileView, forgetEfile, readEfile, saveEfileSettings } from "./efile";
 import type { FormId } from "./forms-pdf";
 import { downloadTask, HometaxError, hometaxView, keepLocked, loadHometax, receive, setHometax } from "./hometax";
@@ -353,6 +353,17 @@ export async function buildServer(): Promise<FastifyInstance> {
   app.post("/api/efile-exempt", (request, reply) => efile(request, reply, async book => {
     const today = todayKst();
     const {view, file} = exemptFiling(book, parse(exemptInput, request.body), today);
+    reply.header("Cache-Control","no-store");
+    if (!file) return reply.code(422).send(view);
+    await checkFilingBook("business", book, today);
+    return reply.header("Content-Type","application/octet-stream")
+      .header("Content-Disposition",'attachment; filename="' + file.filename + '"').send(file.bytes);
+  }));
+
+  app.get("/api/efile-exempt/invoices", (request, reply) => efile(request, reply, async book => invoiceFiling(book).view));
+  app.post("/api/efile-exempt/invoices", (request, reply) => efile(request, reply, async book => {
+    const today = todayKst();
+    const {view, file} = invoiceFiling(book, parse(invoiceInput, request.body), today);
     reply.header("Cache-Control","no-store");
     if (!file) return reply.code(422).send(view);
     await checkFilingBook("business", book, today);
