@@ -99,3 +99,21 @@ it("깨진 장부를 빈 장부로 교체하거나 오류에 본문을 남기지
     await rm(path.join(dir, kept[0]!));
   } finally { log.mockRestore(); }
 });
+
+it("업로드 조회는 되돌리기 사본을 붙잡지 않고 저장 원본에는 보존한다", async()=>{
+  await store.saveWorkspace(null,{version:2,mode:"business",business:createBook("2026-12-31"),personal:createPersonalBook("2026-12-31")});
+  const action={id:"upload",saved(){}};
+  await store.loadWorkspace(null,action);
+  await store.withWorkspace(null, ws=>{ ws.business.profile.name="첫째"; },action);
+  const cached=await store.loadWorkspace(null,action);
+  expect(cached.business.profile.name).toBe("첫째");
+  expect.soft(cached.before).toBeUndefined();
+  const second={...action,id:"another"};
+  expect.soft((await store.loadWorkspace(null,second)).before).toBeUndefined();
+  expect((await store.loadWorkspace(null)).before?.actionId).toBe("upload");
+  await store.withWorkspace(null, ws=>{ ws.business.profile.name="둘째"; },action);
+  const saved=await store.loadWorkspace(null);
+  expect(saved.business.profile.name).toBe("둘째");
+  expect(saved.before?.business.profile.name).toBe("");
+  expect((await store.loadWorkspace(null,second)).business.profile.name).toBe("둘째");
+});

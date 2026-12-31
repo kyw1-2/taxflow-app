@@ -211,7 +211,10 @@ export function loadWorkspace(visitor: string | null, request?: UndoAction) {
     const saved = request && snapshots.get(request);
     if (saved && saved.visitor === visitor && saved.revision === revision) return saved.workspace;
     const workspace = await readWorkspace(visitor);
-    if (request) snapshots.set(request, { visitor, revision, workspace });
+    if (request) {
+      delete workspace.before;
+      snapshots.set(request, { visitor, revision, workspace });
+    }
     return workspace;
   });
 }
@@ -237,7 +240,10 @@ export function withWorkspace<T>(visitor: string | null, work: (workspace: Works
           : undo;
       }
       await saveWorkspace(visitor, workspace);
-      if (snapshot && action) snapshots.set(action, { visitor, revision, workspace });
+      if (snapshot && action) {
+        const {before: _undo, ...active} = workspace;
+        snapshots.set(action, { visitor, revision, workspace:active });
+      }
       committed?.();
       action?.saved();
       await cleanup(visitor, originalIds(workspace)).catch(() => undefined);
