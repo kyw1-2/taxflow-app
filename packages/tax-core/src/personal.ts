@@ -77,6 +77,8 @@ export interface PersonalAnswers {
   freelanceCode: string | null;
   /** 배우자 없이 기본공제 자녀를 키우는지 (소득세법 제51조 제1항 제6호) */
   single: boolean | null;
+  /** 맞벌이 배우자의 세전 연봉. 자녀 공제를 누가 받을지 견주는 데만 쓴다. */
+  spouseGross?: number | null;
   /** 배우자가 있는 여성이거나, 부양가족이 있는 여성 세대주인지 (같은 항 제3호) */
   woman: boolean | null;
   /** 함께 사는 20세 이하 또는 60세 이상 형제자매 */
@@ -863,6 +865,30 @@ export function settledRefund(book: PersonalBook, result: PersonalReturn, today:
   return { stage: today < `${next}-05-01` ? "wait" : today <= may ? "file" : "claim", due: today <= may ? may : last, amount };
 }
 
+const CHILD_COSTS = ["educationChild", "educationUniv", "uniform"] as const;
+
+/** 자녀와 자녀 교육비를 배우자가 받으면 부부 소득세를 더한 금액이 얼마나 줄어드는지. 음수면 지금처럼 내가 받는 편이 낫다.
+ * 한 자녀는 신고서에 적은 한 사람만 공제받는다(소득세법 시행령 제106조①). 배우자는 급여와 보험료만 아는 것으로 어림한다. */
+export function coupleGain(book: PersonalBook, spouseGross: number): number {
+  const mine = calculatePersonal(book);
+  const without = structuredClone(book);
+  Object.assign(without.answers, { olderChildren: 0, youngerChildren: 0, newborn: 0 });
+  without.items = without.items.filter(item => !(CHILD_COSTS as readonly string[]).includes(item.category));
+  const spouse = createPersonalBook(`${book.year}-12-31`);
+  spouse.year = book.year;
+  Object.assign(spouse.answers, { job: "employee", gross: spouseGross, withheld: 0 });
+  const put = (category: DeductCategory, amount: number) => {
+    if (amount > 0) spouse.items.push({ id: category, docIds: [], category, pay: null, date: `${book.year}-12-31`, name: "", amount: Math.round(amount), source: "manual", reason: "" });
+  };
+  put("publicPension", Math.min(spouseGross, 76_440_000) * 0.0475);
+  put("healthInsurance", spouseGross * 0.0497);
+  const before = mine.finalTax + calculatePersonal(spouse).finalTax;
+  const { olderChildren, youngerChildren, newborn } = book.answers;
+  Object.assign(spouse.answers, { olderChildren, youngerChildren, newborn });
+  for (const category of CHILD_COSTS) put(category, mine.sums[category] ?? 0);
+  return before - calculatePersonal(without).finalTax - calculatePersonal(spouse).finalTax;
+}
+
 export function calculatePersonal(book: PersonalBook): PersonalReturn {
   const special = compute(book, true);
   // 특별공제를 하나도 안 받고 표준세액공제(13만원)를 받는 편이 나으면 자동으로 고른다.
@@ -1369,6 +1395,20 @@ export function personalSavings(book: PersonalBook, today: string): Saving[] {
       id: "parents", title: "부모님 1명마다 150만원 공제", why: "60세 이상이고 소득이 거의 없으면, 따로 살아도 돼요.",
       amount: gain((copy) => { copy.answers.parents = 1; }), state: "check", action: { type: "answer", key: "parents" },
       steps: ["형제자매 중 한 명만 받을 수 있어요."], basis: law(basis(INCOME, "제50조")),
+    });
+  }
+  // 배우자가 따로 벌면(소득이 적은 배우자도, 한부모도 아니면) 자녀를 누가 받을지 고를 수 있다.
+  if (result.gross > 0 && answers.spouse === false && answers.single === false && (answers.olderChildren ?? 0) + (answers.youngerChildren ?? 0) > 0) {
+    const better = answers.spouseGross ? coupleGain(book, answers.spouseGross) : null;
+    list.push({
+      id: "couple", title: better === null ? "맞벌이면 자녀 공제는 누가 받을까요?" : better >= 10_000 ? "자녀 공제는 배우자가 받는 게 나아요" : "자녀 공제는 지금처럼 내가 받는 게 나아요",
+      why: better === null ? "배우자 연봉을 적으면 두 사람 세금을 더해 견줘 드려요." : "두 사람 소득세를 더해 견줬어요. 배우자는 연봉과 보험료만으로 어림했어요.",
+      amount: better !== null && better >= 10_000 ? better : null, hint: better === null ? "연봉을 적으면 계산돼요" : better >= 10_000 ? undefined : "이대로 두세요",
+      state: "check", action: { type: "answer", key: "spouseGross" },
+      steps: better !== null && better >= 10_000
+        ? ["배우자가 회사에 내는 공제신고서에 자녀를 적고, 여기서는 자녀 수를 0명으로 바꾸세요.", "자녀의 의료비와 교육비도 자녀 공제를 받는 사람만 넣을 수 있어요."]
+        : ["한 자녀는 부부 중 한 사람만 받을 수 있어요.", "자녀의 의료비와 교육비도 자녀 공제를 받는 사람만 넣을 수 있어요."],
+      basis: law(basis(INCOME, "제50조"), basis(`${INCOME} 시행령`, "제106조")),
     });
   }
   const done: [keyof PersonalReturn["credits"], string][] = [

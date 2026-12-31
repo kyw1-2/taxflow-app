@@ -29,6 +29,8 @@ export interface Saving {
   why: string;
   /** 줄어드는 세금. 조건을 확인해야 알 수 있으면 null */
   amount: number | null;
+  /** 금액 대신 보여 줄 짧은 말 */
+  hint?: string;
   /** todo: 지금 할 일, check: 조건 확인, done: 이미 반영 */
   state: "todo" | "check" | "done";
   action: SavingAction;

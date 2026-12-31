@@ -88,6 +88,12 @@ function ActionArea({ saving, box }: { saving: Saving; box: Box }) {
   if (action.key === "parents") {
     return <CountButtons label="60세 이상 부모님" value={box.personal.answers.parents} onPick={(parents) => void act("PATCH", "/api/personal", { answers: { parents } }, "계산에 넣었어요")} />;
   }
+  if (action.key === "spouseGross") return (
+    <div className="action-form">
+      <span>배우자의 {box.personal.year}년 세전 연봉</span>
+      <MoneyForm label="배우자의 세전 연봉" value={box.personal.answers.spouseGross} onSave={(spouseGross) => act("PATCH", "/api/personal", { answers: { spouseGross } }, "두 사람 세금을 견줬어요")} />
+    </div>
+  );
   const key = action.key as keyof Box["business"]["answers"];
   if (key === "children" || key === "dependents") {
     return <CountButtons label={ANSWER_LABEL[key]!} value={box.business.answers[key]} onPick={(value) => void act("PATCH", "/api/answers", { [key]: value }, "계산에 넣었어요")} />;
@@ -108,7 +114,7 @@ export function savingHint(saving: Saving, today: string) {
   const left = deadline && state !== "done" ? Math.round((Date.parse(deadline) - Date.parse(today)) / 86_400_000) : null;
   const count = action.type === "answer" && ["children", "dependents", "parents", "extra"].includes(action.key);
   return <span className="saving-hint">
-    {amount ? <b>{state === "done" ? won(amount) : about(amount)}</b> : <span>{count ? "인원을 고르면 계산돼요" : action.type === "answer" && action.key === "life" ? "해당하는 것을 고르면 계산돼요" : NEXT[action.type]}</span>}
+    {amount ? <b>{state === "done" ? won(amount) : about(amount)}</b> : <span>{saving.hint ?? (count ? "인원을 고르면 계산돼요" : action.type === "answer" && action.key === "life" ? "해당하는 것을 고르면 계산돼요" : NEXT[action.type])}</span>}
     {left !== null && left >= 0 && left <= 31 && <span className="badge red">{dday(left)}</span>}
   </span>;
 }

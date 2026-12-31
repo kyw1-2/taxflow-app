@@ -31,7 +31,7 @@ export const deductLook = (category: DeductCategory): Look => DEDUCT.find(([name
 const SAVING: Record<string, Look> = {
   pension: [PiggyBank, "green"], "yellow-umbrella": [Umbrella, "orange"], children: [Baby, "orange"], dependents: [Users, "teal"], "family-extra": [Users, "teal"], "life-event": [Users, "teal"], parents: [Users, "teal"],
   review: [Search, "blue"], "pay-report": [Users, "teal"], "cash-receipt-switch": [Receipt, "green"], "simple-receipt": [Receipt, "purple"], "health-insurance": [HeartPulse, "red"],
-  "national-pension": [ShieldCheck, "blue"], startup: [Sprout, "green"], bookkeeping: [BookOpen, "purple"], depreciation: [Monitor, "purple"], efile: [Monitor, "blue"],
+  couple: [Users, "teal"], "national-pension": [ShieldCheck, "blue"], startup: [Sprout, "green"], bookkeeping: [BookOpen, "purple"], depreciation: [Monitor, "purple"], efile: [Monitor, "blue"],
   glasses: [Glasses, "teal"], housing: [House, "purple"], rent: [House, "purple"], hometown: [Gift, "red"], "small-business": [Store, "teal"], "small-company": [BriefcaseBusiness, "teal"],
 };
 const CREDIT: [RegExp, Look][] = [

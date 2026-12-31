@@ -147,7 +147,7 @@ const personalAnswers = z.looseObject({
   selfFiling:yes,job:z.enum(["employee","freelancer","both"]).nullable(),gross:value,withheld:value,freelanceNet:value,
   spouse:yes,olderChildren:value,youngerChildren:value,newborn:value,parents:value,seniors:value,
   disabled:value,married:yes,noHouse:yes,smallCompany:z.enum(["youth","other","no"]).nullable(),
-  freelanceCode:z.string().nullable(),bigFreelance:yes,siblings:value,elder:value,single:yes,woman:yes,lateFiling:yes,
+  freelanceCode:z.string().nullable(),bigFreelance:yes,siblings:value,elder:value,single:yes,woman:yes,lateFiling:yes,spouseGross:value,
   mortgage:z.enum(["both","either","plain","short","old","no"]).nullable(),
 }).partial();
 const line = { id: key, docIds: z.array(key).max(200), date: z.string().max(10), reason: z.string().optional(), check: z.string().optional() };
