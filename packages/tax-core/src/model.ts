@@ -90,6 +90,8 @@ export interface Entry {
   dateMissing?: boolean;
   /** 통장 내역에서 읽은 이체 */
   bank?: true;
+  /** 10만원까지 세금에서 바로 빼는 기부금 */
+  donation?: "political" | "hometown";
   /** 사용자가 고친 항목은 다시 자동 분류하지 않는다. */
   edited?: boolean;
   gift?: InventoryUse | null;
@@ -186,6 +188,8 @@ export interface Answers {
   nationalPension: number | null;
   healthInsurance: number | null;
   incomePrepaid: number | null;
+  /** 지난해까지 장부로 신고한 손실 중 아직 쓰지 않은 금액 */
+  carriedLoss?: number | null;
   vatPrepaid: number | null;
   /** 음식점·소매처럼 손님이 주로 일반 소비자인 업종인지 */
   consumerFacing: boolean | null;

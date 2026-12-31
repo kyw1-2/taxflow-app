@@ -7,6 +7,7 @@ export { bankPages } from "./bank";
 export { isIncluded, needsCheck, PAID_INVOICE, PAID_BANK, SALES_INCLUDED } from "./sales";
 export * from "./ledger";
 export * from "./tax";
+export { assetCost } from "./assets";
 export * from "./gift";
 export * from "./savings";
 export * from "./forms";

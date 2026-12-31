@@ -1,6 +1,8 @@
 import type { AccountCode, Book, Entry, Period } from "./model";
 import { filingDay, periodRange, selectPeriod } from "./model";
-import { inPeriod, inYear } from "./ledger";
+import { depreciation } from "./assets";
+import { deemedInput, exemptGoods, type Deemed } from "./deemed";
+import { donationKind, inPeriod, inYear } from "./ledger";
 import { isIncluded, PAID_INVOICE } from "./sales";
 import { giftAdjustment, giftIncome } from "./gift";
 import { parseDate } from "./parse";
@@ -37,7 +39,8 @@ export function eligiblePurchase(entry: Entry, book: Pick<Book, "answers" | "pro
   if (entry.use === "ask") return { ok: false, why: "업무용인지 먼저 골라 주세요." };
   if (entry.vatBlocked) return { ok: false, why: entry.vatBlocked };
   switch (entry.evidence) {
-    case "invoice": return { ok: false, why: "면세 거래라 돌려받을 부가세가 없어요." };
+    case "invoice": return { ok: false, why: entry.account === "goods" && book.profile.taxpayer === "general"
+      ? "면세 거래라 적힌 부가세가 없어요. 음식점·제조업 재료는 신고서에서 의제매입으로 따로 셈해요." : "면세 거래라 돌려받을 부가세가 없어요." };
     case "simple_receipt": return { ok: false, why: "간이영수증은 비용만 되고 부가세 공제는 안 돼요." };
     case "cash_receipt_personal": return { ok: false, why: "소득공제용이에요. 지출증빙용으로 바꾸면 공제돼요." };
     case "etc": return { ok: false, why: "부가세 공제용 증빙이 아니에요." };
@@ -74,6 +77,8 @@ export interface VatReturn {
   payable: number;
   outputVat: number;
   inputVat: number;
+  /** 의제매입세액 계산 내역. 받을 수 없거나 정할 수 없으면 null */
+  deemed: Deemed | null;
 }
 
 const sum = (entries: Entry[]): Money2 => ({
@@ -188,7 +193,10 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   const line12 = sum(invoices.filter(isAsset));
   const line44 = sum(cards.filter((entry) => !isAsset(entry)));
   const line45 = sum(cards.filter(isAsset));
-  const line15 = plus(line44, line45);
+  const exemptSales = sales.some(entry => entry.evidence === "invoice") || slips.length !== taxableSlips.length;
+  const deemed = deemedInput(book, period, line9.supply, exemptSales);
+  const line46: Money2 = deemed ? { supply: deemed.amount, vat: deemed.credit, count: deemed.invoices.length + deemed.slips.length } : only(0);
+  const line15 = plus(line44, line45, line46);
   const line16 = plus(line10, line12, line15);
   const line17 = sum(invoices.filter((entry) => !vatStatus(entry, book).ok && entry.vat !== 0));
   const line18: Money2 = { supply: line16.supply - line17.supply, vat: line16.vat - line17.vat, count: 0 };
@@ -196,8 +204,11 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   if (book.profile.taxpayer === "general") {
     if (line18.vat && sales.some(e => e.evidence === "invoice"))
       review.push("면세 매출이 있어요. 과세 전용 매입으로 추정했으니 면세 전용 불공제와 공통매입세액 안분을 확인해 주세요.");
-    if (line9.supply && buys.some(e => e.evidence === "invoice" && e.account === "goods" && e.use === "business"))
-      review.push("면세 상품 매입이 있어요. 과세 음식·제품 등의 원재료라면 의제매입 공제율·한도와 증명서류를 확인해 주세요. 공제액은 반영하지 않았어요.");
+    if (deemed) {
+      review.push(`면세로 산 재료 ${deemed.amount.toLocaleString("ko-KR")}원의 의제매입세액을 넣었어요. 농산물·축산물·수산물이 아닌 것이 섞였다면 분류를 바꿔 주세요.`);
+    } else if (line9.supply && exemptGoods(book, period).some(e => e.evidence === "invoice")) {
+      review.push("면세 상품 매입이 있어요. 과세 음식·제품 등의 원재료라면 의제매입 공제율·한도와 증명서류를 확인해 주세요. 업종이나 면세 매출 때문에 공제액은 반영하지 않았어요.");
+    }
   }
 
   const active = line9.supply !== 0 || line16.supply !== 0;
@@ -228,11 +239,12 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
       "10": line10, "12": line12, "15": line15, "16": line16, "17": line17, "18": line18,
       "net": only(net),
       "19": line19, "20": line20, "21": line21, "24": line24, "30": only(payable),
-      "44": line44, "45": line45, "52": line15, "53": line17, "56": line17, "57": line19, "63": line19,
+      "44": line44, "45": line45, "46": line46, "52": line15, "53": line17, "56": line17, "57": line19, "63": line19,
     },
     payable,
     outputVat: line9.vat,
     inputVat: line18.vat,
+    deemed,
   };
 }
 
@@ -246,16 +258,23 @@ export interface IncomeReturn {
   expenseTotal: number;
   /** 한도를 넘어 비용에서 뺀 접대비 */
   entertainOver: number;
-  /** 여러 해에 나눠 넣어야 해서 이번 비용에서 뺀 장비 */
+  /** 한도를 넘어 비용에서 뺀 기부금 */
+  donationOver: number;
+  /** 다음 해부터 나눠 넣을 장비 값 */
   assets: number;
+  /** 종합소득금액. 이월결손금까지 뺀 금액 */
   income: number;
+  /** 올해 쓴 이월결손금 */
+  carriedLoss: number;
+  /** 정치자금·고향사랑기부금 중 세액공제로 돌린 금액 */
+  gifted: { political: number; hometown: number };
   deductions: { basic: number; extra: number; extras: { elder: number; disabled: number; single: boolean; woman: boolean }; pension: number; yellowUmbrella: number; total: number; people: number };
   base: number;
   rate: number;
   /** 세율에서 빼는 누진공제 */
   minus: number;
   tax: number;
-  credits: { child: number; birth: number; marriage: number; pensionAccount: number; pensionRate: number; standard: number; efile: number; total: number };
+  credits: { child: number; birth: number; marriage: number; political: number; hometown: number; pensionAccount: number; pensionRate: number; standard: number; efile: number; total: number };
   finalTax: number;
   prepaid: number;
   payable: number;
@@ -292,11 +311,20 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
   const gifts = giftIncome(book, year);
   const revenue = salesRevenue + gifts.revenue;
   const expenses: Partial<Record<AccountCode, number>> = {};
-  let assets = 0;
+  const given = { political: 0, hometown: 0 };
   for (const entry of entries.filter(isDirectCost)) {
+    if (entry.account === "asset") continue;
     const cost = costOf(entry, book);
-    if (entry.account === "asset") assets += cost;
-    else expenses[entry.account] = (expenses[entry.account] ?? 0) + cost;
+    expenses[entry.account] = (expenses[entry.account] ?? 0) + cost;
+    const kind = entry.account === "donation" && (entry.donation ?? donationKind(entry.merchant));
+    if (kind) given[kind] += cost;
+  }
+  const equipment = depreciation(book, year, entry => costOf(entry, book));
+  if (equipment.used) expenses.asset = equipment.used;
+  // 공제받은 의제매입세액은 원재료 값에서 뺀다 (소득세법 시행령 제89조④).
+  if (([1, 2] as const).some(half => exemptGoods(book, { year, half }).length)) {
+    const credit = calculateVat(book, { year, half: 1 }).lines["46"]!.vat + calculateVat(book, { year, half: 2 }).lines["46"]!.vat;
+    if (credit) expenses.goods = (expenses.goods ?? 0) - credit;
   }
   // 소득세법 제33조①9. 예정부과액·계산상 납부액을 실제 납부로 간주하지 않는다.
   if (book.profile.taxpayer === "simplified" && book.answers.simpleVatPaid) {
@@ -309,10 +337,23 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
   const opening = parseDate(book.profile.openDate);
   const opened = opening?.startsWith(String(year)) ? 13 - Number(opening.slice(5, 7)) : 12;
   const entertainOver = Math.max(0, (expenses.entertain ?? 0) - entertainCap(salesRevenue, opened));
-  const expenseTotal = Object.values(expenses).reduce((acc, value) => acc + value, 0) - entertainOver;
-  const income = Math.max(0, revenue - expenseTotal);
-
   const { answers } = book;
+  // 정치자금·고향사랑기부금은 10만원까지 세액공제하고 나머지만 비용이다 (조특법 제58·76조).
+  const gifted = { political: Math.max(0, Math.min(100_000, given.political)), hometown: Math.max(0, Math.min(100_000, given.hometown)) };
+  const credited = gifted.political + gifted.hometown;
+  if (credited) expenses.donation = expenses.donation! - credited;
+  const spent = Object.values(expenses).reduce((acc, value) => acc + value, 0) - entertainOver;
+  // 한도는 기부금을 빼기 전 소득에서 이월결손금을 뺀 금액이고, 일반기부금은 거기서 30%까지다 (소득세법 제34조, 시행령 제81조④).
+  const donated = Math.max(0, expenses.donation ?? 0);
+  const special = Math.min(donated, Math.max(0, given.political + given.hometown - credited));
+  const room = Math.max(0, revenue - (spent - donated) - (answers.carriedLoss ?? 0));
+  const allowed = Math.min(special, room);
+  const donationOver = donated - allowed - Math.min(donated - special, Math.floor((room - allowed) * 3 / 10));
+  const expenseTotal = spent - donationOver;
+  // 소득세법 제45조③: 장부로 신고할 때만 15년 안의 손실을 먼저 뺀다.
+  const carriedLoss = Math.min(Math.max(0, revenue - expenseTotal), answers.carriedLoss ?? 0);
+  const income = Math.max(0, revenue - expenseTotal) - carriedLoss;
+
   const people = 1 + (answers.dependents ?? answers.children ?? 0);
   const basic = people * BASIC_DEDUCTION;
   // 소득세법 제51조①. 한부모와 부녀자는 겹치면 한부모만, 부녀자는 종합소득금액 3천만원까지.
@@ -324,8 +365,12 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
   // 소득세법 제51조의3③: 인적공제·조특법 소득공제 차감 후 남은 금액까지만 적용.
   const pension = Math.min(answers.nationalPension ?? 0, Math.max(0, income - basic - extra - yellowUmbrella));
   const review = [...gifts.review];
-  if (revenue < expenseTotal) review.push("장부상 결손금은 과세소득 0원으로 계산했어요. 다른 소득과의 통산 및 이월 여부를 확인해 주세요.");
-  if (assets) review.push(`고정자산 취득액 ${assets.toLocaleString("ko-KR")}원은 비용에서 뺐어요. 감가상각비를 확인해 주세요.`);
+  if (revenue < expenseTotal) review.push("장부상 결손금은 과세소득 0원으로 계산했어요. 다른 소득과의 통산 및 이월 여부를 확인해 주세요. 남은 손실은 다음 해 설정의 '이월결손금'에 적으면 15년 동안 빠져요.");
+  if (equipment.used) review.push("장비는 비품·차량 기준인 5년 정률법으로 나눠 넣었어요. 업종 전용 기계라면 내용연수를 확인해 주세요.");
+  if (equipment.property) review.push(`건물·토지 취득액 ${equipment.property.toLocaleString("ko-KR")}원은 비용에서 뺐어요. 건물은 감가상각비를 따로 확인해 주세요.`);
+  if (donationOver) review.push(`한도를 넘은 기부금 ${donationOver.toLocaleString("ko-KR")}원은 비용에서 뺐어요. 일반기부금은 10년 동안 이월할 수 있어요.`);
+  if (donated > special) review.push("기부금은 비종교단체 한도 30%로 셈했어요. 종교단체라면 10%예요.");
+  if (carriedLoss) review.push("이월결손금은 장부로 신고했고 15년이 지나지 않은 손실만 빼요. 부동산임대 손실은 임대소득에서만 빼요.");
   if ((expenses.entertain ?? 0) > 1_000_000 * opened)
     review.push("기업업무추진비는 중소기업 한도와 일반 매출 기준으로 추정했어요. 기업 구분·특수관계인 매출·적격증빙을 확인해 주세요.");
   if (yellowUmbrella && (book.profile.industryCode === "701201" || /부동산임대/.test((book.profile.bizType + book.profile.bizItem).replace(/\s/g, ""))))
@@ -349,11 +394,14 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
   const taken = claimed && [2024, 2025, 2026].find(y => y !== year && book.pastAnswers?.[y]?.married);
   if (taken) review.push(`혼인공제 보류: ${taken}년에도 선택했어요. 혼인신고한 해에만 남겨 주세요.`);
   const marriage = take(claimed && !taken ? 500_000 : 0);
+  const political = take(gifted.political * 100 / 110);
+  const hometown = take(gifted.hometown * 100 / 110);
   const standard = take(70_000);
   const efile = answers.selfFiling === false ? 0 : take(incomeFilingCredit(year));
   // 소득세법 제61조③: 전체 공제 초과액만큼 연금계좌 공제를 받지 않은 것으로 본다.
   const pensionAccount = take(pensionCreditBase(answers.pensionSavings ?? 0, answers.retirementPension ?? 0) * Math.round(pensionRate * 100) / 100);
-  const credits = { child, birth, marriage, pensionAccount, pensionRate, standard, efile, total: child + birth + marriage + pensionAccount + standard + efile };
+  const credits = { child, birth, marriage, political, hometown, pensionAccount, pensionRate, standard, efile,
+    total: child + birth + marriage + political + hometown + pensionAccount + standard + efile };
   const finalTax = tax - credits.total;
   const prepaid = answers.incomePrepaid ?? 0;
   return {
@@ -364,8 +412,11 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
     expenses,
     expenseTotal,
     entertainOver,
-    assets,
+    donationOver,
+    assets: equipment.left,
     income,
+    carriedLoss,
+    gifted,
     deductions: { basic, extra, extras, pension, yellowUmbrella, total: deductionTotal, people },
     base,
     rate,

@@ -69,7 +69,8 @@ it("업무용 전환은 한도와 실제 공제 여부로 계산", () => {
   buy.use = "ask";
   buy.account = "asset";
   buy.vatBlocked = "불공제";
-  expect(find(book,"review")).toBeUndefined();
+  // 100만원 이하 장비는 산 해에 전부 비용이다 (소득세법 시행령 제67조④).
+  expect(find(book,"review")?.amount).toBe(1_650);
 });
 
 it("미확인 증빙의 부가세는 임의 추산하지 않는다", () => {

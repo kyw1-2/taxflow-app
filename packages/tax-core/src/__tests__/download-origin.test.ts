@@ -43,4 +43,8 @@ it("앱이 저장소 주소로 내려준 표는 누른 화면으로, 주소가 �
   expect(sourceOf(["about:internet"], "신한카드 이용내역.xls")).toBe("card");
   expect(sourceOf([], "신한카드 이용내역.pdf")).toBeNull();
   expect(sourceOf([], "사진.zip")).toBeNull();
+  expect(sourceOf(["https://obank.kbstar.com/x"], "거래내역조회.xls")).toBe("card");
+  expect(sourceOf(["https://www.kebhana.com/x"], "입출금 내역.xlsx")).toBe("card");
+  expect(sourceOf(["https://obank.kbstar.com/x"], "환율표.xls")).toBeNull();
+  expect(sourceOf(["https://kbstar.com.example.org/x"], "거래내역.xls")).toBeNull();
 });

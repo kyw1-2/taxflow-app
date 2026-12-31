@@ -232,6 +232,9 @@ export function efileInput(book: Book, settings: Settings, today: string) {
   }
   const exempt = groupInvoices(grouped, "purchase", "invoice");
   const exemptSum = (parties: InvoiceParty[]) => ({ partners: parties.length, count: total(parties).count, amount: total(parties).supply });
+  const { deemed } = vat;
+  const material = (entries: Entry[]) => ({ partners: new Set(entries.map(entry => digits(entry.merchantNo) || entry.merchant)).size,
+    count: entries.length, amount: entries.reduce((n, entry) => n + entry.supply, 0) });
   return {
     input: {
       ...base, taxpayer_type: "general", period: { year: period.year, half: period.half, stage: "final", ...opened },
@@ -245,6 +248,8 @@ export function efileInput(book: Book, settings: Settings, today: string) {
         ...some("fixed_assets", invoiceAssets, () => ({ other: sumOf(invoiceAssets) })),
         ...some("non_deductible", [...refused], () => [...refused].map(([reason, entries]) => ({ reason, ...sumOf(entries) }))),
         ...some("cards", Object.keys(cards), () => ({ ...cards, ...some("fixed_assets", cardAssets, () => ({ other: sumOf(cardAssets) })) })),
+        ...(deemed ? { deemed_input: { rate: `${deemed.up}/${100 + deemed.up}`, sales_base: { preliminary: 0, final: deemed.base },
+          ...some("by_invoice", deemed.invoices, () => material(deemed.invoices)), ...some("by_card", deemed.slips, () => material(deemed.slips)) } } : {}),
       },
       ...some("exempt_invoices", [...exempt.electronic, ...exempt.paper], () => ({ purchases: {
         ...some("electronic", exempt.electronic, () => exemptSum(exempt.electronic)),

@@ -198,8 +198,8 @@ export function namesAnotherShop(name: string, word: string): boolean {
     name.replace(CORP, " ").trim().lastIndexOf(word) + word.length < found.end;
 }
 
-/** 100만원이 넘어도 바로 비용으로 넣을 수 있는 것: 컴퓨터·전화기·공구 등(소득세법 시행령 제67조 제7항) */
-const INSTANT_EXPENSE = /노트북|컴퓨터|데스크톱|PC|맥북|MACBOOK|IMAC|아이맥|모니터|프린터|휴대폰|휴대전화|스마트폰|아이폰|갤럭시|전화기|주변기기|공구|간판/i;
+/** 100만원이 넘어도 바로 비용으로 넣을 수 있는 것: 컴퓨터·전화기·공구·가구 등(소득세법 시행령 제67조 제7항) */
+const INSTANT_EXPENSE = /노트북|컴퓨터|데스크톱|PC|맥북|MACBOOK|IMAC|아이맥|모니터|프린터|휴대폰|휴대전화|스마트폰|아이폰|갤럭시|전화기|주변기기|공구|간판|가구|책상|의자/i;
 const DURABLE = /노트북|컴퓨터|데스크톱|PC|맥북|MACBOOK|IMAC|아이맥|모니터|프린터|카메라|가구|책상|의자|에어컨|냉장고|커피머신|기계|장비|오븐|설비|인테리어|차량구입|전자랜드|하이마트|컴퓨존|애플스토어|APPLE\s?STORE|삼성스토어|일렉트로마트/i;
 
 const ASSET_LIMIT = 1_000_000;

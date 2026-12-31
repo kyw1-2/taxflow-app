@@ -239,6 +239,19 @@ export function buildSavings(book: Book, today: string): Saving[] {
     });
   }
 
+  if (vat.deemed && vat.deemed.credit > 0) {
+    list.push({
+      id: "deemed-input",
+      title: "면세로 산 재료의 의제매입세액",
+      why: `쌀·고기·채소처럼 부가세 없이 산 재료값을 ${vat.deemed.up}/${100 + vat.deemed.up}로 셈해 부가세에서 뺐어요.`,
+      amount: vat.deemed.credit,
+      state: "done",
+      action: { type: "guide" },
+      steps: ["계산서와 카드·현금영수증으로 산 것만 넣었어요.", `이번 기 매출의 ${vat.deemed.percent}%까지가 한도예요.`],
+      basis: [basis(VAT, "제42조"), basis(`${VAT} 시행령`, "제84조")],
+    });
+  }
+
   if (general && answers.consumerFacing && vat.lines["20"]!.vat > 0) {
     const { rate, cap } = cardIssueRule(year);
     list.push({
@@ -286,6 +299,21 @@ export function buildSavings(book: Book, today: string): Saving[] {
         action: { type: "answer", key: pensionRoom + savings > PENSION_SAVINGS_CAP ? "retirementPension" : "pensionSavings" },
         steps: [`IRP에 ${short(pensionRoom)} 더 넣은 경우예요. 올해 합계액을 적어 주세요.`, `연금저축은 ${short(PENSION_SAVINGS_CAP)}, IRP까지 합쳐 ${short(PENSION_TOTAL_CAP)}이 한도예요.`, `12월 31일까지 넣어야 해요 (${wait(left)}).`, "55세 이후 연금으로 받을 돈이라 중간에 빼면 불리해요."],
         basis: [basis(INCOME, "제59조의3")],
+        deadline: yearEnd,
+      });
+    }
+    if (left >= 0 && !income.gifted.hometown) {
+      const gift: Entry = { id: "what-if", docIds: ["what-if"], date: yearEnd, merchant: "고향사랑기부", direction: "purchase", evidence: "etc",
+        supply: 100_000, vat: 0, total: 100_000, account: "donation", use: "business", reason: "", donation: "hometown" };
+      list.push({
+        id: "hometown",
+        title: "고향사랑기부 10만원",
+        why: "지방소득세까지 합치면 거의 전액을 돌려받고, 답례품도 받아요.",
+        amount: income.finalTax - calculateIncome({ ...book, entries: [...book.entries, gift] }).finalTax,
+        state: "todo",
+        action: { type: "guide" },
+        steps: [`12월 31일까지예요 (${wait(left)}). '고향사랑e음'에서 기부하고 영수증을 올려 주세요.`, "10만원을 넘는 금액은 세액공제 대신 비용으로 들어가요."],
+        basis: [basis(SPECIAL, "제58조")],
         deadline: yearEnd,
       });
     }
@@ -376,16 +404,31 @@ export function buildSavings(book: Book, today: string): Saving[] {
       steps: ["세무사 기장료와 비교해 보세요. 기장료보다 공제가 크면 유리해요.", "업종별 매출 기준을 넘으면 복식부기가 의무라 이 공제는 없어요."],
       basis: [basis(INCOME, "제56조의2")],
     });
-    if (income.assets > 0) {
+    const instant = purchases.filter(entry => entry.account === "asset" && entry.use === "business" && !entry.check);
+    if (income.assets > 0 && instant.length) {
       list.push({
         id: "depreciation",
-        title: `장비 ${short(income.assets)}을 나눠서 비용으로`,
-        why: "100만원이 넘는 장비는 한 번에 못 넣고 몇 년에 나눠 넣어요. 지금 계산에는 빠져 있어요.",
-        amount: null,
+        title: `장비 ${instant.length}건, 한 번에 비용으로 넣을 수 있는지 보기`,
+        why: `지금은 5년에 나눠 올해 ${won(income.expenses.asset ?? 0)}을 넣었어요. 컴퓨터·전화기·공구·가구·간판·전기기구라면 산 해에 전부 넣을 수 있어요.`,
+        amount: purchaseGain(instant, { account: "supplies" }),
         state: "check",
         action: { type: "entries", filter: "asset" },
-        steps: ["간편장부에 고정자산으로 적고 감가상각비를 넣으세요.", "컴퓨터·전화기·공구는 100만원이 넘어도 바로 비용으로 넣을 수 있어요. 분류를 '소모품'으로 바꾸세요."],
-        basis: [basis(`${INCOME} 시행령`, "제67조")],
+        steps: ["해당하는 물건이면 분류를 '소모품'으로 바꾸세요. 표시 금액은 모두 해당할 때예요.", "올해 이익이 적으면 나눠 넣는 편이 나을 수 있어요."],
+        basis: [basis(`${INCOME} 시행령`, "제67조"), basis(`${INCOME} 시행령`, "제62조")],
+      });
+    }
+    const last = answers.carriedLoss == null ? calculateIncome(book, year - 1) : null;
+    const loss = last ? last.expenseTotal - last.revenue : 0;
+    if (last?.revenue && loss > 0) {
+      list.push({
+        id: "carried-loss",
+        title: `지난해 손실 ${short(loss)} 빼기`,
+        why: `${year - 1}년 장부에 손실이 있어요. 장부로 신고했다면 올해 소득에서 먼저 뺄 수 있어요.`,
+        amount: answerGain({ carriedLoss: loss }),
+        state: "check",
+        action: { type: "answer", key: "carriedLoss" },
+        steps: [`${year - 1}년 신고서의 이월결손금을 적어 주세요. 15년 안의 손실까지 더할 수 있어요.`, "경비율로 신고한 해에는 쓸 수 없어요."],
+        basis: [basis(INCOME, "제45조")],
       });
     }
   }

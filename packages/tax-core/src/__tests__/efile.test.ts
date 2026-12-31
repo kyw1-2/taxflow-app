@@ -83,6 +83,20 @@ it("등록하지 않은 카드, 종이·면세 계산서, 불공제와 장비를
   expect(text).toContain("9410123456789012");
 });
 
+it("음식점이 면세로 산 재료의 의제매입세액과 공제신고서를 넣는다", async () => {
+  const rice = { evidence: "invoice" as const, account: "goods" as const, vat: 0, merchant: "합성농산" };
+  const book = demo(next => {
+    buy(next, { ...rice, supply: 2_180_000, total: 2_180_000 });
+    buy(next, { ...rice, evidence: "card", electronic: undefined, cardNo: "9410123456789012", supply: 1_090_000, total: 1_090_000, merchantNo: "2208162517" });
+  });
+  const vat = calculateVat(book), made = await build(book);
+  expect(vat.payable).toBe(calculateVat(demo()).payable - 270_000);
+  expect(made.payable).toBe(vat.payable);
+  const form = read(made.path).find(row => row.record === "I102300.17")!.fields;
+  expect(["과세표준_합계", "당기매입액", "공제(납부)할세액", "거래처수_계산서", "매입금액_신용카드"].map(name => Number(form[name])))
+    .toEqual([vat.lines["9"]!.supply, 3_270_000, 270_000, 1, 1_090_000]);
+});
+
 it("사실대로 적을 수 없는 자료는 이유를 말하고 멈춘다", async () => {
   const stops: [RegExp, (book: Book) => void][] = [
     [/카드번호나 가맹점.*합성문구/, book => buy(book, { evidence: "card", cardNo: "9410-****-****-9012", merchant: "합성문구" })],

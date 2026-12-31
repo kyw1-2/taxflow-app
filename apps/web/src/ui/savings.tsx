@@ -38,6 +38,7 @@ export function ArticleSheet({ law, article, onClose }: { law: string; article: 
 const ANSWER_LABEL: Record<string, string> = {
   yellowUmbrella: "올해 낸 노란우산", pensionSavings: "올해 넣은 연금저축", healthInsurance: "올해 낸 건강보험료",
   nationalPension: "올해 낸 국민연금", dependents: "부양가족 수", children: "자녀 수",
+  carriedLoss: "아직 빼지 않은 지난 손실",
 };
 
 function ActionArea({ saving, box }: { saving: Saving; box: Box }) {

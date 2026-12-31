@@ -466,8 +466,8 @@ class Filing:
         allowed = set().union(*(deemed_rates(c, self.t["entity"] == "corporation") for c in codes))
         if d["rate"] not in allowed:
             self.err("DEEMED_RATE", "업종과 법인 여부에 맞지 않는 의제매입 공제율입니다.", path + ".rate", got=d["rate"], expected=" 또는 ".join(sorted(allowed)))
-        if d["rate"] == "9/109" and self.end > "20261231":  # 부가세법 42조 1항의 표: 2026년 12월 31일까지
-            self.err("RULE_EXPIRED", "공제율 9/109 는 2026년 12월 31일까지만 확인된 값입니다.", path + ".rate", fix="연장된 법이 시행됐는지 확인하고 krvat 을 새 판으로 바꾸세요.")
+        if d["rate"] == "9/109" and self.end > "20281231":  # 부가세법 42조 1항의 표: 2028년 12월 31일까지(법률 제22149호, 2026.12.22)
+            self.err("RULE_EXPIRED", "공제율 9/109 는 2028년 12월 31일까지만 확인된 값입니다.", path + ".rate", fix="연장된 법이 시행됐는지 확인하고 krvat 을 새 판으로 바꾸세요.")
         base = d.get("sales_base")
         if d["rate"] == "9/109" and self.closing and base and sum(base.values()) > 200_000_000:  # 같은 표: 과세표준 2억원 이하
             self.warn("DEEMED_RATE", "과세표준이 2억원을 넘으면 공제율은 9/109 가 아니라 8/108 입니다.", path + ".rate", got=sum(base.values()))

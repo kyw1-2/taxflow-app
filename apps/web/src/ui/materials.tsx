@@ -10,7 +10,7 @@ export function materialTitle(m: Material) {
   return m.id === "purchases" ? "쓴 돈 자료" : m.title;
 }
 
-interface Wanted { title: string; done: boolean; hint?: string }
+interface Wanted { title: string; done: boolean; hint?: string; optional?: true }
 
 function wanted({ mode, business, personal, today }: Box, todo: Material[]): { period: string; list: Wanted[] } {
   if (mode === "personal") {
@@ -35,6 +35,7 @@ function wanted({ mode, business, personal, today }: Box, todo: Material[]): { p
   if (!skipped.includes("purchases")) list.push(
     { title: "사업용 신용카드", done: card(true) && !todo.some(m => m.id.startsWith("card-")) },
     { title: "카드사 이용내역", done: card(false), hint: "등록 안 한 카드" },
+    { title: "통장 거래내역", done: buys.some(e => e.bank), hint: "월세·급여를 이체했다면", optional: true },
     { title: "현금영수증 매입", done: buys.some(e => annualEvidence(e,business) === "cash_receipt") },
     { title: "세금계산서 매입", done: buys.some(e => annualEvidence(e,business) === "tax_invoice" && e.electronic) });
   if (!skipped.includes("sales")) {
@@ -72,7 +73,7 @@ function WantedList({ list }: { list: Wanted[] }) {
 export function allReceived(box: Box) {
   const todo = (box.mode === "personal" ? personalMaterials(box.personal, box.today) : businessMaterials(box.business, box.today)).filter(m => m.state !== "done");
   const { list } = wanted(box, todo);
-  return !todo.length && list.length > 0 && list.every(item => item.done);
+  return !todo.length && list.length > 0 && list.every(item => item.done || item.optional);
 }
 
 export function Materials({ standalone = false }: { standalone?: boolean }) {
@@ -91,7 +92,8 @@ export function Materials({ standalone = false }: { standalone?: boolean }) {
   };
   if (!todo.length && !receive?.list.length) return null;
   if (receive && allReceived(box)) {
-    return <p className="wanted-all"><CheckCircle2 size={20} aria-hidden />{receive.period} · {receive.list.length > 1 ? `자료 ${receive.list.length}가지` : receive.list[0]!.title} 받음</p>;
+    const got = receive.list.filter(item => item.done);
+    return <p className="wanted-all"><CheckCircle2 size={20} aria-hidden />{receive.period} · {got.length === 1 ? got[0]!.title : `자료 ${got.length}가지`} 받음</p>;
   }
   return <section className={standalone ? "card materials" : "materials"} aria-label="신고 자료">
     <h2>받을 자료</h2>

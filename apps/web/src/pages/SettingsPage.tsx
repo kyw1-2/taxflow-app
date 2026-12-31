@@ -20,6 +20,7 @@ const PLACEHOLDER: Partial<Record<keyof Profile, string>> = {
 const MONEY: { key: keyof Answers; label: string }[] = [
   { key: "vatPrepaid", label: "미리 낸 부가세 (예정고지)" }, { key: "incomePrepaid", label: "미리 낸 소득세 (중간예납)" }, { key: "nationalPension", label: "국민연금" }, { key: "healthInsurance", label: "건강보험료" },
   { key: "yellowUmbrella", label: "노란우산" }, { key: "pensionSavings", label: "연금저축" }, { key: "retirementPension", label: "IRP" },
+  { key: "carriedLoss", label: "지난해까지의 손실 (이월결손금)" },
 ];
 const COUNT: [string, string][] = Array.from({ length: 21 }, (_, n) => [String(n), `${n}명`]);
 

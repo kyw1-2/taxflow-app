@@ -336,7 +336,7 @@ async function vat(book: Book, { add }: Draft): Promise<void> {
 
   const two = await add(1);
   two.digits([234, 257, 277, 312, 333, 369, 388, 408, 428, 448], 167, profile.bizNo);
-  const more: Record<string, number> = { "44": 389, "45": 407, "52": 535, "53": 579, "56": 633 };
+  const more: Record<string, number> = { "44": 389, "45": 407, "46": 425, "52": 535, "53": 579, "56": 633 };
   for (const [no, y] of Object.entries(more)) {
     two.money(681, y, lines[no]!.supply);
     two.money(908, y, lines[no]!.vat);
@@ -487,8 +487,9 @@ async function ledger(book: Book, { add }: Draft): Promise<void> {
   one.ring(415, 465, 9);
   const expense = income.expenseTotal;
   for (const [y, value] of [
-    [495, income.revenue], [578, income.revenue], [612, data.total], [649, income.entertainOver], [720, expense], [753, income.revenue - expense], [851, income.revenue - expense],
-  ] as const) one.money(452, y, value, { zero: y !== 649, width: 104 });
+    [495, income.revenue], [578, income.revenue], [612, data.total], [649, income.entertainOver], [720, expense + income.donationOver],
+    [753, income.revenue - expense - income.donationOver], [786, income.donationOver], [851, income.revenue - expense],
+  ] as const) one.money(452, y, value, { zero: y !== 649 && y !== 786, width: 104 });
   one.text(500, 985, profile.owner, { size: 9, width: 205, wrap: true });
 
   const two = await add(1);
@@ -575,6 +576,10 @@ async function income(book: Book, { add }: Draft): Promise<void> {
   if (r.credits.birth) {
     four.text(309, 435, "1", { align: "center" });
     four.money(679, 435, r.credits.birth);
+  }
+  for (const [y, kind] of [[785, "political"], [845, "hometown"]] as const) {
+    four.money(511, y, r.gifted[kind]);
+    four.money(679, y, r.credits[kind]);
   }
   if (r.credits.marriage) four.money(679, 908, r.credits.marriage);
   const saving = Math.min(answers.pensionSavings ?? 0, 6_000_000);

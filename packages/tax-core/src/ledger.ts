@@ -405,6 +405,10 @@ export interface Ingested {
 
 const field = (label: string, value: string | undefined): DocField[] => (value ? [{ label, value }] : []);
 
+/** 정치자금과 고향사랑기부금은 10만원까지 비용이 아니라 세액공제다 (조세특례제한법 제58·76조). */
+export const donationKind = (text: string): Entry["donation"] =>
+  /정당|후원회|선거관리/.test(text) ? "political" : /고향사랑/.test(text) ? "hometown" : undefined;
+
 /** 읽은 자료 한 장을 장부에 반영한다. 화면에 보여줄 한 줄 결과를 함께 돌려준다. */
 export function ingestExtraction(book: Book, found: Extraction, docId: string, today: string): Ingested {
   const label = DOC_LABEL[found.type];
@@ -485,6 +489,8 @@ export function ingestExtraction(book: Book, found: Extraction, docId: string, t
       account: "donation", use: "business", reason: "기부금 영수증",
       check: found.check ?? (!found.date ? "기부일과 금액을 확인해 주세요." : undefined),
     };
+    const kind = donationKind(`${found.merchant ?? ""} ${found.hint}`);
+    if (kind) entry.donation = kind;
     return finish(book, found, entry, today);
   }
 

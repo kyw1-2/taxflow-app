@@ -132,7 +132,7 @@ async function originOf(file: string): Promise<string[]> {
 // 공식 판매자 화면만 허용한다. 지원 문서 및 일반 쇼핑 도메인은 제외한다.
 const sellers = new Set(["self.baemin.com", "store.coupangeats.com", "sell.smartstore.naver.com", "app.tosspayments.com"]);
 const card = /(^|\.)(?:(?:shinhancard|samsungcard|hyundaicard|kbcard|wooricard|bccard|card\.nonghyup)\.com|(?:lottecard|hanacard)\.co\.kr|cardsales\.or\.kr)$/;
-const bank = /(^|\.)(?:(?:nonghyup|kakaobank|kbanknow|tossbank)\.com|(?:ibk|citibank)\.co\.kr)$/;
+const bank = /(^|\.)(?:(?:nonghyup|kakaobank|kbanknow|tossbank|kbstar|shinhan|wooribank|kebhana|kjbank|suhyup-bank|kfcc)\.com|(?:ibk|citibank|standardchartered|busanbank|knbank|imbank|jbbank|kfcc)\.co\.kr|epostbank\.go\.kr)$/;
 type Source = "hometax" | "card" | "seller";
 
 const web = (url?: string) => !!url && /^(?:blob:)?https?:\/\//i.test(url);
@@ -154,7 +154,7 @@ export function sourceOf([url, ref]: string[], file: string): Source | null {
       if (host === "hometax.go.kr" || host.endsWith(".hometax.go.kr")) return "hometax";
       if (!sheet) return null;
       if (sellers.has(host)) return "seller";
-      if (card.test(host) || (bank.test(host) && name.includes("카드"))) return "card";
+      if (card.test(host) || (bank.test(host) && /카드|거래\s*내역|입출금|통장/.test(name))) return "card";
     } catch { /* 주소 형식이 아닌 메타데이터 */ }
     return null;
   };

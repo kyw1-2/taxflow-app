@@ -56,7 +56,7 @@ export function HometaxPanel({ list = false }: { list?: boolean }) {
   const { hometax } = useUpload();
   if (!hometax) return list ? <Materials /> : null;
   const { on, busy, configure, problem } = hometax;
-  const file = box.mode === "personal" ? "홈택스 PDF나 카드사 엑셀을" : "홈택스·카드사·배달앱에서 엑셀로";
+  const file = box.mode === "personal" ? "홈택스 PDF나 카드사·은행 엑셀을" : "홈택스·카드사·은행·배달앱에서 엑셀로";
   return <section className="block" aria-label="홈택스 자료">
     {on && !problem ? <div className="hometax-state">
       <p role="status"><strong>{file} 내려받으면 바로 들어와요.</strong> <span>파일은 이 컴퓨터 밖으로 나가지 않아요.</span></p>
