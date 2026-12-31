@@ -100,3 +100,68 @@ it("개인·검토표·미확인 거래와 누락값은 가짜 0을 쓰지 않�
     save(b);expect((await post()).statusCode,alter).toBe(422);
   }
 });
+
+it("두 업종과 공동사업자 수입을 각각 대조하고 12·16 레코드로 나눈다",async()=>{
+  const b=sample();
+  b.entries=[line("card",300000),line("cash_receipt",300000)];
+  b.profile.phone="02-647-1234";b.profile.mobile="010-0000-0000";
+  save(b);
+  const industries={primary:400000,others:[{code:"522082",type:"소매업",item:"복권",amount:200000}]};
+  const partners=[
+    {name:"가나",no:input.ownerIdNo,share:"62.5000",amounts:[250000,125000]},
+    {name:"다라",no:"0202024"+"0".repeat(6),share:"37.5",amounts:[150000,75000]},
+  ];
+  const report={scope:"joint",industries,partners};
+  const result=await post(report);
+  expect(result.statusCode).toBe(200);
+  const rows=result.rawPayload.toString("latin1").split("\r\n");
+  expect(rows.map(r=>r.length)).toEqual([1000,200,200,130,130,50,50,50,50,0]);
+  const [main,one,two,a,c]=rows;
+  expect(main!.slice(59,63)).toBe("0001");
+  expect(main!.slice(918,919)).toBe("Y");
+  expect(main!.slice(298,310)).toBe("  02 6471234");
+  expect(main!.slice(392,406)).toBe(" 01000000000  ");
+  expect(one!.slice(9,18)).toBe("523511 01");
+  expect(two!.slice(9,18)).toBe("522082 02");
+  expect(Number(one!.slice(113,128))+Number(two!.slice(113,128))).toBe(600000);
+  expect(a!.slice(0,15)).toBe("12C102400000001");
+  expect(a!.slice(90,114)).toBe("000000000375000062500012");
+  expect(c!.slice(90,114)).toBe("000000000225000037500022");
+  expect(rows.slice(5,9).map(r=>r.trimEnd())).toEqual([
+    "16C102400000001523511 010000000250000","16C102400000001522082 020000000125000",
+    "16C102400000002523511 010000000150000","16C102400000002522082 020000000075000"]);
+  expect((await post({...report,industries:{...industries,primary:399999}})).statusCode).toBe(422);
+  expect((await post({...report,partners:[partners[0],{...partners[1],amounts:[150000,75001]}]})).statusCode).toBe(422);
+  expect((await post({...report,partners:[partners[0],{...partners[1],share:"37.4999"}]})).statusCode).toBe(422);
+  expect((await post({scope:"multiple",industries})).rawPayload.length).toBe(1406);
+  expect((await post({scope:"joint"})).json().missing[0].key).toBe("partners");
+});
+
+it("미등록 개인은 명시한 경우에만 지정 업종과 대표자 번호로 신고한다",async()=>{
+  const b=sample();
+  Object.assign(b.profile,{bizNo:"",industryCode:"940926",bizType:"서비스업",bizItem:"소프트웨어프리랜서"});
+  save(b);
+  expect((await post()).json().missing[0].key).toBe("bizNo");
+  const r=await post({unregistered:true});
+  expect(r.statusCode).toBe(200);
+  expect(r.rawPayload.toString("ascii",9,23)).toBe(input.ownerIdNo+"1");
+  expect(r.rawPayload.toString("ascii",63,78)).toBe("2"+input.ownerIdNo+"Y");
+  expect(Number(r.rawPayload.toString("ascii",602,617))).toBe(19998);
+  b.profile.industryCode="523511";save(b);
+  expect((await post({unregistered:true})).statusCode).toBe(422);
+  save();expect((await post({unregistered:true})).statusCode).toBe(422);
+});
+
+it("한글로 적을 성명과 소재지는 외국 문자를 임의로 바꾸지 않는다",async()=>{
+  for(const patch of [{owner:"JAMES"},{address:"가상시 예시로 APT"},{name:"書店"}]){
+    const b=sample();Object.assign(b.profile,patch);save(b);
+    const res=await post();
+    expect(res.statusCode).toBe(422);
+    expect(res.json().block).toContain("한글");
+  }
+  const b=sample();b.profile.owner="가 나";b.profile.email="test@example.invalid";save(b);
+  const r=await post();
+  expect(r.statusCode).toBe(200);
+  expect(r.rawPayload.toString("ascii",406,426)).toBe("test@example.invalid");
+  expect(r.rawPayload.subarray(198,202)).toEqual(Buffer.from("b0a1b3aa","hex"));
+});
