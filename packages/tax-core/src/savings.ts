@@ -400,11 +400,11 @@ export function buildSavings(book: Book, today: string): Saving[] {
         id: "faithful",
         title: "사업자도 월세·의료비·교육비 공제",
         why: "2년 넘게 사업하며 장부와 사업용 계좌를 성실하게 쓴 사업자는 월세의 15~17%, 의료비와 교육비의 15%를 세금에서 빼요. 쓴 돈이 없어도 표준공제가 7만원에서 12만원이 돼요.",
-        amount: answerGain({ faithful: true }),
+        amount: answerGain({ faithful: true, rentPaid: answers.rentPaid ?? 6_000_000 }),
         state: "check",
         action: { type: "answer", key: "faithful" },
         steps: ["카드·현금영수증 가맹점이고, 장부로 신고하고, 사업용 계좌를 신고해 거래의 3분의 2 이상에 써야 해요.", "매출이 지난 3년 평균의 절반을 넘고 세금 체납이 없어야 해요. 성실신고확인서를 낸 사업자도 돼요.",
-          `월세는 종합소득금액 7천만원 이하인 무주택 세대만, 한 해 ${year < 2027 ? "1,000" : "1,400"}만원까지예요.`, "표시 금액은 표준공제만 늘 때예요. 쓴 돈을 적으면 다시 계산해요."],
+          `월세는 종합소득금액 7천만원 이하인 무주택 세대만, 한 해 ${year < 2027 ? "1,000" : "1,400"}만원까지예요.`, income.income > 70_000_000 ? "표시 금액은 표준공제만 늘 때예요. 의료비와 교육비를 적으면 다시 계산해요." : "표시 금액은 월세 50만원으로 어림했고, 공제액에 붙는 농어촌특별세 20%를 뺀 값이에요."],
         basis: [basis(SPECIAL, "제122조의3"), basis(INCOME, "제59조의4")],
       });
     }

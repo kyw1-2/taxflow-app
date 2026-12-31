@@ -108,7 +108,7 @@ export function savingHint(saving: Saving, today: string) {
   const left = deadline && state !== "done" ? Math.round((Date.parse(deadline) - Date.parse(today)) / 86_400_000) : null;
   const count = action.type === "answer" && ["children", "dependents", "parents", "extra"].includes(action.key);
   return <span className="saving-hint">
-    {amount ? <b>{state === "done" ? won(amount) : about(amount)}</b> : <span>{count ? "인원을 고르면 계산돼요" : NEXT[action.type]}</span>}
+    {amount ? <b>{state === "done" ? won(amount) : about(amount)}</b> : <span>{count ? "인원을 고르면 계산돼요" : action.type === "answer" && action.key === "life" ? "해당하는 것을 고르면 계산돼요" : NEXT[action.type]}</span>}
     {left !== null && left >= 0 && left <= 31 && <span className="badge red">{dday(left)}</span>}
   </span>;
 }

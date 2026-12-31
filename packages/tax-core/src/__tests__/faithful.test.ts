@@ -61,5 +61,7 @@ test("신고서 줄을 더하면 낼 세금이 되고, 한 번 답하면 다시 
   expect(of("이미 낸 세금을 빼기 전")! + of("농어촌특별세")!).toBe(of("낼 세금"));
   expect(buildSavings(book, "2027-01-01").some(item => item.id === "faithful")).toBe(false);
   const tip = buildSavings(shop(40_000_000, {}), "2027-01-01").find(item => item.id === "faithful")!;
-  expect(tip.amount).toBe(50_000);
+  // 월 50만원 × 12 × 17% = 102만원에서 농어촌특별세 20%와 원래 받던 표준공제 7만원을 뺀다.
+  expect(tip.amount).toBe(1_020_000 - 204_000 - 70_000);
+  expect(buildSavings(shop(80_000_000, {}), "2027-01-01").find(item => item.id === "faithful")!.amount).toBe(50_000);
 });
