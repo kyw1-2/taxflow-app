@@ -12,7 +12,7 @@ let report: object | null;
 const make = () => ({ today, business: createBook(today), personal: createPersonalBook(today), mode: "business" as "business" | "personal" });
 let box = make();
 beforeEach(() => { box = make(); report = null; });
-vi.mock("../src/lib/box", () => ({ useBox: () => ({ box }), useUndo: () => {} }));
+vi.mock("../src/lib/box", async original => ({ ...await original<typeof import("../src/lib/box")>(), useBox: () => ({ box }), useUndo: () => {} }));
 vi.mock("../src/lib/upload", () => ({ useUpload: () => ({ busy: 0, report }) }));
 
 function screen(path = "/") {

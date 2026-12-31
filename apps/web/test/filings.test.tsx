@@ -1,14 +1,14 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { expect, it, vi } from "vitest";
-import { type Filing, businessFilings, businessForms, createDemoBook } from "@taxflow/tax-core";
+import { type Filing, businessFilings, businessForms, createDemoBook, createPersonalBook } from "@taxflow/tax-core";
 import { BusinessHome } from "../src/pages/BusinessHome";
 import { FormsPage } from "../src/pages/FormsPage";
 import { SettingsPage } from "../src/pages/SettingsPage";
 
 const today = "2025-12-31";
-const business = createDemoBook(today);
-vi.mock("../src/lib/box", () => ({ useBox: () => ({ box: { business, today, mode: "business" } }), useUndo: () => {} }));
+const business = createDemoBook(today), personal = createPersonalBook(today);
+vi.mock("../src/lib/box", async original => ({ ...await original<typeof import("../src/lib/box")>(), useBox: () => ({ box: { business, personal, today, mode: "business" } }), useUndo: () => {} }));
 vi.mock("../src/lib/upload", () => ({ useUpload: () => ({ busy: 0 }) }));
 vi.mock("@taxflow/tax-core", async importOriginal => {
   const core = await importOriginal<typeof import("@taxflow/tax-core")>();
@@ -104,7 +104,7 @@ it.each([
   const detail = renderToStaticMarkup(<MemoryRouter><FormsPage /></MemoryRouter>);
   expect(detail).toContain(`<h1>${form.title}</h1>`);
   expect(detail).toContain(`href="/forms/${filing.id}"`);
-  expect(detail).toContain(`href="/api/forms/${filing.id}.pdf?download=1"`);
+  expect(detail).toContain(`href="/api/forms/${filing.id}.pdf?book=business&amp;download=1"`);
   expect(detail).toContain("합성 업종");
   expect(detail).toContain(filing.id === "vat-simple" ? "부가가치세 → 정기신고" : "증명·등록·신청");
   expect(detail).not.toContain("숫자를 누르면 복사");
