@@ -570,6 +570,8 @@ export async function buildServer(): Promise<FastifyInstance> {
         if (!isBizNo(patch.bizNo)) throw new UserError("사업자등록번호가 맞지 않아요. 숫자 10자리를 확인해 주세요.");
         patch.bizNo = formatBizNo(patch.bizNo);
       }
+      const { openDate, closeDate } = { ...business.profile, ...patch };
+      if ((patch.closeDate || patch.openDate) && closeDate && openDate > closeDate) throw new UserError("폐업일이 개업일보다 빨라요. 날짜를 확인해 주세요.");
       changeProfile(business, patch);
       if (patch.taxpayer) settlePeriod(business, todayKst());
     })));

@@ -131,3 +131,14 @@ it("받기 링크가 실패하면 까닭과 돌아갈 길이 있는 쪽을 보�
   expect((await a("GET", "export.xlsx?book=personal")).json().message).toContain("다른 탭에서");
   expect((await a("GET", "export.xlsx?book=business", undefined, { "sec-fetch-dest": "document" })).headers["content-type"]).toContain("spreadsheet");
 });
+
+it("폐업일이 개업일보다 빠르면 받지 않고, 지우면 원래 기간으로 돌아간다", async () => {
+  const send=client(7);
+  await send("POST","mode",{mode:"business"});
+  expect((await send("PATCH","profile",{openDate:"2026-05-01"})).statusCode).toBe(200);
+  const early=await send("PATCH","profile",{closeDate:"2026-04-30"});
+  expect(early.statusCode).toBe(400);
+  expect(early.json().message).toContain("폐업일이 개업일보다");
+  expect((await send("PATCH","profile",{closeDate:"2026-08-31"})).json().business.profile.closeDate).toBe("2026-08-31");
+  expect((await send("PATCH","profile",{closeDate:""})).json().business.profile.closeDate).toBe("");
+});
