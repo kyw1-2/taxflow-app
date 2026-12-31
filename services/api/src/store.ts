@@ -20,6 +20,7 @@ const EMPTY_TTL = 60 * 60 * 1000;
 const MAX_TOTAL_BYTES = 16 * 1024 * 1024 * 1024;
 const MAX_ORIGINALS_BYTES = 128 * 1024 * 1024;
 const MAX_STATE_BYTES = 8 * 1024 * 1024;
+export class WorkspaceError extends Error {}
 export class CapacityError extends Error {}
 
 export type Mode = "business" | "personal";
@@ -110,14 +111,15 @@ async function readWorkspace(visitor: string | null): Promise<Workspace> {
   if (raw === null) return fresh();
   try {
     const parsed = JSON.parse(raw) as Workspace;
-    if (parsed.version !== 2 || !Array.isArray(parsed.business?.docs) || !Array.isArray(parsed.personal?.docs)) throw new Error("unknown version");
+    if (parsed.version !== 2 || (parsed.mode != null && parsed.mode !== "personal" && parsed.mode !== "business") ||
+        !Array.isArray(parsed.business?.docs) || !Array.isArray(parsed.business?.entries) ||
+        !Array.isArray(parsed.personal?.docs) || !Array.isArray(parsed.personal?.pays) || !Array.isArray(parsed.personal?.items)) {
+      throw new Error("unknown workspace");
+    }
     refreshLearned(parsed.business);
     return parsed;
-  } catch (error) {
-    // 읽지 못한 장부를 덮어쓰지 않도록 옆으로 옮겨 둔다. 원본 파일도 cleanup이 남겨 둔다.
-    await rename(file, `${file}.broken-${Date.now()}`);
-    console.error("장부 파일을 읽지 못해 옆에 보관했습니다.", error);
-    return fresh();
+  } catch {
+    throw new WorkspaceError("장부를 읽지 못해 저장을 멈췄어요. 원본을 그대로 두었어요. 장부 파일과 백업을 확인해 주세요.");
   }
 }
 

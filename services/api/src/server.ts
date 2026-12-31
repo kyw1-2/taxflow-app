@@ -47,7 +47,7 @@ import { closeOcr, ocrName } from "./read";
 import {
   REPO_ROOT,
   VISITOR_SECONDS,
-  CapacityError,
+  CapacityError, WorkspaceError,
   SHARED,
   type Workspace, type UndoAction,
   isVisitorId,
@@ -698,6 +698,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   });
 
   app.setErrorHandler((error: FastifyError | UserError, request, reply) => {
+    if (error instanceof WorkspaceError) return reply.code(409).send({ message: error.message });
     if (error instanceof CapacityError) return reply.code(507).send({ message: error.message });
     if (error instanceof HometaxError) return reply.code(409).send({ message: error.message });
     if (error instanceof UserError) return reply.code(error.status).send({ message: error.message });

@@ -76,11 +76,16 @@ it("장부 확정 뒤에만 기존 원본 제거", async () => {
   await store.withWorkspace(null, ws => { ws.business.docs = []; });
   expect(await readdir(store.uploadsDir(null))).not.toContain(id);
 });
-it("손상 장부 덮어쓰기 방지", async () => {
-  const file = path.join(dir,"workspace.json");
-  await writeFile(file,"{");
-  await store.withWorkspace(null, ws => { ws.mode = "personal"; });
-  const kept = (await readdir(dir)).find(name => name.startsWith("workspace.json.broken-"))!;
-  expect(await readFile(path.join(dir,kept),"utf8")).toBe("{");
-  expect((await store.loadWorkspace(null)).mode).toBe("personal");
+it("깨진 장부를 빈 장부로 교체하거나 오류에 본문을 남기지 않는다", async () => {
+  const file = path.join(dir, "workspace.json");
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    for (const raw of ['{"synthetic":invalid}', '{"version":2,"business":{"docs":[]},"personal":{"docs":[]}}']) {
+      await writeFile(file, raw);
+      await expect(store.loadWorkspace(null)).rejects.toThrow(/장부/);
+      await expect(store.withWorkspace(null, ws => { ws.mode = "personal"; })).rejects.toThrow(/장부/);
+      expect(await readFile(file,"utf8")).toBe(raw);
+      expect(log).not.toHaveBeenCalled();
+    }
+  } finally { log.mockRestore(); }
 });
