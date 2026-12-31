@@ -1,4 +1,5 @@
 import { type ReliefKind, smallOffer, startupOffer } from "./relief";
+import { businessIncentive } from "./incentive";
 import { letsProperty } from "./rent";
 import { bookkeepingDuty, simpleRateOffer } from "./bookkeeping";
 import { simpleVat, industries, needsConsumerAnswer, sector } from "./annual";
@@ -287,6 +288,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
   // 전액 감면으로 세금이 0원이 된 뒤에도 뺄 수 있어야 한다.
   if (income.finalTax > 0 || income.relief) list.push(...reductions(book, income, year));
   list.push(...simpleRate(book, income, year));
+  list.push(...businessIncentive(book, income.revenue, income.credits.child, today));
 
   if (income.finalTax > 0) {
     const yearEnd = `${year}-12-31`;

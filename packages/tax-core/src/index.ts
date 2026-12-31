@@ -19,6 +19,7 @@ export * from "./personal";
 export * from "./materials";
 export * from "./filings";
 export * from "./late";
+export { childIncentive, type Household, incentiveLimit, incentiveRate, workIncentive } from "./incentive";
 export * from "./annual";
 export * from "./law-text";
 export * from "./offices";

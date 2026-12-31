@@ -1,4 +1,5 @@
 import { expenseRate } from "./expense-rates";
+import { personalIncentive } from "./incentive";
 import type { BundleCategory, Extraction } from "./extract";
 import { nextId } from "./ledger";
 import { DOC_LABEL, type Doc, type DocField } from "./model";
@@ -1410,6 +1411,7 @@ export function personalSavings(book: PersonalBook, today: string): Saving[] {
       basis: law(basis(INCOME, "제50조"), basis(`${INCOME} 시행령`, "제106조")),
     });
   }
+  list.push(...personalIncentive(book, result, today));
   const done: [keyof PersonalReturn["credits"], string][] = [
     ["marriage", "혼인 세액공제"], ["birth", "출산·입양 세액공제"], ["child", "자녀 세액공제"], ["rent", "월세 세액공제"],
     ["medical", "의료비 세액공제"], ["education", "교육비 세액공제"], ["pension", "연금계좌 세액공제"], ["insurance", "보험료 세액공제"], ["insuranceDisabled", "장애인전용 보험료 세액공제"], ["donation", "기부금 세액공제"],

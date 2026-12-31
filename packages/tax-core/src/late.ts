@@ -15,6 +15,8 @@ function after(due: string, step: { days?: number; months?: number }) {
   return new Date(Date.UTC(y, m - 1 + step.months!, Math.min(d, last))).toISOString().slice(0, 10);
 }
 
+export const afterMonths = (due: string, months: number) => after(due, { months });
+
 export interface Late {
   /** 이 날까지 신고하면 cut%를 깎는다 */
   until: string;
