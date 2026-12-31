@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { extractBundle, extractDocument } from "../index";
+import { createPersonalBook, extractBundle, extractDocument, familyHint, ingestPersonal } from "../index";
 
 // 국세청 안내문과 공인회계사회 시험지에 실린 간소화 서식의 줄 모양. 이름과 금액은 지어냈다.
 const page = (title: string, ...rows: string[]) => ["2026년 귀속 소득(세액)공제증명서류 : 기본(지출처별)내역", `[${title}]`, "(조회기간 : 2026년 01 ~ 12월)", ...rows];
@@ -25,6 +25,20 @@ test("의료비는 환자 생년월일로 한도가 있는 가족을 나눈다",
     .toEqual({ medical: 3_201_000, medicalFamily: 40_010_000 });
   expect(read(of("120404", "500,000"))).toEqual({ medicalFamily: 500_000 });
   expect(read(of("860202", "9,000,000"))).toEqual({ medical: 9_000_000 });
+});
+
+test("간소화에 나온 자녀와 부모님 수를 알려 주고, 답은 대신하지 않는다", () => {
+  const of = (born: string) => page("의료비", "■ 환자 인적사항", `김가상 ${born}-*******`, "인별합계금액 1,000");
+  // 근로자(1985), 배우자, 형제(2005), 자녀 둘, 부모님 한 분
+  const found = extractDocument([of("850101"), of("860202"), of("950202"), of("150505"), of("200505"), of("200505"), of("560303")]);
+  expect(found.bundleFamily).toEqual(["1956-03-03", "2015-05-05", "2020-05-05"]);
+  const book = createPersonalBook("2026-12-31");
+  const { doc } = ingestPersonal(book, found, "d1", "2026-12-31");
+  book.docs.push({ ...doc, id: "d1", name: "간소화.pdf", ext: "pdf", size: 1, sha256: "x", uploadedAt: "" });
+  expect(familyHint(book)).toEqual({ olderChildren: 1, youngerChildren: 1, parents: 1 });
+  expect(book.answers).toMatchObject({ olderChildren: null, youngerChildren: null, parents: null });
+  book.docs = [];
+  expect(familyHint(book)).toEqual({});
 });
 
 const holder = ["■ 계약자 인적사항", "성 명 주 민 등 록 번 호", "김가상 900302-*******", "■ 보장성보험(장애인전용보장성보험)납입내역", "(단위:원)", "종류 상 호 보험종류 납입금액 계"];

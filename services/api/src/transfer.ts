@@ -155,6 +155,7 @@ const docs = z.array(z.looseObject({
   id: key, previewId: key.optional(), name: z.string().max(400).regex(/^[^\\/\x00-\x1f]+$/), ext: z.string().max(20), size: z.number().int().nonnegative(), sha256: z.string(), type: z.string(),
   status: z.enum(["done", "check", "failed"]), message: z.string(), entryCount: z.number(), duplicateCount: z.number(),
   fields: z.array(z.object({ label: z.string(), value: z.string() })),
+  family: z.object({ year: z.number().int(), born: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).max(50) }).optional(),
 })).max(MAX_DOCS);
 const year = z.number().int().min(2000).max(2100);
 const businessSchema = z.looseObject({

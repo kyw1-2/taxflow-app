@@ -144,6 +144,8 @@ export interface Doc {
   duplicateCount: number;
   /** 매출인지 매입인지 파일만으로 알 수 없어 매입으로 넣은 경우 */
   unsure?: boolean;
+  /** 간소화 자료에 나온 가족의 생년월일. 가족 공제 칸을 미리 채우는 데만 쓴다. */
+  family?: { year: number; born: string[] };
   /** 설정에 자동 반영한 단일 금액의 출처. 직접 수정 시 연결을 해제한다. */
   applied?: { key: keyof Answers; year: number; half?: 1 | 2; amount: number };
 }

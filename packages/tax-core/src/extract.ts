@@ -37,6 +37,8 @@ export interface Extraction {
   bundle?: BundleItem[];
   /** 간소화 자료에 있지만 이 앱이 계산하지 않는 항목의 제목 */
   bundleGaps?: string[];
+  /** 간소화 자료에 나온 자녀·부모 나이의 가족 생년월일 */
+  bundleFamily?: string[];
 }
 
 export interface PayInfo {
@@ -667,7 +669,8 @@ function personOf(lines: string[], year: number) {
   if (!front) return null;
   const born = Number(front[1]) + (Number(front[1]) > year % 100 ? 1900 : 2000), day = front[2]!;
   return {
-    key: front[1]! + day,
+    key: `${born}-${day.slice(0, 2)}-${day.slice(2)}`,
+    born,
     adult: year - born >= 19,
     // 과세기간 개시일 현재 6세 이하이거나 종료일 현재 65세 이상이면 의료비 한도가 없다(소득세법 제59조의4②).
     uncapped: year - born >= 65 || year - born < 7 || (year - born === 7 && day !== "0101"),
@@ -678,14 +681,17 @@ function personOf(lines: string[], year: number) {
  * 연말정산 간소화 PDF: 쪽마다 [의료비], [신용카드] 같은 제목이 있고, 한 사람의 마지막 쪽에 인별합계금액이 있다.
  * 카드 쪽은 일반·전통시장·대중교통·문화체육이 한 표에 같이 나온다.
  */
-export function extractBundle(pages: string[][]): BundleItem[] {
+export const extractBundle = (pages: string[][]): BundleItem[] => readBundle(pages).items;
+
+function readBundle(pages: string[][]): { items: BundleItem[]; family: string[] } {
+  const none = { items: [], family: [] };
   const sums = new Map<BundleCategory, number>();
   const add = (category: BundleCategory, amount: number) =>
     sums.set(category, (sums.get(category) ?? 0) + amount);
   // 줄이 많으면 여러 쪽으로 이어지고 합계는 마지막 쪽에만 있다.
   let held: { title: string; lines: string[] } | null = null;
   const year = Number(compact(pages.map(page => page.slice(0, 3).join(" ")).join(" ")).match(/(20\d{2})년귀속/)?.[1] ?? 0);
-  const people: { key: string; adult: boolean; payer: boolean }[] = [];
+  const people: (NonNullable<ReturnType<typeof personOf>> & { payer: boolean })[] = [];
   const medical: { person: ReturnType<typeof personOf>; amount: number }[] = [];
   for (const page of pages) {
     const heading = compact(page.slice(0, 8).join(" "));
@@ -694,13 +700,13 @@ export function extractBundle(pages: string[][]): BundleItem[] {
     const category = BUNDLE_LABELS.find(([pattern]) => pattern.test(bracket))?.[1];
     const person = year ? personOf(page.map(tidyLine), year) : null;
     if (person) people.push({ ...person, payer: category === "publicPension" || category === "healthInsurance" });
-    if (held && held.title !== bracket) return [];
+    if (held && held.title !== bracket) return none;
     if (!category) continue;
     const isPay = category === "card" || category === "debit" || category === "cash";
     const lines: string[] = [...(held?.lines ?? []), ...page.map(tidyLine)];
     held = null;
     const amount = pageTotal(lines);
-    if (Number.isNaN(amount)) return [];
+    if (Number.isNaN(amount)) return none;
     const parts = isPay ? cardParts(lines, amount) : null;
     if (parts) {
       add(category, parts.general); add("market", parts.market); add("transit", parts.transit); add("culture", parts.culture);
@@ -710,7 +716,7 @@ export function extractBundle(pages: string[][]): BundleItem[] {
     if (isPay) {
       let known = 0;
       for (const label of [/^일반/, /^전통시장/, /^대중교통/, /^(문화체육|도서|공연)/]) {
-        if (suspectField(lines, label)) return [];
+        if (suspectField(lines, label)) return none;
       }
       for (const line of lines) {
         const packed = compact(line);
@@ -722,18 +728,18 @@ export function extractBundle(pages: string[][]): BundleItem[] {
         else if (/^(문화체육|도서|공연)/.test(packed)) { add("culture", value); known += value; }
       }
       const general = lines.find((line) => /^일반/.test(compact(line)) && amountsIn(line).length > 0);
-      if (known > amount) return [];
+      if (known > amount) return none;
       const generalValue = general ? amountsIn(general).at(-1)! : Math.max(0, amount - known);
-      if (generalValue < 0 || generalValue + known !== amount) return [];
+      if (generalValue < 0 || generalValue + known !== amount) return none;
       add(category, generalValue);
       continue;
     }
-    if (amount < 0) return [];
+    if (amount < 0) return none;
     if (category === "medical") {
       // 의료비 쪽은 의료비, 안경구입비, 산후조리원, 전체 순서로 합계가 네 줄이다.
       const part = (label: RegExp) => suspectField(lines, label) ? NaN : labelled(lines, label) ?? 0;
       const glasses = part(/^안경(?:구입비)?인별합계금액/), postnatal = part(/^산후조리원인별합계금액/);
-      if (!(glasses >= 0 && postnatal >= 0 && glasses + postnatal <= amount)) return [];
+      if (!(glasses >= 0 && postnatal >= 0 && glasses + postnatal <= amount)) return none;
       medical.push({ person: year ? personOf(lines, year) : null, amount: amount - glasses - postnatal });
       add("glasses", Math.min(glasses, 500_000)); // 한 사람에 50만원까지 (시행령 제118조의5①). 쪽마다 한 사람이다.
       add("postnatal", postnatal);
@@ -741,13 +747,19 @@ export function extractBundle(pages: string[][]): BundleItem[] {
     }
     for (const [kind, value] of bundleRows(lines, category, amount) ?? [[category, amount] as const]) add(kind, value);
   }
-  if (held) return [];
+  if (held) return none;
   // 건강보험·국민연금을 낸 사람이 하나면 그 사람이, 아니면 먼저 나온 어른이 근로자다.
   const payers = new Set(people.filter(p => p.payer).map(p => p.key));
   const worker = payers.size === 1 ? [...payers][0] : people.find(p => p.adult)?.key;
   for (const { person, amount } of medical)
     add(!person || person.uncapped || person.key === worker ? "medical" : "medicalFamily", amount);
-  return [...sums].filter(([, amount]) => amount > 0).map(([category, amount]) => ({ category, amount }));
+  // 자녀나 부모로 볼 만큼 나이가 벌어진 가족만. 배우자와 형제자매는 나이로 알 수 없다.
+  const own = people.find(p => p.key === worker)?.born;
+  const family = people.filter(p => p.key !== worker && (year - p.born <= 20 || year - p.born >= 60) && (own === undefined || Math.abs(p.born - own) >= 16)).map(p => p.key);
+  return {
+    items: [...sums].filter(([, amount]) => amount > 0).map(([category, amount]) => ({ category, amount })),
+    family: [...new Set(family)].sort(),
+  };
 }
 
 /** 금액이 있는데 어느 공제인지 모르는 쪽의 제목. 조용히 버리지 않고 사용자에게 알린다. */
@@ -842,8 +854,8 @@ export function extractDocument(pages: string[][]): Extraction {
       if (!taxYear || pages.some((page) => page.some((line) => line.trim()) && !attributionYears(compact(page.map(tidyLine).join(""))).has(taxYear))) {
         return { ...base, bundle: [], check: "각 쪽의 귀속연도가 없거나 달라요. 연도별로 나누어 올려 주세요." };
       }
-      const bundle = extractBundle(pages);
-      return { ...base, bundle, bundleGaps: bundleGaps(pages), check: bundle.length ? undefined : "간소화 항목과 합계를 확인할 수 없어요. 원본을 확인해 주세요." };
+      const { items: bundle, family } = readBundle(pages);
+      return { ...base, bundle, bundleFamily: family.length ? family : undefined, bundleGaps: bundleGaps(pages), check: bundle.length ? undefined : "간소화 항목과 합계를 확인할 수 없어요. 원본을 확인해 주세요." };
     }
     case "medical_receipt":
       return {

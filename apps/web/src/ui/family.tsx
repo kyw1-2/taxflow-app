@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { childCutoff, personalQuestions, type PersonalBook } from "@taxflow/tax-core";
+import { childCutoff, familyHint, personalQuestions, type PersonalBook } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 
 // personalQuestions는 미응답만 주므로 이전 장부와 수정 화면에서도 같은 연도의 전체 묶음을 구한다.
@@ -30,10 +30,17 @@ export function FamilyAnswers() {
     </button>;
 }
 
-export function FamilyCard({ close }: { close?: () => void }) {
+/** 카드를 보는 동안 간소화 자료가 들어오면 새로 채운다. */
+export function FamilyCard(props: { close?: () => void }) {
+  return <FamilyFields key={JSON.stringify(familyHint(useBox().box.personal))} {...props} />;
+}
+
+function FamilyFields({ close }: { close?: () => void }) {
   const { box: { personal }, act } = useBox();
   const fields = family(personal);
-  const [values, setValues] = useState(() => Object.fromEntries(fields.map(q => [q.key, personal.answers[q.key] ?? q.none])));
+  // 아직 답하지 않았을 때만 간소화 자료의 가족으로 채워 둔다.
+  const hint: Record<string, number | undefined> = fields.every(q => personal.answers[q.key] == null) ? familyHint(personal) : {};
+  const [values, setValues] = useState(() => Object.fromEntries(fields.map(q => [q.key, personal.answers[q.key] ?? hint[q.key] ?? q.none])));
   const [busy, setBusy] = useState(false);
   const save = async (none: boolean) => {
     const answers: Partial<PersonalBook["answers"]> = none ? Object.fromEntries(fields.map(q => [q.key, q.none])) : { ...values };
@@ -50,6 +57,7 @@ export function FamilyCard({ close }: { close?: () => void }) {
       <h2 id={close ? undefined : "question-title"} tabIndex={-1}>가족 공제</h2>
       <button type="button" className="button quiet" disabled={busy} onClick={() => void save(true)}>해당 없음</button>
     </div>
+    {Object.keys(hint).length > 0 && <p>간소화 자료에 나온 가족을 채워 뒀어요. 소득이 있는 가족은 빼 주세요.</p>}
     <fieldset className="family" disabled={busy}>
       {fields.map(({ key, label, type }) => type === "count" ?
         <label className="field" key={key}>{label}

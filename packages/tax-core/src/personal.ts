@@ -494,7 +494,7 @@ const BUNDLE_MAP: Record<BundleCategory, Pick<DeductItem, "category" | "pay">> =
 };
 
 export interface PersonalIngest {
-  doc: Pick<Doc, "type" | "status" | "message" | "fields" | "entryCount" | "duplicateCount">;
+  doc: Pick<Doc, "type" | "status" | "message" | "fields" | "entryCount" | "duplicateCount" | "family">;
   itemIds: string[];
 }
 
@@ -656,6 +656,7 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
       doc.status = "check";
       doc.message = bundleConflict;
     }
+    if (found.bundleFamily) doc.family = { year, born: found.bundleFamily };
     return { doc, itemIds: linked.map(item => item.id) };
   }
 
@@ -1151,6 +1152,19 @@ export interface PersonalQuestion {
 }
 
 const yesNo = (yes = "네", no = "아니요") => [{ label: yes, value: "true" }, { label: no, value: "false" }];
+
+/** 올린 간소화 자료에 나온 자녀와 부모님 수. 소득이 있는지는 알 수 없어 답을 대신하지 않고 칸만 미리 채운다. */
+export function familyHint(book: PersonalBook): Partial<Record<"olderChildren" | "youngerChildren" | "parents", number>> {
+  const born = new Set(book.docs.flatMap(doc => doc.family?.year === book.year ? doc.family.born : []));
+  const count = (test: (year: number) => boolean) => [...born].filter(date => test(Number(date.slice(0, 4)))).length;
+  const cutoff = childCutoff(book.year);
+  const hint = {
+    olderChildren: count(y => book.year - y <= 20 && y <= cutoff),
+    youngerChildren: count(y => book.year - y <= 20 && y > cutoff),
+    parents: count(y => book.year - y >= 60),
+  };
+  return Object.fromEntries(Object.entries(hint).filter(([, n]) => n > 0));
+}
 
 /** 한 번에 하나씩 묻는다. 자료로 알 수 있는 건 묻지 않고, 답에 따라 필요 없는 질문은 건너뛴다. */
 export function personalQuestions(book: PersonalBook, result = calculatePersonal(book)): PersonalQuestion[] {
