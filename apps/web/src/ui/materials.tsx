@@ -56,7 +56,7 @@ function wanted({ mode, business, personal, today }: Box, todo: Material[]): { p
     if (billed || (!sales.length && profile.taxpayer !== "simplified")) {
       list.push({ title: invoice === "invoice" ? "계산서 매출" : "세금계산서 매출", done: billed });
     }
-    if (app) list.push({ title: "앱 결제 매출", done: true });
+    if (app && !todo.some(m => m.id === "apps")) list.push({ title: "앱 결제 매출", done: true });
   }
   return { period: `${period.year}년 ${day(from)}~${day(end)}`, list };
 }
@@ -104,7 +104,8 @@ export function Materials({ standalone = false }: { standalone?: boolean }) {
     {todo.map(m => <details key={m.id} className="more" id={`material-${m.id}`} open={hash === `#material-${m.id}`}>
       <summary>{materialTitle(m)}{m.state === "maybe" && <span className="tag warn">해당하면</span>}</summary>
       <div className="block">
-        <p className="note">{m.why}</p><p>{m.how}</p>
+        <p className="note">{m.why}</p>
+        {m.how.includes("\n") ? <ul className="places">{m.how.split("\n").map(line => <li key={line}>{line}</li>)}</ul> : <p>{m.how}</p>}
         <div className="form-actions">
           <button type="button" className="button weak" disabled={!!busy} onClick={pick}>자료 올리기</button>
           {m.skippable && <button type="button" className="button quiet" disabled={saving || !!busy} onClick={() => void skip(m)}>해당 없음</button>}

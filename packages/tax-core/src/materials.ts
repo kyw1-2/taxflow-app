@@ -9,7 +9,7 @@ export interface Material {
   title: string;
   /** 왜 필요하거나 왜 빠졌다고 보는지 한 문장 */
   why: string;
-  /** 어디서 받는지. 예: "홈택스 → 계산서·영수증·카드 → ..." */
+  /** 어디서 받는지. 받는 곳이 여럿이면 한 줄에 하나씩. 예: "홈택스 → 계산서·영수증·카드 → ..." */
   how: string;
   state: "done" | "missing" | "maybe";
   /** 해당 없다고 답한 것. "해당 없음"을 누르면 다시 나오지 않는다. */
@@ -26,7 +26,10 @@ export const materialPeriod = (b: Book | PersonalBook) =>
 function visible(book: Book | PersonalBook, list: Material[]) {
   const skipped = book.materialSkips?.[materialPeriod(book)] ?? [];
   const rank = { missing: 0, maybe: 1, done: 2 };
-  return list.filter(m => !skipped.includes(m.id)).sort((a,b) => rank[a.state] - rank[b.state]).slice(0,5);
+  const shown = list.filter(m => !skipped.includes(m.id)).sort((a,b) => rank[a.state] - rank[b.state]);
+  // 할 일만 다섯 개로 줄인다. 받은 자료는 접어 두므로 모두 남긴다.
+  let left = 5;
+  return shown.filter(m => m.state === "done" || left-- > 0);
 }
 function item(id: string, title: string, why: string, how: string, state: Material["state"]): Material {
   return { id, title, why: state === "done" ? "장부에 반영했어요." : why, how, state, skippable: state !== "done" };
@@ -64,6 +67,17 @@ export function lateSales(book: Book, today: string): string | null {
   return today < `${month}-15`
     ? `${last}월 카드 매출은 ${next}월 15일쯤, ${agency} 17일쯤 홈택스에 다 나와요. 그 뒤에 한 번 더 받아 주세요.`
     : `${agency} ${next}월 17일쯤 홈택스에 다 나와요. 그 뒤에 한 번 더 받아 주세요.`;
+}
+
+/** 판매처에서 월별 매출 자료를 받는 곳. 메뉴 이름의 출처는 data/forms/SALES.md. */
+const EATS_HOW = ["배달의민족: 셀프서비스 → 부가세신고내역", "쿠팡이츠: 부가세 신고자료", "요기요: 정산/세금 → 부가세신고자료"];
+const MALLS_HOW = ["스마트스토어: 정산관리 → 부가세신고 내역", "쿠팡: 정산 → 부가세 신고내역", "11번가: 정산관리 → 부가세신고내역", "G마켓·옥션: 정산 관리 → 부가가치세 신고내역"];
+function salesApps(book: Book): Pick<Material, "title" | "how"> | null {
+  const work = `${book.profile.bizType}/${book.profile.bizItem}`;
+  const eats = /음식|식당|한식|중식|일식|분식|치킨|피자|커피|카페|제과/.test(work);
+  const shop = /전자상거래|통신판매|온라인|쇼핑몰|525101/.test(`${work}/${book.profile.industryCode}`);
+  if (!eats && !shop) return null;
+  return { title: eats && shop ? "배달앱·온라인몰 매출" : eats ? "배달앱 매출" : "온라인몰 매출", how: [...(eats ? EATS_HOW : []), ...(shop ? MALLS_HOW : [])].join("\n") };
 }
 
 export function businessMaterials(book: Book, today: string): Material[] {
@@ -107,6 +121,13 @@ export function businessMaterials(book: Book, today: string): Material[] {
     if (buys.some(e=>!e.check && (e.evidence==="tax_invoice" || e.evidence==="invoice"))) {
       list.push(item("invoices","매입 계산서","","","done"));
     }
+  }
+  // 앱에서 결제한 돈은 홈택스 카드 매출에 없다. 앱 자료가 하나도 없는 업종에만 받는 곳을 알린다.
+  const apps = salesApps(book), received = sales.filter(e => e.sales?.agency && e.sales.source !== "홈택스");
+  if (apps && (received.length || !sales.length || sales.some(e => !annualEvidence(e, book).endsWith("invoice")))) {
+    const { title, how } = apps;
+    if (!received.length || received.some(e => !e.check))
+      list.push(item("apps", title, "앱이나 온라인몰에서 결제한 돈은 가게 카드 매출에 없어요. 쓰는 곳에서 엑셀로 받아 올려 주세요.", how, received.length ? "done" : "maybe"));
   }
   // 5월 종합소득세에 쓰는 국민연금·건강보험·노란우산·연금저축이 한 파일에 있다.
   const { year } = book.period;

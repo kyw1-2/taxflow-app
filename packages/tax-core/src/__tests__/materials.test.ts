@@ -90,3 +90,19 @@ it.each([
     gross:3000000,tax:90000,pension:0,health:0,employment:0,check:title==="지급 자료 확인 중"?"확인":undefined}));
   expect(todo(personalMaterials(p,today))).toEqual(expected);
 });
+
+it("음식점과 온라인몰에는 앱 매출을 받는 곳을 알리고, 받으면 그친다", () => {
+  const b = createBook(today);
+  const apps = () => businessMaterials(b, today).find(m => m.id === "apps");
+  expect(apps()).toBeUndefined();
+  Object.assign(b.profile, { openDate: "2026-01-01", bizType: "음식점업", bizItem: "한식" });
+  expect(apps()).toMatchObject({ title: "배달앱 매출", state: "maybe", skippable: true });
+  expect(apps()!.how).toContain("요기요: 정산/세금");
+  Object.assign(b.profile, { bizType: "소매업", bizItem: "전자상거래" });
+  expect(apps()!.how).toContain("쿠팡: 정산");
+  b.entries.push({ id: "a", date: "2026-11-30", direction: "sale", evidence: "card", total: 1100, sales: { source: "쿠팡", month: true, agency: true } } as Entry);
+  expect(apps()!.state).toBe("done");
+  // 세금계산서만 발급하는 곳에는 묻지 않는다.
+  b.entries = [{ id: "b", date: "2026-11-30", direction: "sale", evidence: "tax_invoice", total: 1100 } as Entry];
+  expect(apps()).toBeUndefined();
+});
