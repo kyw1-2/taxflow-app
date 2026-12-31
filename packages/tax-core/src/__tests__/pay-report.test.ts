@@ -1,0 +1,20 @@
+import { expect, test } from "vitest";
+import { buildSavings, createBook, payReport, type Entry } from "../index";
+
+const pay = (id: string, date: string, total = 2_000_000, patch: Partial<Entry> = {}): Entry => ({ id, docIds: [], date, direction: "purchase", merchant: "직원 급여", evidence: "none" as Entry["evidence"],
+  electronic: false, account: "payroll", use: "business", reason: "", supply: total, vat: 0, total, ...patch });
+const book = (...entries: Entry[]) => Object.assign(createBook("2026-12-31"), { entries });
+
+test("급여가 있으면 그때 낼 명세서와 기한을 알린다", () => {
+  const paid = book(pay("a", "2026-03-25"), pay("b", "2026-08-25"), pay("c", "2026-12-25"), pay("x", "2026-11-25", 9_000_000, { check: "확인" }), pay("y", "2026-11-25", 9_000_000, { use: "personal" }));
+  // 2027-01-31은 일요일이라 2월 1일까지다.
+  expect(payReport(paid, "2027-01-01")).toEqual({ name: "간이지급명세서", from: "2026-07-01", to: "2026-12-31", due: "2027-02-01", paid: 4_000_000, penalty: 10_000 });
+  expect(payReport(paid, "2027-02-01")).toMatchObject({ name: "간이지급명세서" });
+  expect(payReport(paid, "2027-02-02")).toEqual({ name: "지급명세서", from: "2026-01-01", to: "2026-12-31", due: "2027-03-10", paid: 6_000_000, penalty: 60_000 });
+  expect(payReport(paid, "2026-07-15")).toMatchObject({ due: "2026-07-31", paid: 2_000_000 });
+  for (const day of ["2026-06-30", "2026-08-01", "2026-12-31", "2027-03-11"]) expect(payReport(paid, day), day).toBeNull();
+  expect(payReport(book(), "2027-01-15")).toBeNull();
+  const tip = buildSavings(paid, "2027-01-15").find(saving => saving.id === "pay-report")!;
+  expect(tip).toMatchObject({ title: "2월 1일까지 급여 간이지급명세서 내기", deadline: "2027-02-01", amount: null });
+  expect(tip.why).toBe("7~12월에 급여 400만원을 줬어요. 내지 않으면 가산세 10,000원이 붙어요.");
+});

@@ -1,6 +1,6 @@
 import { annualRange, exemptStatus, simpleVat } from "./annual";
 import { inYear } from "./ledger";
-import type { Book } from "./model";
+import { filingDay, type Book } from "./model";
 import { calculateIncome, calculateVat, incomeDue, vatDue } from "./tax";
 
 /** 이 사업자가 해야 하는 신고 하나. 가까운 것부터 준다. */
@@ -62,4 +62,22 @@ export function lastYearIncomeDue(book: Book, today: string): string | null {
   const last = Number(today.slice(0, 4)) - 1, due = incomeDue(last);
   const had = book.entries.length ? book.entries.some(entry => !entry.dateMissing && inYear(entry, last)) : book.profile.openDate <= `${last}-12-31`;
   return book.period.year === last + 1 && today <= due && had ? due : null;
+}
+
+export interface PayReport { name: "간이지급명세서" | "지급명세서"; from: string; to: string; due: string; paid: number; /** 내지 않으면 붙는 가산세 */ penalty: number }
+
+/** 급여를 준 사업자가 세금과 따로 내는 명세서 가운데 지금 낼 것 (소득세법 제164조, 제164조의3).
+ * 상용근로자 간이지급명세서는 2027년 지급분부터 매달 내지만 그해에는 반기로 내도 가산세가 없다(제81조의11③1). */
+export function payReport(book: Book, today: string): PayReport | null {
+  const year = Number(today.slice(0, 4)), month = Number(today.slice(5, 7)), last = year - 1;
+  const paid = (from: string, to: string) => book.entries.filter(entry => entry.account === "payroll" && entry.direction === "purchase" && entry.use === "business"
+    && !entry.check && !entry.dateMissing && entry.date >= from && entry.date <= to).reduce((sum, entry) => sum + entry.total, 0);
+  const half = (from: string, to: string, due: string) => ({ name: "간이지급명세서" as const, from, to, due: filingDay(due), rate: 25 });
+  const open = month === 7 || month === 8 ? half(`${year}-01-01`, `${year}-06-30`, `${year}-07-31`)
+    : month === 1 || today <= filingDay(`${year}-01-31`) ? half(`${last}-07-01`, `${last}-12-31`, `${year}-01-31`)
+    : { name: "지급명세서" as const, from: `${last}-01-01`, to: `${last}-12-31`, due: filingDay(`${year}-03-10`), rate: 100 };
+  const sum = paid(open.from, open.to);
+  if (sum <= 0 || today > open.due) return null;
+  const { rate, ...rest } = open;
+  return { ...rest, paid: sum, penalty: Math.floor(sum * rate / 10_000) };
 }

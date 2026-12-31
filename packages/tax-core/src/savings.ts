@@ -1,6 +1,7 @@
 import { simpleVat, industries, needsConsumerAnswer, sector } from "./annual";
 import { ACCOUNTS, isMeal } from "./accounts";
 import type { Answers, Book, Entry } from "./model";
+import { payReport } from "./filings";
 import { inPeriod, inYear, learnedKey } from "./ledger";
 import { short, won } from "./parse";
 import {
@@ -227,6 +228,24 @@ export function buildSavings(book: Book, today: string): Saving[] {
         basis: [basis(INCOME, "제160조의2"), basis(INCOME, "제81조의6")],
       });
     }
+  }
+
+  const report = payReport(book, today);
+  if (report) {
+    const [, month, day] = report.due.split("-").map(Number), yearly = report.name === "지급명세서";
+    list.push({
+      id: "pay-report",
+      title: `${month}월 ${day}일까지 급여 ${report.name} 내기`,
+      why: `${yearly ? "지난해" : `${Number(report.from.slice(5, 7))}~${Number(report.to.slice(5, 7))}월`}에 급여 ${short(report.paid)}을 줬어요. 내지 않으면 가산세 ${won(report.penalty)}이 붙어요.`,
+      amount: null,
+      state: "todo",
+      action: { type: "guide" },
+      steps: [`홈택스에서 '${report.name}'를 찾아 근로소득으로 내세요. 이미 냈다면 넘어가도 돼요.`,
+        "3.3%를 떼고 준 돈과 일용직 급여의 명세서는 준 달의 다음 달 말일까지 매달 따로 내요.",
+        "급여에서 뗀 소득세는 다음 달 10일까지 내요. 반기 납부를 승인받았으면 1월과 7월 10일이에요."],
+      basis: [basis(INCOME, yearly ? "제164조" : "제164조의3"), basis(INCOME, "제81조의11"), basis(INCOME, "제128조")],
+      deadline: report.due,
+    });
   }
 
   for (const gap of recurringGaps(book, today)) {
@@ -472,7 +491,8 @@ export function buildSavings(book: Book, today: string): Saving[] {
   const order = { todo: 0, check: 1, done: 2 };
   return list
     .filter((item) => item.amount === null || item.amount > 0)
-    .sort((a, b) => order[a.state] - order[b.state] || (b.amount ?? 1) - (a.amount ?? 1));
+    // 기한을 넘기면 가산세가 붙는 일이 먼저다.
+    .sort((a, b) => order[a.state] - order[b.state] || Number(b.id === "pay-report") - Number(a.id === "pay-report") || (b.amount ?? 1) - (a.amount ?? 1));
 }
 
 /** 창업감면과 중소기업특별감면은 같이 못 받으므로 더 큰 하나만 권한다 (조특법 제127조). */
