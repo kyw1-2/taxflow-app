@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { businessFilings, createDemoBook, lastYearIncomeDue, selectPeriod, settlePeriod } from "../index";
+import { bundleHint, businessFilings, createDemoBook, lastYearIncomeDue, selectPeriod, settlePeriod } from "../index";
 
 const ids = (type: "general" | "simplified" | "exempt", today: string) => {
   const book = createDemoBook("2026-12-31");
@@ -35,4 +35,12 @@ test("올해 자료로 넘어간 뒤에도 지난해 종합소득세 기한을 �
   expect(lastYearIncomeDue(book, "2027-06-01")).toBeNull();
   book.entries = book.entries.filter(entry => entry.date.startsWith("2027"));
   expect(lastYearIncomeDue(book, "2027-02-20")).toBeNull();
+});
+
+test("간소화 자료가 열리는 날과 확정되는 날을 알린다", () => {
+  expect(bundleHint(2026, "2026-12-31")).toBe("2027년 1월 15일부터 받을 수 있어요");
+  expect(bundleHint(2026, "2027-01-14")).toBe("1월 15일부터 받을 수 있어요");
+  expect(bundleHint(2026, "2027-01-15")).toBe("1월 20일부터 확정 자료가 나와요");
+  expect(bundleHint(2026, "2027-01-20")).toBeUndefined();
+  expect(bundleHint(2025, "2027-01-03")).toBeUndefined();
 });

@@ -90,6 +90,12 @@ export function businessMaterials(book: Book, today: string): Material[] {
   return visible(book,list);
 }
 
+/** 간소화 자료는 매년 1월 15일에 열리고 20일부터 확정 자료다 (국세청 보도참고자료 2026. 1. 14., 문답 11). */
+export function bundleHint(year: number, today: string): string | undefined {
+  if (today < `${year + 1}-01-15`) return `${today.startsWith(`${year + 1}`) ? "" : `${year + 1}년 `}1월 15일부터 받을 수 있어요`;
+  if (today < `${year + 1}-01-20`) return "1월 20일부터 확정 자료가 나와요";
+}
+
 export function personalMaterials(book: PersonalBook, today: string): Material[] {
   const year = Number(today.slice(0,4));
   if (book.year > year) return [];
@@ -117,7 +123,7 @@ export function personalMaterials(book: PersonalBook, today: string): Material[]
   if (wage && book.year < year) {
     const bundle = book.items.filter(i=>i.source==="hometax" && i.date.startsWith(String(book.year)));
     if (!bundle.some(i=>i.check)) list.push(item("bundle","연말정산 간소화 PDF","공제받을 지출을 한 번에 확인해요.",
-      "홈택스 → 장려금·연말정산·기부금 → 연말정산간소화에서 PDF를 받으세요.",bundle.length ? "done" : "maybe"));
+      ["홈택스 → 장려금·연말정산·기부금 → 연말정산간소화에서 PDF를 받으세요.",bundleHint(book.year,today)].filter(Boolean).join(" ") + (bundleHint(book.year,today) ? "." : ""),bundle.length ? "done" : "maybe"));
   }
   return visible(book,list);
 }
