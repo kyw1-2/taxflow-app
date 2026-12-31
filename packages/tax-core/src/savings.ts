@@ -176,7 +176,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
       amount: purchaseGain(asks, { use: "business" }),
       state: "todo",
       action: { type: "review" },
-      steps: ["홈의 '확인할 것'에서 업무용인지 개인용인지 누르세요.", "한 번 고르면 같은 가게는 다음부터 자동으로 들어가요."],
+      steps: ["홈의 '남은 질문'에서 업무용인지 개인용인지 누르세요.", "한 번 고르면 같은 가게는 다음부터 자동으로 들어가요."],
       basis: [basis(INCOME, "제27조"), basis(VAT, "제38조")],
     });
   }
