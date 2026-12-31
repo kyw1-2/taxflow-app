@@ -295,7 +295,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     } catch (error) {
       if (!results.length) throw error;
       results.push({ docId: null, name: "남은 파일", status: "failed",
-        message: (error as FastifyError).code === "FST_FILES_LIMIT" ? "한 번에 50개까지 올릴 수 있어요." : "나머지 파일을 받지 못했어요." });
+        message: (error as FastifyError).code === "FST_FILES_LIMIT" ? "한 번에 50개까지 올릴 수 있어요." : "나머지 파일을 받지 못했어요. 빠진 파일만 다시 올려 주세요." });
     } finally { uploading.delete(action); }
     if (results.length === 0) throw new UserError("올린 파일이 없어요.");
     return { results, state: view(await loadWorkspace(visitor, action)) };
@@ -721,7 +721,7 @@ export async function buildServer(): Promise<FastifyInstance> {
         data = await part.toBuffer();
         if (part.file.truncated || data.length > limit) throw new UserError(`백업 파일은 ${limit / 1024 / 1024}MB까지 넣을 수 있어요.`,413);
       }
-      if (!data || request.raw.complete === false || request.raw.aborted) throw new UserError("백업 파일을 끝까지 받지 못했어요.");
+      if (!data || request.raw.complete === false || request.raw.aborted) throw new UserError("백업 파일을 끝까지 받지 못했어요. 다시 골라 주세요.");
       const found = await readBackup(data, limit);
       return await undoable(request, reply, async (workspace) => {
         await found.save(visitor);

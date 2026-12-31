@@ -608,7 +608,7 @@ export function ingestExtraction(book: Book, found: Extraction, docId: string, t
 
   let draft: Draft;
   if (found.pay) {
-    if (found.pay.gross <= 0) return failed(found, "급여 합계를 읽지 못했어요.");
+    if (found.pay.gross <= 0) return failed(found, "급여 합계를 읽지 못했어요. 합계가 보이게 다시 올려 주세요.");
     draft = {
       date: found.date ?? today,
       merchant: "직원 급여",
@@ -627,7 +627,7 @@ export function ingestExtraction(book: Book, found: Extraction, docId: string, t
     return done("임대차계약서를 보관했어요. 월세 세금계산서나 이체 내역을 올리면 비용에 들어가요.");
   }
   if (found.type === "donation_receipt") {
-    if (amount <= 0) return failed(found, "기부 금액을 읽지 못했어요.");
+    if (amount <= 0) return failed(found, "기부 금액을 읽지 못했어요. 금액이 보이게 다시 올려 주세요.");
     const entry: Entry = {
       ...toEntry(book, { ...found, date: found.date ?? today, direction: "purchase", evidence: "etc", supply: amount, vat: 0, total: amount, vatMissing: undefined, hint: "" }, docId),
       account: "donation", use: "business", reason: "기부금 영수증",

@@ -357,7 +357,7 @@ export async function ingestUpload(visitor: string | null, file: UploadFile, mod
         if (row) results.push(row);
         else results.push(failed(inner, "거래 내역을 확인할 수 없어 넣지 않았어요."));
       } catch (error) {
-        results.push(failed(inner, error instanceof ArchiveError || error instanceof CapacityError ? error.message : "파일을 읽지 못했어요."));
+        results.push(failed(inner, error instanceof ArchiveError || error instanceof CapacityError ? error.message : "파일을 읽지 못했어요. 파일이 열리는지 확인한 뒤 다시 올려 주세요."));
       }
     }
   } catch (error) {

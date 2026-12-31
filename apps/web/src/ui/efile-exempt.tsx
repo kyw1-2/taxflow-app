@@ -62,7 +62,7 @@ export function ExemptFilePanel() {
         }
         const data = await response.json().catch(() => null) as (Partial<View> & { message?: string }) | null;
         const left = data?.missing?.map(item => item.label).join(", ");
-        setProblem(data?.block ?? (left ? `확인해 주세요: ${left}` : data?.message ?? "처리하지 못했어요."));
+        setProblem(data?.block ?? (left ? `확인해 주세요: ${left}` : data?.message ?? "처리하지 못했어요. 잠시 뒤 다시 해 주세요."));
         return false;
       };
       // 둘 다 만들어졌을 때만 받는다. 한 파일만 내고 끝난 줄 알지 않게 한다.

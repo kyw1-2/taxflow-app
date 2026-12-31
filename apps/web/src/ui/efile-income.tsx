@@ -27,7 +27,7 @@ const STEP: Record<Step, string> = {
   late: "15분 동안 화면을 찾지 못해 멈췄어요. 다시 올리거나 파일을 받아 직접 올릴 수 있어요.",
 };
 const BY_HAND = "받은 파일은 홈택스 → 세금신고 → 종합소득세 신고 → 일반 신고 펼치기 → 파일 변환신고에 올리세요.";
-const messageOf = (error: unknown) => error instanceof Error ? error.message : "처리하지 못했어요.";
+const messageOf = (error: unknown) => error instanceof Error ? error.message : "처리하지 못했어요. 잠시 뒤 다시 해 주세요.";
 const SAVED = "저장됨 · 바꿀 때만 적기";
 
 function IdNo({ name, label, saved }: { name: string; label: string; saved: boolean }) {

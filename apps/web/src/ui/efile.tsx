@@ -22,7 +22,7 @@ const STEP: Record<View["step"], string> = {
   late: "15분 동안 화면을 찾지 못해 멈췄어요. 다시 올리거나 파일을 받아 직접 올릴 수 있어요.",
 };
 const BY_HAND = "받은 파일을 홈택스 → 부가가치세 신고 → 파일변환신고에 올리세요.";
-const messageOf = (error: unknown) => error instanceof Error ? error.message : "처리하지 못했어요.";
+const messageOf = (error: unknown) => error instanceof Error ? error.message : "처리하지 못했어요. 잠시 뒤 다시 해 주세요.";
 
 function NextStep({ block }: { block: string }) {
   if (/설정의 세입자/.test(block)) return <Link className="button weak" to="/settings#tenants">세입자 적기</Link>;

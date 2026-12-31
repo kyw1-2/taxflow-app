@@ -267,7 +267,7 @@ export function reconcileMoney(lines: string[]): Money {
     vat: 0,
     total: largest,
     vatMissing: true,
-    check: largest > 0 ? "합계 줄을 못 찾아 가장 큰 금액을 넣었어요." : "금액을 읽지 못했어요.",
+    check: largest > 0 ? "합계 줄을 못 찾아 가장 큰 금액을 넣었어요." : "금액을 읽지 못했어요. 원본을 보고 적어 주세요.",
   };
 }
 
@@ -404,7 +404,7 @@ function extractInvoice(lines: string[], base: Extraction): Extraction {
     vat,
     total,
     vatMissing: missing || undefined,
-    check: total > 0 ? check : "금액을 읽지 못했어요.",
+    check: total > 0 ? check : "금액을 읽지 못했어요. 원본을 보고 적어 주세요.",
     approvalNo: compact(text).match(/승인번호:?(\d{8}-?[\da-zA-Z]{8}-?[\da-zA-Z]{8})/)?.[1],
     hint: item.replace(/[\d,]+/g, " ").trim(),
     merchant: names[0] ?? base.merchant,
@@ -781,7 +781,7 @@ export function extractDocument(pages: string[][]): Extraction {
   const years = attributionYears(packed);
   const taxYear = years.size === 1 ? [...years][0] : undefined;
   const money: Money =
-    lines.length > 0 ? reconcileMoney(lines) : { supply: 0, vat: 0, total: 0, check: "글자를 찾지 못했어요." };
+    lines.length > 0 ? reconcileMoney(lines) : { supply: 0, vat: 0, total: 0, check: "글자를 찾지 못했어요. 더 밝고 또렷하게 찍어 주세요." };
   if (!money.total && /(?:\$|€|£)\s?\d|\d\s?(?:USD|EUR|JPY)|(?:USD|EUR|JPY)\s?\d/i.test(text)) money.check = FOREIGN_RECEIPT;
   const personalCash = /소득공제/.test(packed) && !/지출증빙/.test(packed);
   const evidence: Evidence =
