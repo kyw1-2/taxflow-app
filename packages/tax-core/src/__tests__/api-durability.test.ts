@@ -122,3 +122,17 @@ it("신고 파일 만드는 중 장부가 바뀌면 예전 파일을 완료로 �
     expect((await post("efile",{send:false})).statusCode).toBe(409);
   } finally { build.mockRestore(); }
 });
+
+it("홈택스에서 자동으로 받은 거래도 이전 신고 파일 선택을 중단한다", async () => {
+  await post("mode",{mode:"business"});
+  const receive = vi.spyOn(await import("../../../../services/api/src/hometax"),"receive")
+    .mockImplementationOnce(async function* () {
+      yield {id:"fixture",name:"sample.csv",buffer:Buffer.from(csv(666666)),source:"hometax" as const};
+    });
+  const cancel = vi.spyOn(await import("../../../../services/api/src/hometax-bridge"),"cancelPendingEfile");
+  try {
+    const reply = await post("hometax/receive");
+    expect(reply.json().results[0].status).toBe("done");
+    expect(cancel).toHaveBeenCalledOnce();
+  } finally { receive.mockRestore(); cancel.mockRestore(); }
+});

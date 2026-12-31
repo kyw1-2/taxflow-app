@@ -184,7 +184,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   const actionFor = (visitor: string | null): UndoAction => {
     const id = randomUUID();
     return { id, saved() {
-      if (!SHARED && uploading.has(this)) cancelPendingEfile();
+      if (!SHARED) cancelPendingEfile();
       clearTimeout(undoing.get(visitor));
       undoing.set(visitor,setTimeout(() => {
         undoing.delete(visitor);
@@ -218,7 +218,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       refreshTables(workspace);
       return view(workspace);
     }, action, () => {
-      if (!SHARED) cancelPendingEfile();
+      if (!SHARED && !action) cancelPendingEfile();
       if (!replaced) return;
       for (const [pending, owner] of uploading) if (owner === visitor) pending.cancelled = true;
     });
