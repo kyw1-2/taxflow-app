@@ -139,7 +139,7 @@ export function buildQuestions(book: Book): Question[] {
 }
 
 const METRO = /서울|인천|경기/;
-const TRADE = /도매|소매|의료/;
+const TRADE = /도매|소매|의료|의원|병원|치과|한의|약국/;
 
 /** 중소기업특별세액감면 감면율: 소기업 도소매 10%, 그 외 수도권 20%, 비수도권 30% (제7조 제1항 제2호) */
 export function smallBusinessRate(bizType: string, address: string): number | null {
@@ -532,7 +532,7 @@ function reductions(book: Book, { ownTax: tax, finalTax, revenue }: ReturnType<t
       });
     }
   }
-  const rate = smallBusinessRate(profile.bizType, profile.address);
+  const rate = smallBusinessRate(profile.bizType + profile.bizItem, profile.address);
   if (rate && smallBusinessFits(profile)) {
     found.push({
       id: "small-business",

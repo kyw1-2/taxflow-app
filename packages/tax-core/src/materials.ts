@@ -74,8 +74,8 @@ const EATS_HOW = ["배달의민족: 셀프서비스 → 부가세신고내역", 
 const MALLS_HOW = ["스마트스토어: 정산관리 → 부가세신고 내역", "쿠팡: 정산 → 부가세 신고내역", "11번가: 정산관리 → 부가세신고내역", "G마켓·옥션: 정산 관리 → 부가가치세 신고내역"];
 function salesApps(book: Book): Pick<Material, "title" | "how"> | null {
   const work = `${book.profile.bizType}/${book.profile.bizItem}`;
-  const eats = /음식|식당|한식|중식|일식|분식|치킨|피자|커피|카페|제과/.test(work);
-  const shop = /전자상거래|통신판매|온라인|쇼핑몰|525101/.test(`${work}/${book.profile.industryCode}`);
+  const eats = /음식|식당|한식|중식|일식|분식|치킨|피자|커피|카페|제과/.test(work.replace(/숙박\s*및\s*음식점업|(스터디|키즈|만화|애견)\s*카페/g, ""));
+  const shop = /전자상거래|통신판매|온라인|인터넷|쇼핑몰|스마트\s*스토어|오픈마켓|525101/.test(`${work}/${book.profile.industryCode}`);
   if (!eats && !shop) return null;
   return { title: eats && shop ? "배달앱·온라인몰 매출" : eats ? "배달앱 매출" : "온라인몰 매출", how: [...(eats ? EATS_HOW : []), ...(shop ? MALLS_HOW : [])].join("\n") };
 }
