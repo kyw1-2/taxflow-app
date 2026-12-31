@@ -24,3 +24,51 @@ export const smallBusinessFits = (profile: Pick<Profile, "bizType" | "bizItem">)
   const text = activity(profile);
   return SMALL.test(text) || !(NOT_SMALL.test(text) || lesson(text));
 };
+
+export type ReliefKind = "startup" | "small";
+export interface ReliefOffer { kind: ReliefKind; rate: number; young: boolean; /** 매출이 작아 나이와 상관없이 받는다 (제6조⑥) */ tiny: boolean; /** 주소로 지역을 확실히 가렸는지 */ sure: boolean }
+
+/** 수도권정비계획법 시행령 별표 1의 과밀억제권역. 인천·남양주·시흥은 동에 따라 갈려 과밀로 보고 확인을 권한다. */
+const CROWDED = /서울|의정부|구리시|하남시|고양시|수원시|성남시|안양시|부천시|광명시|과천시|의왕시|군포시/;
+const PARTLY = /인천|남양주|시흥/;
+const METRO = /서울|인천|경기/;
+/** 수도권의 인구감소지역. 2026년에 창업하면 지방과 같은 비율이다. */
+const SHRINKING = /강화군|옹진군|가평군|연천군/;
+export function regionOf(address: string): { region: "crowded" | "metro" | "local"; sure: boolean } {
+  if (SHRINKING.test(address)) return { region: "metro", sure: true };
+  if (PARTLY.test(address)) return { region: "crowded", sure: false };
+  if (CROWDED.test(address)) return { region: "crowded", sure: true };
+  return { region: METRO.test(address) ? "metro" : "local", sure: address !== "" };
+}
+
+/** 창업한 날의 만 나이. 병역 기간은 등록증에 없어 빼지 못한다. */
+function ageAt(birth: string, day: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}/.test(birth) || !/^\d{4}-\d{2}-\d{2}/.test(day)) return null;
+  return Number(day.slice(0, 4)) - Number(birth.slice(0, 4)) - (day.slice(5) < birth.slice(5) ? 1 : 0);
+}
+
+/** 창업중소기업 세액감면 (조특법 제6조①·⑥). 창업한 해부터 다섯 해, 2027년까지 창업한 사업자. */
+export function startupOffer(profile: Profile, year: number, revenue: number): ReliefOffer | null {
+  const { openDate, address } = profile, opened = Number(openDate.slice(0, 4)) || 0;
+  if (!opened || opened > year || year - opened > 4 || opened > 2027 || !startupFits(profile)) return null;
+  const age = ageAt(profile.birth, openDate), young = age !== null && age >= 15 && age <= 34;
+  // 한 해로 환산한 수입이 1억400만원(2024년까지 8천만원) 이하면 나이와 상관없이 청년과 같은 비율이다.
+  const months = opened === year ? 13 - Number(openDate.slice(5, 7)) : 12;
+  const tiny = !young && revenue > 0 && revenue * 12 <= (year >= 2025 ? 104_000_000 : 80_000_000) * months;
+  const { region, sure } = regionOf(address), high = young || tiny;
+  const shrinking = SHRINKING.test(address);
+  const rate = region === "crowded" ? (high ? 0.5 : 0)
+    : region === "local" || opened <= 2025 || shrinking ? (high ? 1 : 0.5) : high ? 0.75 : 0.25;
+  return rate ? { kind: "startup", rate, young, tiny, sure } : null;
+}
+
+const TRADE = /도매|소매|통신판매|전자상거래|의료|의원|병원|치과|한의|약국/;
+/** 중소기업 특별세액감면의 소기업 비율 (조특법 제7조①2). 2028년에 끝나는 과세연도까지. */
+export function smallOffer(profile: Profile, year: number): ReliefOffer | null {
+  if (!profile.bizType || !profile.address || year > 2028 || !smallBusinessFits(profile)) return null;
+  const rate = TRADE.test(activity(profile)) ? 0.1 : METRO.test(profile.address) ? 0.2 : 0.3;
+  return { kind: "small", rate, young: false, tiny: false, sure: true };
+}
+export const reliefOffer = (profile: Profile, kind: ReliefKind, year: number, revenue: number) =>
+  kind === "startup" ? startupOffer(profile, year, revenue) : smallOffer(profile, year);
+export const RELIEF_LABEL: Record<ReliefKind, string> = { startup: "창업중소기업 세액감면", small: "중소기업 특별세액감면" };

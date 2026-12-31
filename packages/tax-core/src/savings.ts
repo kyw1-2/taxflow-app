@@ -1,4 +1,4 @@
-import { smallBusinessFits, startupFits } from "./relief";
+import { type ReliefKind, smallOffer, startupOffer } from "./relief";
 import { letsProperty } from "./rent";
 import { bookkeepingDuty } from "./bookkeeping";
 import { simpleVat, industries, needsConsumerAnswer, sector } from "./annual";
@@ -136,16 +136,6 @@ export function buildQuestions(book: Book): Question[] {
     });
   }
   return questions;
-}
-
-const METRO = /서울|인천|경기/;
-const TRADE = /도매|소매|의료|의원|병원|치과|한의|약국/;
-
-/** 중소기업특별세액감면 감면율: 소기업 도소매 10%, 그 외 수도권 20%, 비수도권 30% (제7조 제1항 제2호) */
-export function smallBusinessRate(bizType: string, address: string): number | null {
-  if (!bizType || !address) return null;
-  if (TRADE.test(bizType)) return 0.1;
-  return METRO.test(address) ? 0.2 : 0.3;
 }
 
 const wait = (days: number) => (days < 0 ? "지난 기한" : days === 0 ? "오늘까지" : `${days}일 남음`);
@@ -503,49 +493,37 @@ export function buildSavings(book: Book, today: string): Saving[] {
     .sort((a, b) => order[a.state] - order[b.state] || Number(b.id === "pay-report") - Number(a.id === "pay-report") || (b.amount ?? 1) - (a.amount ?? 1));
 }
 
-/** 창업감면과 중소기업특별감면은 같이 못 받으므로 더 큰 하나만 권한다 (조특법 제127조). */
-function reductions(book: Book, { ownTax: tax, finalTax, revenue }: ReturnType<typeof calculateIncome>, year: number): Saving[] {
-  const { profile } = book;
-  if (!profile.openDate && !profile.bizType) return [];
-  const found: Saving[] = [];
-  const openYear = Number(profile.openDate.slice(0, 4)) || 0;
-  const birthYear = Number(profile.birth.slice(0, 4)) || 0;
-  const age = openYear && birthYear ? openYear - birthYear : null;
-  const metro = METRO.test(profile.address);
-  if (openYear && openYear <= year && year - openYear <= 4 && openYear <= 2027 && startupFits(profile)) {
-    const young = age !== null && age >= 15 && age <= 34;
-    // 과밀억제권역 경계는 주소만으로 확정할 수 없어 가장 낮은 비율로 잡는다.
-    // 제6조⑥: 한 해로 환산한 수입이 1억400만원(2024년까지 8천만원) 이하면 나이와 상관없이 청년과 같은 비율이다.
-    const months = openYear === year ? 13 - Number(profile.openDate.slice(5, 7)) : 12;
-    const small = !young && revenue > 0 && revenue * 12 <= (year >= 2025 ? 104_000_000 : 80_000_000) * months;
-    const rate = young || small ? (metro ? 0.5 : 1) : metro ? 0 : 0.5;
-    if (rate > 0) {
-      found.push({
-        id: "startup",
-        title: young ? "청년 창업 감면 받기" : "창업 감면 받기",
-        why: `${small ? `한 해 매출이 ${year >= 2025 ? "1억400만원" : "8천만원"} 이하라 나이와 상관없어요. ` : ""}창업하고 5년 동안 소득세의 ${rate * 100}%${metro ? " 이상" : ""}를 깎아 주는 제도예요. 조건이 맞으면 가장 커요.`,
-        amount: Math.min(finalTax, Math.floor(tax * rate)),
-        state: "check",
-        action: { type: "guide" },
-        steps: ["음식점·제조·정보통신·미용·통신판매업 등 대상 업종이어야 해요. 카페·주점·일반 소매·임대업은 안 돼요.", "가게를 그대로 넘겨받았거나 같은 업종을 다시 시작한 경우는 안 돼요.", "신고할 때 '세액감면신청서'를 같이 내세요."],
-        basis: [basis(SPECIAL, "제6조"), basis(`${SPECIAL} 시행령`, "제5조")],
-      });
-    }
-  }
-  const rate = smallBusinessRate(profile.bizType + profile.bizItem, profile.address);
-  if (rate && smallBusinessFits(profile)) {
-    found.push({
+/** 창업감면과 중소기업특별감면은 같이 못 받으므로 더 큰 하나만 권한다 (조특법 제127조⑤). 고르면 신고서에 들어간다. */
+function reductions(book: Book, income: ReturnType<typeof calculateIncome>, year: number): Saving[] {
+  const { profile, answers } = book;
+  const cost = (relief: ReliefKind | null) => { const r = calculateIncome({ ...book, answers: { ...answers, relief } }, year); return r.finalTax + r.ruralTax; };
+  const without = answers.relief ? cost(null) : income.finalTax + income.ruralTax;
+  return [startupOffer(profile, year, income.revenue), smallOffer(profile, year)].flatMap((offer): Saving[] => {
+    if (!offer || (answers.relief && answers.relief !== offer.kind)) return [];
+    const applied = answers.relief === offer.kind, percent = offer.rate * 100;
+    const amount = without - cost(offer.kind);
+    if (offer.kind === "startup") return [{
+      id: "startup",
+      title: applied ? `창업 감면 ${percent}%` : offer.young ? "청년 창업 감면 받기" : "창업 감면 받기",
+      why: `${offer.tiny ? `한 해 매출이 ${year >= 2025 ? "1억400만원" : "8천만원"} 이하라 나이와 상관없어요. ` : ""}창업하고 5년 동안 소득세의 ${percent}%${offer.sure ? "" : " 이상"}를 깎아 주는 제도예요.`,
+      amount,
+      state: applied ? "done" : "check",
+      action: { type: "answer", key: "relief:startup" },
+      steps: ["음식점·제조·정보통신·미용·통신판매업 등 대상 업종이어야 해요. 카페·주점·일반 소매·임대업은 안 돼요.", "가게를 그대로 넘겨받았거나 같은 업종을 다시 시작한 경우는 안 돼요.",
+        ...(offer.young || offer.tiny ? [] : ["만 34세 이하에 창업했다면 더 받아요. 군 복무 기간은 나이에서 빼 줘요."]), "신고할 때 '세액감면신청서'를 같이 내세요."],
+      basis: [basis(SPECIAL, "제6조"), basis(`${SPECIAL} 시행령`, "제5조")],
+    }];
+    return [{
       id: "small-business",
-      title: `중소기업 특별세액감면 ${rate * 100}%`,
-      why: `${profile.bizType.split(/[,\s]/)[0]} · ${metro ? "수도권" : "비수도권"} 소기업 기준이에요. 대상 업종이면 매년 받을 수 있어요.`,
-      amount: Math.min(finalTax, Math.floor(tax * rate)),
-      state: "check",
-      action: { type: "guide" },
+      title: `중소기업 특별세액감면 ${percent}%`,
+      why: `${profile.bizType.split(/[,\s]/)[0]} · ${/서울|인천|경기/.test(profile.address) ? "수도권" : "비수도권"} 소기업 기준이에요. 대상 업종이면 매년 받을 수 있어요.`,
+      amount,
+      state: applied ? "done" : "check",
+      action: { type: "answer", key: "relief:small" },
       steps: ["업종 목록에 내 업종이 있는지 확인하세요. 도소매·제조·건설·소프트웨어는 들어 있고, 음식점·카페·미용실·임대업은 없어요.", "신고할 때 '세액감면신청서'를 같이 내세요."],
       basis: [basis(SPECIAL, "제7조")],
-    });
-  }
-  return found.sort((a, b) => (b.amount ?? 0) - (a.amount ?? 0)).slice(0, 1);
+    }];
+  }).sort((a, b) => (b.amount ?? 0) - (a.amount ?? 0)).slice(0, 1);
 }
 
 interface Gap {

@@ -7,6 +7,7 @@ import { isIncluded, PAID_INVOICE } from "./sales";
 import { giftAdjustment, giftIncome } from "./gift";
 import { depositInterest, letsProperty } from "./rent";
 import { bookkeepingDuty } from "./bookkeeping";
+import { type ReliefKind, reliefOffer } from "./relief";
 import { parseDate } from "./parse";
 import {
   BASIC_DEDUCTION,
@@ -370,6 +371,8 @@ export interface IncomeReturn {
   tax: number;
   /** 산출세액 중 사업소득의 몫. 창업·중소기업 감면과 기장세액공제는 여기에만 된다 */
   ownTax: number;
+  /** 세액감면. 고르지 않았거나 대상이 아니면 0원 */
+  relief: { kind: ReliefKind; rate: number; amount: number } | null;
   credits: { wage: number; work: number; child: number; birth: number; marriage: number; political: number; hometown: number; pensionAccount: number; pensionRate: number; standard: number; efile: number; care: number; rent: number; careBase: number; rentBase: number; total: number };
   finalTax: number;
   /** 농어촌특별세. 조특법 제122조의3 공제액의 20% */
@@ -544,14 +547,23 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   const tax = incomeTaxOn(base);
 
   const pensionRate = income <= 45_000_000 ? 0.15 : 0.12;
-  let left = tax;
+  // 근로소득세액공제는 산출세액 중 근로소득의 몫으로 셈한다 (소득세법 제59조①).
+  const wageShare = wageIncome ? Number(BigInt(tax) * BigInt(wageIncome) / BigInt(income)) : 0;
+  // 세액감면이 세액공제보다 먼저다 (소득세법 제60조①). 전액 감면이 아니면 최저한세 아래로 못 내린다 (조특법 제132조②4).
+  const minimumRoom = Math.max(0, tax - minimumTax(incomeTaxOn(beforeUmbrella), share));
+  const offer = answers.relief ? reliefOffer(book.profile, answers.relief, year, revenue) : null;
+  const wanted = offer ? Math.min(Math.floor((tax - wageShare) * Math.round(offer.rate * 100) / 100), offer.kind === "small" ? 100_000_000 : Infinity) : 0;
+  const reliefAmount = offer && offer.rate < 1 ? Math.min(wanted, minimumRoom) : wanted;
+  const relief = offer ? { kind: offer.kind, rate: offer.rate, amount: reliefAmount } : null;
+  if (answers.relief && !offer) review.push("고른 세액감면은 지금 업종·개업일·주소로는 대상이 아니라 넣지 않았어요.");
+  if (offer && !offer.sure) review.push("창업 감면 비율은 동네에 따라 달라요. 과밀억제권역으로 보고 낮은 비율로 셈했으니, 아니라면 더 받을 수 있어요.");
+  if (reliefAmount < wanted) review.push(`세액감면 ${wanted.toLocaleString("ko-KR")}원 중 ${reliefAmount.toLocaleString("ko-KR")}원만 넣었어요. 감면을 받아도 원래 세금의 35%(3천만원이 넘는 부분은 45%)는 내야 해요.`);
+  let left = tax - reliefAmount;
   const take = (amount: number) => {
     const used = Math.max(0, Math.min(left, Math.floor(amount)));
     left -= used;
     return used;
   };
-  // 근로소득세액공제는 산출세액 중 근로소득의 몫으로 셈한다 (소득세법 제59조①).
-  const wageShare = wageIncome ? Number(BigInt(tax) * BigInt(wageIncome) / BigInt(income)) : 0;
   const wage = wageShare ? take(wageCredit(wageShare, gross)) : 0;
   const child = take(childCredit(Math.min(answers.children ?? 0, people - 1), year));
   // 출산·입양(소득세법 제59조의2③)과 혼인(조특법 제92조)은 종합소득이 있으면 사업자도 받는다.
@@ -565,12 +577,12 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   const political = take(gifted.political * 100 / 110);
   const hometown = take(gifted.hometown * 100 / 110);
   // 조특법 제122조의3과 전자신고 공제(제104조의8)는 최저한세 아래로 못 내린다. 넘으면 조문이 앞선 전자신고부터 빠진다.
-  const minimumRoom = Math.max(0, tax - minimumTax(incomeTaxOn(beforeUmbrella), share));
+  const limitedRoom = minimumRoom - (offer && offer.rate < 1 ? reliefAmount : 0);
   const filing = answers.selfFiling === false ? 0 : incomeFilingCredit(year);
   const pensionWanted = Math.floor(pensionCreditBase(answers.pensionSavings ?? 0, answers.retirementPension ?? 0) * Math.round(pensionRate * 100) / 100);
   const living = livingCredit(answers, income, businessIncome + ownCarried, people - 1, year);
   const finish = (takeCare: boolean, takeRent: boolean) => {
-    let rest = left, room = minimumRoom;
+    let rest = left, room = limitedRoom;
     const use = (value: number, limited = false) => {
       const used = Math.max(0, Math.min(rest, limited ? room : rest, value));
       rest -= used;
@@ -598,7 +610,7 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
     : gross ? "월세·의료비·교육비는 받지 않는 편이 나아요." : "성실사업자 표준세액공제 12만원을 적용했어요.");
   const credits = { wage, work, child, birth, marriage, political, hometown, pensionAccount, pensionRate, standard, efile, care, rent, careBase: living.careBase, rentBase: living.rentBase,
     total: wage + work + child + birth + marriage + political + hometown + pensionAccount + standard + efile + care + rent };
-  const finalTax = tax - credits.total;
+  const finalTax = tax - reliefAmount - credits.total;
   if (yellowUmbrella < umbrellaPaid && finalTax > 0) review.push(umbrellaNote(umbrellaPaid, yellowUmbrella));
   const pensionLeft = pensionNote((answers.pensionSavings ?? 0) + (answers.retirementPension ?? 0), pensionAccount, pensionRate);
   if (pensionLeft) review.push(pensionLeft);
@@ -625,6 +637,7 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
     minus,
     tax,
     ownTax: tax - wageShare,
+    relief,
     credits,
     finalTax,
     ruralTax,

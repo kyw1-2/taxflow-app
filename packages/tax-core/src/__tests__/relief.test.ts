@@ -1,0 +1,86 @@
+import { expect, it } from "vitest";
+import { type Book, buildSavings, businessForms, calculateIncome, createBook } from "../index";
+import { regionOf, smallOffer, startupOffer } from "../relief";
+
+function shop(patch: Partial<Book["profile"]> = {}, sales = 200_000_000): Book {
+  const book = createBook("2026-12-31");
+  Object.assign(book.profile, { taxpayer: "general", bizType: "음식점업", bizItem: "한식", openDate: "2024-03-02", birth: "1970-01-01", address: "대전광역시 유성구 예시로 12", ...patch });
+  for (const [id, direction, supply] of [["s", "sale", sales], ["p", "purchase", sales / 2]] as const)
+    book.entries.push({ id, docIds: [], date: "2026-08-01", merchant: "합성", direction, evidence: "tax_invoice", account: direction === "sale" ? "sales" : "goods", use: "business", reason: "", supply, vat: supply / 10, total: supply * 1.1 });
+  return book;
+}
+const young = { birth: "1995-05-05" };
+const taxOf = (book: Book, relief?: "startup" | "small") => { book.answers.relief = relief ?? null; return calculateIncome(book, 2026); };
+
+it("과밀억제권역은 별표 1을 따른다", () => {
+  for (const at of ["서울특별시 마포구", "경기도 수원시 팔달구", "경기 성남시 분당구"]) expect(regionOf(at)).toEqual({ region: "crowded", sure: true });
+  for (const at of ["인천광역시 연수구", "경기도 남양주시", "경기 시흥시"]) expect(regionOf(at)).toEqual({ region: "crowded", sure: false });
+  for (const at of ["경기도 화성시", "경기도 용인시 수지구", "경기 김포시", "인천광역시 강화군"]) expect(regionOf(at).region).toBe("metro");
+  expect(regionOf("부산광역시 해운대구").region).toBe("local");
+});
+
+it("창업감면 비율은 창업한 해, 지역, 나이로 갈린다 (조특법 제6조①1)", () => {
+  const rate = (openDate: string, address: string, birth = "1970-01-01", revenue = 200_000_000) => startupOffer({ ...shop().profile, openDate, address, birth }, 2026, revenue)?.rate ?? 0;
+  const [seoul, hwaseong, gapyeong, busan] = ["서울특별시 중구", "경기도 화성시", "경기도 가평군", "부산광역시 중구"] as const;
+  const row = (open: string, birth?: string, revenue?: number) => [seoul, hwaseong, gapyeong, busan].map(at => rate(open, at, birth, revenue));
+  expect(row("2025-12-31", "1995-05-05")).toEqual([0.5, 1, 1, 1]);
+  expect(row("2025-12-31")).toEqual([0, 0.5, 0.5, 0.5]);
+  expect(row("2026-01-01", "1995-05-05")).toEqual([0.5, 0.75, 1, 1]);
+  expect(row("2026-01-01")).toEqual([0, 0.25, 0.5, 0.5]);
+  // 제6조⑥: 한 해로 환산해 1억400만원 이하면 청년과 같다.
+  expect(row("2025-03-01", undefined, 104_000_000)).toEqual([0.5, 1, 1, 1]);
+  expect(row("2026-07-01", undefined, 52_000_000)).toEqual([0.5, 0.75, 1, 1]);
+  expect(row("2026-07-01", undefined, 52_000_001)).toEqual([0, 0.25, 0.5, 0.5]);
+  expect(row("2021-12-31", "1995-05-05")).toEqual([0, 0, 0, 0]);
+  // 창업일에 만 34세까지다.
+  expect(rate("2024-03-02", seoul, "1989-03-03")).toBe(0.5);
+  expect(rate("2024-03-02", seoul, "1989-03-02")).toBe(0);
+});
+
+it("감면을 세액공제보다 먼저 빼고 최저한세를 지킨다", () => {
+  const plain = taxOf(shop()), half = taxOf(shop(), "startup");
+  expect(half.relief).toEqual({ kind: "startup", rate: 0.5, amount: Math.floor(plain.tax / 2) });
+  expect(half.finalTax).toBe(plain.finalTax - half.relief!.amount);
+  const all = taxOf(shop(young), "startup");
+  expect(all.relief!.amount).toBe(all.tax);
+  expect([all.finalTax, all.credits.total]).toEqual([0, 0]);
+  // 75% 감면은 최저한세(3천만원까지 35%)에 걸려 65%까지만 준다.
+  const capped = taxOf(shop({ ...young, openDate: "2026-01-02", address: "경기도 화성시" }), "startup");
+  expect(capped.tax).toBeLessThan(30_000_000);
+  expect(capped.tax - capped.relief!.amount).toBe(Math.ceil(capped.tax * 0.35));
+  expect(capped.review.join()).toContain("35%");
+  expect(capped.credits.efile).toBe(0);
+});
+
+it("월급이 있으면 사업소득 몫의 세금만 감면한다", () => {
+  const book = shop(young);
+  Object.assign(book.answers, { wageGross: 50_000_000, wageTax: 1_000_000 });
+  const plain = taxOf(book), cut = taxOf(book, "startup");
+  expect(cut.relief!.amount).toBe(plain.ownTax);
+  expect(cut.finalTax).toBeGreaterThan(0);
+  expect(cut.finalTax).toBeLessThan(plain.finalTax);
+});
+
+it("특별세액감면은 도소매·의료 10%, 수도권 20%, 지방 30%다", () => {
+  const rate = (bizType: string, bizItem: string, address = "서울특별시 중구") => smallOffer({ ...shop().profile, bizType, bizItem, address }, 2026)?.rate;
+  expect([rate("소매업", "의류"), rate("보건업", "치과의원"), rate("제조업", "가구"), rate("제조업", "가구", "대구광역시 중구"), rate("음식점업", "한식")]).toEqual([0.1, 0.1, 0.2, 0.3, undefined]);
+  const maker = taxOf(shop({ bizType: "제조업", bizItem: "가구", openDate: "2015-01-01" }), "small");
+  expect(maker.relief!.amount).toBe(Math.floor(maker.tax * 0.3));
+});
+
+it("고른 감면은 신고서와 절세 화면에 들어가고, 대상이 아니게 되면 빠진다", () => {
+  const book = shop();
+  const offer = buildSavings(book, "2026-12-31").find(s => s.id === "startup")!;
+  const before = calculateIncome(book, 2026).finalTax;
+  book.answers.relief = "startup";
+  const income = calculateIncome(book, 2026);
+  expect(before - income.finalTax).toBe(offer.amount);
+  expect(buildSavings(book, "2026-12-31").find(s => s.id === "startup")).toMatchObject({ state: "done", amount: offer.amount });
+  const form = businessForms(book).find(f => f.id === "income")!;
+  expect(form.lines.find(line => line.no === "24")).toMatchObject({ amount: income.relief!.amount });
+  expect(form.notes.join()).toContain("세액감면신청서");
+  book.profile.bizItem = "커피전문점";
+  const off = calculateIncome(book, 2026);
+  expect(off.relief).toBeNull();
+  expect(off.review.join()).toContain("대상이 아니라");
+});

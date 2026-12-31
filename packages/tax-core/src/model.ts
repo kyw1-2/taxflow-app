@@ -209,6 +209,8 @@ export interface Answers {
   wageCredits?: number | null;
   /** 지난해까지 장부로 신고한 손실 중 아직 쓰지 않은 금액 */
   carriedLoss?: number | null;
+  /** 신고서에 넣기로 한 세액감면 (조특법 제6조·제7조). 둘 중 하나만 받는다. */
+  relief?: "startup" | "small" | null;
   /** 조특법 제122조의3 성실사업자. 맞을 때만 아래 지출을 묻는다. 의료비 self는 본인·65세 이상·장애인처럼 한도가 없는 몫 */
   faithful?: boolean | null;
   rentPaid?: number | null;

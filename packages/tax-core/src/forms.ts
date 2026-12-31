@@ -1,4 +1,5 @@
 import { bookkeepingDuty } from "./bookkeeping";
+import { RELIEF_LABEL } from "./relief";
 import { childCutoff } from "./rates";
 import { ACCOUNTS } from "./accounts";
 import { annualEvidence, annualRange, exemptStatus, simpleVat } from "./annual";
@@ -415,6 +416,7 @@ export function businessForms(book: Book): FormView[] {
       { no: "21", label: "과세표준", amount: income.base },
       { no: "22", label: "세율", text: `${Math.round(income.rate * 100)}%` },
       { no: "23", label: "산출세액", amount: income.tax, strong: true },
+      { no: "24", label: income.relief ? `세액감면 · ${RELIEF_LABEL[income.relief.kind]} ${income.relief.rate * 100}%` : "세액감면", amount: income.relief?.amount ?? 0 },
       { no: "", label: "근로소득 세액공제", amount: credits.wage },
       { no: "", label: "직장에서 받은 보험·의료비·교육비·기부금·월세 공제", amount: credits.work },
       { no: "", label: "자녀 세액공제", amount: credits.child },
@@ -446,6 +448,7 @@ export function businessForms(book: Book): FormView[] {
     if (annual) {
       if (income.gifts.revenue) form.notes.push(`재고를 직접 쓰거나 남에게 준 ${won(income.gifts.revenue)}도 매출에 넣었어요. (소득세법 제25조②)`);
       form.notes.push(...income.review.map(reason => `검토 필요: ${reason}`));
+      if (income.relief?.amount) form.notes.push("세액감면은 신고할 때 '세액감면신청서'를 같이 내야 받아요. 기한 안에 장부로 신고해야 하고, 기한이 지나 신고하면 못 받아요.");
       const duty = bookkeepingDuty(book, year);
       if (duty.kind === "simple" && duty.note) form.notes.push(duty.note);
     }

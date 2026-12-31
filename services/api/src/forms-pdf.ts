@@ -529,10 +529,10 @@ async function income(book: Book, { add }: Draft): Promise<void> {
   one.ring(418, 288);
   one.ring(193, 309);
   const rows: [number, number][] = [
-    [440, r.income], [462, r.deductions.total], [484, r.base], [529, r.tax], [573, r.credits.total], [595, r.finalTax], [639, r.finalTax],
+    [440, r.income], [462, r.deductions.total], [484, r.base], [529, r.tax], [551, r.relief?.amount ?? 0], [573, r.credits.total], [595, r.finalTax], [639, r.finalTax],
     [722, r.finalTax], [744, r.prepaid], [766, r.finalTax - r.prepaid], [855, r.finalTax - r.prepaid],
   ];
-  for (const [y, value] of rows) one.money(546, y, value, { size: 9, zero: y !== 744 });
+  for (const [y, value] of rows) one.money(546, y, value, { size: 9, zero: y !== 744 && y !== 551 });
   one.text(546, 506, `${Math.round(r.rate * 100)}%`, { size: 9, align: "right" });
   if (r.ruralTax) {
     one.money(789, 484, r.credits.care + r.credits.rent, { size: 9 });
@@ -586,6 +586,12 @@ async function income(book: Book, { add }: Draft): Promise<void> {
   three.money(446, 1112, r.deductions.total, { zero: true });
 
   const four = await add(3);
+  if (r.relief?.amount) {
+    four.text(60, 131, r.relief.kind === "startup" ? "조특법 제6조(창업중소기업 등)" : "조특법 제7조(중소기업 특별세액감면)", { width: 300 });
+    four.money(581, 131, r.relief.amount);
+    four.text(591, 131, profile.bizNo);
+    four.money(581, 190, r.relief.amount);
+  }
   if (r.credits.wage) four.money(679, 395, r.credits.wage);
   if (r.credits.child) {
     four.text(309, 415, Math.min(answers.children ?? 0, r.deductions.people - 1), { align: "center" });

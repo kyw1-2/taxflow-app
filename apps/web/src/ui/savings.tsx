@@ -64,6 +64,10 @@ function ActionArea({ saving, box }: { saving: Saving; box: Box }) {
 
   if (action.key === "extra") return <button type="button" className="button" onClick={() => navigate("/settings#elder")}>해당하는 것 고르기</button>;
   if (action.key === "faithful") return <button type="button" className="button" onClick={() => navigate("/settings#faithful")}>조건 맞는지 고르기</button>;
+  if (action.key.startsWith("relief:")) {
+    const applied = saving.state === "done";
+    return <button type="button" className={applied ? "light" : "button"} onClick={() => void act("PATCH", "/api/answers", { relief: applied ? null : action.key.slice(7) }, applied ? "신고서에서 뺐어요" : "신고서에 넣었어요")}>{applied ? "신고서에서 빼기" : "신고서에 넣기"}</button>;
+  }
   if (action.key === "life") return <button type="button" className="button" onClick={() => navigate("/settings#newborn")}>해당하는 것 고르기</button>;
   if (action.key.startsWith("item:")) {
     const category = action.key.slice(5) as DeductCategory;
