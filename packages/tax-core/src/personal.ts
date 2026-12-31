@@ -694,11 +694,21 @@ const CARD_TOO: DeductCategory[] = ["usage", "medicalSelf", "medicalFamily", "gl
 export const asksPay = (item: DeductItem) => item.category === "usage" || item.category === "culture" ||
   (CARD_TOO.includes(item.category) && (item.source !== "hometax" || !!item.pay));
 
+/** 계산 한 번에만 공유한다. 사용자가 자료를 바꾸면 다음 계산에서 새로 만든다. */
+export function bundleIndex(book: PersonalBook) {
+  const categories = new Set<DeductCategory>(), payments = new Set<PayMethod | null>();
+  for (const other of book.items) {
+    if (other.source !== "hometax" || other.check || !other.date.startsWith(String(book.year))) continue;
+    if (other.category === "usage") payments.add(other.pay);
+    else categories.add(other.category);
+  }
+  return { categories, payments };
+}
+
 /** 안경·교복의 별도 공제와 간소화 카드 사용액이 겹치지 않게 한다. */
-export function countCardPayment(item: DeductItem, book: PersonalBook): boolean {
+export function countCardPayment(item: DeductItem, book: PersonalBook, index?: ReturnType<typeof bundleIndex>): boolean {
   if (!item.pay || !CARD_TOO.includes(item.category)) return false;
-  return item.category === "usage" || !book.items.some((other) => other.source === "hometax" && !other.check &&
-    other.category === "usage" && other.pay === item.pay && other.date.startsWith(String(book.year)));
+  return item.category === "usage" || !(index ?? bundleIndex(book)).payments.has(item.pay);
 }
 
 // 간소화 문화체육 합계의 기본값인 신용카드와 사용자가 고른 결제수단을 구분한다.
@@ -706,7 +716,7 @@ export const unconfirmedCulture = (item: DeductItem) => item.category === "cultu
   (!item.pay || (item.source === "hometax" && item.pay === "card" && !item.payConfirmed));
 
 /** 이 항목을 계산에 넣는지. 간소화 자료와 겹치는 영수증은 자동으로 뺀다. */
-export function itemStatus(item: DeductItem, book: PersonalBook): { ok: boolean; why: string } {
+export function itemStatus(item: DeductItem, book: PersonalBook, index?: ReturnType<typeof bundleIndex>): { ok: boolean; why: string } {
   if (item.check) return { ok: false, why: item.check };
   if (item.category === "none") return { ok: false, why: item.reason };
   if (!item.date.startsWith(String(book.year))) return { ok: false, why: `${book.year}년 지출이 아니에요.` };
@@ -714,12 +724,11 @@ export function itemStatus(item: DeductItem, book: PersonalBook): { ok: boolean;
     return { ok: false, why: "체육시설 우대는 2025년 7월 1일 지급분부터예요. 일반 카드·현금영수증으로 바꿔 주세요." };
   }
   if (item.source !== "receipt" || item.keep) return { ok: true, why: item.reason };
-  const medical = ["medicalSelf", "medicalFamily"];
-  const has = book.items.some((other) => other.source === "hometax" && !other.check && other.date.startsWith(String(book.year)) && (
-    (item.sportsCandidate && item.category === "usage" && other.category === "culture" && item.date >= SPORTS_START) ||
-    (other.category === item.category && (item.category !== "usage" || item.pay === other.pay)) ||
-    (medical.includes(item.category) && medical.includes(other.category))
-  ));
+  const { categories, payments } = index ?? bundleIndex(book);
+  const has = item.category === "usage"
+    ? payments.has(item.pay) || (item.sportsCandidate && categories.has("culture") && item.date >= SPORTS_START)
+    : categories.has(item.category) || (item.category === "medicalSelf" && categories.has("medicalFamily")) ||
+      (item.category === "medicalFamily" && categories.has("medicalSelf"));
   if (has) return { ok: false, why: "같은 항목의 간소화 자료가 있어 중복 방지를 위해 뺐어요." };
   if (item.sportsCandidate && item.category === "culture") return { ok: true, why: "직접 선택한 문화체육 사용분이에요. 지정 사업자와 시설이용분을 확인해 주세요." };
   return { ok: true, why: item.reason };
@@ -845,8 +854,9 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
 
   const sums: Partial<Record<DeductCategory, number>> = {};
   const usage: CardUsage = { card: 0, debit: 0, cash: 0, culture: 0, market: 0, transit: 0 };
+  const bundles = bundleIndex(book);
   for (const item of book.items) {
-    const status = itemStatus(item, book);
+    const status = itemStatus(item, book, bundles);
     if (!status.ok) {
       if (item.date.startsWith(String(year)) && sportsTooEarly(item)) reviewReasons.add(status.why);
       continue;
@@ -858,7 +868,7 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
       if (unconfirmedCulture(item)) reviewReasons.add("문화체육 합계의 결제수단을 확인할 수 없어 일반 신용카드로 추정했어요.");
       usage[item.pay ?? "card"] += item.amount;
     } else if (item.category === "market" || item.category === "transit" || item.category === "culture") usage[item.category] += item.amount;
-    else if (item.pay && countCardPayment(item, book)) usage[item.pay] += item.amount;
+    else if (item.pay && countCardPayment(item, book, bundles)) usage[item.pay] += item.amount;
   }
   // 카드 취소가 한 해 사용액보다 크더라도 음수 공제는 만들지 않는다.
   for (const key of Object.keys(usage) as (keyof CardUsage)[]) usage[key] = Math.max(0, usage[key]);
