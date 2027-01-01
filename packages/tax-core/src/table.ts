@@ -255,9 +255,11 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
     if (/거절|실패|한도초과/.test(status)) continue;
     // 원래 결제 줄에 취소금액이나 취소일만 덧붙이는 카드사가 있다. 결제와 취소를 두 줄로 나눠 적는다.
     const voidDate = parseDate(at(row, "voidDate"));
-    const voided = total > 0 ? Math.abs(parseWon(at(row, "voidAmount")) ?? 0) || (voidDate ? total : 0) : 0;
+    const refund = parseWon(at(row, "voidAmount"));
+    const badRefund = total > 0 && (refund === null ? !/^-?$/.test(key(at(row, "voidAmount"))) : Math.abs(refund) > total);
+    const voided = total > 0 && !badRefund ? Math.abs(refund ?? 0) || (voidDate ? total : 0) : 0;
     const cancelled = /취소|반품|환불/.test(status);
-    if (cancelled && total > 0 && !voided) {
+    if (cancelled && total > 0 && !voided && !badRefund) {
       supply = -supply;
       vat = -vat;
       total = -total;
@@ -306,6 +308,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
       registered: !isInvoice && !isCash && columns.has("deduct") ? true : undefined,
       check: unmatched ? "내 사업자번호가 보이지 않아 판 것인지 산 것인지 모르겠어요. 원본을 봐 주세요."
         : competing ? "같은 종류의 날짜·금액 열이 서로 달라요. 원본에서 거래일과 금액을 확인해 주세요."
+        : badRefund ? "취소금액을 읽지 못했거나 승인금액보다 커요. 원본에서 확인해 주세요."
         : malformed ? "금액 칸에 읽을 수 없는 값이 있어요. 원본에서 확인해 주세요."
         : total !== supply + vat || (vat !== 0 && (Math.sign(vat) !== Math.sign(total) || Math.abs(vat) > Math.abs(total) / 11 + 1))
         ? "공급가액·부가세와 합계를 원본에서 확인해 주세요."
@@ -317,7 +320,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
       debit: isDebit || undefined,
     });
     if (cancelled && !voided && total < 0 && (parseWon(at(row, amount)) ?? 1) > 0) flipped.add(result[result.length - 1]!);
-    if (voided) voids.push({ row: result[result.length - 1]!, amount: Math.min(voided, total), date: voidDate && voidDate >= date ? voidDate : date, cancelled });
+    if (voided) voids.push({ row: result[result.length - 1]!, amount: voided, date: voidDate && voidDate >= date ? voidDate : date, cancelled });
   }
   for (const { row, amount, date, cancelled } of voids) {
     const vat = amount === row.total ? row.vat : Math.round(row.vat * amount / row.total);

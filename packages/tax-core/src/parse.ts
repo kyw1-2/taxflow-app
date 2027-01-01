@@ -11,11 +11,11 @@ export function parseWon(raw: unknown): number | null {
   const text = String(raw ?? "").trim().normalize("NFKC");
   const wrapped = text.startsWith("(") && text.endsWith(")");
   const match = (wrapped ? text.slice(1, -1) : text).trim()
-    .match(/^([+−△▲-]?)\s*(?:₩|KRW)?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.0{1,2})?\s*(?:원|KRW)?$/i);
-  if (!match || (wrapped && match[1])) return null;
+    .match(/^([+−△▲-]?)\s*(?:₩|KRW)?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.0{1,2})?\s*(?:원|KRW)?([-−]?)$/i);
+  if (!match || (wrapped && (match[1] || match[3])) || (match[1] && match[3])) return null;
   const value = Number(match[2]!.replace(/,/g, ""));
   if (!Number.isSafeInteger(value)) return null;
-  return wrapped || (match[1] && match[1] !== "+") ? -value : value;
+  return wrapped || match[3] || (match[1] && match[1] !== "+") ? -value : value;
 }
 
 const pad = (value: number) => String(value).padStart(2, "0");
