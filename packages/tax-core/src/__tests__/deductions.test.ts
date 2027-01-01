@@ -141,9 +141,10 @@ describe("의제매입", () => {
   it("업종이 섞였거나 면세 매출이 있으면 넣지 않고 알린다", () => {
     const mixed = shopHalf(sell(50_000_000), rice(1_090_000));
     mixed.profile.bizType = "음식점업, 소매업";
-    expect(calculateVat(mixed)).toMatchObject({ deemed: null, inputVat: 0, review: [expect.stringContaining("의제매입")] });
+    expect(calculateVat(mixed)).toMatchObject({ deemed: null, inputVat: 0, review: [expect.stringContaining("업종이 분명하지 않아")] });
     const exempt = shopHalf(sell(50_000_000), rice(1_090_000), buy({ total: 100_000, direction: "sale", evidence: "invoice", account: "sales" }));
     expect(calculateVat(exempt).deemed).toBeNull();
+    expect(calculateVat(exempt).review.join()).toContain("89,820원까지"); // 시행규칙 제56조④의 비율
     const maker = shopHalf(sell(50_000_000), rice(1_040_000));
     Object.assign(maker.profile, { bizType: "제조업", bizItem: "김치" });
     expect(calculateVat(maker).deemed).toMatchObject({ up: 4, percent: 65, credit: 40_000 });

@@ -371,7 +371,11 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
     if (deemed) {
       review.push(`면세로 산 재료 ${deemed.amount.toLocaleString("ko-KR")}원의 의제매입세액을 넣었어요. 농산물·축산물·수산물이 아닌 것이 섞였다면 분류를 바꿔 주세요.`);
     } else if (line9.supply && exemptGoods(book, period).some(e => e.evidence === "invoice")) {
-      review.push("계산서로 산 면세 상품이 있어요. 음식이나 제품을 만드는 재료라면 의제매입세액 공제를 더 받을 수 있어요. 업종이나 면세 매출 때문에 아직 넣지 않았어요.");
+      // 시행규칙 제56조④: 겸영하면 매출 비율로 나눈다. 그대로 되판 것은 빼야 하는데 그 몫을 알 수 없어 금액만 알린다.
+      const all = exemptSales ? deemedInput(book, period, line9.supply, false) : null, free = sum(sales.filter(isExemptSale)).supply;
+      const part = all && free > 0 ? Math.floor(Math.min(all.limit, all.amount * line9.supply / (line9.supply + free)) * all.up / (100 + all.up)) : 0;
+      review.push("계산서로 산 면세 상품이 있어요. 음식이나 제품을 만드는 재료라면 의제매입세액 공제를 더 받을 수 있어요. "
+        + (part ? `매출 비율로 나누면 ${part.toLocaleString("ko-KR")}원까지예요. 그대로 되판 상품은 빼야 해서 여기에는 넣지 않았어요. 홈택스에서 직접 적어 주세요.` : "업종이 분명하지 않아 아직 넣지 않았어요."));
     }
   }
 
