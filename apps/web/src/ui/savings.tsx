@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ExternalLink } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { type DeductCategory, type Saving, DEDUCT_LABEL, isChore, lawLines, splitWords } from "@taxflow/tax-core";
+import { type CHORES, type DeductCategory, type Saving, DEDUCT_LABEL, isChore, lawLines, splitWords } from "@taxflow/tax-core";
 import { type Box, call, useBox } from "../lib/box";
-import { about, dday, won } from "../lib/format";
+import { about, won } from "../lib/format";
 import { useUpload } from "../lib/upload";
+import { Deadline, Left } from "./deadline";
 import { savingLook, Tile } from "./tile";
 import { CountButtons, MoneyForm, Sheet } from "./base";
 
@@ -129,7 +130,7 @@ export function savingHint(saving: Saving, today: string) {
   const count = action.type === "answer" && ["children", "dependents", "parents", "extra"].includes(action.key);
   return <span className="saving-hint">
     {amount ? <b>{state === "done" ? won(amount) : about(amount)}</b> : <span>{saving.hint ?? (count ? "인원을 고르면 계산돼요" : action.type === "answer" && action.key === "life" ? "해당하는 것을 고르면 계산돼요" : NEXT[action.type])}</span>}
-    {left !== null && left >= 0 && left <= 31 && <span className="badge red">{dday(left)}</span>}
+    {left !== null && left >= 0 && left <= 31 && <Left date={deadline!} today={today} />}
   </span>;
 }
 
@@ -166,6 +167,7 @@ export function SavingList({ savings, openFirst }: { savings: Saving[]; openFirs
                 <div className="saving-body">
                   <p>{saving.why}</p>
                   {saving.steps.length === 1 ? <p>{saving.steps[0]}</p> : saving.steps.length > 0 && <ol>{saving.steps.map((step) => <li key={step}>{step}</li>)}</ol>}
+                  {isChore(saving) && <Deadline date={saving.deadline!} kind={saving.id as typeof CHORES[number]} />}
                   {isChore(saving) && <button type="button" className="button" onClick={() => void act("PATCH", "/api/filed", { id: saving.id, done: true }, { undo: "마친 것으로 적었어요" })}>마쳤어요</button>}
                   <ActionArea saving={saving} box={box} />
                   {saving.basis.length > 0 && (

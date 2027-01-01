@@ -52,7 +52,9 @@ export async function home({ page, base, state, seed, api, look }) {
   const calendar = Buffer.concat(data).toString();
   assert.match(calendar, /BEGIN:VCALENDAR\r\n/);
   assert.ok(calendar.includes(`DTSTART;VALUE=DATE:${file.suggestedFilename().slice(0, 10).replaceAll("-", "")}`));
-  assert.match(calendar, /SUMMARY:부가세 신고 마감\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n$/);
+  assert.match(calendar, /SUMMARY:부가세 신고 마감\r\nBEGIN:VALARM\r\n/);
+  assert.deepEqual(calendar.match(/TRIGGER:.*(?=\r\n)/g), ["TRIGGER:-P6DT15H", "TRIGGER:-PT15H"]);
+  assert.match(calendar, /END:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n$/);
   await api("/api/mode", { mode: "personal" });
   await page.reload();
   await page.getByText("소득세 계산 내역").click();
