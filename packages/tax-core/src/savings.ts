@@ -5,7 +5,7 @@ import { bookkeepingDuty, simpleRateOffer, standardRateOffer } from "./bookkeepi
 import { simpleVat, industries, needsConsumerAnswer, sector } from "./annual";
 import { ACCOUNTS, isMeal } from "./accounts";
 import { type Answers, type Book, type Entry, filingDay } from "./model";
-import { payReport } from "./filings";
+import { payReport, withholding } from "./filings";
 import { inPeriod, inYear, learnedKey } from "./ledger";
 import { short, won } from "./parse";
 import {
@@ -143,7 +143,7 @@ export function buildQuestions(book: Book): Question[] {
 const wait = (days: number) => (days < 0 ? "지난 기한" : days === 0 ? "오늘까지" : `${days}일 남음`);
 
 /** 놓치면 가산세가 붙는 일 */
-const FINED = new Set(["pay-report", "business-account"]);
+const FINED = new Set(["withholding", "pay-report", "business-account"]);
 // 농어촌특별세법 제2조·제5조①1. 비과세 목록(제4조, 시행령 제4조⑦)에 없는 조특법 공제에 붙는다.
 const RURAL = "줄어든 세금의 20%는 농어촌특별세로 내요.";
 /** 조특법 제128조②: 기한 후 신고에는 제6조·제7조·제96조의3이 없다. */
@@ -233,6 +233,24 @@ export function buildSavings(book: Book, today: string): Saving[] {
         basis: [basis(INCOME, "제160조의2"), basis(INCOME, "제81조의6")],
       });
     }
+  }
+
+  const held = withholding(book, today);
+  if (held) {
+    const [, month, day] = held.due.split("-").map(Number);
+    list.push({
+      id: "withholding",
+      title: `${month}월 ${day}일까지 급여에서 뗀 세금 내기`,
+      why: `${Number(held.month.slice(5, 7))}월에 급여 ${short(held.paid)}을 줬어요. 늦으면 뗀 세금의 3%에 하루씩 이자가 더 붙어요.`,
+      amount: null,
+      state: "todo",
+      action: { type: "guide" },
+      steps: ["홈택스에서 '원천징수이행상황신고서'를 찾아 내고, 뗀 소득세를 납부하세요. 뗀 세금이 0원이어도 신고해요. 이미 냈다면 넘어가도 돼요.",
+        "지방소득세는 뗀 소득세의 10%예요. 같은 날까지 위택스에 따로 내요.",
+        "직원이 20명 이하면 세무서 승인을 받아 1월과 7월에 반년 치를 한 번에 낼 수 있어요. 7월부터 바꾸려면 6월에, 1월부터 바꾸려면 12월에 신청해요."],
+      basis: [basis(INCOME, "제128조"), basis(`${INCOME} 시행령`, "제185조"), basis("국세기본법", "제47조의5"), basis("지방세법", "제103조의13")],
+      deadline: held.due,
+    });
   }
 
   const report = payReport(book, today);

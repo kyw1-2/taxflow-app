@@ -68,12 +68,14 @@ export function lastYearIncomeDue(book: Book, today: string): string | null {
 
 export interface PayReport { name: "간이지급명세서" | "지급명세서"; from: string; to: string; due: string; paid: number; /** 내지 않으면 붙는 가산세 */ penalty: number }
 
+const payrollPaid = (book: Book, from: string, to: string) => book.entries.filter(entry => entry.account === "payroll" && entry.direction === "purchase" && entry.use === "business"
+    && !entry.check && !entry.dateMissing && entry.date >= from && entry.date <= to).reduce((sum, entry) => sum + entry.total, 0);
+
 /** 급여를 준 사업자가 세금과 따로 내는 명세서 가운데 지금 낼 것 (소득세법 제164조, 제164조의3).
  * 상용근로자 간이지급명세서는 2027년 지급분부터 매달 내지만 그해에는 반기로 내도 가산세가 없다(제81조의11③1). */
 export function payReport(book: Book, today: string): PayReport | null {
   const year = Number(today.slice(0, 4)), month = Number(today.slice(5, 7)), last = year - 1;
-  const paid = (from: string, to: string) => book.entries.filter(entry => entry.account === "payroll" && entry.direction === "purchase" && entry.use === "business"
-    && !entry.check && !entry.dateMissing && entry.date >= from && entry.date <= to).reduce((sum, entry) => sum + entry.total, 0);
+  const paid = (from: string, to: string) => payrollPaid(book, from, to);
   const half = (from: string, to: string, due: string) => ({ name: "간이지급명세서" as const, from, to, due: filingDay(due), rate: 25 });
   const open = month === 7 || month === 8 ? half(`${year}-01-01`, `${year}-06-30`, `${year}-07-31`)
     : month === 1 || today <= filingDay(`${year}-01-31`) ? half(`${last}-07-01`, `${last}-12-31`, `${year}-01-31`)
@@ -82,6 +84,16 @@ export function payReport(book: Book, today: string): PayReport | null {
   if (sum <= 0 || today > open.due) return null;
   const { rate, ...rest } = open;
   return { ...rest, paid: sum, penalty: Math.floor(sum * rate / 10_000) };
+}
+
+export interface Withholding { /** 급여를 준 달의 첫날 */ month: string; due: string; paid: number }
+
+/** 지난달 급여에서 뗀 소득세를 이달 10일까지 신고하고 낸다 (소득세법 제128조①, 시행령 제185조). 뗀 세금이 0원이어도 신고한다. */
+export function withholding(book: Book, today: string): Withholding | null {
+  const year = Number(today.slice(0, 4)), month = Number(today.slice(5, 7));
+  const last = month === 1 ? `${year - 1}-12` : `${year}-${String(month - 1).padStart(2, "0")}`;
+  const due = filingDay(`${today.slice(0, 7)}-10`), paid = payrollPaid(book, `${last}-01`, `${last}-31`);
+  return paid > 0 && today <= due ? { month: `${last}-01`, due, paid } : null;
 }
 
 export interface PaymentNotice { id: "vat" | "income"; due: string; /** 석 달 매출이 지난 반기의 3분의 1보다 적어 고지서 대신 신고할 수 있다 */ less: boolean }
