@@ -1644,9 +1644,10 @@ export async function incomeYear({ page, base, state, seed, api, look }) {
   const open = page.getByRole("button", { name: "개인 장부에서 가져오기" }), sheet = page.getByRole("dialog", { name: `개인 장부의 ${year}년 월급` });
   const answers = async () => (await api("/api/state")).business.answers;
   await open.click();
-  assert.ok(await sheet.getByRole("checkbox", { name: /총급여 46,000,000원$/ }).isChecked());
+  const gross = sheet.getByRole("button", { name: /^총급여/ });
+  assert.deepEqual([await gross.textContent(), await gross.getAttribute("aria-pressed")], ["총급여46,000,000원", "true"]);
   await look("wage-import");
-  await sheet.getByRole("button", { name: "가져오기" }).click();
+  await sheet.getByRole("button", { name: "가져오기", exact: true }).click();
   await page.getByText("월급을 가져왔어요").waitFor();
   const moved = await answers();
   assert.deepEqual([moved.wageGross, moved.wageTax, moved.wagePension, moved.wageHealth, moved.wageEmployment], [46_000_000, 700_000, 2_070_000, 1_840_000, 414_000]);
@@ -1659,8 +1660,8 @@ export async function incomeYear({ page, base, state, seed, api, look }) {
   await seed();
   await page.reload();
   await open.click();
-  assert.equal(await sheet.getByRole("checkbox", { name: /총급여 46,000,000원 \(지금 45,000,000원\)/ }).isChecked(), false);
-  await sheet.getByRole("button", { name: "가져오기" }).click();
+  assert.deepEqual([await gross.textContent(), await gross.getAttribute("aria-pressed")], ["총급여46,000,000원 · 지금 45,000,000원", "false"]);
+  await sheet.getByRole("button", { name: "가져오기", exact: true }).click();
   await sheet.waitFor({ state: "detached" });
   assert.deepEqual([(await answers()).wageGross, (await answers()).wageTax], [45_000_000, 700_000]);
 

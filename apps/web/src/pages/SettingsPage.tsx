@@ -63,22 +63,23 @@ const FILING_GUIDE = {
 /** 개인 장부에 올린 그해 월급을 옮긴다. 무엇이 들어가는지 먼저 보이고, 적어 둔 금액은 고른 것만 바꾼다. */
 function WageFromPersonal() {
   const { box, act } = useBox();
-  const [open, setOpen] = useState(false);
+  const [off, setOff] = useState<Partial<Record<keyof Answers, boolean>> | null>(null);
   const { answers, period } = box.business, found = wageImport(box.personal, period.year);
   const rows = (found?.rows ?? []).filter(({ key, amount }) => answers[key] !== amount);
   if (!found || !rows.length) return null;
+  const chosen = off ? rows.filter(({ key }) => !off[key]) : [];
   return <>
-    <button type="button" className="button quiet" onClick={() => setOpen(true)}>개인 장부에서 가져오기</button>
-    {open && <Sheet title={`개인 장부의 ${period.year}년 월급`} onClose={() => setOpen(false)}>
-      <form className="review-form" onSubmit={async event => {
-        event.preventDefault();
-        const picked = new FormData(event.currentTarget).getAll("wage"), chosen = rows.filter(row => picked.includes(row.key));
-        if (!chosen.length || await act("PATCH", "/api/answers", Object.fromEntries(chosen.map(({ key, amount }) => [key, amount])), { undo: "월급을 가져왔어요" })) setOpen(false);
-      }}>
-        {rows.map(({ key, amount }) => <label key={key}><input type="checkbox" name="wage" value={key} defaultChecked={answers[key] == null} /> {WAGE.find(row => row.key === key)!.label} {won(amount)}{answers[key] != null && ` (지금 ${won(answers[key]!)})`}</label>)}
-        <p className="note">{rows.some(({ key }) => answers[key] != null) && "이미 적어 둔 금액은 표시한 것만 바꿔요. "}{found.unsettled && "결정세액은 원천징수영수증에서 확인해 따로 적어 주세요. "}공제는 개인 장부의 자료로 셈한 값이라 회사 연말정산과 다르면 영수증을 따라 고쳐 주세요.</p>
-        <button type="submit" className="button big">가져오기</button>
-      </form>
+    <button type="button" className="button quiet" onClick={() => setOff(Object.fromEntries(rows.map(({ key }) => [key, answers[key] != null])))}>개인 장부에서 가져오기</button>
+    {off && <Sheet title={`개인 장부의 ${period.year}년 월급`} onClose={() => setOff(null)}>
+      <div className="family">
+        {rows.map(({ key, amount }) => <button key={key} type="button" className="button choice" aria-pressed={!off[key]} onClick={() => setOff({ ...off, [key]: !off[key] })}>
+          <span>{WAGE.find(row => row.key === key)!.label}<small>{won(amount)}{answers[key] != null && ` · 지금 ${won(answers[key] as number)}`}</small></span><span className="switch" aria-hidden />
+        </button>)}
+        <p className="note">{rows.some(({ key }) => answers[key] != null) && "이미 적어 둔 금액은 켠 것만 바꿔요. "}{found.unsettled && "결정세액은 원천징수영수증에서 확인해 따로 적어 주세요. "}공제는 개인 장부의 자료로 셈한 값이에요. 회사 연말정산과 다르면 영수증을 따라 고쳐 주세요.</p>
+        <button type="button" className="button big" disabled={!chosen.length} onClick={async () => {
+          if (await act("PATCH", "/api/answers", Object.fromEntries(chosen.map(({ key, amount }) => [key, amount])), { undo: "월급을 가져왔어요" })) setOff(null);
+        }}>가져오기</button>
+      </div>
     </Sheet>}
   </>;
 }
