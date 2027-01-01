@@ -52,6 +52,7 @@ type Column =
   | "merchant"
   | "bizNo"
   | "supply"
+  | "tip"
   | "vat"
   | "currency"
   | "foreign"
@@ -82,6 +83,7 @@ const COLUMNS: [Column, RegExp][] = [
   ["bizNo", /^(가맹점사업자|(가맹점|거래처)?(사업자등록번호|사업자번호|등록번호))$/],
   ["merchant", /^(가맹점명?|가맹점이름|가맹점상호|상호1?|공급사업자|이용가맹점\(매출표보기\)|상호명|상호\(법인명\)|이용하신곳|이용가맹점(명)?|사용처명?|거래처명?|업체명|이용처|내용|판매처)$/],
   ["supply", /^(공급가액|공급가|공급금액|과세금액)$/],
+  ["tip", /^봉사료$/],
   ["vat", /^(세액|세금\(VAT\)|부가세|부가가치세|부가세액)$/],
   ["currency", currencyHeader],
   ["won", /^(원화(환산|이용|결제|청구|승인)?(금액|액)?|((이용|승인|결제|청구|거래|사용)?금액|원화환산금액)\((원화?|KRW|₩)\)|KRW)$/i],
@@ -310,6 +312,8 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
       registered: !isInvoice && !isCash && columns.has("deduct") ? true : undefined,
       check: unmatched ? "내 사업자번호가 보이지 않아 판 것인지 산 것인지 모르겠어요. 원본을 봐 주세요."
         : competing ? "같은 종류의 날짜·금액 열이 서로 달라요. 원본에서 거래일과 금액을 확인해 주세요."
+        : !grossConfirmed && columns.get("tip")?.some(i => !/^-?$/.test(key(row[i])) && parseWon(row[i]) !== 0)
+        ? "봉사료가 따로 있고 결제 총액이 없어요. 원본에서 금액을 확인해 주세요."
         : badRefund ? "취소금액을 읽지 못했거나 승인금액보다 커요. 원본에서 확인해 주세요."
         : malformed ? "금액 칸에 읽을 수 없는 값이 있어요. 원본에서 확인해 주세요."
         : total !== supply + vat || (vat !== 0 && (Math.sign(vat) !== Math.sign(total) || Math.abs(vat) > Math.abs(total) / 11 + 1))

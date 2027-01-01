@@ -72,3 +72,10 @@ it("부호가 섞인 통장에서 명시한 출금 방향이 입금으로 뒤집
   expect(r.rows.map(row => row.total)).toEqual([10000,20000]);
   expect(r.deposits?.total).toBe(0);
 });
+
+it("봉사료가 따로 있고 총액이 없으면 공급가와 세액만 결제액으로 확정하지 않는다", () => {
+  const read = (tip: Cell) => card([["이용일","가맹점","공급가액","부가세","봉사료"],
+    ["20261202","합성문구",10000,1000,tip]]).rows[0]!;
+  expect(read(2000).check).toContain("봉사료");
+  expect(read(0).check).toBeUndefined();
+});
