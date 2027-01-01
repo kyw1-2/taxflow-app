@@ -19,6 +19,16 @@ it("과밀억제권역은 별표 1을 따른다", () => {
   expect(regionOf("부산광역시 해운대구").region).toBe("local");
 });
 
+it("도로명·상호가 아닌 시군과 남양주 법정동으로 감면 권역을 가린다", () => {
+  expect.soft(regionOf("대전광역시 중구 예시로 1 서울빌딩")).toEqual({ region: "local", sure: true });
+  expect.soft(regionOf("경기 남양주시 호평동")).toEqual({ region: "crowded", sure: true });
+  expect.soft(regionOf("경기도 남양주시 와부읍")).toEqual({ region: "metro", sure: true });
+  expect.soft(regionOf("용인시 수지구")).toEqual({ region: "metro", sure: true });
+  const maker = shop({ bizType: "제조업", bizItem: "가구" }).profile;
+  expect.soft(smallOffer({ ...maker, address: "수원시 팔달구" }, 2026)?.rate).toBe(0.2);
+  expect.soft(smallOffer({ ...maker, address: "대전광역시 예시로 1 서울빌딩" }, 2026)?.rate).toBe(0.3);
+});
+
 it("창업감면 비율은 창업한 해, 지역, 나이로 갈린다 (조특법 제6조①1)", () => {
   const rate = (openDate: string, address: string, birth = "1970-01-01", revenue = 200_000_000) => startupOffer({ ...shop().profile, openDate, address, birth }, 2026, revenue)?.rate ?? 0;
   const [seoul, hwaseong, gapyeong, busan] = ["서울특별시 중구", "경기도 화성시", "경기도 가평군", "부산광역시 중구"] as const;

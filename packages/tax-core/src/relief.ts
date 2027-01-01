@@ -29,16 +29,20 @@ export type ReliefKind = "startup" | "small";
 export interface ReliefOffer { kind: ReliefKind; rate: number; young: boolean; /** 매출이 작아 나이와 상관없이 받는다 (제6조⑥) */ tiny: boolean; /** 주소로 지역을 확실히 가렸는지 */ sure: boolean }
 
 /** 수도권정비계획법 시행령 별표 1의 과밀억제권역. 인천·남양주·시흥은 동에 따라 갈려 과밀로 보고 확인을 권한다. */
-const CROWDED = /서울|의정부|구리시|하남시|고양시|수원시|성남시|안양시|부천시|광명시|과천시|의왕시|군포시/;
-const PARTLY = /인천|남양주|시흥/;
+const CROWDED = /^(서울|의정부|구리시|하남시|고양시|수원시|성남시|안양시|부천시|광명시|과천시|의왕시|군포시)/;
+const PARTLY = /^(인천|남양주|시흥)/;
+const OUTER = /^(동두천시|안산시|오산시|평택시|파주시|용인시|포천시|양주시|김포시|화성시|안성시|이천시|양평군|여주시)/;
 const METRO = /서울|인천|경기/;
 /** 수도권의 인구감소지역. 2026년에 창업하면 지방과 같은 비율이다. */
-const SHRINKING = /강화군|옹진군|가평군|연천군/;
+const SHRINKING = /^\s*(?:(?:인천(?:광역시|시)?|경기도?)\s*)?(강화군|옹진군|가평군|연천군)/;
 export function regionOf(address: string): { region: "crowded" | "metro" | "local"; sure: boolean } {
+  const city = address.trim().replace(/^경기도?\s*/, "");
   if (SHRINKING.test(address)) return { region: "metro", sure: true };
-  if (PARTLY.test(address)) return { region: "crowded", sure: false };
-  if (CROWDED.test(address)) return { region: "crowded", sure: true };
-  return { region: METRO.test(address) ? "metro" : "local", sure: address !== "" };
+  if (/^남양주시\s*(호평|평내|금곡|일패|이패|삼패|가운|수석|지금|도농)동(?:\s|$)/.test(city)) return { region: "crowded", sure: true };
+  if (/^남양주시\s*(별내동|[가-힣]+[읍면])(?:\s|$)/.test(city)) return { region: "metro", sure: true };
+  if (PARTLY.test(city)) return { region: "crowded", sure: false };
+  if (CROWDED.test(city)) return { region: "crowded", sure: true };
+  return { region: /^\s*경기/.test(address) || OUTER.test(city) ? "metro" : "local", sure: address.trim() !== "" };
 }
 
 /** 창업한 날의 만 나이. 병역 기간은 등록증에 없어 빼지 못한다. */
@@ -66,7 +70,7 @@ const TRADE = /도매|소매|통신판매|전자상거래|의료|의원|병원|�
 /** 중소기업 특별세액감면의 소기업 비율 (조특법 제7조①2). 2028년에 끝나는 과세연도까지. */
 export function smallOffer(profile: Profile, year: number): ReliefOffer | null {
   if (!profile.bizType || !profile.address || year > 2028 || !smallBusinessFits(profile)) return null;
-  const rate = TRADE.test(activity(profile)) ? 0.1 : METRO.test(profile.address) ? 0.2 : 0.3;
+  const rate = TRADE.test(activity(profile)) ? 0.1 : regionOf(profile.address).region === "local" ? 0.3 : 0.2;
   return { kind: "small", rate, young: false, tiny: false, sure: true };
 }
 export const reliefOffer = (profile: Profile, kind: ReliefKind, year: number, revenue: number) =>
