@@ -1654,7 +1654,7 @@ export async function incomeYear({ page, base, state, seed, api, look }) {
   assert.equal(await open.count(), 0, "옮길 것이 없으면 버튼도 없다");
   await page.getByRole("button", { name: "되돌리기", exact: true }).click();
   await open.waitFor();
-  assert.equal((await answers()).wageGross, null);
+  assert.ok((await answers()).wageGross == null);
   // 적어 둔 금액은 지금 값을 보이고, 고르지 않으면 바꾸지 않는다.
   book.answers.wageGross = 45_000_000;
   await seed();
