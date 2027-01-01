@@ -215,6 +215,8 @@ export interface Answers {
   relief?: "startup" | "small" | null;
   /** 종합소득세를 장부 대신 단순경비율로 신고하는지 */
   simpleRate?: boolean | null;
+  /** 종합소득세를 장부 대신 기준경비율로 신고하는지 */
+  standardRate?: boolean | null;
   /** 조특법 제122조의3 성실사업자. 맞을 때만 아래 지출을 묻는다. 의료비 self는 본인·65세 이상·장애인처럼 한도가 없는 몫 */
   faithful?: boolean | null;
   rentPaid?: number | null;

@@ -6,7 +6,7 @@ import { donationKind, inPeriod, inYear } from "./ledger";
 import { isIncluded, PAID_INVOICE } from "./sales";
 import { giftAdjustment, giftIncome } from "./gift";
 import { depositInterest, letsProperty } from "./rent";
-import { type SimpleRate, bookkeepingDuty, certifiedDuty, simpleCost, simpleRateOffer } from "./bookkeeping";
+import { type SimpleRate, bookkeepingDuty, certifiedDuty, simpleCost, simpleRateOffer, standardCost, standardRateOffer } from "./bookkeeping";
 import { regionOf, type ReliefKind, reliefOffer } from "./relief";
 import { parseDate } from "./parse";
 import {
@@ -435,8 +435,8 @@ export interface IncomeReturn {
   ownTax: number;
   /** 세액감면. 고르지 않았거나 대상이 아니면 0원 */
   relief: { kind: ReliefKind; rate: number; amount: number } | null;
-  /** 장부 대신 단순경비율로 신고할 때만 */
-  simple: SimpleRate | null;
+  /** 장부 대신 단순경비율이나 기준경비율로 신고할 때만. major는 기준경비율에서 따로 빼는 매입비용·임차료·급여다. */
+  simple: (SimpleRate & { major: { goods: number; rent: number; payroll: number } }) | null;
   /** 장부를 쓰지 않은 가산세 */
   penalty: number;
   /** 신고 기한. 성실신고확인서를 내는 사업자는 한 달 길다. */
@@ -451,6 +451,13 @@ export interface IncomeReturn {
   months: number[];
 }
 
+/** 기준경비율로 신고해도 따로 빼는 비용. 물건·연료·전기, 임차료, 급여만 되고 수수료·보험·통신·광고·밥값 같은 용역은 안 된다 (국세청 고시 제2024-31호 제2·3조). */
+function majorCost(entry: Entry, { bizType, bizItem }: Book["profile"]): "goods" | "rent" | "payroll" | null {
+  if (entry.account === "rent" || entry.account === "payroll") return entry.account;
+  return ["goods", "supplies", "utility"].includes(entry.account) || (entry.account === "vehicle" && FUEL.test(entry.merchant)) ||
+    (entry.account === "shipping" && /운수|운송|택배|화물/.test(bizType + bizItem)) ? "goods" : null;
+}
+const FUEL = /주유|충전|석유|에너지|오일|OIL|칼텍스/i;
 const isDirectCost = (entry: Entry) => entry.direction === "purchase" && entry.use === "business";
 
 /** 비용으로 들어가는 금액. 돌려받는 부가세는 비용이 아니다 (소득세법 제33조 제1항 제9호). */
@@ -513,17 +520,19 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
     .filter((entry) => entry.direction === "sale")
     .reduce((acc, entry) => acc + (simplified ? entry.total : entry.supply), 0);
   const gifts = giftIncome(book, year);
-  const offered = book.answers.simpleRate ? simpleRateOffer(book, year) : null, simple = offered?.code ? offered : null;
+  const offered = (book.answers.simpleRate && simpleRateOffer(book, year)) || (book.answers.standardRate && standardRateOffer(book, year)) || null, simple = offered?.code ? offered : null;
   // 소득세법 제25조①, 시행령 제53조③2·④2: 장부면 건물값(토지 제외)을 넘는 보증금에만, 추계면 보증금 전부에 이자를 붙인다. 건물값을 몰라 최대 금액만 알린다.
   const halves = book.profile.taxpayer === "general" ? [1, 2] as const : [2] as const;
   const deemedRent = halves.reduce((n, half) => n + depositInterest(book, { year, half }).supply, 0);
   const revenue = salesRevenue + gifts.revenue + (simple ? deemedRent : 0);
   const expenses: Partial<Record<AccountCode, number>> = {};
-  const given = { political: 0, hometown: 0 };
+  const given = { political: 0, hometown: 0 }, major = { goods: 0, rent: 0, payroll: 0 };
   for (const entry of entries.filter(isDirectCost)) {
     if (entry.account === "asset") continue;
     const cost = costOf(entry, book);
     expenses[entry.account] = (expenses[entry.account] ?? 0) + cost;
+    const part = majorCost(entry, book.profile);
+    if (part) major[part] += cost;
     const kind = entry.account === "donation" && (entry.donation ?? donationKind(entry.merchant));
     if (kind) given[kind] += cost;
   }
@@ -533,6 +542,7 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   if (([1, 2] as const).some(half => exemptGoods(book, { year, half }).length)) {
     const credit = calculateVat(book, { year, half: 1 }).lines["46"]!.vat + calculateVat(book, { year, half: 2 }).lines["46"]!.vat;
     if (credit) expenses.goods = (expenses.goods ?? 0) - credit;
+    major.goods -= credit;
   }
   // 소득세법 제33조①9. 예정부과액·계산상 납부액을 실제 납부로 간주하지 않는다.
   if (book.profile.taxpayer === "simplified" && book.answers.simpleVatPaid) {
@@ -558,7 +568,7 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   const room = Math.max(0, revenue - (spent - donated) - (answers.carriedLoss ?? 0));
   const allowed = Math.min(special, room);
   const donationOver = donated - allowed - Math.min(donated - special, Math.floor((room - allowed) * 3 / 10));
-  const expenseTotal = simple ? simpleCost(simple, revenue) : spent - donationOver;
+  const expenseTotal = !simple ? spent - donationOver : simple.standard ? standardCost(simple, revenue, major.goods + major.rent + major.payroll, year) : simpleCost(simple, revenue);
   // 소득세법 제45조③: 장부로 신고할 때만 기한이 남은 손실을 먼저 뺀다.
   // 제45조①③: 남은 손실은 근로소득에서도 뺀다. 부동산임대업의 손실은 뺄 수 없다(②).
   const profit = revenue - expenseTotal, wageBefore = gross - wageDeduction(gross);
@@ -599,7 +609,8 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   if (atWork("wageCredits") && income > 45_000_000)
     review.push(`직장에서 월세 공제를 받았다면 확인해 주세요. 사업소득까지 합친 소득이 4,500만원을 넘으면 공제율이 17%가 아니라 15%${income > 70_000_000 ? "이고, 7천만원을 넘으면 받을 수 없어요" : "예요"}.`);
   if (gross && answers.wageTax == null) review.push("직장에서 낸 소득세를 몰라 빼지 않았어요. 원천징수영수증을 올리거나 설정에 결정세액을 적어 주세요.");
-  if (simple) review.push(`비용은 영수증 대신 업종코드 ${simple.code}의 단순경비율 ${simple.base}%로 셈했어요.${year === RATE_YEAR ? "" : ` ${year}년 비율은 ${year + 1}년 3월 말에 나와서 ${RATE_YEAR}년 비율로 어림했어요.`}${simple.sure ? "" : ` ${year - 1}년 매출이 ${simple.limit}보다 적었어야 쓸 수 있어요.`}`);
+  if (simple) review.push(`비용은 영수증 대신 업종코드 ${simple.code}의 ${simple.name} ${simple.standard || simple.base}%로 셈했어요.${year === RATE_YEAR ? "" : ` ${year}년 비율은 ${year + 1}년 3월 말에 나와서 ${RATE_YEAR}년 비율로 어림했어요.`}${simple.sure ? "" : simple.standard ? ` ${year - 1}년 매출이 커서 복식부기를 써야 하면 쓸 수 없어요.` : ` ${year - 1}년 매출이 ${simple.limit}보다 적었어야 쓸 수 있어요.`}`);
+  if (simple?.standard) review.push("재료·물건값, 임차료, 급여는 증빙이 있는 것만 더 뺐어요. 급여는 세무서에 지급명세서를 낸 것만 되고, 재고가 남았다면 그만큼 줄여야 해요.");
   if (offset) review.push(`사업 손실 ${offset.toLocaleString("ko-KR")}원을 월급에서 뺐어요. 장부로 신고할 때만 되고, 남은 손실은 15년 동안 빠져요.`);
   else if (profit < 0) review.push("올해는 손실이라 사업소득을 0원으로 계산했어요. 다른 소득에서 빼고 남은 손실은 다음 해 설정의 '이월결손금'에 적으면 15년 동안 빠져요.");
   if (equipment.used && !simple) review.push("장비는 비품·차량 기준인 5년 정률법으로 나눠 넣었어요. 업종 전용 기계라면 내용연수를 확인해 주세요.");
@@ -715,7 +726,7 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
     ownTax: tax - wageShare,
     due: incomeDue(year, certified?.sure),
     relief,
-    simple,
+    simple: simple && { ...simple, major },
     penalty,
     credits,
     finalTax,

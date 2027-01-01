@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
-import { type Entry, buildSavings, businessForms, calculateIncome, createBook, simpleRateOffer } from "../index";
-import { expenseRate } from "../expense-rates";
-import { bookkeepingDuty, simpleCost } from "../bookkeeping";
+import { type Entry, buildSavings, businessForms, calculateIncome, createBook, simpleRateOffer, standardRateOffer } from "../index";
+import { expenseRate, standardRate } from "../expense-rates";
+import { bookkeepingDuty, simpleCost, standardCost } from "../bookkeeping";
+import { FREELANCE_CODES } from "../personal";
 
 /** 한식당. sales는 "연-월": 금액 */
 function shop(sales: Record<string, number>, over: Record<string, string> = {}) {
@@ -107,4 +108,37 @@ it("업종코드가 없으면 코드를 고르게 하고, 자격을 잃으면 �
   expect(buildSavings(book, "2027-01-02").find(item => item.id === "simple-rate")).toMatchObject({ amount: null, action: { key: "industryCode" } });
   book.answers.simpleRate = true;
   expect(calculateIncome(book, 2026).simple).toBeNull();
+});
+
+it("고시의 기준경비율은 단순경비율과 같은 업종을 모두 담는다", () => {
+  expect(["525101", "552101", "523234", "940303", "011000", "999999"].map(standardRate)).toEqual([11.4, 9.7, 9.4, 10, 0, null]);
+  for (const item of FREELANCE_CODES) expect(standardRate(item.code)).toBe(item.standard);
+});
+
+it("단순경비율을 못 쓰는 가게는 기준경비율과 견주고, 재료값·임차료·급여는 증빙대로 뺀다", () => {
+  const book = shop({ ...months(2025, 8_000_000), ...months(2026, 10_000_000) });
+  const buy = (account: Entry["account"], supply: number, merchant = "거래처"): Entry => ({ ...book.entries[0]!, id: `${account}-${merchant}`, date: "2026-05-10", merchant, direction: "purchase", evidence: "card", supply, vat: supply / 10, total: supply * 1.1, account });
+  book.entries.push(buy("goods", 20_000_000), buy("rent", 12_000_000), buy("payroll", 10_000_000), buy("fee", 3_000_000), buy("vehicle", 1_000_000, "GS칼텍스"), buy("vehicle", 500_000, "블루핸즈"));
+  const offer = standardRateOffer(book, 2026)!;
+  expect([simpleRateOffer(book, 2026), offer.standard, offer.sure, offer.penalty]).toEqual([null, 9.7, true, true]);
+  const card = () => buildSavings(book, "2027-01-02").find(item => item.id === "simple-rate");
+  const before = calculateIncome(book, 2026), tip = card()!;
+  expect(tip).toMatchObject({ title: "기준경비율로 신고하기", state: "todo", action: { key: "standardRate" } });
+  book.answers.standardRate = true;
+  const after = calculateIncome(book, 2026);
+  expect(after.simple!.major).toEqual({ goods: 21_100_000, rent: 12_000_000, payroll: 10_000_000 });
+  // 단순경비율 소득 1억2천만원 × 10.3% = 1,236만원의 2.8배가 소득의 끝이다.
+  expect(after.businessIncome).toBe(34_608_000);
+  expect(after.penalty).toBe(Math.floor(after.tax * 0.2));
+  expect(before.payable - after.payable).toBe(tip.amount);
+  expect(businessForms(book).find(form => form.id === "income")!.title).toContain("기준경비율");
+  // 2.8배 한도는 2027년 소득까지다.
+  const rate = offer, own = 43_000_000 + 11_640_000;
+  expect([2027, 2028].map(year => standardCost(rate, 120_000_000, 43_000_000, year))).toEqual([120_000_000 - 34_608_000, own]);
+});
+
+it("복식부기 의무자에게는 기준경비율을 권하지 않고, 지난해를 다 모르면 확인할 것으로 둔다", () => {
+  expect(standardRateOffer(shop({ ...months(2025, 15_000_000), "2026-03": 1_000_000 }), 2026)).toBeNull();
+  expect(standardRateOffer(shop({ "2026-03": 200_000_000 }), 2026)).toMatchObject({ sure: false, penalty: true });
+  expect(standardRateOffer(shop({ "2026-08": 200_000_000 }, { openDate: "2026-07-01" }), 2026)).toMatchObject({ sure: true, penalty: false });
 });

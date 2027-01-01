@@ -1,7 +1,7 @@
 import { type ReliefKind, smallOffer, startupOffer, hiringCredit } from "./relief";
 import { businessIncentive } from "./incentive";
 import { letsProperty } from "./rent";
-import { bookkeepingDuty, simpleRateOffer } from "./bookkeeping";
+import { bookkeepingDuty, simpleRateOffer, standardRateOffer } from "./bookkeeping";
 import { simpleVat, industries, needsConsumerAnswer, sector } from "./annual";
 import { ACCOUNTS, isMeal } from "./accounts";
 import { type Answers, type Book, type Entry, filingDay } from "./model";
@@ -568,7 +568,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
         basis: [basis(`${INCOME} 시행령`, "제67조"), basis(`${INCOME} 시행령`, "제62조")],
       });
     }
-    const last = answers.carriedLoss == null && !income.simple ? calculateIncome({ ...book, answers: { ...answers, simpleRate: null } }, year - 1) : null;
+    const last = answers.carriedLoss == null && !income.simple ? calculateIncome({ ...book, answers: { ...answers, simpleRate: null, standardRate: null } }, year - 1) : null;
     const loss = last?.loss ?? 0;
     if (last?.revenue && loss > 0) {
       list.push({
@@ -610,27 +610,28 @@ export function buildSavings(book: Book, today: string): Saving[] {
     .sort((a, b) => order[a.state] - order[b.state] || Number(FINED.has(b.id)) - Number(FINED.has(a.id)) || (b.amount ?? 1) - (a.amount ?? 1));
 }
 
-/** 영수증이 적은 작은 가게는 장부보다 단순경비율 신고가 쌀 수 있다. 두 방법을 모두 셈해 더 적을 때만 권한다. */
+/** 영수증이 적으면 장부보다 경비율 신고가 쌀 수 있다. 두 방법을 모두 셈해 더 적을 때만 권한다. */
 function simpleRate(book: Book, income: ReturnType<typeof calculateIncome>, year: number): Saving[] {
-  const offer = simpleRateOffer(book, year), applied = !!income.simple;
+  const offer = simpleRateOffer(book, year) ?? standardRateOffer(book, year), applied = !!income.simple;
   if (!offer || !income.revenue || (!applied && !income.finalTax)) return [];
-  const cost = (on: boolean) => owed(calculateIncome({ ...book, answers: { ...book.answers, simpleRate: on } }, year));
-  const last = `${year - 1}년 매출이 ${offer.limit}보다 적었거나 ${year}년에 새로 연 가게만 쓸 수 있어요. 가게가 둘이면 매출을 더해요.`;
+  const cost = (on: boolean) => owed(calculateIncome({ ...book, answers: { ...book.answers, simpleRate: on, standardRate: on } }, year));
+  const { standard, name } = offer, key = standard ? "standardRate" : "simpleRate";
+  const last = standard ? `${year - 1}년 매출이 커서 복식부기를 써야 하는 가게는 쓸 수 없어요.` : `${year - 1}년 매출이 ${offer.limit}보다 적었거나 ${year}년에 새로 연 가게만 쓸 수 있어요. 가게가 둘이면 매출을 더해요.`;
   const lose = `${year >= 2027 ? "창업 감면과 지난" : "지난"} 손실은 장부로 신고할 때만 빼 줘요. 표시 금액에는 이 차이도 들어 있어요.`;
   if (!offer.code) return [{
-    id: "simple-rate", title: "영수증이 적다면 단순경비율 신고", state: "check", amount: null, hint: "업종코드를 고르면 계산돼요",
-    why: "영수증 대신 업종마다 정해진 비율로 비용을 빼는 신고예요.", action: { type: "answer", key: "industryCode" },
+    id: "simple-rate", title: `영수증이 적다면 ${name} 신고`, state: "check", amount: null, hint: "업종코드를 고르면 계산돼요",
+    why: standard ? "재료값·임차료·급여는 증빙대로 빼고, 나머지는 업종마다 정해진 비율로 빼는 신고예요." : "영수증 대신 업종마다 정해진 비율로 비용을 빼는 신고예요.", action: { type: "answer", key: "industryCode" },
     steps: [last], basis: [basis(`${INCOME} 시행령`, "제143조")],
   }];
   const amount = applied ? cost(false) - owed(income) : owed(income) - cost(true);
   return [{
-    id: "simple-rate", title: applied ? `단순경비율 ${offer.base}%로 신고` : "단순경비율로 신고하기", state: applied ? "done" : offer.sure ? "todo" : "check",
+    id: "simple-rate", title: applied ? `${name} ${standard || offer.base}%로 신고` : `${name}로 신고하기`, state: applied ? "done" : offer.sure ? "todo" : "check",
     // 더 비싸져도 고른 것은 남겨 다시 뺄 수 있게 한다.
     amount: applied && amount <= 0 ? null : amount, ...(applied && amount <= 0 ? { hint: "지금은 장부로 신고하는 편이 나아요" } : {}),
-    why: `영수증 대신 매출의 ${offer.base}%를 비용으로 빼요. 지금 모은 영수증으로 신고하는 것과 견준 금액이에요.`,
-    action: { type: "answer", key: "simpleRate" },
+    why: `${standard ? `재료값·임차료·급여는 증빙대로 빼고, 나머지 비용은 매출의 ${standard}%로 빼요.` : `영수증 대신 매출의 ${offer.base}%를 비용으로 빼요.`} 지금 모은 영수증으로 신고하는 것과 견준 금액이에요.`,
+    action: { type: "answer", key },
     steps: [...(offer.sure ? [] : [last]), lose, `비율은 ${RATE_YEAR}년 것이에요.${year === RATE_YEAR ? "" : ` ${year}년 비율은 ${year + 1}년 3월 말에 나와요.`}`,
-      ...(offer.penalty ? [`${year - 1}년 매출이 4,800만원 이상이라 장부를 쓰지 않은 가산세 20%가 붙어요. 표시 금액은 가산세까지 뺀 값이에요.`] : [])],
+      ...(offer.penalty ? [`${year - 1}년 매출이 4,800만원 이상이${standard ? "면" : "라"} 장부를 쓰지 않은 가산세 20%가 붙어요. 표시 금액은 가산세까지 뺀 값이에요.`] : [])],
     basis: [basis(`${INCOME} 시행령`, "제143조"), basis(INCOME, "제81조의5")],
   }];
 }

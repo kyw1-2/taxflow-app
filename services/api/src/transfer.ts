@@ -146,7 +146,7 @@ const businessAnswers = z.looseObject({
   selfFiling:yes,children:value,dependents:value,elder:value,disabled:value,single:yes,woman:yes,newborn:value,married:yes,pensionSavings:value,retirementPension:value,
   yellowUmbrella:value,nationalPension:value,healthInsurance:value,incomePrepaid:value,carriedLoss:value,vatPrepaid:value,
   wageGross:value,wageTax:value,wagePension:value,wageHealth:value,wageEmployment:value,wageCard:value,wageHousing:value,wageCredits:value,
-  relief:z.enum(["startup","small"]).nullable(),simpleRate:yes,faithful:yes,rentPaid:value,medicalSelf:value,medicalFamily:value,educationChild:value,educationUniv:value,
+  relief:z.enum(["startup","small"]).nullable(),simpleRate:yes,standardRate:yes,faithful:yes,rentPaid:value,medicalSelf:value,medicalFamily:value,educationChild:value,educationUniv:value,
   consumerFacing:yes,vehicle:z.enum(["passenger","deductible"]).nullable(),
 }).partial();
 const personalAnswers = z.looseObject({

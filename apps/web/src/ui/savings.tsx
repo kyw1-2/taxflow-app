@@ -69,9 +69,9 @@ function ActionArea({ saving, box }: { saving: Saving; box: Box }) {
     return <button type="button" className={applied ? "light" : "button"} onClick={() => void act("PATCH", "/api/answers", { relief: applied ? null : action.key.slice(7) }, applied ? "신고서에서 뺐어요" : "신고서에 넣었어요")}>{applied ? "신고서에서 빼기" : "신고서에 넣기"}</button>;
   }
   if (action.key === "industryCode") return <button type="button" className="button" onClick={() => navigate("/settings#industryCode")}>업종코드 고르기</button>;
-  if (action.key === "simpleRate") {
+  if (action.key === "simpleRate" || action.key === "standardRate") {
     const applied = saving.state === "done";
-    return <button type="button" className={applied ? "light" : "button"} onClick={() => void act("PATCH", "/api/answers", { simpleRate: !applied }, applied ? "장부로 신고하는 금액으로 바꿨어요" : "단순경비율로 바꿨어요")}>{applied ? "장부로 신고하기" : "이 방법으로 바꾸기"}</button>;
+    return <button type="button" className={applied ? "light" : "button"} onClick={() => void act("PATCH", "/api/answers", { [action.key]: !applied }, applied ? "장부로 신고하는 금액으로 바꿨어요" : action.key === "simpleRate" ? "단순경비율로 바꿨어요" : "기준경비율로 바꿨어요")}>{applied ? "장부로 신고하기" : "이 방법으로 바꾸기"}</button>;
   }
   if (action.key === "life") return <button type="button" className="button" onClick={() => navigate("/settings#newborn")}>해당하는 것 고르기</button>;
   if (action.key.startsWith("item:")) {

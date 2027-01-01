@@ -1,4 +1,4 @@
-import { bookkeepingDuty, simpleRateOffer } from "./bookkeeping";
+import { bookkeepingDuty, simpleRateOffer, standardRateOffer } from "./bookkeeping";
 import { RELIEF_LABEL } from "./relief";
 import { childCutoff } from "./rates";
 import { ACCOUNTS } from "./accounts";
@@ -369,7 +369,7 @@ export function businessForms(book: Book): FormView[] {
   const balance = income.revenue - income.expenseTotal;
   const yearAsks = book.entries.filter((entry) => !entry.check && entry.use === "ask" && entry.date.startsWith(`${year}-`)).length;
   const yearReview: Missing[] = yearAsks ? [{ key: "review", label: `${year}년에 업무용인지 고를 지출 ${yearAsks}건`, kind: "review" }] : [];
-  // 단순경비율로 신고하면 간편장부 명세서는 내지 않는다.
+  // 경비율로 신고하면 간편장부 명세서는 내지 않는다.
   if (!income.simple) forms.push({
     id: "ledger",
     title: "간편장부 소득금액계산서·비용명세서",
@@ -397,13 +397,16 @@ export function businessForms(book: Book): FormView[] {
   const { deductions, credits } = income;
   forms.push({
     id: "income",
-    title: income.simple ? "종합소득세 신고서(단순경비율)" : "종합소득세 신고서",
+    title: income.simple ? `종합소득세 신고서(${income.simple.name})` : "종합소득세 신고서",
     official: "소득세법 시행규칙 별지 제40호서식(1)",
-    where: income.simple ? "홈택스 → 세금신고 → 종합소득세 → 단순경비율 신고" : "홈택스 → 세금신고 → 종합소득세 → 일반 신고",
+    where: income.simple && !income.simple.standard ? "홈택스 → 세금신고 → 종합소득세 → 단순경비율 신고" : "홈택스 → 세금신고 → 종합소득세 → 일반 신고",
     due: income.due,
     result: { label: income.payable >= 0 ? "낼 소득세" : "돌려받을 소득세", amount: Math.abs(income.payable) },
     lines: keep([
-      ...(income.simple ? [{ no: "", label: "한 해 매출", amount: income.revenue }, { no: "", label: `비용(단순경비율 ${income.simple.base}%)`, amount: income.expenseTotal }] : []),
+      ...(income.simple ? [{ no: "", label: "한 해 매출", amount: income.revenue }, ...(income.simple.standard ? [
+        { no: "", label: "재료·물건값(매입비용)", amount: income.simple.major.goods }, { no: "", label: "임차료", amount: income.simple.major.rent }, { no: "", label: "직원 급여", amount: income.simple.major.payroll },
+        { no: "", label: `기준경비율 ${income.simple.standard}%`, amount: Math.floor(income.revenue * Math.round(income.simple.standard * 10) / 1000) }] : []),
+        { no: "", label: income.simple.standard ? "인정되는 비용" : `비용(단순경비율 ${income.simple.base}%)`, amount: income.expenseTotal }] : []),
       ...(income.carriedLoss || income.wage.gross ? [{ no: "", label: "사업소득금액", amount: Math.max(0, balance) }] : []),
       ...(income.wage.gross ? [{ no: "", label: "근로소득금액(근로소득공제를 뺀 월급)", amount: income.wage.income }] : []),
       ...(income.wage.offset ? [{ no: "", label: "월급에서 뺀 올해 사업 손실", amount: -income.wage.offset }] : []),
@@ -442,7 +445,7 @@ export function businessForms(book: Book): FormView[] {
       { no: "37", label: income.payable >= 0 ? "낼 세금" : "돌려받을 세금", amount: income.payable, strong: true },
     ]),
     missing: [
-      ...identity, ...(income.simple ? [] : yearReview),
+      ...identity, ...(income.simple && !income.simple.standard ? [] : yearReview),
       ...ask("dependents", "부양가족 수(나 빼고)"), ...ask("children", `${childCutoff(year)}년까지 태어난 기본공제 대상 자녀 수`),
       ...ask("nationalPension", "올해 낸 국민연금"), ...(income.simple ? [] : ask("healthInsurance", "올해 낸 건강보험료")),
       ...ask("yellowUmbrella", "올해 낸 노란우산"), ...ask("pensionSavings", "올해 넣은 연금저축"), ...ask("incomePrepaid", "11월에 낸 중간예납"),
@@ -456,9 +459,10 @@ export function businessForms(book: Book): FormView[] {
       form.notes.push(...income.review.map(reason => `검토 필요: ${reason}`));
       if (book.answers.relief && !income.relief) form.notes.push(income.simple && year >= 2027 && book.answers.relief === "startup" ? "창업 감면은 장부로 신고할 때만 받을 수 있어 넣지 않았어요." : "고른 세액감면은 지금 업종·개업일·주소로는 대상이 아니라 넣지 않았어요.");
       if (income.relief?.amount) form.notes.push(`세액감면은 신고할 때 '세액감면신청서'를 같이 내야 받아요. ${income.relief.kind === "startup" && year >= 2027 ? "기한 안에 장부로 신고해야 하고, " : ""}기한이 지나 신고하면 못 받아요.`);
-      if (!income.simple && simpleRateOffer(book, year)?.code) {
-        const other = calculateIncome({ ...book, answers: { ...book.answers, simpleRate: true } }, year), less = income.payable - other.payable;
-        if (less > 0) form.notes.unshift(`영수증 대신 단순경비율로 신고하면 약 ${won(less)} 줄어요. 절세 화면의 '단순경비율로 신고하기'에서 바꿀 수 있어요.`);
+      const offer = income.simple ? null : simpleRateOffer(book, year) ?? standardRateOffer(book, year);
+      if (offer?.code) {
+        const other = calculateIncome({ ...book, answers: { ...book.answers, simpleRate: true, standardRate: true } }, year), less = income.payable - other.payable;
+        if (less > 0) form.notes.unshift(`${offer.standard ? "장부" : "영수증"} 대신 ${offer.name}로 신고하면 약 ${won(less)} 줄어요. 절세 화면의 '${offer.name}로 신고하기'에서 바꿀 수 있어요.`);
       }
       const duty = bookkeepingDuty(book, year);
       if (duty.kind === "simple" && duty.note) form.notes.push(duty.note);

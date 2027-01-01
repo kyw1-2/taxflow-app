@@ -1,5 +1,5 @@
 import type { Book } from "./model";
-import { expenseRate } from "./expense-rates";
+import { expenseRate, standardRate } from "./expense-rates";
 import { inYear } from "./ledger";
 
 /** 규모와 상관없이 복식부기를 써야 하는 전문직 (소득세법 시행령 제208조⑤ 단서, 제147조의2, 부가가치세법 시행령 제109조②7) */
@@ -61,7 +61,10 @@ export function bookkeepingDuty(book: Book, year: number): BookkeepingDuty {
 const SIMPLE: Record<number, [number, string]> = { 300_000_000: [60_000_000, "6천만원"], 150_000_000: [36_000_000, "3,600만원"], 75_000_000: [24_000_000, "2,400만원"] };
 
 export interface SimpleRate {
+  name: "단순경비율" | "기준경비율";
   code: string; base: number; over: number;
+  /** 기준경비율로 신고할 때의 비율 */
+  standard: number;
   /** 올해 열었거나 지난해 매출이 기준보다 적은 것을 장부에서 확인했는지 */
   sure: boolean;
   /** 직전 연도 매출 기준 */
@@ -85,9 +88,27 @@ export function simpleRateOffer(book: Book, year: number): SimpleRate | null {
   if (!fresh && last >= cap) return null;
   const months = book.profile.openDate.startsWith(`${year - 1}-`) ? 13 - Number(book.profile.openDate.slice(5, 7)) : 12;
   const full = new Set(salesRows(book, year - 1).map(e => e.date.slice(5, 7))).size >= months;
-  return { code, base: rate?.[0] ?? 0, over: rate?.[1] ?? 0, sure: fresh || full, limit: name, penalty: !fresh && last >= 48_000_000 };
+  return { name: "단순경비율", standard: 0, code, base: rate?.[0] ?? 0, over: rate?.[1] ?? 0, sure: fresh || full, limit: name, penalty: !fresh && last >= 48_000_000 };
 }
 
 /** 단순경비율로 뺄 비용. 4천만원을 넘는 부분은 초과율을 쓴다 (고시 제4조). */
 export const simpleCost = ({ base, over }: SimpleRate, revenue: number) =>
   Math.floor((Math.min(revenue, 40_000_000) * Math.round(base * 10) + Math.max(0, revenue - 40_000_000) * Math.round(over * 10)) / 1000);
+
+/** 매출이 커서 단순경비율은 못 쓰지만 복식부기 의무자는 아닐 때의 기준경비율 신고 (시행령 제143조③1). 복식부기 의무자가 경비율로 내면 무신고로 봐서 권하지 않는다. */
+export function standardRateOffer(book: Book, year: number): SimpleRate | null {
+  const code = book.profile.industryCode.replace(/\D/g, ""), rate = expenseRate(code), standard = standardRate(code);
+  const duty = bookkeepingDuty(book, year).kind;
+  if (!trade(book) || duty === "double" || (code && !standard) || simpleRateOffer(book, year)) return null;
+  const fresh = book.profile.openDate.startsWith(`${year}-`), last = salesOf(book, year - 1);
+  const months = book.profile.openDate.startsWith(`${year - 1}-`) ? 13 - Number(book.profile.openDate.slice(5, 7)) : 12;
+  const full = new Set(salesRows(book, year - 1).map(e => e.date.slice(5, 7))).size >= months;
+  // 지난해 매출을 다 모르면 가산세가 붙는 쪽으로 셈한다.
+  return { name: "기준경비율", code, base: rate?.[0] ?? 0, over: rate?.[1] ?? 0, standard: standard ?? 0, sure: duty === "simple", limit: "", penalty: !fresh && (last >= 48_000_000 || !full) };
+}
+
+/** 기준경비율로 뺄 비용. 소득은 2027년까지 단순경비율 소득의 2.8배를 넘지 않게 할 수 있다 (시행령 제143조③1 단서, 시행규칙 제67조). major는 매입비용·임차료·급여다. */
+export function standardCost(rate: SimpleRate, revenue: number, major: number, year: number): number {
+  const own = Math.min(revenue, Math.max(0, major) + Math.floor(revenue * Math.round(rate.standard * 10) / 1000));
+  return year > 2027 ? own : Math.max(own, revenue - Math.floor((revenue - simpleCost(rate, revenue)) * 28 / 10));
+}

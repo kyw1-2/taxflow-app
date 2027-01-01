@@ -200,7 +200,7 @@ function IncomeFacts({ income }: { income: IncomeReturn }) {
   const added = income.ruralTax + income.penalty;
   return <dl className="facts">
     <div><dt>1년 매출</dt><dd>{comma(income.revenue)}원</dd></div>
-    <div><dt>{income.simple ? "업종 비율로 뺀 비용" : "쓴 돈 (비용)"}</dt><dd>{less(income.expenseTotal)}</dd></div>
+    <div><dt>{income.simple ? income.simple.standard ? "인정되는 비용" : "업종 비율로 뺀 비용" : "쓴 돈 (비용)"}</dt><dd>{less(income.expenseTotal)}</dd></div>
     {income.carriedLoss > 0 && <div><dt>지난 손실</dt><dd>{less(income.carriedLoss)}</dd></div>}
     {wage.gross > 0 && <div><dt>직장 월급에서 더한 소득</dt><dd>{comma(wage.income - wage.offset)}원</dd></div>}
     <div><dt>소득공제</dt><dd>{less(income.deductions.total)}</dd></div>
