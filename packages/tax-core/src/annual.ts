@@ -149,21 +149,21 @@ export function simpleVat(book: Book) {
   const purchaseCredit = blocked.length ? 0 : perThousand(purchases, 5);
   // 납부면제면 뺄 세액이 없다. 국세청 파일설명서도 이때 전자신고 공제(310)를 받지 않는다.
   const filingCredit = book.answers.selfFiling === false || exempt ? 0 : Math.min(vatFilingCredit(year, filingDate), Math.max(0, output - purchaseCredit));
+  // 제63조④ 및 법률 제19194호 부칙 제3조: 2023.7.1. 이후 공급분부터, 영수증 발급기간 제외.
+  const mine = book.profile.openDate >= year + "-01-01" ? [] : invoiced.filter(e => halves[Number(e.date.slice(5, 7)) > 6 ? 1 : 0] !== "영수증");
+  const sent = sentInTime(mine.filter(e => e.date >= "2023-07-01"));
+  const room = exempt ? 0 : Math.max(0, output - purchaseCredit - filingCredit);
+  const invoiceCredit = Math.min(room, 1_000_000, sent * 200);
   // 제46조②·제63조⑥: 발행공제 전 잔액이 없으면 업종에 관계없이 공제액은 0원이다.
   // 다른 사유로 계산을 보류한 0은 확정된 잔액이 아니므로 기존 질문을 유지한다.
-  const noRoom = !blocked.length && output <= purchaseCredit + filingCredit;
+  const noRoom = !blocked.length && output <= purchaseCredit + filingCredit + invoiceCredit;
   const consumerNeeded = consumer === null && !noRoom &&
     slips.some(e => halves[Number(e.date.slice(5, 7)) > 6 ? 1 : 0] !== "영수증");
   if (consumerNeeded && !blocked.length) blocked.push("카드·현금영수증 발행 공제 대상인지 골라 주세요.");
-  // 제63조④: 세금계산서를 발급하는 간이과세자도 한 장에 200원, 한 해 100만원까지. 새로 열었거나 지난 매출이 4,800만원 미만이면 발급 대상이 아니다(제36조①2).
-  const mine = book.profile.openDate >= year + "-01-01" ? [] : invoiced.filter(e => halves[Number(e.date.slice(5, 7)) > 6 ? 1 : 0] !== "영수증");
-  const sent = sentInTime(mine);
   // 제68조의2①: 늦게 발급한 가산세(제60조②1)는 일반과세자와 같다. 납부의무 면제(제69조①)는 제63조② 세액만이라 가산세는 남는다.
   const late = blocked.length ? { vat: 0, count: 0, supply: 0 } : lateInvoices(book, mine, due).issued;
   if (late.vat) notes.push(`작성일의 다음 달 10일이 지나서 발급한 세금계산서 ${late.count}장의 가산세 ${late.vat.toLocaleString("ko-KR")}원을 넣었어요.`);
   if (!blocked.length) notes.push(...eInvoiceDuty(book, mine, due));
-  const room = exempt ? 0 : Math.max(0, output - purchaseCredit - filingCredit);
-  const invoiceCredit = Math.min(room, 1_000_000, sent * 200);
   if (!blocked.length && invoiceCredit) notes.push(`전자세금계산서 ${sent}장의 발급 공제 ${invoiceCredit.toLocaleString("ko-KR")}원을 넣었어요. 발급세액공제신고서도 함께 내요. 신고 파일로 내면 들어 있어요.`);
   else if (!blocked.length && room && invoiced.some(e => e.electronic && !(e.issuedOn && e.sentOn)))
     notes.push("전자세금계산서를 보내서 받는 공제는 홈택스의 세금계산서 목록을 올리면 넣어요.");

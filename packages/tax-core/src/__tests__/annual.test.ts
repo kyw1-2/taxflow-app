@@ -342,6 +342,28 @@ it("40% 업종도 공식 (9)와 업종명세 (58)~(62)에 적는다", () => {
   expect(form.lines.some(l => l.no === "10" || l.no === "63" || l.no === "67")).toBe(false);
 });
 
+it("간이 발급공제는 발급일이 아니라 2023년 7월 1일 공급분부터다", () => {
+  const b = store("simplified", 2023);
+  b.answers.vatPrepaid = 0;
+  b.entries = [row(48_000_000, { date: "2021-10-01" }), row(48_000_000, { date: "2022-10-01" }),
+    row(50_000_000, { date: "2023-08-01" }), ...["2023-06-30", "2023-07-01"].map(date => row(1_100_000, {
+      id: date, date, supply: 1_000_000, vat: 100_000, evidence: "tax_invoice", electronic: true,
+      issuedOn: "2023-07-03", sentOn: "2023-07-04" }))];
+  expect(simpleVat(b)).toMatchObject({ sent: 1, invoiceCredit: 200 });
+});
+
+it("간이 발급공제로 잔액이 없어지면 카드 대상 질문 없이 (24)를 한도로 한다", () => {
+  const b = store();
+  b.answers.simpleIndustry = "15";
+  b.profile.bizType = "";
+  b.entries = [row(48_000_000, { date: "2025-01-01" }), row(46_900_000, { date: "2026-10-01", evidence: "card" }),
+    row(1_100_000, { date: "2026-09-10", evidence: "tax_invoice", electronic: true, supply: 1_000_000, vat: 100_000,
+      issuedOn: "2026-10-12", sentOn: "2026-10-13" }),
+    row(142_980_000, { direction: "purchase", account: "goods", evidence: "tax_invoice", supply: 129_981_818, vat: 12_998_182 })];
+  expect(simpleVat(b)).toMatchObject({ output: 720_000, purchaseCredit: 714_900, filingCredit: 5_000,
+    invoiceCredit: 100, issueCredit: 0, credits: 720_000, payable: 0, consumerNeeded: false });
+});
+
 it("간이과세자도 제때 보낸 전자세금계산서 한 장에 200원을 공제받는다", () => {
   const invoice = (id: string, patch: Partial<Entry> = {}) => row(1_100_000, { id, date: "2026-09-04", supply: 1_000_000, vat: 100_000,
     evidence: "tax_invoice", electronic: true, issuedOn: "2026-09-04", sentOn: "2026-09-05", ...patch });
@@ -376,6 +398,8 @@ it("간이과세자가 늦게 발급한 세금계산서는 납부가 면제돼�
   b.entries.push(row(60_000_000, { id: "sale", date: "2026-08-04" }));
   const v = simpleVat(b);
   expect(v.payable).toBe(v.output - v.credits + 10_000);
+  const lines = businessForms(b).find(f => f.id === "vat-simple")!.lines;
+  expect(["20", "24", "28", "29"].map(no => lines.find(l => l.no === no)?.tax)).toEqual([400, 5_400, 10_000, 937_600]);
 });
 
 it("종이로 발급했거나 늦게 전송한 세금계산서는 의무발급 대상일 때만 가산세를 알려 준다", () => {

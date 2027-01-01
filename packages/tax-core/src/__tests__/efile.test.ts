@@ -185,11 +185,13 @@ it("간이과세자의 전자세금계산서 발급 공제를 321과 공제신�
   for (const day of ["02", "03", "04"]) book.entries.push({ ...sale!, id: `i${day}`, date: `2026-11-${day}`, evidence: "tax_invoice", electronic: true,
     supply: 1_000_000, vat: 100_000, total: 1_100_000, merchant: "합성상사", merchantNo: "1208147521", issuedOn: `2026-11-${day}`, sentOn: `2026-11-${day}` });
   const vat = simpleVat(book), made = await build(book), rows = read(made.path);
-  expect([vat.sent, vat.invoiceCredit, made.payable]).toEqual([3, 600, vat.payable]);
+  expect([vat.sent, vat.invoiceCredit, vat.credits, vat.payable, made.payable]).toEqual([3, 600, 863_600, 175_900, 175_900]);
+  expect([rows[1]!.fields["산출세액"], rows[1]!.fields["공제세액"], rows[1]!.fields["실차감납부할세액"]].map(Number))
+    .toEqual([1_039_500, 863_600, 175_900]);
   expect(Number(rows.find(r => r.fields["공제감면코드"] === "321")!.fields["공제감면세액"])).toBe(600);
   const report = rows.find(r => r.record === "I103100.17")!.fields;
   expect([report["전자세금계산서발급건수"], report["해당공제세액"]].map(Number)).toEqual([3, 600]);
-  expect(Number(rows.find(r => r.fields["수입금액종류구분코드"] === "07")!.fields["수입금액"])).toBe(600 + vat.filingCredit);
+  expect(Number(rows.find(r => r.fields["수입금액종류구분코드"] === "07")!.fields["수입금액"])).toBe(5_600);
 });
 
 it("번호 띄어쓰기·하이픈이 달라도 같은 거래처와 카드별 한 줄로 합친다", async () => {
