@@ -112,7 +112,7 @@ export function PersonalHome() {
             {result.freelance > 0 && !asking && (!result.simpleOk || result.year !== RATE_NOTICE.year || !book.answers.freelanceCode || book.answers.bigFreelance === null) &&
               <p className="hero-note">{!result.simpleOk ? "작년이나 올해 수입이 많아 기준경비율로 셈했어요. 장부로 신고하면 쓴 돈을 다 뺄 수 있어요."
                 : !book.answers.freelanceCode || book.answers.bigFreelance === null ? "하는 일과 작년 수입을 답하면 인정받는 비용이 정해져요."
-                : `${result.year}년 경비율은 아직 나오지 않아 ${RATE_NOTICE.year}년 비율로 어림했어요.`} <Link className="text-link" to="/settings#freelanceCode">하는 일 보기</Link></p>}
+                : `${result.year}년 경비율은 아직 나오지 않아 ${RATE_NOTICE.year}년 비율로 어림했어요.`} <Link className="text-link" to="/settings#freelanceCode">하는 일 보기</Link>{!result.simpleOk && <> <Link className="text-link" to="/settings#freelanceCosts">{book.answers.freelanceCosts == null ? "임차료·인건비 적기" : "임차료·인건비 고치기"}</Link></>}</p>}
             {(multipleJobs || (mixed && !result.paidGuess)) && <p className="hero-note">
               {multipleJobs && "전 직장 급여를 두 번 더하지 않았는지 확인하세요. "}
               {mixed && !result.paidGuess && "급여에서 이미 낸 세금은 연말정산 결정세액을 써요. "}

@@ -556,7 +556,7 @@ export function personalForms(book: PersonalBook, today?: string): FormView[] {
     result: result.ready ? refund : null,
     lines: keep([
       { no: "76", label: "프리랜서 수입 합계", amount: result.freelance },
-      { no: "78", label: result.simpleOk ? "자동으로 인정되는 비용 합계" : "비용(기준경비율)", amount: result.freelanceExpense },
+      { no: "78", label: result.simpleOk ? "자동으로 인정되는 비용 합계" : book.answers.freelanceCosts ? "비용(기준경비율과 적은 비용)" : "비용(기준경비율)", amount: result.freelanceExpense },
       { no: "88", label: "월급에서 계산한 소득", amount: result.wageIncome },
       { no: "88", label: "강연료·원고료에서 비용을 뺀 소득", amount: other?.income ?? 0 },
       { no: "13", label: "종합소득금액", amount: result.income, strong: true },

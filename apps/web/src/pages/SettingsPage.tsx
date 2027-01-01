@@ -208,7 +208,7 @@ function PersonalSettings() {
   // 월급이 없다고 답했으면 월급과 회사 칸은 ‘소득 종류’를 바꿀 때 나온다.
   const onlyFree = !pays.length && !box.personal.docs.some(doc => doc.type === "payroll" || doc.type === "wage_statement") && answers.job === "freelancer" && answers.gross === null && answers.withheld === null;
   const freelance = documented || (net && !!answers.freelanceNet);
-  const { other } = calculatePersonal(box.personal);
+  const { other, simpleOk } = calculatePersonal(box.personal);
   const personalHasMortgage = answers.mortgage != null || box.personal.items.some(item => item.category === "mortgage" && item.date.startsWith(`${year}-`));
   return (
     <>
@@ -243,6 +243,7 @@ function PersonalSettings() {
           <Choice id="smallCompany" wide label="중소기업 취업" value={answers.smallCompany} options={[["youth", "34세 이하에 입사"], ["other", "60세 이상·장애인·경력단절"], ["no", "아니요"]]} onChange={(value) => answer({ smallCompany: value as PersonalAnswers["smallCompany"] })} />
           {freelance && <Choice id="freelanceCode" wide label="하는 일" value={answers.freelanceCode} options={FREELANCE_CODES.map((item) => [item.code, item.label])} onChange={(freelanceCode) => answer({ freelanceCode })} />}
           {freelance && flag("bigFreelance", `${year - 1}년 프리랜서 수입이 3,600만원 이상`)}
+          {freelance && !simpleOk && <Field id="freelanceCosts" label="일에 쓴 임차료·인건비·재료비" hint="영수증이나 지급명세서가 있는 것만 더해서 적어 주세요. 장비를 산 돈은 빼요." money value={answers.freelanceCosts == null ? "" : comma(answers.freelanceCosts)} onSave={(value) => answer({ freelanceCosts: value.trim() ? toNumber(value) : null })} />}
         </div>
       </section>
     </>

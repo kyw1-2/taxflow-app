@@ -36,6 +36,10 @@ it("고용공제와 창업감면을 함께 못 받는 것은 2025년부터 창�
   const text = (openDate: string) => buildSavings(shop(2026, [["sale", "sales", 200_000_000], ["purchase", "payroll", 20_000_000]], { openDate }), "2026-12-31").find(card => card.id === "hiring")!.steps.join();
   expect(text("2025-01-01")).toContain("같은 해에 함께 받을 수 없어요");
   expect(text("2024-12-31")).toContain("같은 해에 함께 받을 수 있어요");
+  // 특별세액감면을 받을 수 있는 업종에만 그 조합을 권한다.
+  expect([text("2025-01-01").includes("특별세액감면과는 함께"), text("2024-12-31").includes("특별세액감면")]).toEqual([true, false]);
+  const cook = shop(2026, [["sale", "sales", 200_000_000], ["purchase", "payroll", 20_000_000]], { openDate: "2025-01-01", bizType: "음식점업", bizItem: "한식", industryCode: "552101" });
+  expect(buildSavings(cook, "2026-12-31").find(card => card.id === "hiring")!.steps.join()).not.toContain("특별세액감면");
 });
 
 it("가게를 연 달수는 달력대로 세고 남는 날은 한 달로 친다 (소득세법 제35조③)", () => {

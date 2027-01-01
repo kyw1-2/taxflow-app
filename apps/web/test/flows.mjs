@@ -1703,6 +1703,20 @@ export async function incomeYear({ page, base, state, seed, api, look }) {
   await page.getByRole("link", { name: "결정세액 적기" }).waitFor();
   await look("income-guess");
 
+  // 지난해 수입이 많은 프리랜서는 영수증이 있는 임차료·인건비를 적어 비용으로 뺀다.
+  state.personal.pays = [{ ...state.personal.pays.at(-1), gross: 50_000_000, tax: 1_500_000 }, { ...state.personal.pays.at(-1), id: "last", date: `${year - 1}-07-01`, gross: 50_000_000, tax: 1_500_000 }];
+  Object.assign(state.personal.answers, { job: "freelancer", freelanceCode: "940926", bigFreelance: null });
+  await seed();
+  await page.goto(base);
+  await page.getByRole("link", { name: "임차료·인건비 적기" }).click();
+  const costs = page.getByLabel(/^일에 쓴 임차료·인건비·재료비/);
+  await costs.fill("10000000");
+  await costs.press("Tab");
+  await page.waitForFunction(async () => (await (await fetch("/api/state")).json()).personal.answers.freelanceCosts === 10_000_000);
+  await look("freelance-costs");
+  await page.goto(base);
+  await page.getByRole("link", { name: "임차료·인건비 고치기" }).waitFor();
+
   // 기한이 지난 해의 돌려받는 신고
   const late = createBook("2025-12-31");
   Object.assign(late.profile, { ...book.profile, taxpayer: "general", bizNo: "123-45-67891", bizType: "제조업", bizItem: "목공예", industryCode: "202200", openDate: "2020-03-02", closeDate: "" });

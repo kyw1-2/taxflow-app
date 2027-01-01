@@ -118,7 +118,7 @@ const personalSchema = z.object({
     selfFiling: z.boolean(), job: z.enum(["employee", "freelancer", "both", "other"]).nullable(), gross: money.nullable(), withheld: money.nullable(), freelanceNet: money.nullable(), otherNet: money.nullable(), otherJoin: z.boolean().nullable(), spouse: z.boolean().nullable(),
     olderChildren: count.nullable(), youngerChildren: count.nullable(), newborn: count.nullable(), parents: count.nullable(), seniors: count.nullable(),
     disabled: count.nullable(), married: z.boolean().nullable(), noHouse: z.boolean().nullable(), smallCompany: z.enum(["youth", "other", "no"]).nullable(),
-    freelanceCode: z.string().regex(/^\d{6}$/).nullable(), bigFreelance: z.boolean().nullable(),
+    freelanceCode: z.string().regex(/^\d{6}$/).nullable(), bigFreelance: z.boolean().nullable(), freelanceCosts: money.nullable(),
     siblings: count.nullable(), elder: count.nullable(), single: z.boolean().nullable(), woman: z.boolean().nullable(), lateFiling: z.boolean().nullable(), spouseGross: money.nullable(),
     mortgage: z.enum(["both", "either", "plain", "short", "old", "no"]).nullable(),
   }).partial(),

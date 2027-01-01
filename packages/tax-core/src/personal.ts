@@ -105,6 +105,8 @@ export interface PersonalAnswers {
   lateFiling?: boolean | null;
   /** 작년 3.3% 수입이 3,600만원 이상이었는지. 단순경비율 자격을 가른다. */
   bigFreelance: boolean | null;
+  /** 기준경비율로 셈할 때 따로 빼는 비용. 영수증이 있는 임차료·인건비·재료비만 (시행령 제143조③1 가·나목) */
+  freelanceCosts?: number | null;
 }
 
 /** 소득세법 제52조 제5·6항, 2024년 귀속부터. 2011년까지 빌린 돈은 가장 낮은 한도로 어림한다. */
@@ -341,12 +343,12 @@ export function simpleExpense(gross: number, code: string | null): number {
   return Math.floor((Math.min(gross, 40_000_000) * Math.round(rate.base * 10) + Math.max(0, gross - 40_000_000) * Math.round(rate.over * 10)) / 1000);
 }
 
-/** 기준경비율로 뺄 비용. 임차료·인건비 증빙은 없다고 본다. 소득은 단순경비율 소득의 2.8배까지다 (시행령 제143조③1, 시행규칙 제67조).
- * 지난해 수입이 7,500만원 이상이면 복식부기 의무자라 기준경비율은 절반, 배율은 3.4배다. */
-export function standardExpense(gross: number, code: string | null, doubleEntry = false): number {
+/** 기준경비율로 뺄 비용. costs는 영수증이 있는 임차료·인건비·재료비다. 소득은 단순경비율 소득의 2.8배까지고, 비용은 수입을 넘지 않는다
+ * (시행령 제143조③1, 시행규칙 제67조). 지난해 수입이 7,500만원 이상이면 복식부기 의무자라 기준경비율은 절반, 배율은 3.4배다. */
+export function standardExpense(gross: number, code: string | null, doubleEntry = false, costs = 0): number {
   const rate = FREELANCE_CODES.find((item) => item.code === code) ?? FREELANCE_CODES[1]!;
   const cap = Math.floor((gross - simpleExpense(gross, code)) * (doubleEntry ? 34 : 28) / 10);
-  return Math.max(Math.floor(gross * Math.round(rate.standard * 10) / (doubleEntry ? 2000 : 1000)), gross - cap);
+  return Math.min(gross, Math.max(costs + Math.floor(gross * Math.round(rate.standard * 10) / (doubleEntry ? 2000 : 1000)), gross - cap));
 }
 
 /** 소득세법 제47조 제2항: 근무지가 둘 이상이면 주된 근무지 급여에서 먼저 뺀다. 급여가 가장 큰 곳을 주된 근무지로 본다. */
@@ -1017,7 +1019,7 @@ function compute(book: PersonalBook, itemized: boolean, joined: boolean): Person
   }
   const unsettled = combined && gross > 0 && (!yearly.length ? answers.withheld == null : yearly.some((pay) => pay.settledTax == null));
   if (unsettled) reviewReasons.add("회사에서 이미 낸 소득세는 원천징수영수증의 '결정세액'으로 셈해야 정확해요. 영수증을 올리거나 금액을 적어 주세요.");
-  const freelanceExpense = simpleOk ? simpleExpense(freelance, answers.freelanceCode) : standardExpense(freelance, answers.freelanceCode, lastFree >= 75_000_000);
+  const freelanceExpense = simpleOk ? simpleExpense(freelance, answers.freelanceCode) : standardExpense(freelance, answers.freelanceCode, lastFree >= 75_000_000, answers.freelanceCosts ?? 0);
   const freelanceIncome = freelance - freelanceExpense;
   const income = wageIncome + freelanceIncome + (joined ? other.income : 0);
   // 3.3% 수입도 있다고 했으면 금액을 적기 전에도 5월 신고다. 0원이라고 답하면 연말정산으로 끝난다.

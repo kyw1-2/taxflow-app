@@ -24,6 +24,22 @@ it("작년 수입이 3,600만원 이상이면 기준경비율로 셈한다", () 
   expect(r.reviewReasons.some(text => text.includes("기준경비율"))).toBe(true);
 });
 
+it("기준경비율에 영수증이 있는 임차료·인건비·재료비를 더하고, 수입을 넘기지 않는다 (시행령 제143조③1)", () => {
+  // 개발자 5,000만: 적은 1,000만 + 20.9%인 1,045만, 복식부기 의무자는 절반인 522만 5천원
+  expect([standardExpense(50_000_000, "940926", false, 10_000_000), standardExpense(50_000_000, "940926", true, 10_000_000)]).toEqual([20_450_000, 15_225_000]);
+  expect([39_549_999, 39_550_000, 39_550_001].map(costs => standardExpense(50_000_000, "940926", false, costs))).toEqual([49_999_999, 50_000_000, 50_000_000]);
+  // 간병인은 소득 상한 덕에 이미 2,006만 8천원을 뺀다. 적은 돈과 34%의 합이 그보다 클 때만 더 줄어든다.
+  expect([3_068_000, 3_068_001].map(costs => standardExpense(50_000_000, "940912", false, costs))).toEqual([20_068_000, 20_068_001]);
+  const of = (freelanceCosts: number | null, bigFreelance: boolean) => {
+    const book = createPersonalBook("2026-03-01");
+    Object.assign(book.answers, { job: "freelancer", freelanceCode: "940926", bigFreelance, freelanceCosts });
+    book.pays.push({ id: "p", docIds: [], kind: "freelance", date: `${book.year}-07-01`, payer: "가상회사", gross: 30_000_000, tax: 900_000, pension: 0, health: 0, employment: 0 });
+    return calculatePersonal(book);
+  };
+  expect(of(null, true).freelanceIncome - of(5_000_000, true).freelanceIncome).toBe(5_000_000);
+  // 단순경비율에는 이미 들어 있어 더하지 않는다.
+  expect(of(5_000_000, false).freelanceExpense).toBe(of(null, false).freelanceExpense);
+});
 it("영수증에 업종이 둘이면 수입이 큰 일부터 보여 주고 고르게 한다", () => {
   const book = createPersonalBook("2026-04-01");
   book.answers.job = "freelancer";
