@@ -108,7 +108,7 @@ const answersSchema = z.object({
 }).partial();
 const profileSchema = z.object({
   name: text, owner: text, bizNo: text, birth: text, openDate: text, closeDate: text, address: text, bizType: text, bizItem: text, industryCode: text,
-  phone: text, mobile: text, email: text, taxOffice: text, taxpayer: z.enum(["general", "simplified", "exempt"]),
+  phone: text, mobile: text, email: text, taxOffice: text, taxpayer: z.enum(["general", "simplified", "exempt"]), payTax: z.enum(["month", "half"]),
 }).partial();
 const periodSchema = z.object({ year: z.number().int().min(2020).max(2035), half: z.union([z.literal(1), z.literal(2)]) });
 const personalSchema = z.object({

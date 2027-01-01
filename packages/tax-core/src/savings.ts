@@ -238,14 +238,15 @@ export function buildSavings(book: Book, today: string): Saving[] {
 
   const held = withholding(book, today);
   if (held) {
-    const [, month, day] = held.due.split("-").map(Number);
+    const [, month, day] = held.due.split("-").map(Number), months = [...new Set([held.from, held.to])].map(each => Number(each.slice(5)));
     list.push({
       id: "withholding",
       title: `${month}월 ${day}일까지 급여에서 뗀 세금 내기`,
-      why: `${Number(held.month.slice(5, 7))}월에 급여 ${short(held.paid)}을 줬어요. 늦으면 뗀 세금의 3%에 하루씩 이자가 더 붙어요.`,
+      why: `${months.join("~")}월에 급여 ${short(held.paid)}을 줬어요. 늦으면 뗀 세금의 3%에 하루씩 이자가 더 붙어요.`,
       amount: null,
       state: "todo",
-      action: { type: "guide" },
+      action: { type: "answer", key: "payTax" },
+      hint: "자세히 보기",
       steps: ["홈택스에서 '원천징수이행상황신고서'를 찾아 내고, 뗀 소득세를 납부하세요. 뗀 세금이 0원이어도 신고해요. 이미 냈다면 넘어가도 돼요.",
         "지방소득세는 뗀 소득세의 10%예요. 같은 날까지 위택스에 따로 내요.",
         "직원이 20명 이하면 세무서 승인을 받아 1월과 7월에 반년 치를 한 번에 낼 수 있어요. 7월부터 바꾸려면 6월에, 1월부터 바꾸려면 12월에 신청해요."],

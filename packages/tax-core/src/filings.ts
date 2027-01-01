@@ -86,14 +86,17 @@ export function payReport(book: Book, today: string): PayReport | null {
   return { ...rest, paid: sum, penalty: Math.floor(sum * rate / 10_000) };
 }
 
-export interface Withholding { /** 급여를 준 달의 첫날 */ month: string; due: string; paid: number }
+export interface Withholding { /** 급여를 준 첫 달과 마지막 달 */ from: string; to: string; due: string; paid: number }
 
-/** 지난달 급여에서 뗀 소득세를 이달 10일까지 신고하고 낸다 (소득세법 제128조①, 시행령 제185조). 뗀 세금이 0원이어도 신고한다. */
+/** 지난달 급여에서 뗀 소득세를 이달 10일까지 신고하고 낸다 (소득세법 제128조①, 시행령 제185조). 뗀 세금이 0원이어도 신고한다.
+ * 반기 납부를 승인받았으면 지난 반년 치를 1월과 7월에 낸다 (제128조②). */
 export function withholding(book: Book, today: string): Withholding | null {
-  const year = Number(today.slice(0, 4)), month = Number(today.slice(5, 7));
-  const last = month === 1 ? `${year - 1}-12` : `${year}-${String(month - 1).padStart(2, "0")}`;
-  const due = filingDay(`${today.slice(0, 7)}-10`), paid = payrollPaid(book, `${last}-01`, `${last}-31`);
-  return paid > 0 && today <= due ? { month: `${last}-01`, due, paid } : null;
+  const year = Number(today.slice(0, 4)), month = Number(today.slice(5, 7)), half = book.profile.payTax === "half";
+  if (half && month !== 1 && month !== 7) return null;
+  const last = (back: number) => new Date(Date.UTC(year, month - 1 - back, 1)).toISOString().slice(0, 7);
+  const from = last(half ? 6 : 1), to = last(1);
+  const due = filingDay(`${today.slice(0, 7)}-10`), paid = payrollPaid(book, `${from}-01`, `${to}-31`);
+  return paid > 0 && today <= due ? { from, to, due, paid } : null;
 }
 
 export interface PaymentNotice { id: "vat" | "income"; due: string; /** 석 달 매출이 지난 반기의 3분의 1보다 적어 고지서 대신 신고할 수 있다 */ less: boolean }

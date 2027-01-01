@@ -176,7 +176,7 @@ const entryDate = z.iso.date();
 const businessSchema = z.looseObject({
   period: z.object({ year, half: z.union([z.literal(1), z.literal(2)]) }), docs,
   version:z.literal(2).optional(), demo:z.boolean().optional(), materialSkips,
-  profile: z.object({taxpayer:z.enum(["general","exempt","simplified"]).optional()}).catchall(z.string()),
+  profile: z.object({taxpayer:z.enum(["general","exempt","simplified"]).optional(),payTax:z.enum(["month","half"]).optional()}).catchall(z.string()),
   answers:businessAnswers, pastAnswers:z.record(z.string(),businessAnswers).optional(),
   pastVat:z.record(z.string(),value).optional(), vatFilingDates:z.record(z.string(),z.iso.date()).optional(), filed, tenants:tenantsSchema.optional(),
   learned: z.record(z.string(), z.looseObject({})),

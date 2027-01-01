@@ -177,6 +177,8 @@ export interface Profile {
   email: string;
   taxOffice: string;
   taxpayer: "general" | "simplified" | "exempt";
+  /** 급여에서 뗀 세금을 세무서 승인을 받아 반년에 한 번 내면 "half" (소득세법 제128조②) */
+  payTax?: "month" | "half";
 }
 
 /** 영수증만으로는 알 수 없어서 한 번만 물어보는 것들. null = 아직 안 물어봄 */

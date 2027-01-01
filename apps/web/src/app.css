@@ -281,7 +281,8 @@ select, .choice-text {
 .saving-head > svg { transition: transform 0.2s var(--ease); }
 .saving.open .saving-head > svg { transform: rotate(180deg); }
 .saving-body { display: grid; gap: 16px; padding: 18px 20px 20px; margin: 4px 0 12px; border-radius: 20px; background: var(--wash); justify-items: start; animation: rise 0.25s var(--ease); }
-.saving-body .money-input, .saving-body .button.choice { background: var(--card); }
+.saving-body .money-input, .saving-body .button.choice, .saving-body .button.quiet { background: var(--card); }
+.saving-body .button.quiet:hover { background: var(--wash-2); }
 .saving-body ol { display: grid; gap: 8px; counter-reset: step; }
 .saving-body ol li { counter-increment: step; padding-left: 26px; position: relative; }
 .saving-body ol li::before { content: counter(step); position: absolute; left: 0; font-weight: 700; color: var(--sub); }

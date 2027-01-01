@@ -22,11 +22,20 @@ test("급여가 있으면 그때 낼 명세서와 기한을 알린다", () => {
 test("지난달 급여가 있으면 이달 10일까지 낼 원천세를 알린다", () => {
   const paid = book(pay("a", "2026-12-25"), pay("b", "2027-02-28"), pay("x", "2027-01-25", 9_000_000, { check: "확인" }));
   // 2027-01-10은 일요일이라 11일까지다.
-  expect(withholding(paid, "2027-01-01")).toEqual({ month: "2026-12-01", due: "2027-01-11", paid: 2_000_000 });
+  expect(withholding(paid, "2027-01-01")).toEqual({ from: "2026-12", to: "2026-12", due: "2027-01-11", paid: 2_000_000 });
   expect(withholding(paid, "2027-01-12")).toBeNull();
   expect(withholding(paid, "2027-02-05")).toBeNull();
-  expect(withholding(paid, "2027-03-10")).toMatchObject({ month: "2027-02-01", due: "2027-03-10" });
+  expect(withholding(paid, "2027-03-10")).toMatchObject({ from: "2027-02", to: "2027-02", due: "2027-03-10" });
   const tip = buildSavings(paid, "2027-01-05").find(saving => saving.id === "withholding")!;
   expect(tip).toMatchObject({ title: "1월 11일까지 급여에서 뗀 세금 내기", deadline: "2027-01-11", amount: null });
   expect(tip.why).toBe("12월에 급여 200만원을 줬어요. 늦으면 뗀 세금의 3%에 하루씩 이자가 더 붙어요.");
+});
+
+test("반년에 한 번 내는 가게에는 1월과 7월에만 반년 치를 알린다", () => {
+  const paid = book(pay("a", "2026-06-25"), pay("b", "2026-08-25"), pay("c", "2026-12-25"), pay("d", "2027-02-25"));
+  paid.profile.payTax = "half";
+  expect(withholding(paid, "2027-01-05")).toEqual({ from: "2026-07", to: "2026-12", due: "2027-01-11", paid: 4_000_000 });
+  expect(withholding(paid, "2027-03-05")).toBeNull();
+  expect(withholding(paid, "2027-07-12")).toEqual({ from: "2027-01", to: "2027-06", due: "2027-07-12", paid: 2_000_000 });
+  expect(buildSavings(paid, "2027-01-05").find(saving => saving.id === "withholding")!.why).toContain("7~12월에 급여 400만원");
 });
