@@ -630,7 +630,7 @@ function simpleRate(book: Book, income: ReturnType<typeof calculateIncome>, year
     amount: applied && amount <= 0 ? null : amount, ...(applied && amount <= 0 ? { hint: "지금은 장부로 신고하는 편이 나아요" } : {}),
     why: `${standard ? `재료값·임차료·급여는 증빙대로 빼고, 나머지 비용은 매출의 ${standard}%로 빼요.` : `영수증 대신 매출의 ${offer.base}%를 비용으로 빼요.`} 지금 모은 영수증으로 신고하는 것과 견준 금액이에요.`,
     action: { type: "answer", key },
-    steps: [...(offer.sure ? [] : [last]), lose, `비율은 ${RATE_YEAR}년 것이에요.${year === RATE_YEAR ? "" : ` ${year}년 비율은 ${year + 1}년 3월 말에 나와요.`}`,
+    steps: [...(offer.sure ? [] : [last]), ...(standard ? ["홈택스 신고서의 '추계소득금액계산서'에 재료값·임차료·급여를 나눠 적어요. 숫자는 신고서 화면에 있어요."] : []), lose, `비율은 ${RATE_YEAR}년 것이에요.${year === RATE_YEAR ? "" : ` ${year}년 비율은 ${year + 1}년 3월 말에 나와요.`}`,
       ...(offer.penalty ? [`${year - 1}년 매출이 4,800만원 이상이${standard ? "면" : "라"} 장부를 쓰지 않은 가산세 20%가 붙어요. 표시 금액은 가산세까지 뺀 값이에요.`] : [])],
     basis: [basis(`${INCOME} 시행령`, "제143조"), basis(INCOME, "제81조의5")],
   }];
