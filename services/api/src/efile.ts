@@ -5,7 +5,7 @@ import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promise
 import path from "node:path";
 import {
   type Book, type Entry, annualRange, businessForms, calculateVat, cardSlips, eligiblePurchase, exemptInvoices, groupInvoices, inScope,
-  type InvoiceParty, isIncluded, offTenPercent, periodRange, sentLate, simpleVat, vatPeriod, vatRefundBy, vatStatus,
+  type InvoiceParty, isBizNo as checkedBizNo, isIncluded, offTenPercent, periodRange, sentLate, simpleVat, vatPeriod, vatRefundBy, vatStatus,
   lettings, letsProperty,
 } from "@taxflow/tax-core";
 import { DATA_DIR, REPO_ROOT, todayKst } from "./store";
@@ -34,7 +34,8 @@ const EFILE_DIR = path.join(DATA_DIR, "efile");
 const FILE_NAME = /^\d{18}\.10[12]$/;
 const digits = (value: string | undefined) => (value ?? "").replace(/\D/g, "");
 const day = (date: string) => `${Number(date.slice(5, 7))}월 ${Number(date.slice(8, 10))}일`;
-const isBizNo = (value: string) => /^\d{10}$/.test(value);
+/** 숫자 10자리이고 검증번호까지 맞는지. 한 자리 잘못 읽은 번호를 홈택스에 올리기 전에 막는다. */
+const isBizNo = (value: string) => /^\d{10}$/.test(value) && checkedBizNo(value);
 
 /** 파일의 칸 크기는 글자 수가 아니라 바이트다(한글 2). 글자 가운데서 자르지 않는다. */
 export function fit(text: string, bytes: number) {
@@ -111,8 +112,10 @@ export function efileBlock(book: Book, today = todayKst()): string | null {
   if (extra === RENT_STATEMENT && letsProperty(book)) {
     const lets = lettings(book, book.period);
     if (!lets.length) return "세입자마다 층·면적·보증금을 적는 명세서가 필요해요. 설정의 세입자에 적어 주세요.";
-    const lacking = lets.filter(t => !t.name.trim() || !isBizNo(t.no) || !t.floor || !t.area || t.deposit === null || t.rent === null);
+    const lacking = lets.filter(t => !t.name.trim() || t.no.length !== 10 || !t.floor || !t.area || t.deposit === null || t.rent === null);
     if (lacking.length) return `설정의 세입자에서 빈칸을 채워 주세요: ${lacking.map(t => t.name || "이름 없는 세입자").slice(0, 3).join(", ")}${lacking.length > 3 ? ` 외 ${lacking.length - 3}곳` : ""}`;
+    const wrong = lets.filter(t => !isBizNo(t.no));
+    if (wrong.length) return `설정의 세입자에서 사업자등록번호를 고쳐 주세요. 없는 번호예요: ${names(wrong.map(t => ({ merchant: t.name })))}`;
   } else if (extra) return `이 업종은 ${extra}를 함께 내야 해서 신고 파일을 만들 수 없어요. 홈택스 부가세 신고 화면에서 그 명세서를 쓰고, 나머지는 아래 숫자를 옮겨 적어 주세요.`;
   const rows = book.entries.filter(entry => entry.date >= start && entry.date <= end && entry.use !== "personal" && !isIncluded(entry));
   // HEAD 17·18은 공란 허용. 세금계산서 표지와 계산서 제출자 레코드에만 별도 요건이 있다.
@@ -121,7 +124,9 @@ export function efileBlock(book: Book, today = todayKst()): string | null {
   // 아래에서 형식까지 보는 칸은 한 번만 적는다.
   const own = ["sales", "address", "bizNo", "industryCode"];
   const blanks = form.missing.filter(item => !item.optional && !own.includes(item.key)).map(item => item.label);
-  if (!isBizNo(digits(profile.bizNo))) blanks.push("사업자등록번호 10자리");
+  const ownNo = digits(profile.bizNo);
+  if (ownNo.length !== 10) blanks.push("사업자등록번호 10자리");
+  else if (!isBizNo(ownNo)) blanks.push("맞는 사업자등록번호");
   if (!/^\d{6}$/.test(digits(profile.industryCode))) blanks.push("업종코드 6자리");
   if ((invoiceTable || taxTable) && !profile.address.trim()) blanks.push("사업장 주소");
   const phone = digits(profile.phone) || digits(profile.mobile);
@@ -148,7 +153,10 @@ export function efileBlock(book: Book, today = todayKst()): string | null {
   const unknown = invoices.filter(entry => entry.electronic === undefined);
   if (unknown.length) return `내역에서 읽은 값 고치기 → 증빙에서 전자 또는 종이를 골라 주세요: ${names(unknown)}`;
   const nameless = invoices.filter(entry => (entry.electronic === false || sentLate(entry, book)) && ![10, 13].includes(digits(entry.merchantNo).length));
-  if (nameless.length) return `종이나 늦게 전송된 세금계산서에는 거래처 사업자등록번호가 필요해요: ${names(nameless)}. 번호가 있는 원본을 올리거나 홈택스에서 직접 작성해 주세요.`;
+  if (nameless.length) return `종이나 늦게 전송된 세금계산서에는 거래처 사업자등록번호가 필요해요: ${names(nameless)}. 그 거래를 열어 '읽은 값 고치기'에 적어 주세요.`;
+  // 전자분은 합계만 적어서 번호를 보지 않는다. 주민등록번호는 2020년 10월부터 검증번호가 없어 자릿수만 본다.
+  const misread = invoices.filter(entry => (entry.electronic === false || sentLate(entry, book)) && digits(entry.merchantNo).length === 10 && !isBizNo(digits(entry.merchantNo)));
+  if (misread.length) return `거래처 사업자등록번호를 잘못 읽었어요. 없는 번호라 홈택스가 받지 않아요: ${names(misread)}. 그 거래를 열어 '읽은 값 고치기'에서 고쳐 주세요.`;
   const materials = new Set(general ? calculateVat(book).deemed?.slips : []);
   const deductible = (entry: Entry) => materials.has(entry) || vatStatus(entry, book).ok;
   // 등록하지 않은 카드는 카드번호와 가맹점 번호를 모두 적는다. 등록한 카드인 것처럼 합계로 적지 않는다.

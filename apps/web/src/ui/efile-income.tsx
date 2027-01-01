@@ -15,7 +15,7 @@ interface View {
   payers: { ids: string[]; name: string; no: string; unsettled: string[] }[];
   donees: { id: string; category: string; amount: number; name: string; no: string; religious: boolean }[];
   banks: Record<string, string>;
-  step: Step;
+  step: Step; stuck: boolean;
   made?: { filename: string; notes: string[]; problem: string | null };
 }
 
@@ -27,6 +27,9 @@ export const STEP: Record<Step, string> = {
   closed: "홈택스 창이 닫혔어요. 다시 올리거나 파일을 받아 직접 올릴 수 있어요.",
   late: "15분 동안 화면을 찾지 못해 멈췄어요. 다시 올리거나 파일을 받아 직접 올릴 수 있어요.",
 };
+/** 창은 열려 있는데 화면을 잇달아 읽지 못할 때. 다시 읽히면 원래 안내로 돌아간다. */
+export const STUCK = "홈택스 화면을 읽지 못하고 있어요. 계속 다시 볼게요. 기다리지 않으려면 '파일만 받기'를 눌러 직접 올려 주세요.";
+export const Untested = () => <p className="note">실제 홈택스에서는 아직 시험하지 못한 파일이에요. 형식검증에서 막히면 아래 '직접 적기'의 숫자를 옮겨 적어 주세요.</p>;
 export const BY_HAND = "받은 파일은 홈택스 → 세금신고 → 종합소득세 신고 → 일반 신고 펼치기 → 파일 변환신고에 올리세요.";
 export const messageOf = (error: unknown) => error instanceof Error ? error.message : "처리하지 못했어요. 잠시 뒤 다시 해 주세요.";
 export const SAVED = "저장됨 · 바꿀 때만 적기";
@@ -178,14 +181,15 @@ export function IncomeEfilePanel({ onAskName }: { onAskName: (asks: boolean) => 
         </>}
         <div className="form-actions">
           <button type="submit" value="send" className="button big" disabled={!!busy || running || (asking && !filled)}>{busy === "send" ? "파일 만드는 중" : "홈택스에 올리기"}</button>
-          {running && made ? <a className="button big quiet" href={`/api/efile-income/${made.filename}`}><Download size={20} aria-hidden /> 파일만 받기</a>
+          {running && made ? <a className={view.stuck ? "button big" : "button big quiet"} href={`/api/efile-income/${made.filename}`}><Download size={20} aria-hidden /> 파일만 받기</a>
             : <button type="submit" value="file" className="button big quiet" disabled={!!busy || running || (asking && !filled)}><Download size={20} aria-hidden /> 파일만 받기</button>}
         </div>
+        <Untested />
       </form>
     </>}
     {problem && <p className="alert" role="alert">{problem}</p>}
     <div role="status">
-      {made?.problem ? <p>{made.problem}</p> : (made || running) && <p>{STEP[step] || BY_HAND}</p>}
+      {made?.problem ? <p>{made.problem}</p> : (made || running) && <p>{view.stuck ? STUCK : STEP[step] || BY_HAND}</p>}
       {made && (made.problem || step === "closed" || step === "late") && <><p className="note">{BY_HAND}</p>
         <a className="button weak" href={`/api/efile-income/${made.filename}`}><Download size={18} aria-hidden /> 파일 받기</a></>}
       {running && <p className="note">파일을 새로 만들려면 먼저 홈택스 전용 창을 닫아 주세요.</p>}

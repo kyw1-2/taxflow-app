@@ -4,14 +4,14 @@ import { Download, ExternalLink } from "lucide-react";
 import { toast } from "sonner";
 import { call, useBox } from "../lib/box";
 import { EfileLost } from "./efile-lost";
-import { BY_HAND, DISABLED, IdNo, messageOf, Part, Pick, SAVED, STEP, type Step, Text } from "./efile-income";
+import { BY_HAND, DISABLED, IdNo, messageOf, Part, Pick, SAVED, STEP, type Step, STUCK, Text, Untested } from "./efile-income";
 
 interface View {
   /** 지금 만들 수 없는 까닭 */
   block: string | null; year: number; refund: number; idSet: boolean; hometaxId: string; disabled: boolean; home: string; askMobile: boolean;
   bank: string; accountSet: boolean; askDisabled: boolean; ready: boolean;
   slots: { key: string; label: string; name: string; idSet: boolean; relation: string; disabled: boolean }[];
-  banks: Record<string, string>; step: Step;
+  banks: Record<string, string>; step: Step; stuck: boolean;
   made?: { filename: string; notes: string[]; problem: string | null };
 }
 const RELATION: [string, string][] = [["", "고르세요"], ["spouse", "배우자"], ["child", "자녀"], ["parent", "내 부모님"], ["inlaw", "배우자의 부모님"], ["sibling", "형제자매"]];
@@ -107,14 +107,15 @@ export function OwnerEfilePanel() {
         </>}
         <div className="form-actions">
           <button type="submit" value="send" className="button big" disabled={!!busy || running || (asking && !filled)}>{busy === "send" ? "파일 만드는 중" : "홈택스에 올리기"}</button>
-          {running && made ? <a className="button big quiet" href={`/api/efile-owner/${made.filename}`}><Download size={20} aria-hidden /> 파일만 받기</a>
+          {running && made ? <a className={view.stuck ? "button big" : "button big quiet"} href={`/api/efile-owner/${made.filename}`}><Download size={20} aria-hidden /> 파일만 받기</a>
             : <button type="submit" value="file" className="button big quiet" disabled={!!busy || running || (asking && !filled)}><Download size={20} aria-hidden /> 파일만 받기</button>}
         </div>
+        <Untested />
       </form>
     </>}
     {problem && <p className="alert" role="alert">{problem}</p>}
     <div role="status">
-      {made?.problem ? <p>{made.problem}</p> : (made || running) && <p>{STEP[step] || BY_HAND}</p>}
+      {made?.problem ? <p>{made.problem}</p> : (made || running) && <p>{view.stuck ? STUCK : STEP[step] || BY_HAND}</p>}
       {made && (made.problem || step === "closed" || step === "late") && <><p className="note">{BY_HAND}</p>
         <a className="button weak" href={`/api/efile-owner/${made.filename}`}><Download size={18} aria-hidden /> 파일 받기</a></>}
       {running && <p className="note">파일을 새로 만들려면 먼저 홈택스 전용 창을 닫아 주세요.</p>}

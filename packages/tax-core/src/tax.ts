@@ -180,7 +180,7 @@ function issueCredit(book: Book, slips: Entry[], limit: number, review: string[]
   const priorSupply = plus(sum(priorSales.filter(e => e.evidence !== "invoice")), ...priorGifts).supply;
   if (priorSupply > 1_000_000_000) return only(0);
   // 장부에 없는 지난 매출은 가게 주인이 바로 아는 사실이라 할 일로 세지 않고 조건만 알린다.
-  const conditions = !priorSales.length && !book.profile.openDate.startsWith(`${year}-`)
+  const conditions = !priorSales.length && !book.profile.openDate.startsWith(`${year}-`) && !book.answers.smallPriorSales
     ? [`카드 매출 공제는 ${prior}년 매출이 10억원 이하일 때 받아요.`] : [];
   let unseen = false;
   const issued = slips.reduce((total, e) => total + e.total, 0);
@@ -238,24 +238,37 @@ export function sentInTime(sales: Entry[]): number {
     && e.issuedOn <= "2027-12-31" && e.sentOn <= nextWorkday(e.issuedOn)).length;
 }
 
+/** 지난해 매출을 몰라 전자세금계산서 발급 공제를 넣지 못한 까닭 */
+const invoiceHeld = "전자세금계산서 발급 공제를 아직 안 넣었어요.";
+export const priorSalesReview = (year: number) => `${invoiceHeld} ${year - 1}년 매출이 3억원 미만인지 알려 주세요.`;
+
 /**
  * 전자세금계산서 발급 세액공제. 발급한 다음 날까지 전송한 한 장에 200원, 한 해 100만원까지 (부가가치세법 제47조, 시행령 제89조).
  * 홈택스 목록에서 발급일과 전송일을 모두 읽은 것만 센다.
  */
-function eInvoiceCredit(book: Book, sales: Entry[], limit: number, notes: string[]) {
+function eInvoiceCredit(book: Book, sales: Entry[], limit: number, review: string[], notes: string[]) {
   const { year, half } = book.period;
   const none = { line: only(0), used: 0 };
   if (book.profile.taxpayer !== "general") return none;
   const count = sentInTime(sales);
   if (!count || limit <= 0) return none;
-  const prior = sum(book.entries.filter(e => e.direction === "sale" && e.date.startsWith(`${year - 1}-`) && !isIncluded(e))).supply;
-  if (prior >= 300_000_000) return none;
+  const before = book.entries.filter(e => e.direction === "sale" && e.date.startsWith(`${year - 1}-`) && !isIncluded(e)), prior = sum(before).supply;
+  const fresh = book.profile.openDate.startsWith(`${year}-`), { smallPriorSales } = book.answers;
+  if (prior >= 300_000_000 || (smallPriorSales === false && !fresh)) return none;
+  // 지난해 매출을 하나도 올리지 않았으면 3억원 미만인지 알 수 없다. 짐작해서 넣지 않고 한 번 묻는다.
+  if (!before.length && !fresh && smallPriorSales == null) {
+    review.push(priorSalesReview(year));
+    return none;
+  }
   const used = half === 2 ? calculateVat(book, { year, half: 1 }).lines["58"]!.vat : 0;
   const credit = Math.max(0, Math.min(count * 200, 1_000_000 - used, limit));
   if (credit) notes.push(`전자세금계산서 ${count}장의 발급 공제 ${credit.toLocaleString("ko-KR")}원을 넣었어요.`
-    + (book.profile.openDate.startsWith(`${year}-`) ? "" : ` ${year - 1}년 매출이 면세를 더해 3억원 이상이면 받을 수 없어요.`));
+    + (fresh || smallPriorSales ? "" : ` ${year - 1}년 매출이 면세를 더해 3억원 이상이면 받을 수 없어요.`));
   return { line: { supply: 0, vat: credit, count }, used };
 }
+
+/** 세금계산서에 적힌 날의 이름. 2027년 7월 1일부터 '작성일'이 '공급일'로 바뀐다 (법률 제22149호 부칙). */
+export const supplyDay = (end: string) => end >= "2027-07-01" ? "공급일" : "작성일";
 
 /**
  * 늦게 발급하거나 받은 세금계산서의 가산세 (부가가치세법 제34조③, 제60조②1·⑦1, 시행령 제75조3·제108조⑤).
@@ -416,7 +429,7 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   }
   const line57 = only(efile);
   const line20 = mixed ? only(0) : issueCredit(book, taxableSlips, net - efile, review, notes);
-  const { line: line58, used: eInvoiceUsed } = eInvoiceCredit(book, sales, net - efile - line20.vat, notes);
+  const { line: line58, used: eInvoiceUsed } = eInvoiceCredit(book, sales, net - efile - line20.vat, review, notes);
   const line19 = only(efile + line58.vat);
   const line21 = only(line19.vat + line20.vat);
   const line24 = only(book.answers.vatPrepaid ?? 0);
@@ -424,7 +437,7 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   const line29 = only(fines.issued.vat + fines.received.vat);
   const payable = net - line21.vat - line24.vat + line29.vat;
   for (const [{ count, vat }, what] of [[fines.issued, "발급한"], [fines.received, "발급받은"]] as const)
-    if (vat) notes.push(`작성일의 다음 달 10일이 지나서 ${what} 세금계산서 ${count}장의 가산세 ${vat.toLocaleString("ko-KR")}원을 넣었어요.`);
+    if (vat) notes.push(`${supplyDay(end)}의 다음 달 10일이 지나서 ${what} 세금계산서 ${count}장의 가산세 ${vat.toLocaleString("ko-KR")}원을 넣었어요.`);
   if (book.profile.taxpayer === "general") notes.push(...eInvoiceDuty(book, sales, due));
 
   return {
@@ -432,7 +445,7 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
     filingDate,
     review,
     notes,
-    held: held || review.some(reason => reason.startsWith(creditHeld)),
+    held: held || review.some(reason => reason.startsWith(creditHeld) || reason.startsWith(invoiceHeld)),
     gifts,
     eInvoiceUsed,
     depositInterest: interest.supply,

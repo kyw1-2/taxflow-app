@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { ChevronRight, Download, Upload } from "lucide-react";
 import { Link } from "react-router-dom";
-import { type Answers, type PersonalAnswers, type Profile, calculatePersonal, childCutoff, consumerTrade, FREELANCE_CODES, freelanceTaxName, industries, sellsExempt, letsProperty, sector, vatKey, periodLabel, yearPays } from "@taxflow/tax-core";
+import { type Answers, type PersonalAnswers, type Profile, buildQuestions, calculatePersonal, childCutoff, consumerTrade, FREELANCE_CODES, freelanceTaxName, industries, sellsExempt, letsProperty, sector, vatKey, periodLabel, yearPays } from "@taxflow/tax-core";
 import { fileUrl, useBox, useUndo } from "../lib/box";
 import { useUpload } from "../lib/upload";
 import { comma, personalYears, toNumber } from "../lib/format";
@@ -146,6 +146,8 @@ function BusinessSettings() {
         <div className="grid" key={periodLabel(period)}>
           <Choice label="직접 전자신고 예정" value={String(answers.selfFiling !== false)} options={YES} onChange={(value) => answer({ selfFiling: value === "true" })} />
           {profile.taxpayer !== "exempt" && <Choice id="consumerFacing" label="카드 공제 대상 업종·직전 연도 공급가액 10억원 이하" value={answers.consumerFacing === null && !consumerTrade(box.business) ? null : String(answers.consumerFacing ?? true)} options={YES} onChange={(value) => answer({ consumerFacing: value === "true" })} />}
+          {general && (answers.smallPriorSales != null || buildQuestions(box.business).some(question => question.answerKey === "smallPriorSales")) &&
+            <Choice id="smallPriorSales" label={`${period.year - 1}년 공급가액 3억원 미만 (면세 포함)`} value={answers.smallPriorSales == null ? null : String(answers.smallPriorSales)} options={YES} onChange={(value) => answer({ smallPriorSales: value === "true" })} />}
           {profile.taxpayer !== "exempt" && <Choice id="vehicle" wide label="업무에 쓰는 차" value={answers.vehicle} options={[["passenger", "일반 승용차"], ["deductible", "경차·화물차·9인승 이상"]]} onChange={(vehicle) => answer({ vehicle: vehicle as Answers["vehicle"] })} />}
           {(general || simple) && (answers.sharedCosts != null || sellsExempt(box.business)) && <Choice id="sharedCosts" wide label="면세 상품에도 함께 쓴 비용" value={String(answers.sharedCosts ?? true)}
             options={[["true", "월세·전기 등을 함께 써요"], ["false", "과세 상품에만 써요"]]} onChange={value => answer({ sharedCosts: value === "true" })} />}

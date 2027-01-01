@@ -13,6 +13,7 @@ function businessTarget(note: string, changed: boolean): Target | undefined {
   if (/^상반기 세금계산서가|^낼 부가세가 없는/.test(note)) return ["/forms/vat-simple#vatPrepaid", "7월 세액 확인"];
   if (/^신고일이|^전자신고 공제|확정신고예요\. 신고일/.test(note)) return ["/settings#filingDate", "신고일 확인"];
   if (/^카드·현금영수증 발행|^카드 매출 공제를.*손님이/.test(note)) return ["/settings#consumerFacing", "카드 공제 대상 확인"];
+  if (/^전자세금계산서 발급 공제를 아직/.test(note)) return ["/settings#smallPriorSales", "지난해 매출 답하기"];
   if (/^면세 매출이 (전체의|있어서)/.test(note)) return ["/settings#sharedCosts", "함께 쓴 비용 바꾸기"];
   if (/^과세 유형이/.test(note)) return changed ? ["/settings#taxpayerChanged", "전환 여부 확인"] : ["/files?show=docs", "등록증 확인"];
   if (/^지난 매출로 보면|^간이과세 신고는/.test(note)) return ["/settings#taxpayer", "과세 유형 확인"];

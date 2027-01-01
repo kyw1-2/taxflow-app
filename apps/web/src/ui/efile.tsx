@@ -1,16 +1,17 @@
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Download } from "lucide-react";
 import { toast } from "sonner";
 import { call, useBox } from "../lib/box";
 import { EfileLost } from "./efile-lost";
+import { STUCK, Untested } from "./efile-income";
 
 interface Premises { owned: boolean; tables: number; chairs: number; employees: number }
 interface View {
   ownerIdSet: boolean; hometaxId: string; premises: Premises | null; askPremises: boolean; ready: boolean;
   /** 지금 만들 수 없는 까닭 */
   block: string | null; zeroSales: boolean; askAccount: boolean; accountSet: boolean; banks: Record<string, string>;
-  step: "idle" | "login" | "menu" | "attached" | "closed" | "late";
+  step: "idle" | "login" | "menu" | "attached" | "closed" | "late"; stuck: boolean;
   made?: { filename: string; notes: string[]; problem: string | null };
 }
 
@@ -43,6 +44,7 @@ export function EfilePanel() {
   const [problem, setProblem] = useState("");
   const [filled, setFilled] = useState(false);
   const [bank, setBank] = useState("");
+  const form = useRef<HTMLFormElement>(null);
   const load = useCallback(() => call<View>("GET", "/api/efile", undefined, box.mode)
     .then(next => setView(now => ({ ...next, made: now?.made }))).catch(() => setLost(true)), [box.mode]);
   // 장부가 바뀌면 만들 수 있는지도 다시 본다. 앞서 만든 파일은 옛 숫자라 내려받지 않게 한다.
@@ -53,6 +55,8 @@ export function EfilePanel() {
     const timer = setInterval(() => void load(), 2000);
     return () => clearInterval(timer);
   }, [running, load]);
+  // 브라우저가 미리 채운 칸은 바뀌었다고 알리지 않는다. 칸이 나오거나 바뀔 때 한 번 직접 본다.
+  useEffect(() => { setFilled(form.current?.checkValidity() ?? false); }, [view?.ready, view?.ownerIdSet, view?.askPremises, view?.block, bank]);
   if (!view) return lost ? <EfileLost retry={() => void load()} /> : null;
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -98,7 +102,7 @@ export function EfilePanel() {
       <p className="note">신고 숫자를 파일로 만들어 홈택스에 넣어요. 로그인과 검증, 제출은 직접 해요.</p>
       {view.askPremises && <p className="note">사업장 면적, 보증금, 월세, 기본경비는 0으로 들어가요. 실제와 다르면 홈택스에서 직접 작성해 주세요.</p>}
       {view.zeroSales && <p role="status">이 기간 매출은 0원이에요. 빠진 매출이 있다면 먼저 자료를 올려 주세요.</p>}
-      <form onSubmit={event => void submit(event)} onChange={event => setFilled(event.currentTarget.checkValidity())}>
+      <form ref={form} onSubmit={event => void submit(event)} onChange={event => setFilled(event.currentTarget.checkValidity())}>
         {!ready && <>
           <div className="grid tight pair">
             {!view.ownerIdSet && <label className="field"><span>대표자 주민등록번호</span>
@@ -120,14 +124,15 @@ export function EfilePanel() {
         </div></fieldset>}
         <div className="form-actions">
           <button type="submit" value="send" className="button big" disabled={!!busy || running || (!ready && !filled)}>{busy === "send" ? "파일 만드는 중" : view.zeroSales ? "매출 0원으로 홈택스에 올리기" : "홈택스에 올리기"}</button>
-          {running && made ? <a className="button big quiet" href={`/api/efile/${made.filename}`}><Download size={20} aria-hidden /> 파일만 받기</a>
+          {running && made ? <a className={view.stuck ? "button big" : "button big quiet"} href={`/api/efile/${made.filename}`}><Download size={20} aria-hidden /> 파일만 받기</a>
             : <button type="submit" value="file" className="button big quiet" disabled={!!busy || running || (!ready && !filled)}><Download size={20} aria-hidden /> 파일만 받기</button>}
         </div>
+        <Untested />
       </form>
     </>}
     {problem && <p className="alert" role="alert">{problem}</p>}
     <div role="status">
-      {made?.problem ? <p>{made.problem}</p> : (made || running) && <p>{STEP[step] || BY_HAND}</p>}
+      {made?.problem ? <p>{made.problem}</p> : (made || running) && <p>{view.stuck ? STUCK : STEP[step] || BY_HAND}</p>}
       {made && (made.problem || step === "closed" || step === "late") && <><p className="note">{BY_HAND}</p>
         <a className="button weak" href={`/api/efile/${made.filename}`}><Download size={18} aria-hidden /> 파일 받기</a></>}
       {running && <p className="note">파일을 새로 만들려면 먼저 홈택스 전용 창을 닫아 주세요.</p>}

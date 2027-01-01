@@ -59,6 +59,8 @@ export interface Entry {
   separateSale?: boolean;
   amountEdited?: boolean;
   electronicEdited?: true;
+  /** 거래처 사업자등록번호를 직접 적었다. 원본을 다시 맞춰도 지우지 않는다. */
+  merchantNoEdited?: true;
   date: string;
   merchant: string;
   merchantNo?: string;
@@ -235,6 +237,8 @@ export interface Answers {
   /** 월세·전기 같은 비용을 면세 상품에도 함께 썼는지. 아니라고 답하면 부가세를 나누지 않는다. */
   sharedCosts?: boolean | null;
   vatPrepaid: number | null;
+  /** 직전 연도 공급가액(면세 포함)이 3억원 미만인지. 장부에 지난해 매출이 없을 때만 묻는다 (부가가치세법 시행령 제89조①1). */
+  smallPriorSales?: boolean | null;
   /** 음식점·소매처럼 손님이 주로 일반 소비자인 업종인지 */
   consumerFacing: boolean | null;
   /** 승용차인지, 경차·화물차·9인승 이상인지 */

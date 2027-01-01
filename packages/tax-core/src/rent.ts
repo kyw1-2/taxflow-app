@@ -10,8 +10,11 @@ export const letsProperty = ({ profile }: Pick<Book, "profile">) => {
   return /부동산.*(임대|점포|상가)|(건물|점포|상가|사무실|오피스텔|토지)임대/.test(text) && !(/주택|(?<!비)주거용/.test(text) && !/비주거|점포|상가|사무실|토지/.test(text));
 };
 
-/** 부가가치세법 시행규칙 제47조(2026. 3. 20. 개정) 연 3.1%. 해마다 3월에 바뀌어 확인한 해만 셈한다. */
-const DEPOSIT_RATE: Record<number, number> = { 2026: 31 };
+/**
+ * 부가가치세법 시행규칙 제47조 연 3.1%. 2025년 3월 21일 개정(기획재정부령 제1116호)이 그날이 든 과세기간부터 적용되고(부칙 제2조),
+ * 2026년 3월 20일 개정은 이 조문을 바꾸지 않았다. 해마다 3월에 바뀔 수 있어 확인한 해만 셈한다. 2027년은 3월 개정을 본 뒤에 넣는다.
+ */
+const DEPOSIT_RATE: Record<number, number> = { 2025: 31, 2026: 31 };
 const DAY = 86_400_000;
 
 const general = (book: Book) => book.profile.taxpayer === "general";

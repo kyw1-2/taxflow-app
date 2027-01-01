@@ -274,6 +274,7 @@ function EntrySheet({ entry, onClose, remaining }: { entry: Entry; onClose: () =
       <details className="more">
         <summary>{manualOnly(entry) ? "직접 적은 값 고치기" : "읽은 값 고치기"}</summary>
         <Field label="거래처" value={entry.merchant} onSave={(merchant) => patch({ merchant })} />
+        {invoice && <Field label="거래처 사업자등록번호" placeholder="숫자 10자리" value={entry.merchantNo ?? ""} onSave={(merchantNo) => patch({ merchantNo })} />}
         <Field label="날짜" type="date" value={entry.date} onSave={(date) => patch({ date })} />
         <Field label="부가세 뺀 금액" hint="공급가액" money value={comma(entry.supply)} onSave={(value) => patch({ supply: toNumber(value) })} />
         <Field label="부가세" money value={comma(entry.vat)} onSave={(value) => patch({ vat: toNumber(value) })} />

@@ -48,7 +48,7 @@ import type { FormId } from "./forms-pdf";
 import { downloadTask, HometaxError, hometaxView, keepLocked, loadHometax, receive, setHometax } from "./hometax";
 import { buildIncomeEfile, forgetIncomeEfile, incomeView, isLate, readIncomeEfile, saveIncomeSettings } from "./efile-income";
 import { buildOwnerEfile, ownerView } from "./efile-owner";
-import { BridgeError, HOMETAX_INCOME, cancelPendingEfile, closeHometax, forgetHometaxWindow, uploadStep, uploadToHometax } from "./hometax-bridge";
+import { BridgeError, HOMETAX_INCOME, cancelPendingEfile, closeHometax, forgetHometaxWindow, uploadStep, uploadStuck, uploadToHometax } from "./hometax-bridge";
 import { getArticle, getCorpusMetadata, legalWords, searchLawCorpus } from "./law-corpus";
 import { getNtsQaMetadata, searchNtsQa } from "./nts-qa";
 import { closeOcr, ocrName } from "./read";
@@ -94,7 +94,7 @@ const entrySchema = z.object({
     date, kind: z.enum(["private", "customer", "rental", "unknown"]), market: money, incomeValue: money,
     basis: text, deducted: z.boolean(), ordinary: z.boolean(), ownRisk: z.boolean(),
   }).nullable(),
-  confirm: z.boolean(), date, merchant: text.min(1), supply: signed, vat: signed, evidence, electronic: z.boolean().nullable(),
+  confirm: z.boolean(), date, merchant: text.min(1), supply: signed, vat: signed, evidence, electronic: z.boolean().nullable(), merchantNo: z.string().trim().max(20),
   account: z.enum(["sales", ...EXPENSE_ACCOUNTS]),
   use: z.enum(["business", "personal"]), direction: z.enum(["sale", "purchase"]), serves: z.enum(["shared", "taxed", "exempt"]),
 }).partial();
@@ -104,7 +104,7 @@ const answersSchema = z.object({
   yellowUmbrella: money.nullable(), nationalPension: money.nullable(), healthInsurance: money.nullable(), incomePrepaid: money.nullable(), carriedLoss: money.nullable(),
   wageGross: money.nullable(), otherIncome: money.nullable(), otherTax: money.nullable(), wageTax: money.nullable(), wagePension: money.nullable(), wageHealth: money.nullable(), wageEmployment: money.nullable(), wageCard: money.nullable(), wageHousing: money.nullable(), wageCredits: money.nullable(),
   relief: z.enum(["startup", "small"]).nullable(), simpleRate: z.boolean().nullable(), standardRate: z.boolean().nullable(), faithful: z.boolean().nullable(), rentPaid: money.nullable(), medicalSelf: money.nullable(), medicalFamily: money.nullable(), educationChild: money.nullable(), educationUniv: money.nullable(),
-  sharedCosts: z.boolean().nullable(), vatPrepaid: money.nullable(), consumerFacing: z.boolean().nullable(), vehicle: z.enum(["passenger", "deductible"]).nullable(),
+  sharedCosts: z.boolean().nullable(), vatPrepaid: money.nullable(), smallPriorSales: z.boolean().nullable(), consumerFacing: z.boolean().nullable(), vehicle: z.enum(["passenger", "deductible"]).nullable(),
 }).partial();
 const profileSchema = z.object({
   name: text, owner: text, bizNo: text, birth: text, openDate: text, closeDate: text, address: text, bizType: text, bizItem: text, industryCode: text,
@@ -391,7 +391,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       .header("Content-Disposition",'attachment; filename="' + file.filename + '"').send(file.bytes);
   }));
 
-  const efileState = async (book: Workspace["business"]) => ({ ...await efileView(book), step: uploadStep() });
+  const efileState = async (book: Workspace["business"]) => ({ ...await efileView(book), step: uploadStep(), stuck: uploadStuck() });
   app.get("/api/efile", (request, reply) => efile(request, reply, efileState));
   // 같은 날의 파일명은 같다. 다른 탭의 요청도 창에서 선택 중인 파일을 바꾸지 못하게 한다.
   app.post("/api/efile", (request, reply) => downloadTask(() => efile(request, reply, async book => {
@@ -441,7 +441,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       throw error;
     }
   };
-  const incomeState = async (book: Workspace["personal"]) => ({ ...await incomeView(book), banks: BANKS, step: uploadStep() });
+  const incomeState = async (book: Workspace["personal"]) => ({ ...await incomeView(book), banks: BANKS, step: uploadStep(), stuck: uploadStuck() });
   app.get("/api/efile-income", (request, reply) => personalEfile(request, reply, incomeState));
   const sendIncome = async (request: FastifyRequest, mode: Mode, book: Workspace[Mode], build: (today: string) => ReturnType<typeof buildIncomeEfile>) => {
     if (["login", "menu", "attached"].includes(uploadStep()))
@@ -475,7 +475,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   }));
 
   /* 사업자의 종합소득세 파일. 주민등록번호와 홈택스 창은 개인 장부와 함께 쓴다. */
-  const ownerState = async (book: Workspace["business"]) => ({ ...await ownerView(book), banks: BANKS, step: uploadStep() });
+  const ownerState = async (book: Workspace["business"]) => ({ ...await ownerView(book), banks: BANKS, step: uploadStep(), stuck: uploadStuck() });
   app.get("/api/efile-owner", (request, reply) => efile(request, reply, ownerState));
   app.post("/api/efile-owner", (request, reply) => downloadTask(() => efile(request, reply, async book => {
     const made = await sendIncome(request, "business", book, today => buildOwnerEfile(book, today));
@@ -543,6 +543,10 @@ export async function buildServer(): Promise<FastifyInstance> {
     undoable(request, reply, scoped("business", ({ business }) => {
       const patch = clean(parse(entrySchema, request.body)) as Parameters<typeof patchEntry>[2];
       const original = business.entries.find((e) => e.id === idOf(request));
+      if (patch.merchantNo) {
+        if (!isBizNo(patch.merchantNo)) throw new UserError("없는 사업자등록번호예요. 원본의 숫자 10자리를 확인해 주세요.");
+        patch.merchantNo = formatBizNo(patch.merchantNo);
+      }
       if (original) {
         const { supply, vat, date, direction, merchant } = { ...original, ...patch };
         if (original.check && !(isIncluded(original) && original.direction === "purchase") && patch.confirm && (!patch.date || !patch.direction || !patch.merchant || !patch.supply || patch.vat === undefined)) {

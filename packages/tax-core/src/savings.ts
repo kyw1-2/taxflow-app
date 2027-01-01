@@ -117,6 +117,11 @@ export function buildQuestions(book: Book): Question[] {
       ],
     });
   }
+  if (book.profile.taxpayer === "general" && calculateVat(book).review.includes(priorSalesReview(book.period.year))) {
+    questions.unshift({ id: "answer:smallPriorSales", kind: "answer", answerKey: "smallPriorSales",
+      title: `${book.period.year - 1}년 매출이 3억원 미만인가요?`, detail: "부가세를 빼고 면세 매출까지 더한 금액이에요. 3억원 미만이면 전자세금계산서 한 장에 200원씩 부가세가 줄어요.",
+      count: 1, amount: 0, options: [{ label: "네", value: "true" }, { label: "아니요", value: "false" }] });
+  }
   const industry = sector(book);
   if (book.profile.taxpayer === "simplified" && !industry.rate && !industry.mixed) {
     questions.unshift({ id: "answer:simpleIndustry", kind: "answer", answerKey: "simpleIndustry",

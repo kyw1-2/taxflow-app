@@ -12,7 +12,10 @@ import { DATA_DIR, todayKst } from "./store";
  * 웹페이지가 로그인된 창을 조작할 수 없다. 홈택스 주소에서만 움직이고, 쿠키·비밀번호·인증서를 읽지 않으며,
  * 로그인·검증·제출은 누르지 않는다.
  */
-export class BridgeError extends Error {}
+export class BridgeError extends Error {
+  /** detail은 기록에만 남긴다. 장부나 로그인 내용이 아니라 크롬이 준 짧은 까닭이다. */
+  constructor(message: string, readonly detail = message) { super(message); }
+}
 
 /** 세금마다 다른 화면 이름. 공개 메뉴에서 확인한 글자(빈칸 없음)만 쓴다. */
 export interface Tax {
@@ -57,7 +60,7 @@ type Json = Record<string, any>;
 /** 크롬과 관으로 주고받는다. 메시지 하나는 JSON 하나이고 0 바이트로 끝난다. */
 class Chrome {
   private next = 1;
-  private readonly waiting = new Map<number, { resolve: (value: Json) => void; reject: (error: Error) => void }>();
+  private readonly waiting = new Map<number, { method: string; resolve: (value: Json) => void; reject: (error: Error) => void }>();
   private readonly input: Writable;
   closed = false;
 
@@ -91,7 +94,7 @@ class Chrome {
     const waiting = this.waiting.get(message.id);
     if (!waiting) return;
     this.waiting.delete(message.id);
-    if (message.error) waiting.reject(new BridgeError("홈택스 창이 응답하지 않아요."));
+    if (message.error) waiting.reject(new BridgeError("홈택스 창이 응답하지 않아요.", `${waiting.method}: ${String(message.error.message).slice(0, 200)}`));
     else waiting.resolve(message.result);
   }
 
@@ -99,8 +102,9 @@ class Chrome {
     if (this.closed) return Promise.reject(new BridgeError("홈택스 창이 닫혔어요."));
     return new Promise((resolve, reject) => {
       const id = this.next++;
-      const timer = setTimeout(() => { this.waiting.delete(id); reject(new BridgeError("홈택스 창이 응답하지 않아요.")); }, 15_000);
+      const timer = setTimeout(() => { this.waiting.delete(id); reject(new BridgeError("홈택스 창이 응답하지 않아요.", `${method}: 15초 동안 답이 없음`)); }, 15_000);
       this.waiting.set(id, {
+        method,
         resolve: value => { clearTimeout(timer); resolve(value); },
         reject: error => { clearTimeout(timer); reject(error); },
       });
@@ -113,6 +117,26 @@ let chrome: Chrome | null = null;
 let run = 0;
 let step: UploadStep = "idle";
 export const uploadStep = () => chrome?.closed && step !== "idle" ? "closed" : step;
+
+/** 화면이 바뀌는 순간에는 한두 번 읽지 못한다. 잇달아 다섯 번, 또는 두 번 넘게 20초 동안 못 읽으면 막힌 것으로 본다. */
+export function watchMisses(now: () => number = Date.now) {
+  let count = 0, since = 0;
+  const stuck = () => count >= 5 || (count > 1 && now() - since >= 20_000);
+  return {
+    stuck,
+    read() { count = 0; },
+    /** 못 읽은 것을 센다. 막힌 것으로 바뀌는 순간에만 true */
+    miss() {
+      const before = stuck();
+      if (!count) since = now();
+      count++;
+      return !before && stuck();
+    },
+  };
+}
+const misses = watchMisses();
+/** 홈택스 화면을 잇달아 읽지 못하고 있는지. 다시 읽히면 저절로 풀린다. */
+export const uploadStuck = () => misses.stuck() && ["login", "menu"].includes(uploadStep());
 
 const onSite = (url: string, site: Site) => {
   if (!URL.canParse(url)) return false;
@@ -173,9 +197,15 @@ const inspect = (action: "look" | "menu" | "file", ext: string, tax: Tax) => `((
     menu: menus.length === 1 || (!menus.length && folded.length === 1), own: (text + title).includes(${JSON.stringify(tax.name)}), other, verify: buttons.length, files: files.length, free };
 })()`;
 
+/** 화면 안에서 난 오류는 답에 섞여 온다. 로그인 전 화면으로 잘못 보지 않게 오류로 돌린다. */
+class PageError extends BridgeError {}
+const answered = (reply: Json): Json => {
+  if (reply.exceptionDetails) throw new PageError("홈택스 화면을 읽지 못했어요.", `화면 안 오류: ${String(reply.exceptionDetails.exception?.className ?? "알 수 없음")}`);
+  return reply.result as Json;
+};
 const evaluate = async (browser: Chrome, frame: Frame, file: string, tax: Tax, action: "look" | "menu" | "file") =>
-  (await browser.send("Runtime.evaluate", { contextId: frame.context, expression: inspect(action, path.extname(file).toLowerCase(), tax),
-    returnByValue: action !== "file", userGesture: action === "menu" }, frame.session)).result as Json;
+  answered(await browser.send("Runtime.evaluate", { contextId: frame.context, expression: inspect(action, path.extname(file).toLowerCase(), tax),
+    returnByValue: action !== "file", userGesture: action === "menu" }, frame.session));
 
 // 공개 과세신고 주소가 메인으로 돌아오는 경우. 전체메뉴에서 확인한 세 링크만 한 번씩 따라간다.
 const portalLinks = (tax: Tax) => ["전체메뉴", "세금신고", tax.link];
@@ -187,8 +217,7 @@ async function followPortal(browser: Chrome, frame: Frame, link: string) {
     if (links.length !== 1) return false;
     links[0].click(); return true;
   })()`;
-  const result = await browser.send("Runtime.evaluate", { contextId: frame.context, expression, returnByValue: true, userGesture: true }, frame.session);
-  return result.result?.value === true;
+  return answered(await browser.send("Runtime.evaluate", { contextId: frame.context, expression, returnByValue: true, userGesture: true }, frame.session)).value === true;
 }
 
 interface Seen { frame: Frame; look: Look; root: boolean; tab: number; under: Seen | null }
@@ -230,7 +259,11 @@ async function advance(browser: Chrome, site: Site, file: string, flow: Flow): P
         if (!onSite(node.frame.url, site) && !(under && node.frame.url === "about:blank")) return;
         const world = await browser.send("Page.createIsolatedWorld", { frameId: node.frame.id, worldName: "taxflow" }, session);
         const frame = { session, context: world.executionContextId };
-        const look: Look | null = (await evaluate(browser, frame, file, tax, "look")).value;
+        // 안쪽 화면 하나가 오류를 내도 나머지로 이어 간다. 바깥 화면을 못 읽으면 알린다.
+        const look: Look | null = await evaluate(browser, frame, file, tax, "look").then(result => result.value, error => {
+          if (under && error instanceof PageError) return null;
+          throw error;
+        });
         if (!look) return;
         const here: Seen = { frame, look, root: target === root, tab, under };
         seen.push(here);
@@ -276,6 +309,7 @@ export async function uploadToHometax(file: string, site: Site = HOMETAX, every 
     throw new BridgeError("앞서 연 신고 창이 있어요. 새로 올리려면 그 창을 닫고 다시 눌러 주세요.");
   const mine = ++run, today = todayKst();
   step = "login";
+  misses.read();
   let browser: Chrome;
   try { browser = await open(site); } catch (error) { step = "idle"; throw error; }
   const { targetInfos } = await browser.send("Target.getTargets");
@@ -284,8 +318,15 @@ export async function uploadToHometax(file: string, site: Site = HOMETAX, every 
   void (async () => {
     const until = Date.now() + WAIT_MS, memory: Flow = { today, root, moved: false, mine, portal: 0 };
     while (mine === run) {
-      // 화면이 바뀌는 순간에는 읽지 못할 수 있다. 다음 차례에 다시 본다.
-      const next = today !== todayKst() ? "late" : await advance(browser, site, file, memory).catch(() => step);
+      // 화면이 바뀌는 순간에는 읽지 못할 수 있다. 다음 차례에 다시 보되, 잇달아 못 읽으면 기록하고 화면에 알린다.
+      let next = step;
+      try {
+        next = today !== todayKst() ? "late" : await advance(browser, site, file, memory);
+        if (mine === run) misses.read();
+      } catch (error) {
+        if (mine === run && !browser.closed && misses.miss())
+          console.warn(`홈택스 화면을 잇달아 읽지 못했어요 (${step}). ${error instanceof BridgeError ? error.detail : error instanceof Error ? error.name : "알 수 없는 오류"}`);
+      }
       if (mine !== run) return;
       step = browser.closed ? "closed" : next === "attached" ? next : Date.now() > until ? "late" : next;
       if (step === "attached" || step === "closed" || step === "late") return;

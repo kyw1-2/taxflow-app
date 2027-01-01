@@ -2,7 +2,7 @@ import { annualRange, exemptStatus, simpleVat } from "./annual";
 import { inYear } from "./ledger";
 import { closedBefore, filingDay, isFiled, vatKey, vatPeriod, type Book } from "./model";
 import { certifiedDuty } from "./bookkeeping";
-import { calculateIncome, calculateVat, incomeDue } from "./tax";
+import { calculateIncome, calculateVat, incomeDue, isExemptSale } from "./tax";
 
 /** 이 사업자가 해야 하는 신고 하나. 가까운 것부터 준다. */
 export interface Filing {
@@ -110,8 +110,9 @@ export function paymentNotice(book: Book, today: string): PaymentNotice | null {
   const due = filingDay(`${today.slice(0, 7)}-${income ? 30 : 25}`), closed = closedBefore(book, today);
   // 지난 기간에 장사한 사람에게만 온다.
   const from = income || simple || month === 4 ? `${year}-01-01` : `${year}-07-01`;
+  // 고지서와 3분의 1 비교(시행령 제90조⑥1)는 부가세가 붙는 공급가액으로 본다. 소득세는 면세 매출도 센다.
   const sold = (start: string, end: string) => book.entries.reduce((sum, entry) =>
-    entry.direction === "sale" && !entry.check && !entry.dateMissing && entry.date >= start && entry.date < end ? sum + entry.supply : sum, 0);
+    entry.direction === "sale" && !entry.check && !entry.dateMissing && entry.date >= start && entry.date < end && (income || !isExemptSale(entry)) ? sum + entry.supply : sum, 0);
   const last = month === 4 ? `${year - 1}-07-01` : `${from.slice(0, 5)}01-01`;
   const before = sold(simple || income ? `${year - 1}-01-01` : last, from);
   if (today > due || closed || !(before > 0 || (profile.openDate && profile.openDate < from))) return null;

@@ -304,7 +304,7 @@ export function findMerchant(lines: string[]): string {
 
 function findOnlyDate(lines: string[]): string | null {
   // 출력일·승인번호 안의 날짜가 잘못 읽힌 거래일을 대신하지 않게 한다.
-  const transaction = /거래일|승인일|판매일|작성일|결제일|이용일|구매일|진료일|조제일|기부일|납입일|납부일/;
+  const transaction = /거래일|승인일|판매일|작성일|작성연월일|공급연월일|공급일(?!반)|결제일|이용일|구매일|진료일|조제일|기부일|납입일|납부일/;
   const labelled = lines.filter((line) => transaction.test(compact(line)));
   const candidates = labelled.length ? labelled : lines.filter((line) => !/번호|출력|발급|발행|인쇄|유효기간|납부기한|생년월일/.test(compact(line)));
   const dates = new Set<string>();
@@ -372,7 +372,8 @@ function extractInvoice(lines: string[], base: Extraction): Extraction {
   let missing = false;
   for (let i = 0; i < lines.length; i += 1) {
     const packed = compact(lines[i]!);
-    if (/작성일자?|작성/.test(packed) && /공급가액/.test(packed)) {
+    // 2027년 7월 1일부터 '작성 연월일'이 '공급 연월일'로 바뀐다 (부가가치세법 제32조①4, 법률 제22149호 부칙).
+    if (/작성|공급연월일|공급일(?!반)|공급(?=공급가액)/.test(packed) && /공급가액/.test(packed)) {
       for (const line of [lines[i]!, lines[i + 1] ?? "", lines[i + 2] ?? ""]) {
         const [found] = findDates(line);
         const values = amountsIn(line).filter((value) => Math.abs(value) >= 100);

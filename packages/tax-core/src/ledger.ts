@@ -308,7 +308,7 @@ function rebuild(entry: Entry) {
     const picked = choices.find(c => c.use !== "ask") ?? choices[0];
     if (picked) Object.assign(entry, picked);
   }
-  entry.merchantNo = sources.find(s => s.merchantNo)?.merchantNo;
+  if (!entry.merchantNoEdited) entry.merchantNo = sources.find(s => s.merchantNo)?.merchantNo;
   entry.approvalNo = sources.find(s => s.approvalNo)?.approvalNo;
   entry.originalApprovalNo = sources.find(s => s.originalApprovalNo)?.originalApprovalNo;
   entry.cardNo = sources.find(s => s.cardNo)?.cardNo;
@@ -746,6 +746,7 @@ export interface EntryPatch {
   direction?: Entry["direction"];
   evidence?: Evidence;
   electronic?: boolean | null;
+  merchantNo?: string;
   gift?: Entry["gift"];
 }
 
@@ -753,12 +754,21 @@ export interface EntryPatch {
 export function patchEntry(book: Book, id: string, patch: EntryPatch): { entry: Entry; also: number } | null {
   const entry = book.entries.find((item) => item.id === id);
   if (!entry) return null;
-  const { confirm, electronic, ...fields } = patch;
+  const { confirm, electronic, merchantNo, ...fields } = patch;
+  if (merchantNo !== undefined) {
+    entry.merchantNo = merchantNo || undefined;
+    entry.merchantNoEdited = true;
+  }
   if (electronic !== undefined) {
     entry.electronic = electronic ?? undefined;
     entry.electronicEdited = true;
-    // 발급 방법만 고쳐도 금액·재고 공제의 근거가 사라지지 않게 한다.
-    if (!confirm && !Object.keys(fields).length) return { entry, also: 0 };
+  }
+  if (electronic !== undefined || merchantNo !== undefined) {
+    // 발급 방법이나 번호만 고쳐도 금액·재고 공제의 근거가 사라지지 않게 한다.
+    if (!confirm && !Object.keys(fields).length) {
+      if (merchantNo !== undefined) reconcileLedger(book);
+      return { entry, also: 0 };
+    }
   }
   if (entry.gift && patch.gift === undefined && Object.keys(fields).length) entry.gift.deducted = false;
   if (entry.manual || entry.sales || entry.direction === "sale" || overlapping(entry.check) || entry.separateSale) {

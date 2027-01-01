@@ -104,10 +104,15 @@ it("사실대로 적을 수 없는 자료는 이유를 말하고 멈춘다", asy
   const stops: [RegExp, (book: Book) => void][] = [
     [/카드번호나 가맹점.*합성문구/, book => buy(book, { evidence: "card", cardNo: "9410-****-****-9012", merchant: "합성문구" })],
     [/거래처 사업자등록번호.*합성종이/, book => buy(book, { electronic: false, merchant: "합성종이", merchantNo: undefined })],
+    // 한 자리를 잘못 읽은 번호는 어느 거래인지 알려 준다. 전자분은 번호를 적지 않아 막지 않는다.
+    [/사업자등록번호를 잘못 읽었어요.*합성오독/, book => buy(book, { electronic: false, merchant: "합성오독", merchantNo: "120-81-47522" })],
+    [/사업자등록번호를 잘못 읽었어요.*합성지각/, book => buy(book, { date: "2026-12-20", sentOn: "2027-01-12", merchant: "합성지각", merchantNo: "1208147523" })],
+    [/먼저 채워 주세요: 맞는 사업자등록번호$/, book => { book.profile.bizNo = "120-81-47522"; }],
     [/까닭을 정하지 못한.*합성의문/, book => buy(book, { vatBlocked: "공제 대상이 아니에요.", merchant: "합성의문" })],
     [/먼저 채워 주세요: .*업종코드/, book => { book.profile.industryCode = ""; }],
   ];
   for (const [message, change] of stops) await expect(build(demo(change))).rejects.toThrow(message);
+  expect((await build(demo(book => buy(book, { electronic: true, merchantNo: "120-81-47522" })))).filename).toMatch(/\.101$/);
   // 한 칸을 "업종코드, 업종코드 6자리"처럼 두 번 말하지 않는다.
   await expect(build(demo(book => { book.profile.industryCode = ""; }))).rejects.toThrow(/먼저 채워 주세요: 업종코드 6자리$/);
   await expect(build(demo(book => { book.profile.taxpayer = "simplified"; book.profile.industryCode = ""; }))).rejects.toThrow(/^(?!.*업종코드.*업종코드).*업종코드 6자리/);
@@ -375,6 +380,7 @@ it("늦게 발급하거나 받은 세금계산서의 가산세를 신고서와 �
 it("제때 전송한 전자세금계산서에 한 장 200원씩, 상반기에 받은 것까지 한 해 100만원만 공제한다", async () => {
   const sent = { issuedOn: "2026-11-27", sentOn: "2026-11-30", direction: "sale", account: "sales" } as const; // 28일은 토요일이다.
   const book = demo(next => {
+    next.answers.smallPriorSales = true;
     for (let i = 0; i < 3; i++) buy(next, sent);
     buy(next, { ...sent, sentOn: "2026-12-01" });
     buy(next, { ...sent, sentOn: undefined });
