@@ -458,7 +458,21 @@ function readTable(buffer: Buffer, ext: string, passwords: string[]): Extract<Re
     }
     let cells = 0;
     for (const name of book.SheetNames) {
-      const range = XLSX.utils.decode_range(book.Sheets[name]!["!ref"] ?? "A1");
+      const sheet = book.Sheets[name]!;
+      const range = XLSX.utils.decode_range(sheet["!ref"] ?? "A1");
+      // 일부 내보내기 도구의 dimension은 실제 마지막 행보다 작다. 한도와 변환에 같은 범위를 쓴다.
+      const data = sheet["!data"] as XLSX.CellObject[][] | undefined;
+      data?.forEach((row, r) => {
+        if (r >= range.s.r && r <= range.e.r && !range.s.c && row.length <= range.e.c + 1) return;
+        row.forEach((cell, c) => {
+          if (cell?.v == null) return;
+          range.s.r = Math.min(range.s.r,r);
+          range.s.c = Math.min(range.s.c,c);
+          range.e.r = Math.max(range.e.r,r);
+          range.e.c = Math.max(range.e.c,c);
+        });
+      });
+      if (data?.length) sheet["!ref"] = XLSX.utils.encode_range(range);
       const height = range.e.r - range.s.r + 1;
       const width = range.e.c - range.s.c + 1;
       cells += width * height;

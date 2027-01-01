@@ -325,3 +325,47 @@ it("빠진 시트가 있으면 정상 31시트 뒤에서도 어느 시트인지 
   expect(results[0].message).not.toContain("안내");
   expect(results[0].status).toBe("check");
 });
+
+it("2만 줄의 마지막 거래까지 읽고 ZIP의 다른 파일과 한 번에 되돌린다",async()=>{
+  const {default:JSZip}=await import("jszip");
+  await mode("business");
+  await app.inject({method:"POST",url:"/api/clear",payload:{mode:"business"}});
+  const big = header + Array.from({length:20000},(_,i)=>`2025-08-02,합성문구,${i+1},${500000+i}`).join("\n");
+  const zip = new JSZip().file("big.csv",big).file("bad.csv","안내,내용\n없음,없음")
+    .file("end.csv",header+"2025-08-03,합성철물,1100,990001");
+  const {results,state} = (await formFile("limits.zip",await zip.generateAsync({type:"nodebuffer"}))).json();
+  expect(results.map((r:{status:string})=>r.status)).toEqual(["done","failed","done"]);
+  expect(state.business.entries).toHaveLength(20001);
+  expect(state.business.entries.reduce((n:number,e:{total:number})=>n+e.total,0)).toBe(200011100);
+  const undo = (await app.inject({method:"POST",url:"/api/undo"})).json();
+  expect(undo.business.entries).toHaveLength(0);
+  expect(undo.business.docs).toHaveLength(0);
+},30000);
+
+it("ZIP 파일 수 50개는 모두 열고 51개는 처음부터 거절한다",async()=>{
+  const {default:JSZip}=await import("jszip");
+  const {members}=await import("../../../../services/api/src/archive");
+  const zip = new JSZip();
+  for (let i=0;i<50;i++) zip.file(i+".csv",String(i));
+  const list = members(await zip.generateAsync({type:"nodebuffer"}));
+  expect(list).toHaveLength(50);
+  for(const [i,file] of list.entries()) expect(String(await file.read())).toBe(String(i));
+  zip.file("last.csv","50");
+  const tooMany = await zip.generateAsync({type:"nodebuffer"});
+  expect(()=>members(tooMany)).toThrow(/50개/);
+});
+
+it("축소된 시트 범위 뒤의 거래도 읽거나 누락을 알린다",async()=>{
+  const X=await import("xlsx");
+  const wb=X.utils.book_new();
+  X.utils.book_append_sheet(wb,X.utils.aoa_to_sheet([["이용일","가맹점","이용금액"],["2025-08-03","가",1100],["2025-08-04","나",2200]]),"카드이용내역");
+  const zip=X.CFB.read(X.write(wb,{type:"buffer"}),{type:"buffer"});
+  const page=X.CFB.find(zip,"/xl/worksheets/sheet1.xml")!;
+  page.content=Buffer.from(Buffer.from(page.content).toString().replace('ref="A1:C3"','ref="A1:C2"'));
+  page.size=page.content.length;
+  await mode("business");
+  await app.inject({method:"POST",url:"/api/clear",payload:{mode:"business"}});
+  const {results,state}=(await formFile("short.xlsx",X.CFB.write(zip,{type:"buffer",fileType:"zip"}) as Buffer)).json();
+  if(results[0].status==="done") expect(state.business.entries.map((e:{total:number})=>e.total)).toEqual([1100,2200]);
+  else expect(results[0].message).toMatch(/범위|원본/);
+});
