@@ -26,7 +26,7 @@ function ledgers() {
     const today = first ? "2026-07-20" : "2027-01-20";
     const b = createBook(date);
     const [industryCode, bizType] = sectors[Math.floor(i / 2) % sectors.length]!;
-    Object.assign(b.profile, { name: "합성가게", owner: "예시", address: "합성시", phone: "0000000000", bizNo: "0000000000",
+    Object.assign(b.profile, { name: "합성가게", owner: "예시", address: "합성시", phone: "0000000000", bizNo: "1234567891",
       industryCode, bizType, bizItem: bizType, taxpayer: simple ? "simplified" : "general",
       openDate: i % 7 === 0 ? "2026-02-08" : "2024-01-01" });
     b.period = { year: 2026, half: first ? 1 : 2 };
@@ -35,7 +35,7 @@ function ledgers() {
     const add = (direction: Entry["direction"], evidence: Entry["evidence"], total: number, account: Entry["account"], when = date) => {
       const vat = Math.round(total / 11);
       b.entries.push({ id: String(b.entries.length), docIds: [], date: when, direction, evidence, use: "business",
-        account, total, vat, supply: total - vat, reason: "", merchant: "합성상점", merchantNo: "0000000000",
+        account, total, vat, supply: total - vat, reason: "", merchant: "합성상점", merchantNo: "9999999997",
         registered: evidence === "card", electronic: evidence === "tax_invoice" ? !!random(2) : undefined });
     };
     if (i >= 2) {
