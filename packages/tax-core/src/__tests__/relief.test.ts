@@ -135,3 +135,12 @@ it("기한을 넘긴 신고에는 감면이 없어 가산세도 감면 전 세�
   expect(late.lost).toBe(off.finalTax - on.finalTax);
   expect(late.penalty).toBe(lateIncome({ ...book, answers: { ...book.answers, relief: null } }, off, "2027-06-20")!.penalty);
 });
+
+it("2027년에 지방에서 창업하면 권역이 정해지기 전까지 가장 낮은 비율로 둔다", () => {
+  const at = (address: string, openDate: string, revenue = 200_000_000) => startupOffer({ ...createBook("2027-12-31").profile, bizType: "음식점업", bizItem: "한식", birth: "1970-01-01", address, openDate }, 2027, revenue);
+  expect(at("전라남도 해남군", "2027-03-01")).toMatchObject({ rate: 0.5, sure: false });
+  expect(at("전라남도 해남군", "2026-03-01")).toMatchObject({ rate: 0.5, sure: true });
+  expect(at("전라남도 해남군", "2027-03-01", 50_000_000)).toMatchObject({ rate: 1, sure: true });
+  expect(at("경기도 연천군", "2027-03-01")).toMatchObject({ rate: 0.25, sure: false });
+  expect(at("경기도 화성시", "2027-03-01")).toMatchObject({ rate: 0.25, sure: true });
+});

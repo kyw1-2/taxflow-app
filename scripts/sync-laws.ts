@@ -6,14 +6,16 @@
  */
 
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import * as cheerio from "cheerio";
-import { LAW_CATALOG } from "@taxflow/tax-core";
 
 const BASE = "https://www.law.go.kr";
 const ROOT = path.resolve(import.meta.dirname, "..");
 const OUT = path.join(ROOT, "data", "law-corpus.json");
+// 받을 법의 목록은 지금 자료에서 읽는다. 못 받은 법은 지난 본문을 그대로 둔다.
+const before: { documents: CorpusDocument[] } = JSON.parse(await readFile(OUT, "utf8"));
+const LAW_CATALOG = [...new Map(before.documents.map(({ lawId, baseTitle }) => [lawId, { id: lawId, title: baseTitle }])).values()];
 const HEADERS = {
   "User-Agent":
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131 Safari/537.36 TaxFlowLawSync/1.0",
@@ -187,11 +189,15 @@ async function main() {
           documents.push(document);
           console.log(`OK (${document.articleCount} articles, ${document.effectiveLabel || "시행일 미상"})`);
         } else {
+          const old = before.documents.filter((item) => item.lawId === law.id && item.kind === kind);
+          documents.push(...old);
+          if (old.length) errors.push({ title: label, message: "본문을 읽지 못해 지난 것을 둠" });
           console.log("skip");
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         errors.push({ title: label, message });
+        documents.push(...before.documents.filter((old) => old.lawId === law.id && old.kind === kind));
         console.log(`ERR ${message}`);
       }
       await sleep(350);

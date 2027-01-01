@@ -616,7 +616,7 @@ function simpleRate(book: Book, income: ReturnType<typeof calculateIncome>, year
   if (!offer || !income.revenue || (!applied && !income.finalTax)) return [];
   const cost = (on: boolean) => owed(calculateIncome({ ...book, answers: { ...book.answers, simpleRate: on } }, year));
   const last = `${year - 1}년 매출이 ${offer.limit}보다 적었거나 ${year}년에 새로 연 가게만 쓸 수 있어요. 가게가 둘이면 매출을 더해요.`;
-  const lose = "창업 감면과 지난 손실은 장부로 신고할 때만 빼 줘요. 표시 금액에는 이 차이도 들어 있어요.";
+  const lose = `${year >= 2027 ? "창업 감면과 지난" : "지난"} 손실은 장부로 신고할 때만 빼 줘요. 표시 금액에는 이 차이도 들어 있어요.`;
   if (!offer.code) return [{
     id: "simple-rate", title: "영수증이 적다면 단순경비율 신고", state: "check", amount: null, hint: "업종코드를 고르면 계산돼요",
     why: "영수증 대신 업종마다 정해진 비율로 비용을 빼는 신고예요.", action: { type: "answer", key: "industryCode" },

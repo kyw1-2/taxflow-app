@@ -72,8 +72,10 @@ export function startupOffer(profile: Profile, year: number, revenue: number): R
   const { region, sure } = regionOf(address), high = young || tiny;
   const shrinking = SHRINKING.test(placed(address));
   const rate = region === "crowded" ? (high ? 0.5 : 0)
-    : region === "local" || opened <= 2025 || shrinking ? (high ? 1 : 0.5) : high ? 0.75 : 0.25;
-  return rate ? { kind: "startup", rate, young, tiny, sure } : null;
+    : region === "local" || opened <= 2025 || (shrinking && opened === 2026) ? (high ? 1 : 0.5) : high ? 0.75 : 0.25;
+  // 2027년 창업부터 지방은 권역에 따라 50~70%다. 권역은 시행령이 정해 가장 낮은 비율로 둔다 (법률 제22152호).
+  const zoned = opened === 2027 && (shrinking || (region === "local" && !high));
+  return rate ? { kind: "startup", rate, young, tiny, sure: sure && !zoned } : null;
 }
 
 const TRADE = /도매|소매|통신판매|전자상거래|의료(?!기기|용품|장비)|의원|병원|치과|한의|약국/;
