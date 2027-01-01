@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { vatPeriod, type DeductCategory, type DeductItem, type Doc, type Entry, type Pay,
   ACCOUNTS, DEDUCT_CATEGORIES, DEDUCT_LABEL, DOC_LABEL, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, asksPay, itemLabel, itemStatus, unconfirmedCulture, vatStatus,
   giftDecision, GIFT_SOURCE, RENTAL_CASE,
-  isIncluded, isSaleOverlap, needsCheck, SALES_INCLUDED, isDeliveryApp, annualRange, periodOf,
+  isIncluded, isSaleOverlap, needsCheck, SALES_INCLUDED, isDeliveryApp, annualRange, josa, periodOf,
 } from "@taxflow/tax-core";
 import { useUpload } from "../lib/upload";
 import { useBox, useUndo } from "../lib/box";
@@ -19,6 +19,8 @@ import { FileCorrection } from "../ui/review";
 import { UploadButton, UploadReportCard } from "../ui/upload";
 
 const PREVIEW = new Set(["jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "pdf"]);
+
+const toAccount = (label: string) => `${label}${josa(label, "으로")} 바꿨어요`;
 
 /** 묻지 않고 바로 지우고, 잘못 눌렀으면 되돌린다. */
 function useDelete(onClose: () => void) {
@@ -253,7 +255,7 @@ function EntrySheet({ entry, onClose, remaining }: { entry: Entry; onClose: () =
           <label className="field">
             <span>무엇에 쓴 돈인가요</span>
             <select value={entry.account} onChange={(event) => void act("PATCH", `/api/entries/${entry.id}`, { account: event.target.value },
-              { undo: `${ACCOUNTS[event.target.value as Entry["account"]].label}로 바꿨어요` })}>
+              { undo: toAccount(ACCOUNTS[event.target.value as Entry["account"]].label) })}>
               {EXPENSE_ACCOUNTS.map((code) => <option key={code} value={code}>{ACCOUNTS[code].label}</option>)}
             </select>
           </label>

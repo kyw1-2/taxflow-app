@@ -1,5 +1,6 @@
 export * from "./model";
 export * from "./parse";
+export { josa } from "./josa";
 export * from "./accounts";
 export * from "./extract";
 export * from "./table";

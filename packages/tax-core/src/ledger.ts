@@ -5,6 +5,7 @@ import { FOREIGN_RECEIPT } from "./extract";
 import type { BundleCategory, Extraction } from "./extract";
 import type { AccountCode, Book, Doc, DocField, Entry, Evidence, Period, Profile, Use } from "./model";
 import { appliedOf, EMPTY_ANSWERS, filingDay, DOC_LABEL, updateProfile, vatKey, defaultPeriod, periodOf, periodRange, selectPeriod } from "./model";
+import { josa } from "./josa";
 import { merchantKey, won } from "./parse";
 import { POSTNATAL_CAP } from "./rates";
 import { approvalKey, reconcileCards, REFUND_CHECK, sameCard, type TableRow } from "./table";
@@ -540,13 +541,13 @@ function ingestWage(book: Book, found: Extraction): Ingested {
 function fillAnswers(book: Book, found: Extraction, year: number, rows: { key: keyof Book["answers"]; name: string; amount: number }[], more: string): Ingested {
   const answers = year === book.period.year ? book.answers : ((book.pastAnswers ??= {})[year] ??= { ...EMPTY_ANSWERS });
   const added = rows.filter(row => answers[row.key] == null), kept = rows.filter(row => answers[row.key] != null && answers[row.key] !== row.amount);
-  if (!added.length) return failed(found, `${rows.map(row => row.name).join(", ")}이 이미 있어 덮어쓰지 않았어요. 원본과 합계를 확인해 주세요.`);
+  if (!added.length) return failed(found, `${rows.map(row => row.name).join(", ")}${josa(rows.at(-1)!.name, "이가")} 이미 있어 덮어쓰지 않았어요. 원본과 합계를 확인해 주세요.`);
   Object.assign(answers, Object.fromEntries(added.map(row => [row.key, row.amount])));
   return {
     doc: {
       type: found.type, status: "done", entryCount: 0, duplicateCount: 0,
       message: [found.type === "wage_statement" ? `${year}년 월급을 사업소득과 합쳐 계산했어요.` : `${year}년 종합소득세에 쓸 ${added.length}가지를 넣었어요.`,
-        kept.length ? `${kept.map(row => row.name).join(", ")}은 적어 둔 금액을 그대로 뒀어요.` : "", more].filter(Boolean).join(" "),
+        kept.length ? `${kept.map(row => row.name).join(", ")}${josa(kept.at(-1)!.name, "은는")} 적어 둔 금액을 그대로 뒀어요.` : "", more].filter(Boolean).join(" "),
       fields: added.filter(row => row.amount).map(row => ({ label: row.name, value: won(row.amount) })),
       applied: added.map(({ key, amount }) => ({ key, year, amount })),
     },
@@ -584,7 +585,7 @@ export function ingestExtraction(book: Book, found: Extraction, docId: string, t
     if (!found.taxYear || (key === "vatPrepaid" && (book.profile.taxpayer === "simplified" ? !!found.taxHalf : found.taxHalf !== book.period.half))) {
       return failed(found, "귀속연도나 과세기간을 대조하지 못했어요. 원본 확인 후 해당 기간 설정에 직접 적어 주세요.");
     }
-    if (book.answers[key] != null) return failed(found, `${text}이 이미 있어 덮어쓰지 않았어요. 원본과 합계를 확인해 주세요.`);
+    if (book.answers[key] != null) return failed(found, `${text}${josa(text, "이가")} 이미 있어 덮어쓰지 않았어요. 원본과 합계를 확인해 주세요.`);
     (book.answers as unknown as Record<string, unknown>)[key] = amount;
     const half = key === "vatPrepaid" ? found.taxHalf : undefined;
     const result = done(`${text} ${won(amount)}을 넣었어요.`, [

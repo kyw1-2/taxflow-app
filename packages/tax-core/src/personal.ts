@@ -5,6 +5,7 @@ import { nextId } from "./ledger";
 import { DOC_LABEL, type Doc, type DocField } from "./model";
 import { REFUND_CHECK } from "./table";
 import { namesAnotherShop } from "./accounts";
+import { josa } from "./josa";
 import { merchantKey, short, won } from "./parse";
 import {
   BASIC_DEDUCTION,
@@ -565,7 +566,7 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
     return { doc: okDoc(found.type, "임대차계약서를 보관했어요. 무주택 요건을 확인하고 실제 낸 월세를 적어 주세요.", [], 0), itemIds: [] };
   }
   if (found.type === "business_registration" || found.type === "tax_invoice" || found.type === "vat_notice") {
-    return failDoc(found.type, `${label}은 사업자용 자료예요. 위에서 '사업자'로 바꿔서 올려 주세요.`);
+    return failDoc(found.type, `${label}${josa(label, "은는")} 사업자용 자료예요. 위에서 '사업자'로 바꿔서 올려 주세요.`);
   }
   if (found.type === "unknown") {
     return failDoc(found.type, "세금 자료로 보이지 않아요. 글자가 또렷한 사진으로 다시 올려 주세요.");
@@ -658,7 +659,7 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
     medical_receipt: "medicalSelf",
   };
   const category = fixed[found.type];
-  if (found.type === "income_notice" || found.type === "invoice") return failDoc(found.type, `${label}은 개인 공제에 쓰이지 않아요.`);
+  if (found.type === "income_notice" || found.type === "invoice") return failDoc(found.type, `${label}${josa(label, "은는")} 개인 공제에 쓰이지 않아요.`);
   const picked = category
     ? { category, pay: methodOf(found.evidence, found.debit), reason: label }
     : classifyPersonal(found.merchant.trim(), found.evidence, found.debit, found.date);
