@@ -172,6 +172,7 @@ export const tenantSchema = z.object({
   from: z.iso.date().optional(), to: z.iso.date().optional(),
 });
 const tenantsSchema = z.array(tenantSchema).max(300);
+const entryDate = z.iso.date();
 const businessSchema = z.looseObject({
   period: z.object({ year, half: z.union([z.literal(1), z.literal(2)]) }), docs,
   version:z.literal(2).optional(), demo:z.boolean().optional(), materialSkips,
@@ -182,7 +183,7 @@ const businessSchema = z.looseObject({
   entries: z.array(z.looseObject({
     ...line, merchant: z.string(), direction: z.enum(["sale", "purchase"]), evidence: z.enum(Object.keys(EVIDENCE_LABEL)),
     supply: amount, vat: amount, total: amount, account: z.enum(["sales", ...EXPENSE_ACCOUNTS]), use: z.enum(["business", "personal", "ask"]),
-  }).refine(e => !!e.check || (e.supply + e.vat === e.total && z.iso.date().safeParse(e.date).success))).max(200_000),
+  }).refine(e => !!e.check || (e.supply + e.vat === e.total && entryDate.safeParse(e.date).success))).max(200_000),
 });
 const personalSchema = z.looseObject({
   version:z.literal(2).optional(), demo:z.boolean().optional(), materialSkips,
