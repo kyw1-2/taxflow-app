@@ -127,7 +127,7 @@ export function isSame(a: Entry, b: Entry): boolean {
     if (a.sales.order || b.sales.order) return a.sales.order === b.sales.order && a.sales.store === b.sales.store;
     if (isSalesReport(a.sales)) return false;
   }
-  if (!sameCard(a.cardNo, b.cardNo)) return false;
+  if (!sameCard(a.cardNo, b.cardNo) || differentOriginal(a, b)) return false;
   if (a.approvalNo && b.approvalNo) {
     if (approvalKey(a.approvalNo) !== approvalKey(b.approvalNo)) return false;
     if (digits(a.approvalNo).length >= 6) return true;
@@ -146,6 +146,9 @@ function oneLetterOff(x: string, y: string) {
   return x.slice(i + (x.length >= y.length ? 1 : 0)) === y.slice(i + (y.length >= x.length ? 1 : 0));
 }
 
+const differentOriginal = (a: Entry, b: Entry) => a.total < 0 && a.originalApprovalNo && b.originalApprovalNo &&
+  approvalKey(a.originalApprovalNo) !== approvalKey(b.originalApprovalNo);
+
 const dayGap = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 86_400_000;
 
 /**
@@ -154,7 +157,7 @@ const dayGap = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b))
  */
 const sameApproval = (a: Entry, b: Entry) => a.direction === "purchase" && b.direction === "purchase" && a.evidence === "card" && b.evidence === "card" &&
   !!a.approvalNo && !!b.approvalNo && digits(a.approvalNo).length >= 6 && approvalKey(a.approvalNo) === approvalKey(b.approvalNo) &&
-  a.total === b.total && sameCard(a.cardNo, b.cardNo) && dayGap(a.date, b.date) <= 7 && !a.dateMissing && !b.dateMissing;
+  a.total === b.total && !differentOriginal(a,b) && sameCard(a.cardNo, b.cardNo) && dayGap(a.date, b.date) <= 7 && !a.dateMissing && !b.dateMissing;
 
 /** 세금계산서를 받고 카드로 낸 거래는 자료가 두 장이다. 비용과 매입세액을 두 번 넣지 않게 카드 쪽을 뺀다. */
 function reconcilePurchases(entries: Entry[]) {
@@ -375,29 +378,33 @@ export function addEntries(book: Book, entries: Entry[]): AddResult {
   const before = new Map<string, Entry[]>();
   const unnumbered = new Map<string, Entry[]>();
   const approved = new Map<string, Entry[]>();
-  const order = new Map<Entry, number>();
-  for (const [i, row] of book.entries.entries()) {
+  for (const row of book.entries) {
     const group = key(row);
     if (!before.has(group)) before.set(group, []);
     before.get(group)!.push(row);
-    order.set(row, i);
     const index = row.approvalNo ? approved : unnumbered;
     const ref = row.approvalNo ? approvalKey(row.approvalNo) : group;
     if (!index.has(ref)) index.set(ref, []);
     index.get(ref)!.push(row);
   }
   const matched = new Set<string>();
+  const fresh = (other: Entry, entry: Entry) => !matched.has(other.id) && !other.docIds.some(id => entry.docIds.includes(id));
+  // 번호 없는 앞줄이 뒤의 정확한 승인에 해당하는 거래를 가져가지 않도록 먼저 짝을 정한다.
+  const reserved = new Map<Entry, Entry>();
   for (const entry of entries) {
-    const fresh = (other: Entry) => !matched.has(other.id) && !other.docIds.some(id => entry.docIds.includes(id));
-    // 한 파일 안의 같은 금액 두 건은 실제로 두 번 산 것일 수 있어 이전 자료하고만 비교한다.
-    // 주문번호가 우선인 매출은 기존 순서로, 승인번호가 있는 매입은 번호가 같거나 없는 후보만 본다.
+    if (!entry.approvalNo) continue;
+    const candidates = approved.get(approvalKey(entry.approvalNo));
+    const exact = candidates?.find(other => fresh(other, entry) && isSame(other, entry))
+      ?? candidates?.find(other => fresh(other, entry) && sameApproval(other, entry));
+    if (exact) {
+      reserved.set(entry, exact);
+      matched.add(exact.id);
+    }
+  }
+  for (const entry of entries) {
     const numbered = entry.approvalNo && entry.direction === "purchase";
-    const same = (other: Entry) => fresh(other) && isSame(other, entry);
-    const candidates = numbered ? approved.get(approvalKey(entry.approvalNo!)) : undefined;
-    const exact = candidates?.find(same);
-    const fallback = (numbered ? unnumbered : before).get(key(entry))?.find(same);
-    const twin = exact && (!fallback || order.get(exact)! < order.get(fallback)!) ? exact :
-      fallback ?? candidates?.find(other => fresh(other) && sameApproval(other, entry));
+    const twin = reserved.get(entry) ?? (numbered ? unnumbered : before).get(key(entry))?.find(other =>
+      fresh(other, entry) && isSame(other, entry));
     if (twin) {
       matched.add(twin.id);
       rowIds.push(twin.id);
