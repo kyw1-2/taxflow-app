@@ -365,6 +365,26 @@ it("간이 발급공제로 잔액이 없어지면 카드 대상 질문 없이 (2
     invoiceCredit: 100, issueCredit: 0, credits: 720_000, payable: 0, consumerNeeded: false });
 });
 
+it("간이 발급공제 5,001건은 연 100만원까지, 2028년 발급은 제외한다", () => {
+  const b = store("simplified", 2027);
+  const bill = row(11_000, { date: "2027-12-20", evidence: "tax_invoice", electronic: true,
+    issuedOn: "2027-12-31", sentOn: "2027-12-31", supply: 10_000, vat: 1_000 });
+  b.entries = [row(48_000_000, { date: "2026-01-01" }), row(20_000_000, { date: "2027-07-01" }),
+    ...Array.from({ length: 5001 }, (_, i) => ({ ...bill, id: String(i) })),
+    { ...bill, issuedOn: "2028-01-03", sentOn: "2028-01-03" }];
+  expect(simpleVat(b)).toMatchObject({ sent: 5001, invoiceCredit: 1_000_000 });
+});
+
+it("간이 상반기 발급이라도 직전 연도 면세 포함 확정 공급가액이 3억원이면 공제하지 않는다", () => {
+  const b = store();
+  b.answers.vatPrepaid = 0;
+  b.entries = [row(50_000_000, { date: "2024-01-01" }), row(300_000_000, { date: "2025-01-01", evidence: "invoice" }),
+    row(1, { date: "2025-05-01", check: "미확인" }), row(50_000_000, { date: "2026-08-01" }),
+    row(1_100_000, { date: "2026-03-10", supply: 1_000_000, vat: 100_000, evidence: "tax_invoice", electronic: true,
+      issuedOn: "2026-03-10", sentOn: "2026-03-11" })];
+  expect(simpleVat(b).invoiceCredit).toBe(0);
+});
+
 it("간이과세자도 제때 보낸 전자세금계산서 한 장에 200원을 공제받는다", () => {
   const invoice = (id: string, patch: Partial<Entry> = {}) => row(1_100_000, { id, date: "2026-09-04", supply: 1_000_000, vat: 100_000,
     evidence: "tax_invoice", electronic: true, issuedOn: "2026-09-04", sentOn: "2026-09-05", ...patch });

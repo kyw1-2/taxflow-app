@@ -152,8 +152,10 @@ export function simpleVat(book: Book) {
   // 제63조④ 및 법률 제19194호 부칙 제3조: 2023.7.1. 이후 공급분부터, 영수증 발급기간 제외.
   const mine = book.profile.openDate >= year + "-01-01" ? [] : invoiced.filter(e => halves[Number(e.date.slice(5, 7)) > 6 ? 1 : 0] !== "영수증");
   const sent = sentInTime(mine.filter(e => e.date >= "2023-07-01"));
+  // 영 제89조①: 반기별 영수증 판정과 달리 전년도 공급가액(면세 포함)을 본다.
+  const priorSupply = sent ? book.entries.reduce((n, e) => e.direction === "sale" && inYear(e, year - 1) ? n + e.supply : n, 0) : 0;
   const room = exempt ? 0 : Math.max(0, output - purchaseCredit - filingCredit);
-  const invoiceCredit = Math.min(room, 1_000_000, sent * 200);
+  const invoiceCredit = priorSupply >= 300_000_000 ? 0 : Math.min(room, 1_000_000, sent * 200);
   // 제46조②·제63조⑥: 발행공제 전 잔액이 없으면 업종에 관계없이 공제액은 0원이다.
   // 다른 사유로 계산을 보류한 0은 확정된 잔액이 아니므로 기존 질문을 유지한다.
   const noRoom = !blocked.length && output <= purchaseCredit + filingCredit + invoiceCredit;
@@ -165,7 +167,7 @@ export function simpleVat(book: Book) {
   if (late.vat) notes.push(`작성일의 다음 달 10일이 지나서 발급한 세금계산서 ${late.count}장의 가산세 ${late.vat.toLocaleString("ko-KR")}원을 넣었어요.`);
   if (!blocked.length) notes.push(...eInvoiceDuty(book, mine, due));
   if (!blocked.length && invoiceCredit) notes.push(`전자세금계산서 ${sent}장의 발급 공제 ${invoiceCredit.toLocaleString("ko-KR")}원을 넣었어요. 발급세액공제신고서도 함께 내요. 신고 파일로 내면 들어 있어요.`);
-  else if (!blocked.length && room && invoiced.some(e => e.electronic && !(e.issuedOn && e.sentOn)))
+  else if (!blocked.length && room && priorSupply < 300_000_000 && mine.some(e => e.date >= "2023-07-01" && e.electronic && !(e.issuedOn && e.sentOn)))
     notes.push("전자세금계산서를 보내서 받는 공제는 홈택스의 세금계산서 목록을 올리면 넣어요.");
   const rule = cardIssueRule(year);
   const issueCredit = Math.min(Math.max(0, output - purchaseCredit - filingCredit - invoiceCredit), rule.cap,
