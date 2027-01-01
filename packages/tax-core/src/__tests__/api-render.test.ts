@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBook, createPersonalBook } from "../index";
 
-const loads=vi.hoisted(()=>({pdf:0,excel:0,renders:0}));
+const loads=vi.hoisted(()=>({pdf:0,excel:0,renders:0,all:0}));
 vi.mock("../../../../services/api/src/forms-pdf",()=>{
   loads.pdf++;
-  return { FORM_FILES:{vat:{}}, renderForm: async () => {
+  return { renderAllForms:async()=>({name:"all.pdf",bytes:Buffer.from("%PDF-all-"+(++loads.all))}), FORM_FILES:{vat:{}}, renderForm: async () => {
     loads.renders++;
     return {name:"vat.pdf",bytes:Buffer.from("%PDF-"+loads.renders)};
   }};
@@ -56,4 +56,22 @@ it("연속 PDF는 한 번만 그리고 장부·날짜·화면이 달라지면 �
   expect((await pdf()).statusCode).toBe(409);
   writeFileSync(join(dir,"workspace.json"),"{");
   expect((await pdf()).statusCode).not.toBe(200);
+});
+
+it("세무사 묶음은 같은 장부의 전체 PDF만 재사용하고 모드·내용·한국 날짜가 바뀌면 다시 만든다",async()=>{
+  const now=vi.spyOn(Date,"now").mockReturnValue(Date.parse("2026-12-31T14:59:59Z"));
+  ledger.mode="business";save();
+  expect((await get("forms.pdf")).body).toBe("%PDF-all-1");
+  const bundle=await get("bundle.zip");
+  expect(bundle.statusCode).toBe(200);
+  expect(bundle.rawPayload.includes(Buffer.from("%PDF-all-1"))).toBe(true);
+  expect(loads.all).toBe(1);
+  ledger.business.profile.owner="다른 이름";save();
+  expect((await get("forms.pdf")).body).toBe("%PDF-all-2");
+  now.mockReturnValue(Date.parse("2026-12-31T15:00:00Z"));
+  expect((await get("forms.pdf")).body).toBe("%PDF-all-3");
+  ledger.mode="personal";save();
+  expect((await get("bundle.zip?book=business")).statusCode).toBe(409);
+  expect((await get("forms.pdf")).body).toBe("%PDF-all-4");
+  now.mockRestore();
 });
