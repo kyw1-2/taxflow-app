@@ -43,11 +43,12 @@ it("설정의 빈 금액 칸은 숫자가 아닌 값을 보여 주지 않는다"
   expect(html).not.toContain("NaN");
 });
 
-it("간이과세자 홈은 첫 신고의 기간·금액·안내와 다음 신고를 순서대로 보여 준다", () => {
+it("간이과세자 홈은 첫 신고의 연도·금액·안내와 다음 신고를 순서대로 보여 준다", () => {
   const html = home("simplified", simple, income);
   expect(html).toContain('selected="">2025년</option>');
   expect(html).toContain("간이과세자 부가세");
-  expect(html).toContain("1월 1일~12월 31일");
+  // 한 해 전체면 날짜를 따로 적지 않는다.
+  expect(html).not.toContain("1월 1일~12월 31일");
   expect(html).toContain("123,456");
   expect(html).toContain("합성 안내");
   expect(html).toContain("확인할 계산 근거 1건");

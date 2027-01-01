@@ -105,8 +105,9 @@ function Home({ onWrite }: { onWrite: () => void }) {
   const canMark = !!news || !filed && today > end && (today <= due || !!late) && (first.id !== "income" || today >= `${book.period.year + 1}-05-01`);
   const deadlines = rest.map(f => <div key={f.id}>
     <dt>{vat && f.id === "income" ? "소득세 신고" : f.form ? <Link className="text-link" to={`/forms/${f.form}`}>{f.title}</Link> : f.title}</dt>
-    <dd>{isFiled(book, f.id) ? <>{changed(f) ? "신고한 뒤 세금이 바뀌었어요" : "신고했어요"} {unfile(f.id)}</> : f.due < today ? `${day(f.due)} 마감` : <Deadline date={f.due} kind={f.id} />}</dd>
+    <dd>{isFiled(book, f.id) ? <>신고했어요 {unfile(f.id)}</> : f.due < today ? `${day(f.due)} 마감` : <Deadline date={f.due} kind={f.id} />}</dd>
   </div>);
+  const refile = rest.map(f => changed(f) && <p key={f.id} className="hero-note"><b>{f.title}</b> {changed(f)} <button type="button" className="text-link" onClick={() => mark(f.id, true)}>다시 신고했어요</button></p>);
   const deposits: Ask[] = depositsToAsk(book, book.period).map(({ id, name }) => ({
     id: `deposit-${id}`, title: `${name || "이름을 안 적은 세입자"}에게 받은 보증금은 얼마예요?`, type: "money",
     detail: "부가세에 보증금의 이자를 더해야 해요. 세입자가 아니면 나중에 답하기를 눌러 주세요.",
@@ -134,7 +135,7 @@ function Home({ onWrite }: { onWrite: () => void }) {
       <div className="col">
       <UploadReportCard />
       <section className="card hero">
-        <p><PeriodPicker whole={taxed} /> {first.title.replace(/^[상하]반기 /, "")} <span>{day(start)}~{day(end)}</span></p>
+        <p><PeriodPicker whole={taxed} /> {first.title.replace(/^[상하]반기 /, "")} {start.slice(5) === "01-01" && end.slice(5) === "12-31" ? null : <span>{day(start)}~{day(end)}</span>}</p>
         {amount === null ? <h1 className="hero-wait">{first.id === "income" ? "거래 자료를 올려 주세요" : first.id === "exempt-status" ? "부가세 없이 수입만 신고해요" : "부가세 계산에 확인이 필요해요"}</h1> :
           <h1><small>{pending && "확인 전 거래 제외 · "}{amount >= 0 ? "예상 납부액" : "예상 환급액"}</small>
             {first.id === "income" ? about(Math.abs(amount)) : <><b><Rolling value={Math.abs(amount)} /></b>원</>}
@@ -147,6 +148,7 @@ function Home({ onWrite }: { onWrite: () => void }) {
         <LateNote late={late} refund={(amount ?? 0) < 0} />
         {first.id === "vat" && (amount ?? 0) < 0 && !unsold && today <= due && <p className="hero-note">신고하면 {day(vatRefundBy(book))}까지 환급금이 들어와요.</p>}
         {!vat && rest.length > 0 && <dl className="facts">{deadlines}</dl>}
+        {!vat && refile}
         {bill}{lastYear}
         <Link to={(!vat || first.id === "income") && first.form ? `/forms/${first.form}` : "/forms"} className={clsx("button big wide", !ripe && "weak")}>{file && !filed ? "신고 파일 만들기" : "신고서 보기"}</Link>
         {canMark && <button type="button" className="text-link filed" onClick={() => mark(first.id, true)}>{news ? "다시 신고했어요" : "신고했어요"}</button>}
@@ -165,6 +167,7 @@ function Home({ onWrite }: { onWrite: () => void }) {
         {income.gifts.revenue > 0 && <div><dt>재고 사용·증여 총수입 산입</dt><dd>{comma(income.gifts.revenue)}원</dd></div>}
         {vat && deadlines}
       </dl>
+      {vat && refile}
       {past && vat && <details className="breakdown"><summary>{past.title} {vat.payable >= 0 ? "" : "환급 "}{comma(Math.abs(vat.payable))}원</summary>{vatFacts}</details>}
       {/* 부가세 기한을 막 놓친 사람에게만 알린다. 한 달이 지나면 대부분 이미 신고한 사람이다. */}
       {past && pastLate && pastLate.cut >= 50 && <LateNote late={pastLate} refund={(past.amount ?? 0) < 0} />}
