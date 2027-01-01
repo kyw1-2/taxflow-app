@@ -143,7 +143,11 @@ export function consumerTrade(book: Book): boolean {
   // 만들거나 도매로 파는 곳은 종목이 '음식점용 가구', '미용기구'여도 소비자 상대가 아니다. '도매 및 소매업'도 종목으로 가린다.
   if (/도매|도소매|제조|건설/.test(type) || /^([0-4]|51)/.test(industryCode)) return false;
   if (/^운수업?$/.test(type)) return true;
-  if (/서비스업?$/.test(type) && /^(네일아트|(자동차|컴퓨터)수리|(?:주차장|체력단련시설|당구장|볼링장|골프연습장|노래연습장)운영)업?$/.test(item)) return true;
+  if (/서비스업?$/.test(type)) {
+    if (/^(?:네일아트|일반이용|주차장운영)업?$/.test(item)) return true;
+    if (/^(?:자동차(?:종합|부분)?|컴퓨터(?:및주변기기)?|모터사이클|시계귀금속및악기)수리업?$/.test(item)) return true;
+    if (/^(?:체력단련시설|당구장|볼링장|수영장|골프연습장(?:\(실내\)|\(야외\))?|노래연습장)(?:운영)?업?$/.test(item)) return true;
+  }
   return [type, item].some(name => /(?:소매|음식점?|한식점|제과점|(?<!스터디|키즈|만화|보드게임|애견|고양이|PC|피씨)카페|커피전문점|숙박|미용실?|이용업|세탁소?|목욕|욕탕)업?$/.test(name));
 }
 
