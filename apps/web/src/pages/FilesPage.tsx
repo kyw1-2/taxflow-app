@@ -10,6 +10,7 @@ import { vatPeriod, type DeductCategory, type DeductItem, type Doc, type Entry, 
 } from "@taxflow/tax-core";
 import { useUpload } from "../lib/upload";
 import { useBox, useUndo } from "../lib/box";
+import { entryFinder } from "../lib/find-entry";
 import { comma, day, monthOf, toNumber, won } from "../lib/format";
 import { homeCashMonths, inHomeCash } from "../lib/sales";
 import { Field, MoneyForm, Segmented, Sheet, WonInput } from "../ui/base";
@@ -435,10 +436,10 @@ function Entries() {
   // 고른 달의 거래가 걸러져 없어지면 전체로 돌아간다.
   const monthList = useMemo(() => [...new Set(ordered.filter(e => !e.dateMissing).map(e => e.date.slice(0, 7)))], [ordered]);
   const only = monthList.includes(month) ? month : "";
-  const word = query.trim().toLowerCase().replaceAll(",", "");
-  const list = useMemo(() => !word && !only ? ordered : ordered.filter(entry =>
-    (!only || (!entry.dateMissing && entry.date.startsWith(only))) &&
-    `${entry.merchant} ${ACCOUNTS[entry.account].label} ${entry.total}`.toLowerCase().includes(word)), [ordered, word, only]);
+  const word = query.trim();
+  const matches = useMemo(() => entryFinder(word), [word]);
+  const list = useMemo(() => !matches && !only ? ordered : ordered.filter(entry =>
+    (!only || (!entry.dateMissing && entry.date.startsWith(only))) && (!matches || matches(entry))), [ordered, matches, only]);
   const open = openId && book.entries.find((entry) => entry.id === openId);
   const { start, sheet } = useReviews(list, book.docs);
   const more = useCallback(() => setLimit(n => n + STEP), []);
@@ -479,7 +480,7 @@ function Entries() {
     <>
       {book.entries.length > 0 && <div className="filters">
         <div className="find">
-          <label className="search"><Search size={20} aria-hidden /><input type="search" aria-label="거래 찾기" placeholder="거래처, 분류, 금액" value={query} onChange={(event) => { setQuery(event.target.value); setLimit(STEP); }} /></label>
+          <label className="search"><Search size={20} aria-hidden /><input type="search" aria-label="거래 찾기" placeholder="거래처, 금액, 날짜" value={query} onChange={(event) => { setQuery(event.target.value); setLimit(STEP); }} /></label>
           {monthList.length > 1 && <select className="year" aria-label="볼 달" value={only} onChange={(event) => { setMonth(event.target.value); setLimit(STEP); }}>
             <option value="">모든 달</option>
             {monthList.map(value => <option key={value} value={value}>{monthOf(value)}</option>)}
