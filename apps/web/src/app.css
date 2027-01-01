@@ -237,6 +237,7 @@ div.nothing { display: grid; gap: 14px; justify-items: center; }
 .family { display: grid; gap: 8px; }
 .family-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .family .field, .family > .choice { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 0 16px; min-height: 56px; background: var(--wash); border-radius: var(--r-m); font-weight: 600; text-align: left; }
+.family > .choice:has(small) { padding-block: 8px; }
 .family > .choice small { display: block; font-weight: 400; font-size: 1rem; }
 .family .field select { width: calc(3em + 40px); flex: none; min-height: 44px; padding-left: 10px; background-color: var(--card); }
 .switch { flex: none; width: 52px; height: 32px; padding: 3px; border-radius: 16px; background: light-dark(#8b95a1, #6b6b76); transition: background 0.15s; }
