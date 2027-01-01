@@ -30,3 +30,17 @@ it("같은 방문자만 재사용하고 시간 초과·유휴 시 종료", async
     await rm(dir,{recursive:true,force:true});
   }
 });
+
+it("표 읽기 모듈은 장부 저장소를 초기화하지 않는다", async () => {
+  vi.resetModules();
+  const store = vi.fn(() => ({ REPO_ROOT: process.cwd() }));
+  vi.doMock("../../../../services/api/src/store", store);
+  try {
+    const reader = await import("../../../../services/api/src/read");
+    expect(reader.sniff(Buffer.from("a,b"), "table.csv")).toBe("csv");
+    expect(store).not.toHaveBeenCalled();
+  } finally {
+    vi.doUnmock("../../../../services/api/src/store");
+    vi.resetModules();
+  }
+});

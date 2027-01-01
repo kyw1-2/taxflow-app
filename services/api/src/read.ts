@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { crc32, inflateRawSync } from "node:zlib";
 import * as XLSX from "xlsx";
 import type { Cell } from "@taxflow/tax-core";
-import { REPO_ROOT } from "./store";
+import { REPO_ROOT } from "./root";
 import { FILE_BYTES } from "./archive";
 import { isLockedWorkbook, unlockWorkbook } from "./unlock";
 

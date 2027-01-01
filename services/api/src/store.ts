@@ -3,10 +3,9 @@ import { randomBytes } from "node:crypto";
 import { constants, lstat, mkdir, open, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { type Book, type PersonalBook, createBook, createPersonalBook, refreshLearned } from "@taxflow/tax-core";
+import { REPO_ROOT } from "./root";
 
-export const REPO_ROOT = process.env.TAXFLOW_ROOT
-  ? path.resolve(process.env.TAXFLOW_ROOT)
-  : path.resolve(import.meta.dirname, "../../..");
+export { REPO_ROOT };
 export const DATA_DIR = path.resolve(process.env.TAXFLOW_DATA_DIR ?? path.join(REPO_ROOT, ".data"));
 
 /** 여러 사람이 같이 쓰는 서버. 켜면 방문자마다 보관함이 따로 생기고 하루 뒤 지워진다. */
