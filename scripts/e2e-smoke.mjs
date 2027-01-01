@@ -243,7 +243,7 @@ ${year} 07 20,000,000 3 600,000 60,000 660,000`));
   assert.ok(held);
   const rejected = await context.request.patch(`${base}/api/items/${held.id}`, { data: { confirm: true } });
   assert.equal(rejected.status(), 400);
-  assert.match((await rejected.json()).message, /대조/);
+  assert.match((await rejected.json()).message, /원본에서 확인/);
   assert.ok((await api("/api/state")).personal.items.find(i => i.id === held.id).check);
   await page.getByRole("link", { name: "원본 확인하기" }).click();
   await page.locator(".rows button").filter({ hasText: "30,000" }).click();
