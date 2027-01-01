@@ -706,7 +706,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     const { renderAllForms } = await import("./forms-pdf");
     const excel = await renderExcel(workspace);
     const reports = [{ name: excel.name, data: excel.buffer }];
-    const forms = await renderAllForms(workspace);
+    const forms = await recentPdf("all", workspace, () => renderAllForms(workspace));
     if (forms) reports.push({ name: forms.name, data: Buffer.from(forms.bytes) });
     const name = (mode === "personal" ? "개인" : "사업자") + " 세무 자료 " + todayKst() + ".zip";
     return reply.header("Content-Type", "application/zip")
@@ -762,7 +762,8 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   app.get("/api/forms.pdf", async (request, reply) => {
     const { renderAllForms } = await import("./forms-pdf");
-    const all = await renderAllForms(checkMode(request, await loadWorkspace(visitorOf(request, reply))));
+    const workspace = checkMode(request, await loadWorkspace(visitorOf(request, reply)));
+    const all = await recentPdf("all", workspace, () => renderAllForms(workspace));
     if (!all) throw new UserError("아직 만들 신고서가 없어요.", 404);
     const download = (request.query as { download?: string }).download === "1";
     return reply
@@ -773,21 +774,22 @@ export async function buildServer(): Promise<FastifyInstance> {
       .header("Cache-Control", "no-store")
       .send(Buffer.from(all.bytes));
   });
-  // 내 컴퓨터에서 미리보기 직후 내려받는 한 장만 공유한다. 장부는 매번 다시 읽고 검사한다.
+  // 내 컴퓨터에서 미리보기·내려받기·묶음 중 마지막 PDF 하나만 공유한다. 장부는 매번 다시 읽고 검사한다.
   let recent: { key: string; name: string; bytes: Uint8Array; timer: NodeJS.Timeout } | undefined;
   const discard = () => {
     clearTimeout(recent?.timer);
     recent = undefined;
   };
   app.addHook("onClose", async () => discard());
-  async function singleForm(id: FormId, workspace: Workspace, render: typeof import("./forms-pdf").renderForm) {
+  async function recentPdf(id: FormId | "all", workspace: Workspace,
+    render: (today: string) => Promise<{name: string; bytes: Uint8Array} | null>) {
     const today = todayKst();
-    if (SHARED || !workspace.mode) return render(id, workspace, today);
+    if (SHARED || !workspace.mode) return render(today);
     const key = [id, today, workspace.mode, createHash("sha256").update(JSON.stringify(workspace[workspace.mode])).digest("hex")].join("/");
     if (recent?.key === key) return recent;
     discard();
-    const result = await render(id, workspace, today);
-    if (result.bytes.length <= 4 * 1024 * 1024) {
+    const result = await render(today);
+    if (result && result.bytes.length <= 4 * 1024 * 1024) {
       discard();
       recent = { ...result, key, timer: setTimeout(discard, 30_000).unref() };
     }
@@ -798,7 +800,9 @@ export async function buildServer(): Promise<FastifyInstance> {
     const { FORM_FILES, renderForm } = await import("./forms-pdf");
     if (!Object.hasOwn(FORM_FILES, id)) throw new UserError("없는 서식이에요.", 404);
     const workspace = checkMode(request, await loadWorkspace(visitorOf(request, reply)));
-    const { name, bytes } = await singleForm(id, workspace, renderForm);
+    const result = await recentPdf(id, workspace, today => renderForm(id, workspace, today));
+    if (!result) throw new UserError("없는 서식이에요.", 404);
+    const { name, bytes } = result;
     const download = (request.query as { download?: string }).download === "1";
     return reply
       .header("Content-Type", "application/pdf")

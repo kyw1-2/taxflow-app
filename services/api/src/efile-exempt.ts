@@ -109,8 +109,12 @@ export function exemptFiling(book: Book, input: z.infer<typeof exemptInput> = {}
   if (input.scope === "joint" && !input.partners) missing.push({key:"partners",label:"대표자부터 공동사업자별 지분과 업종별 수입금액"});
   if ((input.scope === "single" && input.industries) || (input.scope !== "joint" && input.partners))
     return stop("신고 범위와 업종·공동사업자 내역이 달라요.");
-  const end = input.closedOn ?? range.end;
-  if (input.closedOn && (end < range.start || end >= range.end)) return stop("폐업일은 개업 이후이고 과세기간 종료일보다 빨라야 해요.");
+  const savedClose = p.closeDate?.startsWith(year+"-") ? p.closeDate : undefined;
+  if (savedClose && (!z.iso.date().safeParse(savedClose).success || input.closedOn && savedClose !== input.closedOn))
+    return stop("장부에 저장한 폐업일과 신고할 폐업일을 확인해 주세요.");
+  const closedOn = savedClose ?? input.closedOn;
+  const end = closedOn ?? range.end;
+  if (closedOn && (end < range.start || (!savedClose && end >= range.end))) return stop("폐업일은 개업 이후이고 과세기간 종료일보다 빨라야 해요.");
   if (book.entries.some(e => needsCheck(e) && (e.dateMissing || e.date.startsWith(year+"-"))))
     return stop("확인할 거래가 있어요. 원본을 봐 주세요.");
   const entries = book.entries.filter(e => inYear(e,year) && e.use !== "personal");
@@ -210,7 +214,7 @@ export function exemptFiling(book: Book, input: z.infer<typeof exemptInput> = {}
       ascii(stamp.slice(0,6)+"10"),money(partners.length ? partners.length-1 : 0,4),ascii((input.unregistered ? "2":"1")+id+"Y"),blank(60),
       korean("상호",input.unregistered ? p.owner.replace(/\s/g,"") : p.name,60),korean("성명",p.owner.replace(/\s/g,""),30),korean("주소",p.address ?? "",70),phone(p.phone,12),
       blank(82),phone(p.mobile,14),field("이메일",p.email ?? "",50),industry,code,
-      ascii(compact(range.start)+compact(end)+compact(p.openDate)),field("폐업일",compact(input.closedOn ?? ""),8),ascii("9000"+stamp),
+      ascii(compact(range.start)+compact(end)+compact(p.openDate)),field("폐업일",compact(closedOn ?? ""),8),ascii("9000"+stamp),
       money(s.total),money(s.total),money(0),money(s.total),money(s.card,13),money(s.invoice,13),money(s.other,13),
       money(s.proof),money(s.electronic),money(s.paper),money(s.taxElectronic),money(s.taxPaper),
       money(0,28),blank(20),money(0,74),money(s.slips,13),ascii(methods.join("")+(schedule.length?"Y01":"N00")),money(s.cash,13),

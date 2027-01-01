@@ -205,7 +205,7 @@ it("원본이 없거나 바뀐 백업, 경로·보관함이 섞인 백업은 원
   await sendFile("/api/documents","매출.csv",table("2025-09-11,손님,50000,5000,55000,12345678"));
   const before = await business();
   const saved = (await send("GET","/api/backup.zip")).rawPayload;
-  for (const flaw of ["누락","변조","이름","방문자","금액","중복","유형"]) {
+  for (const flaw of ["누락","변조","이름","방문자","금액","날짜","중복","유형"]) {
     const zip = await JSZip.loadAsync(saved);
     const file = Object.keys(zip.files).find(f=>f.startsWith("originals/"))!;
     const state = JSON.parse(await zip.file("workspace.json")!.async("string"));
@@ -213,6 +213,7 @@ it("원본이 없거나 바뀐 백업, 경로·보관함이 섞인 백업은 원
     if (flaw==="변조") zip.file(file,Buffer.alloc(before.docs[0]!.size));
     if (flaw==="이름") state.business.docs[0].name="../../other";
     if (flaw==="방문자") zip.file("visitors/other/workspace.json",JSON.stringify(state));
+    if (flaw==="날짜") state.business.entries[0].date="2025-02-29";
     if (flaw==="금액") state.business.entries[0].total++;
     if (flaw==="중복") state.business.docs.push(state.business.docs[0]);
     if (flaw==="유형") state.business.profile.birth=123;

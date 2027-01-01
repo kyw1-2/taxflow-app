@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { crc32 } from "node:zlib";
+import { promisify } from "node:util";
+import { crc32, deflateRaw } from "node:zlib";
 import {
   type Book, type Doc, type PersonalBook, DEDUCT_CATEGORIES, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, appliedOf, businessForms, businessMaterials, createBook, createPersonalBook,
   personalForms, personalMaterials, personalQuestions,
@@ -17,17 +18,18 @@ const matches = (doc: Pick<Doc,"size"|"sha256">, data: Buffer) =>
   doc.size === data.length && createHash("sha256").update(data).digest("hex") === doc.sha256;
 const notBackup = "TaxFlow에서 받은 장부 백업이 아니에요.";
 
-function header(signature: number, name: Buffer, data: { crc: number; size: number }, offset?: number) {
+const compress = promisify(deflateRaw);
+function header(signature: number, name: Buffer, data: { crc: number; size: number; packed?: number }, offset?: number) {
   const central = offset !== undefined;
   const out = Buffer.alloc(central ? 46 : 30);
   let at = out.writeUInt32LE(signature);
   if (central) at = out.writeUInt16LE(20, at);
   at = out.writeUInt16LE(20, at);
   at = out.writeUInt16LE(0x800, at); // UTF-8 이름
-  at = out.writeUInt16LE(0, at); // 사진과 PDF는 이미 압축돼 있어 그대로 담는다.
+  at = out.writeUInt16LE(data.packed === undefined ? 0 : 8, at); // 사진과 PDF는 이미 압축돼 있어 그대로 담는다.
   at = out.writeUInt32LE(0x00210000, at); // 1980-01-01
   at = out.writeUInt32LE(data.crc, at);
-  at = out.writeUInt32LE(data.size, at);
+  at = out.writeUInt32LE(data.packed ?? data.size, at);
   at = out.writeUInt32LE(data.size, at);
   out.writeUInt16LE(name.length, at);
   if (central) out.writeUInt32LE(offset, 42);
@@ -35,17 +37,18 @@ function header(signature: number, name: Buffer, data: { crc: number; size: numb
 }
 
 /** 원본을 한 개씩 읽어 흘려보낸다. 장부가 커도 메모리에 다 올리지 않는다. */
-async function* pack(files: AsyncIterable<{ name: string; data: Buffer }>) {
+export async function* pack(files: AsyncIterable<{ name: string; data: Buffer }>, deflate = false) {
   const index: Buffer[] = [];
   let offset = 0;
   for await (const { name, data } of files) {
     const bytes = Buffer.from(name.normalize("NFC"));
-    const info = { crc: crc32(data), size: data.length };
+    const body = deflate ? await compress(data, { level: 1 }) : data;
+    const info = { crc: crc32(data), size: data.length, packed: deflate ? body.length : undefined };
     const local = header(0x04034b50, bytes, info);
     index.push(header(0x02014b50, bytes, info, offset));
-    offset += local.length + data.length;
+    offset += local.length + body.length;
     yield local;
-    yield data;
+    yield body;
   }
   const central = Buffer.concat(index);
   const end = Buffer.alloc(22);
@@ -169,6 +172,7 @@ export const tenantSchema = z.object({
   from: z.iso.date().optional(), to: z.iso.date().optional(),
 });
 const tenantsSchema = z.array(tenantSchema).max(300);
+const entryDate = z.iso.date();
 const businessSchema = z.looseObject({
   period: z.object({ year, half: z.union([z.literal(1), z.literal(2)]) }), docs,
   version:z.literal(2).optional(), demo:z.boolean().optional(), materialSkips,
@@ -179,7 +183,7 @@ const businessSchema = z.looseObject({
   entries: z.array(z.looseObject({
     ...line, merchant: z.string(), direction: z.enum(["sale", "purchase"]), evidence: z.enum(Object.keys(EVIDENCE_LABEL)),
     supply: amount, vat: amount, total: amount, account: z.enum(["sales", ...EXPENSE_ACCOUNTS]), use: z.enum(["business", "personal", "ask"]),
-  }).refine(e => !!e.check || (e.supply + e.vat === e.total && z.iso.date().safeParse(e.date).success))).max(200_000),
+  }).refine(e => !!e.check || (e.supply + e.vat === e.total && entryDate.safeParse(e.date).success))).max(200_000),
 });
 const personalSchema = z.looseObject({
   version:z.literal(2).optional(), demo:z.boolean().optional(), materialSkips,

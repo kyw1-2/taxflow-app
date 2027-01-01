@@ -299,3 +299,26 @@ it("867 거래처 이름 대체 문구나 빈 번호로는 명세를 만들지 �
   const b=invoices();b.entries[0]!.merchantNo="0".repeat(10);save(b);
   expect((await invoicePost()).statusCode).toBe(422);
 });
+
+it("저장한 폐업일과 같은 날을 다시 적거나 생략해도 같은 면세 파일을 만든다",async()=>{
+  const b=sample();
+  const closedOn="2026-10-31";
+  save(b);
+  const manual=await post({closedOn});
+  expect(manual.statusCode).toBe(200);
+  expect(manual.rawPayload.toString("ascii",551,575)).toBe("202610312026030320261031");
+  b.profile.closeDate=closedOn;
+  save(b);
+  const same=await post({closedOn});
+  expect(same.statusCode).toBe(200);
+  expect(same.rawPayload).toEqual(manual.rawPayload);
+  expect((await post()).rawPayload).toEqual(manual.rawPayload);
+  for (const date of ["2026-10-30","2026-11-01"]) {
+    const conflict=await post({closedOn:date});
+    expect(conflict.statusCode).toBe(422);
+    expect(conflict.json().block).toContain("폐업일");
+  }
+  b.profile.closeDate="2027-01-01";
+  save(b);
+  expect((await post()).rawPayload.toString("ascii",551,575)).toBe("2026123120260303        ");
+});

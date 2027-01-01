@@ -1,3 +1,5 @@
+import { members } from "./archive";
+import { pack } from "./transfer";
 import ExcelJS from "exceljs";
 import {
   ACCOUNTS,
@@ -37,7 +39,73 @@ function excelDate(value: string) {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? date : value;
 }
 
-function sheet(book: ExcelJS.Workbook, name: string, columns: [string, number, string?][], rows: (string | number)[][]): void {
+type Rows = (string | number)[][];
+type Columns = [string, number, string?][];
+type Table = { columns: Columns; rows: Rows };
+class ExportBook extends ExcelJS.Workbook {
+  readonly largeSheets = new Map<string, Table>();
+}
+
+// 큰 표는 셀마다 스타일 객체를 만들지 않는다. ExcelJS가 정한 열별 서식과 머리글을 두고
+// 두 번째 줄만 같은 서식의 데이터 행으로 바꾼다. 문자열은 항상 수식이 아닌 inlineStr이다.
+function expandSheet(xml: string, { rows, columns }: Table) {
+  const start = xml.indexOf('<row r="2"'), end = xml.indexOf("</sheetData>", start);
+  const styles = [...xml.slice(start, end).matchAll(/<c r="([A-Z]+)2" s="(\d+)">/g)];
+  if (start < 0 || end < 0 || styles.length !== columns.length) throw new Error("엑셀 서식을 읽지 못했어요.");
+  const head = xml.slice(0,start).replace(/(<dimension ref="A1:[A-Z]+)2"/, (_, prefix) => prefix+(rows.length+1)+'"');
+  const chunks = [Buffer.from(head)];
+  const parts: string[] = [];
+  const dates = new Map<string, number | string>();
+  for (const [index, values] of rows.entries()) {
+    const n = index+2;
+    let row = '<row r="'+n+'">';
+    for (const [i, value] of values.entries()) {
+      const [, letter, style] = styles[i]!;
+      let v = value ?? "";
+      if (columns[i]![2] === DATE && typeof v === "string" && v) {
+        if (!dates.has(v)) {
+          const date = excelDate(v);
+          dates.set(v, date instanceof Date ? date.getTime()/86400000+25569 : date);
+        }
+        v = dates.get(v)!;
+      }
+      row += '<c r="'+letter+n+'" s="'+style+'"';
+      if (typeof v === "number") row += '><v>'+v+'</v></c>';
+      else {
+        const text = v.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffe\uffff]/g,"")
+          .replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll("\r","&#13;");
+        row += ' t="inlineStr"><is><t xml:space="preserve">'+text+'</t></is></c>';
+      }
+    }
+    parts.push(row+"</row>");
+    if (parts.length === 512) {
+      chunks.push(Buffer.from(parts.join("")));
+      parts.length = 0;
+    }
+  }
+  parts.push(xml.slice(end));
+  chunks.push(Buffer.from(parts.join("")));
+  return Buffer.concat(chunks);
+}
+
+async function workbookBytes(book: ExportBook) {
+  const sheets = book.largeSheets;
+  const template = Buffer.from(await book.xlsx.writeBuffer());
+  if (!sheets.size) return template;
+  async function* files() {
+    for (const item of members(template, 128*1024*1024)) {
+      const data = await item.read(), table = sheets.get(item.name);
+      sheets.delete(item.name);
+      yield { name:item.name, data:table ? expandSheet(data.toString("utf8"),table) : data };
+    }
+  }
+  const chunks: Buffer[] = [];
+  for await (const chunk of pack(files(),true)) chunks.push(chunk);
+  if (sheets.size) throw new Error("엑셀 시트를 찾지 못했어요.");
+  return Buffer.concat(chunks);
+}
+
+function sheet(book: ExportBook, name: string, columns: Columns, rows: Rows): void {
   const target = book.addWorksheet(name, {
     views: [{ state: "frozen", ySplit: 1 }],
     pageSetup: { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: "1:1" },
@@ -48,13 +116,16 @@ function sheet(book: ExcelJS.Workbook, name: string, columns: [string, number, s
   target.getRow(1).height = 38;
   target.getRow(1).eachCell((cell) => Object.assign(cell, { style: HEAD }));
   // XLSX에서 문자열은 수식 객체와 구분된다. 작은따옴표는 화면에 그대로 노출된다.
-  for (const row of rows) target.addRow(row.map((value, i) =>
+  if (rows.length >= 1000) {
+    book.largeSheets.set(`xl/worksheets/sheet${target.id}.xml`, { rows, columns });
+    target.addRow(columns.map(() => 0));
+  } else for (const row of rows) target.addRow(row.map((value, i) =>
     columns[i]?.[2] === DATE && typeof value === "string" && value ? excelDate(value) : value));
   target.autoFilter = { from: { row: 1, column: 1 }, to: { row: rows.length + 1, column: columns.length } };
 }
 
 export async function renderExcel(workspace: Workspace): Promise<{ name: string; buffer: Buffer }> {
-  const book = new ExcelJS.Workbook();
+  const book = new ExportBook();
   book.creator = "TaxFlow";
   const { business, personal } = workspace;
   const annual = `${workspace.mode === "personal" ? personal.year : business.period.year}년 연간`;
@@ -141,7 +212,7 @@ export async function renderExcel(workspace: Workspace): Promise<{ name: string;
     pending([...personal.items, ...personal.pays].filter(i => i.check && (i.dateMissing || i.date.startsWith(`${personal.year}-`))).map(i =>
       [i.dateMissing ? "날짜 미상" : i.date, "gross" in i ? "받은 돈" : "지출", "gross" in i ? i.payer : i.name, "gross" in i ? i.gross : i.amount, i.check!, sources(i)]));
     const label = forms[0]?.id === "deduction" ? "연말정산" : "종합소득세";
-    return { name: `${personal.year}년 ${label} 자료.xlsx`, buffer: Buffer.from(await book.xlsx.writeBuffer()) };
+    return { name: `${personal.year}년 ${label} 자료.xlsx`, buffer: await workbookBytes(book) };
   }
   const forms = businessForms(business);
   exportForms(forms);
@@ -177,5 +248,5 @@ export async function renderExcel(workspace: Workspace): Promise<{ name: string;
         ...(vat ? [entry.gift!.date >= start && entry.gift!.date <= end ? half : "다른 반기"] : [])];
     }));
   const kind = { general: `${half} 부가세와 연간`, simplified: `${annual} 간이과세 부가세와`, exempt: `${annual} 사업장현황과` }[business.profile.taxpayer];
-  return { name: `${kind} 소득세 자료.xlsx`, buffer: Buffer.from(await book.xlsx.writeBuffer()) };
+  return { name: `${kind} 소득세 자료.xlsx`, buffer: await workbookBytes(book) };
 }
