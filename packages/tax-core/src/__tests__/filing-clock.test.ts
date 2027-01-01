@@ -29,7 +29,7 @@ afterAll(async()=>{
 function fixture(taxpayer:Book["profile"]["taxpayer"]="general"){
   const business=createDemoBook("2026-12-31"),personal=createPersonalBook("2025-12-31");
   business.entries=[];business.docs=[];business.demo=false;
-  Object.assign(business.profile,{taxpayer,birth:"2001-01-01",industryCode:"552101",bizNo:"000-01-00007"});
+  Object.assign(business.profile,{taxpayer,birth:"2001-01-01",industryCode:"552101",bizNo:"123-45-67891"});
   Object.assign(business.answers,{consumerFacing:true,vatPrepaid:0});
   return {version:2,mode:"business",business,personal};
 }
@@ -54,7 +54,7 @@ it.each(["general","simplified"] as const)("%s 부가세 정기 마감 뒤 전�
   const made=await make("efile",{ownerIdNo:id,hometaxId,send:false});
   expect(made.statusCode,made.statusCode===200?"":made.json().message).toBe(200);
   const name=made.json().made.filename;
-  expect(name).toBe("000010000720270125."+(type==="general"?"101":"102"));
+  expect(name).toBe("123456789120270125."+(type==="general"?"101":"102"));
   expect((await get("efile/"+name)).statusCode).toBe(200);
   clock("2027-01-25T15:00:00");
   expect((await get("efile")).json().block).toContain("기한");
@@ -78,7 +78,7 @@ it("5월 31일 일요일은 다음 날까지 정기, 그 뒤에는 정기 파일
   Object.assign(b.person,{name:"가나",mobile:"01000000000",address:"합성시 예시로"});
   Object.assign(b.answers,{job:"freelancer",freelanceCode:"940926",bigFreelance:false,spouse:false,olderChildren:0,youngerChildren:0,
     parents:0,siblings:0,elder:0,disabled:0,woman:false,married:false,smallCompany:"no",noHouse:true});
-  b.pays.push({id:"p",docIds:[],kind:"freelance",date:"2025-12-31",payer:"합성",payerNo:"0000100007",gross:20000000,tax:600000,pension:0,health:0,employment:0});
+  b.pays.push({id:"p",docIds:[],kind:"freelance",date:"2025-12-31",payer:"합성",payerNo:"1234567891",gross:20000000,tax:600000,pension:0,health:0,employment:0});
   save(ws);
   expect(incomeDue(2025)).toBe("2026-06-01");
   expect(income.isLate(2025,"2026-05-31")).toBe(false);

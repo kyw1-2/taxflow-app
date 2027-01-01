@@ -100,7 +100,9 @@ it("명세가 더 필요한 신고와 맞지 않는 가족은 까닭을 말하�
   expect(why({}, book => { book.profile.industryCode = "701201"; })).toContain("임대");
   expect(why({ dependents: null })).toContain("빈칸");
   expect(ownerBlock(shop(), "2026-04-30")).toContain("5월 1일");
-  expect(ownerBlock(shop(), "2026-06-02")).toContain("기한");
+  // 기한이 지나도 돌려받는 신고는 만들고, 낼 세금이 있으면 까닭을 말한다.
+  expect(ownerBlock(shop(), "2026-06-02")).toBeNull();
+  expect(ownerBlock(shop({ incomePrepaid: 0 }), "2026-06-02")).toContain("기한");
   const family = { ...settings.family, "owner-2": { ...settings.family["owner-2"], idNo: "1807073456789" } };
   expect(() => ownerFile(shop(), { ...settings, family }, MAY)).toThrow("자녀 수가");
   expect(() => ownerFile(shop(), { ...settings, home: "" }, MAY)).toThrow("집 주소");
