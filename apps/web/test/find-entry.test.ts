@@ -21,6 +21,8 @@ it("거래를 낱말마다 견줘 찾는다", () => {
   expect(find("세금계산서 6월")).toEqual(["건물주 06-25"]);
   expect(find("15,000원")).toEqual(["스타벅스06-03"]);
   expect(find("15000")).toEqual(["스타벅스06-03", "GS2501-31"]);
+  expect(find("1만5천원")).toEqual(["스타벅스06-03"]);
+  expect(find("건물주 110만")).toEqual(["건물주 06-25"]);
   expect(find("gs25")).toEqual(["GS2501-31"]);
   expect(find("스타벅스 7월")).toEqual([]);
 });

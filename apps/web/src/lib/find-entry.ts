@@ -11,6 +11,12 @@ function dated(token: string): ((date: string) => boolean) | null {
   return date => (!part[1] || date.slice(5, 7) === two(part[1])) && (!part[2] || date.slice(8, 10) === two(part[2]));
 }
 
+/** "3만원", "1만5천", "120만" */
+function spoken(token: string): number | null {
+  const found = /^(?:(\d+(?:\.\d)?)만)?(?:(\d)천)?원?$/.exec(token);
+  return found && (found[1] || found[2]) ? Math.round(Number(found[1] ?? 0) * 10_000) + Number(found[2] ?? 0) * 1_000 : null;
+}
+
 /** 거래처, 분류, 증빙, 금액, 날짜를 낱말마다 견준다: "스타벅스 6월", "15,000원", "세금계산서 임차료" */
 export function entryFinder(query: string): ((entry: Entry) => boolean) | null {
   const tokens = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
@@ -19,6 +25,8 @@ export function entryFinder(query: string): ((entry: Entry) => boolean) | null {
   const tests = tokens.map(token => {
     const date = dated(token);
     if (date) return (entry: Entry, text: string) => (!entry.dateMissing && date(entry.date)) || text.includes(token);
+    const said = spoken(token);
+    if (said !== null) return (entry: Entry, text: string) => Math.abs(entry.total) === said || text.includes(token);
     const amount = /^\d[\d,]*원?$/.test(token) ? token.replace(/[,원]/g, "") : null;
     // "15,000원"은 그 금액만, "15000"은 그 숫자가 든 금액을 모두 찾는다.
     if (amount) return (entry: Entry, text: string) => (token.endsWith("원") ? String(Math.abs(entry.total)) === amount : String(entry.total).includes(amount)) || text.includes(token);
