@@ -17,19 +17,22 @@ import { DATA_DIR, todayKst } from "./store";
  */
 export const INCOME_SPEC_YEAR = 2025;
 
-export interface Relative { name?: string; idNo?: string; inlaw?: boolean; disabled?: boolean }
+/** relation은 사업자 장부만 쓴다. 개인 장부는 칸마다 관계가 정해져 있다. */
+export interface Relative { name?: string; idNo?: string; inlaw?: boolean; disabled?: boolean; relation?: Role }
 export interface Donee { name?: string; no?: string; religious?: boolean }
 export interface IncomeSettings {
   idNo?: string; hometaxId?: string; disabled?: boolean; bank?: string; account?: string;
+  /** 집 주소. 사업자 장부에는 사업장 주소만 있다. */
+  home?: string;
   family?: Record<string, Relative>; donees?: Record<string, Donee>;
 }
 
 const SETTINGS = path.join(DATA_DIR, "hometax-income.json");
 const EFILE_DIR = path.join(DATA_DIR, "efile-income");
 const FILE_NAME = /^\d{8}\.C110700\.0[14]$/;
-const digits = (value: string | undefined | null) => (value ?? "").replace(/\D/g, "");
-const day = (date: string) => `${Number(date.slice(0, 4))}년 ${Number(date.slice(5, 7))}월 ${Number(date.slice(8, 10))}일`;
-const sum = <T>(rows: T[], value: (row: T) => number) => rows.reduce((total, row) => total + value(row), 0);
+export const digits = (value: string | undefined | null) => (value ?? "").replace(/\D/g, "");
+export const day = (date: string) => `${Number(date.slice(0, 4))}년 ${Number(date.slice(5, 7))}월 ${Number(date.slice(8, 10))}일`;
+export const sum = <T>(rows: T[], value: (row: T) => number) => rows.reduce((total, row) => total + value(row), 0);
 
 /** 사업자등록번호 검증번호. 잘못 읽은 번호를 홈택스에 올리기 전에 막는다. */
 export function isBizNo(value: string) {
@@ -41,7 +44,7 @@ export function isBizNo(value: string) {
 
 interface Born { year: number; male: boolean }
 /** 주민등록번호에서 태어난 해와 성별만 읽는다. 외국인등록번호는 칸 규칙이 달라 받지 않는다. */
-function born(idNo: string, who: string): Born {
+export function born(idNo: string, who: string): Born {
   const code = Number(idNo[6]);
   const wrong = () => new EfileError(`${who}의 주민등록번호를 확인해 주세요.`);
   if (!/^\d{13}$/.test(idNo)) throw wrong();
@@ -55,7 +58,7 @@ function born(idNo: string, who: string): Born {
 
 // ─── 이 컴퓨터에만 두는 값 ──────────────────────────────────────
 
-async function readSettings(): Promise<IncomeSettings> {
+export async function readSettings(): Promise<IncomeSettings> {
   try { return JSON.parse(await readFile(SETTINGS, "utf8")) as IncomeSettings; } catch { return {}; }
 }
 
@@ -193,33 +196,33 @@ export function encodeKsc(text: string): { bytes: Buffer; missing: string[] } {
 }
 
 /** 글자 칸: 왼쪽부터 쓰고 남는 자리는 빈칸 */
-const text = (value: string, width: number) => {
+export const text = (value: string, width: number) => {
   const { bytes } = encodeKsc(value);
   if (bytes.length > width) throw new EfileError("신고 파일의 칸보다 긴 값이 있어요. 이름과 주소를 확인해 주세요.");
   return Buffer.concat([bytes, Buffer.alloc(width - bytes.length, " ")]);
 };
 /** 숫자 칸: 오른쪽에 쓰고 앞을 0으로 채운다. 음수는 맨 앞에 부호 */
-const num = (value: number, width: number) => {
+export const num = (value: number, width: number) => {
   if (!Number.isSafeInteger(value)) throw new EfileError("원 단위가 아닌 금액이 있어요.");
   const body = String(Math.abs(value)).padStart(width - (value < 0 ? 1 : 0), "0");
   if (body.length > width) throw new EfileError("신고 파일에 넣을 수 없는 큰 금액이 있어요.");
   return Buffer.from((value < 0 ? "-" : "") + body);
 };
-const nums = (width: number, ...values: number[]) => Buffer.concat(values.map(value => num(value, width)));
-const flag = (value: boolean) => text(value ? "Y" : "N", 1);
+export const nums = (width: number, ...values: number[]) => Buffer.concat(values.map(value => num(value, width)));
+export const flag = (value: boolean) => text(value ? "Y" : "N", 1);
 const CRLF = Buffer.from("\r\n");
 /** 레코드 하나. 채우고 남은 자리는 설명서의 공란이다. */
-function record(head: string, length: number, blank: number, ...cells: Buffer[]) {
+export function record(head: string, length: number, blank: number, ...cells: Buffer[]) {
   const body = Buffer.concat([Buffer.from(head), ...cells]);
   if (body.length + blank !== length) throw new Error(`${head} ${body.length}+${blank} != ${length}`);
   return Buffer.concat([body, Buffer.alloc(blank, " "), CRLF]);
 }
 /** 설명서 마.1: 한글 칸에는 기호를 쓰지 않는다. 회사 이름의 (주)는 남긴다. */
-const plain = (value: string, width: number) => {
+export const plain = (value: string, width: number) => {
   const cleaned = value.normalize("NFC").replace(/㈜/g, "(주)").replace(/[^0-9A-Za-z가-힣()\- ]/g, " ");
   return fit([...cleaned].filter(letter => !encodeKsc(letter).missing.length).join(""), width);
 };
-function personName(value: string, who: string) {
+export function personName(value: string, who: string) {
   const name = value.normalize("NFC").replace(/\s/g, "");
   if (!name) throw new EfileError(`${who}의 이름을 적어 주세요.`);
   if (!/^[가-힣]+$/.test(name)) throw new EfileError(`${who}의 이름은 한글로 적어 주세요.`);
@@ -228,7 +231,7 @@ function personName(value: string, who: string) {
   if (bytes.length > 30) throw new EfileError(`${who}의 이름이 너무 길어요.`);
   return name;
 }
-function phone(value: string) {
+export function phone(value: string) {
   const n = digits(value);
   const parts = /^(02|0\d{2})(\d{3,4})(\d{4})$/.exec(n);
   if (!parts) throw new EfileError("휴대전화 번호를 확인해 주세요.");
@@ -237,7 +240,7 @@ function phone(value: string) {
 
 // ─── 신고서 → 파일 ──────────────────────────────────────────────
 
-interface Member { role: "self" | Role; name: string; idNo: string; inlaw: boolean; disabled: boolean; age: number; born: number }
+export interface Member { role: "self" | Role; name: string; idNo: string; inlaw: boolean; disabled: boolean; age: number; born: number }
 
 /** 적은 주민등록번호가 가족 공제의 답과 맞는지 본다. 틀리면 공제가 잘못된 것이라 고칠 곳을 말한다. */
 function members(book: PersonalBook, r: PersonalReturn, settings: IncomeSettings): Member[] {
@@ -269,9 +272,9 @@ function members(book: PersonalBook, r: PersonalReturn, settings: IncomeSettings
   return list;
 }
 
-const RELATION: Record<Member["role"], [string, string]> = { self: ["0", "본인"], spouse: ["3", "배우자"], child: ["4", "자녀"], parent: ["1", "직계존속"], sibling: ["6", "형제자매"] };
-const UNREGISTERED = "0000000000";
-const TOTAL_NO = "9999999999";
+export const RELATION: Record<Member["role"], [string, string]> = { self: ["0", "본인"], spouse: ["3", "배우자"], child: ["4", "자녀"], parent: ["1", "직계존속"], sibling: ["6", "형제자매"] };
+export const UNREGISTERED = "0000000000";
+export const TOTAL_NO = "9999999999";
 
 /** 기부금 명세서와 세액공제에 쓴 기부금. 세금이 먼저 0이 되면 남은 일반 기부금은 다음 해로 넘긴다. */
 function giftRecords(book: PersonalBook, r: PersonalReturn, settings: IncomeSettings, who: Member) {
@@ -313,7 +316,7 @@ function giftRecords(book: PersonalBook, r: PersonalReturn, settings: IncomeSett
 }
 
 /** 10만원까지는 110분의 100, 넘는 금액은 정해진 비율로 공제한다. 신고서는 두 줄로 나눈다. */
-function tenth(paid: number, credit: number): [number, number] {
+export function tenth(paid: number, credit: number): [number, number] {
   const first = Math.min(credit, Math.floor(Math.min(paid, 100_000) * 100 / 110));
   return [first, credit - first];
 }
@@ -466,18 +469,23 @@ export function incomeFile(book: PersonalBook, settings: IncomeSettings, today =
   return { filename: `${stamp}.C110700.${late ? "04" : "01"}`, bytes, payable, notes };
 }
 
-/** 다 쓴 파일을 다시 읽어 화면의 숫자, 명세의 합계와 맞춘다. 다른 칸의 이름을 돌려준다. */
-export function compareIncome(bytes: Buffer, r: PersonalReturn): string | null {
+/** 다 쓴 파일을 줄과 칸으로 다시 읽는다. */
+export function reread(bytes: Buffer) {
   const lines: Buffer[] = [];
   for (let from = 0; from < bytes.length;) {
     const end = bytes.indexOf(CRLF, from);
-    if (end < 0) return "줄 끝";
+    if (end < 0) throw new Error("줄 끝");
     lines.push(bytes.subarray(from, end));
     from = end + 2;
   }
   const of = (head: string) => lines.filter(line => line.toString("latin1", 0, 9) === head);
   const at = (line: Buffer | undefined, from: number, width: number) => Number(line?.toString("latin1", from, from + width));
-  const all = (head: string, from: number, width: number) => sum(of(head), line => at(line, from, width));
+  return { of, at, all: (head: string, from: number, width: number) => sum(of(head), line => at(line, from, width)) };
+}
+
+/** 다 쓴 파일을 다시 읽어 화면의 숫자, 명세의 합계와 맞춘다. 다른 칸의 이름을 돌려준다. */
+export function compareIncome(bytes: Buffer, r: PersonalReturn): string | null {
+  const { of, at, all } = reread(bytes);
   const main = of("53C110700")[0], paid = of("52C110713")[0];
   const deduct = (code: string) => at(of("52C110707").find(line => line.toString("latin1", 9, 12) === code), 12, 13) || 0;
   const heads = of("52C110707").map(line => at(line, 28, 13));
@@ -496,11 +504,9 @@ export function compareIncome(bytes: Buffer, r: PersonalReturn): string | null {
   return checks.find(([, a, b]) => a !== b)?.[0] ?? null;
 }
 
-export async function buildIncomeEfile(book: PersonalBook, today = todayKst()) {
-  const settings = await readSettings();
-  const { filename, bytes, notes, payable } = incomeFile(book, settings, today);
+/** 주민등록번호가 든 파일을 쌓아 두지 않는다. 방금 만든 것만 남긴다. */
+export async function keepIncomeFile({ filename, bytes, notes, payable }: IncomeFile, book: object, settings: IncomeSettings) {
   await mkdir(EFILE_DIR, { recursive: true, mode: 0o700 });
-  // 주민등록번호가 든 파일을 쌓아 두지 않는다. 방금 만든 것만 남긴다.
   for (const old of await readdir(EFILE_DIR)) await rm(path.join(EFILE_DIR, old), { force: true });
   const file = path.join(EFILE_DIR, filename);
   await writeFile(file, bytes, { mode: 0o600, flush: true });
@@ -508,7 +514,12 @@ export async function buildIncomeEfile(book: PersonalBook, today = todayKst()) {
   return { filename, path: file, payable, notes };
 }
 
-export async function readIncomeEfile(name: string, book: PersonalBook) {
+export async function buildIncomeEfile(book: PersonalBook, today = todayKst()) {
+  const settings = await readSettings();
+  return keepIncomeFile(incomeFile(book, settings, today), book, settings);
+}
+
+export async function readIncomeEfile(name: string, book: object) {
   if (!FILE_NAME.test(name)) return null;
   const stamp = await readFile(EFILE_DIR + ".stamp", "utf8").catch(() => null);
   if (!stamp) return null;

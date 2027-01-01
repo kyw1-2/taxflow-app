@@ -13,6 +13,7 @@ import { UploadReportCard } from "../ui/upload";
 import { EfilePanel } from "../ui/efile";
 import { ExemptFilePanel } from "../ui/efile-exempt";
 import { IncomeEfilePanel } from "../ui/efile-income";
+import { OwnerEfilePanel } from "../ui/efile-owner";
 import { IndustryChoices } from "../ui/industry";
 import { useUpload } from "../lib/upload";
 import { copiedCells, saveCells } from "../lib/copyProgress";
@@ -252,10 +253,11 @@ function Detail({ forms, form, stamp, blanks, hasReport }: { forms: FormView[]; 
   const guess = box.mode === "personal" && calculatePersonal(box.personal).freelanceGuess;
   const hasIncomeFile = !box.shared && form.id === "income-simple" && !form.estimateOnly;
   const hasFile = !box.shared && (form.id === "vat" || form.id === "vat-simple");
+  const hasOwnerFile = !box.shared && form.id === "income" && !form.estimateOnly;
   // 홈택스에 올릴 때 이름을 물으면 같은 화면에서 두 번 묻지 않는다.
   const [asksName, setAsksName] = useState(false);
   const missing = hasIncomeFile && asksName ? blanks.filter(item => item.key !== "name") : blanks;
-  const canSend = hasFile || hasIncomeFile;
+  const canSend = hasFile || hasIncomeFile || hasOwnerFile;
   const profile = missing.filter(item => item.kind === "profile");
   const print = () => {
     const target = frame.current;
@@ -289,6 +291,7 @@ function Detail({ forms, form, stamp, blanks, hasReport }: { forms: FormView[]; 
         )}
         {hasFile && <EfilePanel />}
         {hasIncomeFile && <IncomeEfilePanel onAskName={setAsksName} />}
+        {hasOwnerFile && <OwnerEfilePanel />}
         {!form.estimateOnly && <div className="form-actions">
           <button type="button" className={canSend ? "button big quiet" : "button big"} onClick={print}><Printer size={20} aria-hidden /> 서식 인쇄</button>
           <a className="button big quiet" href={`${url}&download=1`}><Download size={20} aria-hidden /> PDF 받기</a>

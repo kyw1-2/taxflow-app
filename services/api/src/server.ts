@@ -47,6 +47,7 @@ import { BANKS, EfileError, buildEfile, efileBlock, efileView, forgetEfile, read
 import type { FormId } from "./forms-pdf";
 import { downloadTask, HometaxError, hometaxView, keepLocked, loadHometax, receive, setHometax } from "./hometax";
 import { buildIncomeEfile, forgetIncomeEfile, incomeView, isLate, readIncomeEfile, saveIncomeSettings } from "./efile-income";
+import { buildOwnerEfile, ownerView } from "./efile-owner";
 import { BridgeError, HOMETAX_INCOME, cancelPendingEfile, closeHometax, forgetHometaxWindow, uploadStep, uploadToHometax } from "./hometax-bridge";
 import { getArticle, getCorpusMetadata, legalWords, searchLawCorpus } from "./law-corpus";
 import { getNtsQaMetadata, searchNtsQa } from "./nts-qa";
@@ -426,7 +427,9 @@ export async function buildServer(): Promise<FastifyInstance> {
   const incomeEfileSchema = z.object({
     idNo, hometaxId: z.string().trim().min(1).max(20).regex(/^[\x21-\x7e]+$/), disabled: z.boolean(),
     bank: z.string().refine(code => code === "" || code in BANKS), account: z.string().max(30).regex(/^[\d\s-]*$/),
-    family: z.record(z.string().regex(/^(spouse|child|parent|sibling)-\d{1,2}$/), z.object({ name: short, idNo, inlaw: z.boolean(), disabled: z.boolean() }).partial()),
+    home: z.string().trim().max(120),
+    family: z.record(z.string().regex(/^(spouse|child|parent|sibling|owner)-\d{1,2}$/), z.object({ name: short, idNo, inlaw: z.boolean(), disabled: z.boolean(),
+      relation: z.enum(["spouse", "child", "parent", "sibling"]) }).partial()),
     donees: z.record(z.string().max(80), z.object({ name: short, no: z.string().max(20), religious: z.boolean() }).partial()),
   }).partial();
   const personalEfile = async <T>(request: FastifyRequest, reply: FastifyReply, work: (book: Workspace["personal"]) => Promise<T>): Promise<T> => {
@@ -440,19 +443,23 @@ export async function buildServer(): Promise<FastifyInstance> {
   };
   const incomeState = async (book: Workspace["personal"]) => ({ ...await incomeView(book), banks: BANKS, step: uploadStep() });
   app.get("/api/efile-income", (request, reply) => personalEfile(request, reply, incomeState));
-  app.post("/api/efile-income", (request, reply) => downloadTask(() => personalEfile(request, reply, async book => {
+  const sendIncome = async (request: FastifyRequest, mode: Mode, book: Workspace[Mode], build: (today: string) => ReturnType<typeof buildIncomeEfile>) => {
     if (["login", "menu", "attached"].includes(uploadStep()))
       throw new UserError("앞서 연 홈택스 창이 있어요. 다시 만들려면 그 창을 닫아 주세요.", 409);
     const { send, ...settings } = parse(incomeEfileSchema.extend({ send: z.boolean() }), request.body);
     if (Object.keys(settings).length) await saveIncomeSettings(settings);
     const today = todayKst();
-    const { filename, path: file, payable, notes } = await buildIncomeEfile(book, today);
-    await checkFilingBook("personal", book, today);
+    const { filename, path: file, payable, notes } = await build(today);
+    await checkFilingBook(mode, book, today);
     const problem = send ? await uploadToHometax(file, HOMETAX_INCOME).then(() => null, (error: unknown) => {
       if (error instanceof BridgeError) return error.message;
       throw error;
     }) : null;
-    return { ...await incomeState(book), made: { filename, payable, notes, problem } };
+    return { filename, payable, notes, problem };
+  };
+  app.post("/api/efile-income", (request, reply) => downloadTask(() => personalEfile(request, reply, async book => {
+    const made = await sendIncome(request, "personal", book, today => buildIncomeEfile(book, today));
+    return { ...await incomeState(book), made };
   })));
   app.delete("/api/efile-income", (request, reply) => downloadTask(() => personalEfile(request, reply, async book => {
     await forgetHometaxWindow();
@@ -463,6 +470,26 @@ export async function buildServer(): Promise<FastifyInstance> {
     const { name } = request.params as { name: string };
     const data = await readIncomeEfile(name, book);
     if (!data || isLate(book.year, todayKst()) !== name.endsWith(".04")) throw new UserError("신고 파일을 다시 만들어 주세요.", 404);
+    return reply.header("Content-Type", "application/octet-stream").header("Content-Disposition", `attachment; filename="${name}"`)
+      .header("Cache-Control", "no-store").send(data);
+  }));
+
+  /* 사업자의 종합소득세 파일. 주민등록번호와 홈택스 창은 개인 장부와 함께 쓴다. */
+  const ownerState = async (book: Workspace["business"]) => ({ ...await ownerView(book), banks: BANKS, step: uploadStep() });
+  app.get("/api/efile-owner", (request, reply) => efile(request, reply, ownerState));
+  app.post("/api/efile-owner", (request, reply) => downloadTask(() => efile(request, reply, async book => {
+    const made = await sendIncome(request, "business", book, today => buildOwnerEfile(book, today));
+    return { ...await ownerState(book), made };
+  })));
+  app.delete("/api/efile-owner", (request, reply) => downloadTask(() => efile(request, reply, async book => {
+    await forgetHometaxWindow();
+    await forgetIncomeEfile();
+    return ownerState(book);
+  })));
+  app.get("/api/efile-owner/:name", (request, reply) => efile(request, reply, async book => {
+    const { name } = request.params as { name: string };
+    const data = await readIncomeEfile(name, book);
+    if (!data || (await ownerView(book)).block) throw new UserError("신고 파일을 다시 만들어 주세요.", 404);
     return reply.header("Content-Type", "application/octet-stream").header("Content-Disposition", `attachment; filename="${name}"`)
       .header("Cache-Control", "no-store").send(data);
   }));

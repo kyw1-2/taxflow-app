@@ -6,7 +6,7 @@ import { call, useBox } from "../lib/box";
 import { EfileLost } from "./efile-lost";
 import { won } from "../lib/format";
 
-type Step = "idle" | "login" | "menu" | "attached" | "closed" | "late";
+export type Step = "idle" | "login" | "menu" | "attached" | "closed" | "late";
 interface View {
   /** 지금 만들 수 없는 까닭 */
   block: string | null; late: boolean; lateFiling: boolean; due: string; year: number; refund: number;
@@ -19,7 +19,7 @@ interface View {
   made?: { filename: string; notes: string[]; problem: string | null };
 }
 
-const STEP: Record<Step, string> = {
+export const STEP: Record<Step, string> = {
   idle: "",
   login: "열린 창에서 홈택스에 로그인해 주세요. 로그인 뒤 종합소득세 신고 화면을 찾아요.",
   menu: "일반 신고의 파일변환신고 화면을 찾고 있어요. 파일이 선택되지 않으면 파일만 받아 직접 올려 주세요.",
@@ -27,23 +27,23 @@ const STEP: Record<Step, string> = {
   closed: "홈택스 창이 닫혔어요. 다시 올리거나 파일을 받아 직접 올릴 수 있어요.",
   late: "15분 동안 화면을 찾지 못해 멈췄어요. 다시 올리거나 파일을 받아 직접 올릴 수 있어요.",
 };
-const BY_HAND = "받은 파일은 홈택스 → 세금신고 → 종합소득세 신고 → 일반 신고 펼치기 → 파일 변환신고에 올리세요.";
-const messageOf = (error: unknown) => error instanceof Error ? error.message : "처리하지 못했어요. 잠시 뒤 다시 해 주세요.";
-const SAVED = "저장됨 · 바꿀 때만 적기";
+export const BY_HAND = "받은 파일은 홈택스 → 세금신고 → 종합소득세 신고 → 일반 신고 펼치기 → 파일 변환신고에 올리세요.";
+export const messageOf = (error: unknown) => error instanceof Error ? error.message : "처리하지 못했어요. 잠시 뒤 다시 해 주세요.";
+export const SAVED = "저장됨 · 바꿀 때만 적기";
 
-function IdNo({ name, label, saved }: { name: string; label: string; saved: boolean }) {
+export function IdNo({ name, label, saved }: { name: string; label: string; saved: boolean }) {
   return <label className="field"><span>{label}</span>
     <input name={name} type="password" inputMode="numeric" autoComplete="off" required={!saved} placeholder={saved ? SAVED : undefined} pattern="\d{6}-?\d{7}" maxLength={14} title="숫자 13자리" /></label>;
 }
-function Text({ name, label, value = "", wide, ...rest }: { wide?: boolean; name: string; label: string; value?: string; pattern?: string; title?: string; inputMode?: "numeric"; maxLength?: number; required?: boolean; placeholder?: string; onBlur?: FocusEventHandler<HTMLInputElement> }) {
+export function Text({ name, label, value = "", wide, ...rest }: { wide?: boolean; name: string; label: string; value?: string; pattern?: string; title?: string; inputMode?: "numeric"; maxLength?: number; required?: boolean; placeholder?: string; onBlur?: FocusEventHandler<HTMLInputElement> }) {
   return <label className={wide ? "field wide" : "field"}><span>{label}</span><input name={name} defaultValue={value} autoComplete="off" autoCapitalize="none" spellCheck={false} required maxLength={60} {...rest} /></label>;
 }
-function Pick({ name, label, value, options }: { name: string; label: string; value: string; options: [string, string][] }) {
-  return <label className="field"><span>{label}</span><select name={name} defaultValue={value}>{options.map(([key, text]) => <option key={key} value={key}>{text}</option>)}</select></label>;
+export function Pick({ name, label, value, options, required }: { name: string; label: string; value: string; options: [string, string][]; required?: boolean }) {
+  return <label className="field"><span>{label}</span><select name={name} defaultValue={value} required={required}>{options.map(([key, text]) => <option key={key} value={key}>{text}</option>)}</select></label>;
 }
-const Part = ({ title, children }: { title: string; children: ReactNode }) =>
+export const Part = ({ title, children }: { title: string; children: ReactNode }) =>
   <fieldset className="efile-part"><legend>{title}</legend><div className="grid tight pair">{children}</div></fieldset>;
-const DISABLED: [string, string][] = [["", "해당 없음"], ["yes", "장애인 · 중증환자"]];
+export const DISABLED: [string, string][] = [["", "해당 없음"], ["yes", "장애인 · 중증환자"]];
 
 /** 종합소득세 신고 파일을 만들어 홈택스 창에 넣는다. 모르는 값만 한 번 묻고 이 컴퓨터에 둔다. */
 export function IncomeEfilePanel({ onAskName }: { onAskName: (asks: boolean) => void }) {
