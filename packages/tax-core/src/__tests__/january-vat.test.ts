@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { type Book, type Entry, buildQuestions, calculateVat, createDemoBook, depositInterest, entriesFromTable, extractDocument, lettings, parseTable, patchEntry, paymentNotice, periodRange, simpleVat, addEntries, createBook } from "../index";
+import { type Book, type Entry, buildQuestions, calculateVat, createDemoBook, entriesFromTable, extractDocument, lettings, parseTable, patchEntry, paymentNotice, periodRange, simpleVat, addEntries, createBook } from "../index";
+import { depositInterest } from "../rent";
 
 const ME = "120-81-47521", SHOP = "220-81-62517";
 const bill = (book: Book, over: Partial<Entry> = {}): Entry => ({ ...book.entries.find(e => e.direction === "sale")!, id: `b${book.entries.length}`, evidence: "tax_invoice", electronic: true,

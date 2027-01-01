@@ -20,7 +20,7 @@ import {
   pensionRoom,
   yellowUmbrellaCap,
 } from "./rates";
-import { calculateIncome, calculateVat, costOf, daysUntil, lossPeriods, RATE_YEAR, vatStatus } from "./tax";
+import { calculateIncome, calculateVat, costOf, daysUntil, lossPeriods, priorSalesReview, RATE_YEAR, vatStatus } from "./tax";
 
 export type SavingAction =
   | { type: "review" }
