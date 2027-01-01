@@ -455,7 +455,8 @@ export interface IncomeReturn {
 function majorCost(entry: Entry, { bizType, bizItem }: Book["profile"]): "goods" | "rent" | "payroll" | null {
   if (entry.account === "rent" || entry.account === "payroll") return entry.account;
   return ["goods", "supplies", "utility"].includes(entry.account) || (entry.account === "vehicle" && FUEL.test(entry.merchant)) ||
-    (entry.account === "shipping" && /운수|운송|택배|화물/.test(bizType + bizItem)) ? "goods" : null;
+    (entry.account === "shipping" && /운수|운송|택배|화물/.test(bizType + bizItem)) ||
+    (entry.account === "fee" && /외주|가공|하도급/.test(entry.merchant) && /제조|건설|공사/.test(bizType + bizItem)) ? "goods" : null;
 }
 const FUEL = /주유|충전|석유|에너지|오일|OIL|칼텍스/i;
 const isDirectCost = (entry: Entry) => entry.direction === "purchase" && entry.use === "business";

@@ -137,6 +137,17 @@ it("단순경비율을 못 쓰는 가게는 기준경비율과 견주고, 재료
   expect([2027, 2028].map(year => standardCost(rate, 120_000_000, 43_000_000, year))).toEqual([120_000_000 - 34_608_000, own]);
 });
 
+it("외주가공비는 제조·건설업에서만, 운반비는 운송업에서만 따로 뺀다", () => {
+  const major = (bizType: string, account: Entry["account"], merchant: string) => {
+    const book = shop({ ...months(2025, 8_000_000), ...months(2026, 10_000_000) }, { bizType, bizItem: "" });
+    book.entries.push({ ...book.entries[0]!, id: "x", date: "2026-05-10", merchant, direction: "purchase", evidence: "tax_invoice", supply: 1_000_000, vat: 100_000, total: 1_100_000, account });
+    book.answers.standardRate = true;
+    return calculateIncome(book, 2026).simple?.major.goods;
+  };
+  expect([major("제조업", "fee", "합성외주가공"), major("음식점업", "fee", "합성외주가공"), major("제조업", "fee", "세무 수수료")]).toEqual([1_000_000, 0, 0]);
+  expect([major("운수업", "shipping", "합성화물"), major("제조업", "shipping", "합성화물")]).toEqual([1_000_000, 0]);
+});
+
 it("복식부기 의무자에게는 기준경비율을 권하지 않고, 지난해를 다 모르면 확인할 것으로 둔다", () => {
   expect(standardRateOffer(shop({ ...months(2025, 15_000_000), "2026-03": 1_000_000 }), 2026)).toBeNull();
   expect(standardRateOffer(shop({ "2026-03": 200_000_000 }), 2026)).toMatchObject({ sure: false, penalty: true });
