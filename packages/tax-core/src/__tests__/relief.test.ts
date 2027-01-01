@@ -37,6 +37,13 @@ it("창업감면 비율은 창업한 해, 지역, 나이로 갈린다 (조특법
   expect(rate("2024-03-02", seoul, "1989-03-02")).toBe(0);
 });
 
+it("생계형 창업 기준 인상은 2025년 귀속이 아니라 2026년 귀속부터다", () => {
+  const profile = shop().profile;
+  const rate = (year: number, revenue: number) => startupOffer(profile, year, revenue)?.rate;
+  expect([rate(2025, 80_000_000), rate(2025, 80_000_001), rate(2026, 104_000_000), rate(2026, 104_000_001)])
+    .toEqual([1, 0.5, 1, 0.5]);
+});
+
 it("감면을 세액공제보다 먼저 빼고 최저한세를 지킨다", () => {
   const plain = taxOf(shop()), half = taxOf(shop(), "startup");
   expect(half.relief).toEqual({ kind: "startup", rate: 0.5, amount: Math.floor(plain.tax / 2) });

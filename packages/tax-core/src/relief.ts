@@ -52,9 +52,9 @@ export function startupOffer(profile: Profile, year: number, revenue: number): R
   const { openDate, address } = profile, opened = Number(openDate.slice(0, 4)) || 0;
   if (!opened || opened > year || year - opened > 4 || opened > 2027 || !startupFits(profile)) return null;
   const age = ageAt(profile.birth, openDate), young = age !== null && age >= 15 && age <= 34;
-  // 한 해로 환산한 수입이 1억400만원(2024년까지 8천만원) 이하면 나이와 상관없이 청년과 같은 비율이다.
+  // 법률 제21223호 부칙 제2조: 2026년 개시 과세연도부터 8천만원에서 1억400만원으로 인상.
   const months = opened === year ? 13 - Number(openDate.slice(5, 7)) : 12;
-  const tiny = !young && revenue > 0 && revenue * 12 <= (year >= 2025 ? 104_000_000 : 80_000_000) * months;
+  const tiny = !young && revenue > 0 && revenue * 12 <= (year >= 2026 ? 104_000_000 : 80_000_000) * months;
   const { region, sure } = regionOf(address), high = young || tiny;
   const shrinking = SHRINKING.test(address);
   const rate = region === "crowded" ? (high ? 0.5 : 0)
