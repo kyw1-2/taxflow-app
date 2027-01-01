@@ -131,12 +131,20 @@ export const consumerReview = `${creditHeld} 손님이 주로 소비자인지 �
 export function consumerTrade(book: Book): boolean {
   const { bizType, bizItem, industryCode } = book.profile;
   const [type, item] = [bizType, bizItem].map(name => name.replace(/[\sㆍ·,]/g, "").replace(/음식료품/g, "")) as [string, string];
+  // 시행규칙 제53조: 제조·중개·건설 중에도 명시된 사업이 있다. 제품명이나 겸업은 제외한다.
+  if (/^제조업?$/.test(type) && /^(떡방앗간|양복점|양장점|양화점|자동차제조)업?$/.test(item)) return true;
+  if (/^(도매및소매|도소매|소매|자동차판매)업?$/.test(type) && /^(중고|신품)?자동차판매업?$/.test(item)) return true;
+  if (/^부동산업?$/.test(type) && /^부동산중개업?$/.test(item)) return true;
+  if (/^건설업?$/.test(type) && /^주거용건물(수리|보수|개량)(및?(수리|보수|개량))*업?$/.test(item)) return true;
   if (/도매|제조|중개|산업용|세탁물/.test(item)) return false;
+  if (/임대|컨설팅|광고대행|소프트웨어개발/.test(item)) return false;
   if (["525101", "525102", "552101", "522071", "551002", "551007"].includes(industryCode)) return true;
-  if (/소매/.test(item)) return true;
+  if (/소매업?$/.test(item)) return true;
   // 만들거나 도매로 파는 곳은 종목이 '음식점용 가구', '미용기구'여도 소비자 상대가 아니다. '도매 및 소매업'도 종목으로 가린다.
   if (/도매|도소매|제조|건설/.test(type) || /^([0-4]|51)/.test(industryCode)) return false;
-  return /소매|음식|한식점|제과점|(?<!스터디|키즈|만화|보드게임|애견|고양이|PC|피씨)카페|커피전문점|숙박|미용|이용업|세탁|목욕|욕탕/.test(`${type}/${item}`);
+  if (/^운수업?$/.test(type)) return true;
+  if (/서비스업?$/.test(type) && /^(네일아트|(자동차|컴퓨터)수리|(?:주차장|체력단련시설|당구장|볼링장|골프연습장|노래연습장)운영)업?$/.test(item)) return true;
+  return [type, item].some(name => /(?:소매|음식점?|한식점|제과점|(?<!스터디|키즈|만화|보드게임|애견|고양이|PC|피씨)카페|커피전문점|숙박|미용실?|이용업|세탁소?|목욕|욕탕)업?$/.test(name));
 }
 
 function issueCredit(book: Book, slips: Entry[], limit: number, review: string[], notes: string[] = []): Money2 {
