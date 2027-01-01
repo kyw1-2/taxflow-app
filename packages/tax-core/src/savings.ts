@@ -113,7 +113,7 @@ export function buildQuestions(book: Book): Question[] {
       amount: vehicles.reduce((acc, entry) => acc + entry.total, 0),
       options: [
         { label: "일반 승용차", value: "passenger" },
-        { label: "경차·화물차·9인승 이상", value: "deductible" },
+        { label: "경차·화물차, 9인승 이상", value: "deductible" },
       ],
     });
   }

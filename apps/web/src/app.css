@@ -123,7 +123,7 @@ div.nothing { display: grid; gap: 14px; justify-items: center; }
 .button.choice { background: var(--wash); color: var(--ink); min-height: 56px; border-radius: var(--r-m); }
 .button.choice:hover { background: var(--accent-wash); color: var(--accent-ink); }
 .button.choice[aria-pressed="true"] { background: var(--accent-wash-2); color: var(--accent-ink); font-weight: 700; }
-.text-link { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; color: var(--accent-ink); font-weight: 600; padding: 4px 2px; }
+.text-link { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; color: var(--accent-ink); font-weight: 600; padding: 4px 2px; margin-inline: -2px; }
 .text-link:hover { text-decoration: underline; text-underline-offset: 4px; }
 
 .segmented { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 4px; gap: 2px; background: light-dark(#e5e8eb, #1c1c21); border-radius: var(--r-m); }
@@ -195,8 +195,8 @@ div.nothing { display: grid; gap: 14px; justify-items: center; }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 
 /* 숫자 */
-.hero > p:first-child { font-weight: 600; color: var(--body); }
-.hero > p:first-child span { color: var(--sub); font-weight: 400; margin-left: 6px; display: inline-block; }
+.hero > p:first-child { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; font-weight: 600; color: var(--body); }
+.hero > p:first-child span { color: var(--sub); font-weight: 400; }
 .hero h1 { font-size: clamp(1rem, 15cqi, 2.5rem); line-height: 1.25; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
 .hero h1 small { display: block; font-size: 1.0625rem; font-weight: 500; letter-spacing: -0.01em; color: var(--sub); }
 .hero .hero-wait { font-size: 1.75rem; }
@@ -206,7 +206,7 @@ div.nothing { display: grid; gap: 14px; justify-items: center; }
 .hero-due:has(.deadline) { margin-block: -10px; }
 .hero-due .badge { margin-right: 4px; }
 .deadline { gap: 5px; vertical-align: middle; }
-.year { background-color: var(--wash); font-weight: 600; min-height: 44px; padding: 0 34px 0 14px; border: 0; border-radius: var(--r-s); margin-right: 4px; }
+.year { background-color: var(--wash); font-weight: 600; min-height: 44px; padding: 0 34px 0 14px; border: 0; border-radius: var(--r-s); }
 .page > p .year { background-color: var(--card); }
 .facts small, .field span small { display: block; font-weight: 400; font-size: 1rem; color: var(--sub); }
 .facts .text-link { margin-block: -10px; }
@@ -248,7 +248,7 @@ div.nothing { display: grid; gap: 14px; justify-items: center; }
 
 /* 적는 칸 */
 .inline-form { display: flex; flex-wrap: wrap; gap: 8px; }
-.inline-form > input, .money-input, .search { flex: 1 1 9rem; min-width: 0; }
+.inline-form > input, .money-input, .search { flex: 1 1 8rem; min-width: 0; }
 .inline-form > input, .money-input, .field input, .field select, .search { min-height: 52px; border: 0; border-radius: 14px; background-color: var(--wash); padding: 0 16px; transition: box-shadow 0.15s; }
 .inline-form > .button { min-height: 52px; }
 .money-input, .search { display: flex; align-items: center; gap: 8px; }
