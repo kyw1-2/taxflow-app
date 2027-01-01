@@ -4,11 +4,11 @@ import { useBox } from "../lib/box";
 export function PeriodPicker({ whole = false }: { whole?: boolean }) {
   const { box, act } = useBox();
   const { period, profile } = box.business;
-  const now = Number(box.today.slice(0, 4));
+  const now = Number(box.today.slice(0, 4)), month = Number(box.today.slice(5, 7));
   const years = [...new Set([period.year, now, now - 1, now - 2, now - 3])].sort((a, b) => b - a);
   const general = profile.taxpayer === "general";
   const options = years.flatMap(year => general
-    ? [2, 1].map(half => ({ value: `${year}-${half}`, label: whole && year === period.year && half === period.half ? `${year}년` : `${year}년 ${half === 1 ? "상" : "하"}반기` }))
+    ? [2, 1].filter(half => half === 1 || year < now || month > 6 || (year === period.year && half === period.half)).map(half => ({ value: `${year}-${half}`, label: whole && year === period.year && half === period.half ? `${year}년` : `${year}년 ${half === 1 ? "상" : "하"}반기` }))
     : [{ value: `${year}-${period.half}`, label: `${year}년` }]);
   return <select className="year" aria-label="신고할 기간" value={`${period.year}-${period.half}`} onChange={event => {
     const [year, half] = event.target.value.split("-").map(Number);

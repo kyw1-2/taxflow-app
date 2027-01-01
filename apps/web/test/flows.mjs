@@ -1261,6 +1261,8 @@ export async function everyday({ page, base, state, seed, look }) {
   await page.goto(base);
   const period = page.getByLabel("신고할 기간");
   assert.equal(await period.inputValue(), "2026-2");
+  const today = new Date(Date.now() + 9 * 3600_000).toISOString(), later = `${today.slice(0, 4)}-2`;
+  assert.equal(await period.locator(`option[value="${later}"]`).count(), today.slice(5, 7) > "06" || later === "2026-2" ? 1 : 0, "시작하지 않은 반기");
   await period.selectOption("2026-1");
   await page.locator(".hero").getByText("1월 1일~6월 30일").waitFor();
   await period.selectOption("2026-2");
