@@ -1,7 +1,7 @@
 import { cardUse, isSalesReport, salesTable, settlementWarning, type SalesInfo } from "./sales";
 import { bankTable, type BankFlow, type BankUse } from "./bank";
 import type { Direction, Evidence } from "./model";
-import { bareDate, formatBizNo, isBizNo, parseDate, parseWon } from "./parse";
+import { currencyHeader, nonWon, bareDate, formatBizNo, isBizNo, parseDate, parseWon } from "./parse";
 
 export type Cell = string | number | Date | boolean | null | undefined;
 
@@ -83,9 +83,9 @@ const COLUMNS: [Column, RegExp][] = [
   ["merchant", /^(가맹점명?|가맹점이름|가맹점상호|상호1?|공급사업자|이용가맹점\(매출표보기\)|상호명|상호\(법인명\)|이용하신곳|이용가맹점(명)?|사용처명?|거래처명?|업체명|이용처|내용|판매처)$/],
   ["supply", /^(공급가액|공급가|공급금액|과세금액)$/],
   ["vat", /^(세액|세금\(VAT\)|부가세|부가가치세|부가세액)$/],
-  ["currency", /^(이용|거래|승인|현지|결제|사용|해외이용)?통화(코드|명|구분)?$/],
+  ["currency", currencyHeader],
   ["won", /^(원화(환산|이용|결제|청구|승인)?(금액|액)?|((이용|승인|결제|청구|거래|사용)?금액|원화환산금액)\((원화?|KRW|₩)\)|KRW)$/i],
-  ["foreign", /^((외화|현지|해외|미화)(이용|승인)?(금액|액)|.*금액\(((?:US)?[$€¥]|[A-Z]{3}|외화|현지통화|달러)\))$/i],
+  ["foreign", /^((외화|현지|해외|미화)(이용|승인)?(금액|액)|.*금액\(((?:US)?[$€¥]|[A-Z]{3}|외화|현지통화|달러|포인트|천원|만원|백만원|P)\))$/i],
   ["total", /^(합계금액|합계|총금액|총액|승인금액|이용금액|거래금액|사용금액|매출금액|결제금액|금액|이용액|사용액|결제액|승인액|이용금액\(원\)|승인금액\(원\)|매입금액|국내이용금액.*)$/],
   ["original", /^(원|당초)승인번호$/],
   ["approval", /^승인(번호|No\.?)$/i],
@@ -210,7 +210,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
       continue;
     }
     const currency = key(at(row, "currency")).toUpperCase();
-    const foreign = currency ? !/^(KRW|원화?|대한민국원|₩|410)$/.test(currency)
+    const foreign = currency ? nonWon(currency)
       : !/^[-0.,]*$/.test(key(at(row, "foreign"))) || /해외(이용|사용|승인|거래)|외화내역/.test(label);
     const headerRow = rows[header.index]!;
     const billedWon = (columns.get("won") ?? []).every(i => /^결제금액/.test(key(headerRow[i])));
@@ -218,7 +218,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
     const useWon = !!key(at(row, "won")) && (foreign || !billedWon || !purchaseTotal);
     if (foreign && (!useWon || parseWon(at(row, "won")) === null)) {
       explained++;
-      issues.add("원화 환산금액이 없는 해외 거래는 제외했어요. 원화 금액이 있는 내역을 올려 주세요.");
+      issues.add("원화 환산금액이 없는 거래는 제외했어요. 원화 금액이 있는 내역을 올려 주세요.");
       skipped++;
       continue;
     }

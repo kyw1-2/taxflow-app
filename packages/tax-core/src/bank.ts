@@ -1,5 +1,5 @@
 import { classify } from "./accounts";
-import { parseDate, parseWon } from "./parse";
+import { currencyHeader, nonWon, unitWarning, parseDate, parseWon } from "./parse";
 import type { Cell, TableResult, TableRow } from "./table";
 
 /**
@@ -67,13 +67,19 @@ export function bankTable(rows: Cell[][], fileName: string): TableResult | null 
   const money = (row: Cell[], column: Column) => parseWon(at(row, column));
   const split = columns.has("out") && columns.has("in");
   const body = rows.slice(start).filter(row => row.some(cell => key(cell)));
-  const signed = !split && body.some(row => (money(row, "amount") ?? 0) < 0);
+  const header = rows[start - 1]!;
+  const currency = header.findIndex(c => currencyHeader.test(key(c)));
+  const explicitWon = (split ? ["out", "in"] as const : ["amount"] as const)
+    .every(k => /\((원|원화|KRW|₩)\)$/i.test(String(at(header, k)).replace(/\s/g, "")));
+  const foreign = (row: Cell[]) => !explicitWon && currency >= 0 && nonWon(key(row[currency]));
+  const signed = !split && body.some(row => !foreign(row) && (money(row, "amount") ?? 0) < 0);
 
   /**
    * 부호도 입출금 구분도 없는 표는 바로 앞 거래의 잔액으로 방향을 정한다. 뒤 거래의 잔액은 그 거래의 방향일 뿐이다.
    * 앞 거래가 윗줄인지 아랫줄인지는 날짜로 알고, 하루치 표는 잔액이 더 많이 이어지는 쪽을 고른다.
    */
   const flow = (index: number, step: number): number => {
+    if (foreign(body[index]!) || (body[index + step] && foreign(body[index + step]!))) return 0;
     const [amount, now, value] = [money(body[index]!, "amount"), money(body[index]!, "balance"), body[index + step] ? money(body[index + step]!, "balance") : null];
     return !amount || now === null || value === null ? 0 : now - value === amount ? 1 : value - now === amount ? -1 : 0;
   };
@@ -88,9 +94,10 @@ export function bankTable(rows: Cell[][], fileName: string): TableResult | null 
   let issue: string | undefined;
   const result: TableRow[] = [];
   const deposits: BankFlow = { count: 0, total: 0 };
-  let skipped = 0;
+  let skipped = 0, excluded = 0;
   for (const [index, row] of body.entries()) {
     const date = parseDate(at(row, "date"));
+    if (date && foreign(row)) { skipped++; excluded++; continue; }
     let change: number | null;
     if (split) {
       const [out, income] = [money(row, "out"), money(row, "in")];
@@ -124,8 +131,10 @@ export function bankTable(rows: Cell[][], fileName: string): TableResult | null 
       hint: INTEREST.test(`${name} ${hint}`) && use === "cost" ? `대출이자 ${hint}`.trim() : hint,
     });
   }
-  if (!result.length && !deposits.count) return null;
-  return { title: `통장 출금 ${result.length}건`, rows: result, skipped, explained: issue ? 1 : 0, issue, unsure: false, deposits };
+  if (!result.length && !deposits.count && !excluded) return null;
+  const explained = excluded + (issue ? 1 : 0);
+  if (excluded) issue = [issue, unitWarning].filter(Boolean).join(" ");
+  return { title: `통장 출금 ${result.length}건`, rows: result, skipped, explained, issue, unsure: false, deposits };
 }
 
 /**

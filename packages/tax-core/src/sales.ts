@@ -1,4 +1,4 @@
-import { parseDate, parseWon } from "./parse";
+import { currencyHeader, nonWon, unitWarning, parseDate, parseWon } from "./parse";
 import type { Entry } from "./model";
 import type { Cell, TableResult, TableRow } from "./table";
 
@@ -290,6 +290,17 @@ function homeSales(rows: Cell[][], start: number, h: string[], card: boolean) {
 
 /** 수수료를 뺀 정산표는 날짜와 금액이 있어도 매출로 읽지 않는다. */
 export function salesTable(rows: Cell[][], fileName: string): TableResult | null {
+  const currencyRow = rows.findIndex(r => r.some(c => currencyHeader.test(clean(c))) &&
+    r.some(c => /매출|판매|결제수단|현금영수증|거래년월/.test(clean(c))));
+  if (currencyRow < 0) return readSales(rows, fileName);
+  const column = rows[currencyRow]!.findIndex(c => currencyHeader.test(clean(c)));
+  const local = rows.filter((r,i) => i <= currencyRow || !nonWon(clean(r[column])));
+  const report = readSales(local, fileName);
+  if (report && local.length < rows.length) report.issue = [unitWarning, report.issue].filter(Boolean).join(" ");
+  return report;
+}
+
+function readSales(rows: Cell[][], fileName: string): TableResult | null {
   let cashSales = /현금영수증.*매출|매출.*현금영수증/.test(clean(fileName));
   for (let i = 0; i < rows.length; i++) {
     const raw = rows[i]!.map(clean);

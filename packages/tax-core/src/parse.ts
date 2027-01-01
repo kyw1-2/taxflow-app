@@ -109,3 +109,7 @@ export function merchantKey(name: string): string {
     .replace(/(?<=.{2})\d+호?점$/u, "")
     .replace(/\d{3,}$/u, "");
 }
+
+export const currencyHeader = /^(이용|거래|승인|현지|결제|사용|해외이용)?통화(코드|명|구분)?$/;
+export const nonWon = (value: string) => !!value && !/^(KRW|원화?|대한민국원|₩|410)$/i.test(value);
+export const unitWarning = "원화 금액이 없는 줄은 제외했어요. 원화로 표시된 내역을 올려 주세요.";
