@@ -191,14 +191,18 @@ interface Money {
 
 const nearVat = (vat: number, base: number) => Math.abs(vat - base) <= Math.max(1, base * 0.002);
 
+const brokenDigits = /\d[OoIl|]|[OoIl|][\d,]|\d원?[-−]$/;
+
 /** 같은 필드가 반복되거나 숫자가 잘렸을 때 마지막 숫자 하나만 채택하지 않는다. */
 function suspectField(lines: string[], label: RegExp, avoid?: RegExp): boolean {
   const amounts = new Set<number>();
-  for (const line of lines) {
+  for (const [i, line] of lines.entries()) {
     const packed = compact(line);
     if (!label.test(packed) || avoid?.test(packed)) continue;
-    const after = sliceAfter(line, label);
-    if (/\d[OoIl|]|[OoIl|][\d,]|\d[.,](?!\d{3}(?:\D|$))|\(\s*\d/.test(after)) return true;
+    let after = sliceAfter(line, label);
+    const next = lines[i + 1];
+    if (!/\d/.test(after) && next && !/[가-힣]{2,}/.test(next) && amountsIn(next).length === 1) after = next;
+    if (brokenDigits.test(after) || /\d[.,](?!\d{3}(?:\D|$))|\(\s*\d/.test(after)) return true;
     const values = amountsIn(after);
     if (values.length > 1 || (!values.length && /\d/.test(after))) return true;
     if (values.length) amounts.add(values[0]!);
@@ -230,7 +234,7 @@ export function reconcileMoney(lines: string[]): Money {
   const conflict = "공급가액·부가세와 합계가 맞지 않아요. 원본과 비교해 주세요.";
   if (total !== null && total <= 0) return { supply: 0, vat: 0, total: 0, check: "취소·0원 거래는 자동 반영하지 않아요." };
   if (suspectField(lines, LABELS.total, ignoreTotal) || suspectField(lines, LABELS.supply, LABELS.free) ||
-    suspectField(lines, LABELS.vat, /포함|합계금액/)) {
+    suspectField(lines, LABELS.vat, /포함|합계금액/) || suspectField(lines, LABELS.tip) || suspectField(lines, LABELS.free)) {
     const candidate = total ?? supply ?? 0;
     return { total: candidate, supply: candidate, vat: 0, vatMissing: true, check: "금액이 여러 개이거나 숫자 형식이 불분명해요. 원본과 비교해 주세요." };
   }
@@ -379,6 +383,7 @@ function extractInvoice(lines: string[], base: Extraction): Extraction {
         const values = amountsIn(line).filter((value) => Math.abs(value) >= 100);
         if (found && values.length >= 1) {
           date = found;
+          if (brokenDigits.test(line)) check = "세금계산서의 공급가액·세액·합계를 확인해 주세요.";
           supply = values[0]!;
           vat = base.type === "invoice" ? 0 : (values[1] ?? 0);
           total = supply + vat;
