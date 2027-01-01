@@ -1632,3 +1632,97 @@ export async function exemptFile({ page, base, state, seed, today, look }) {
   await page.getByText("신고 파일을 받았어요").waitFor();
   assert.equal(got.length, 1);
 }
+
+/** 2.12의 종합소득세 화면: 개인 장부의 월급 옮기기, 신고 뒤 지방소득세, 어림한 환급, 기한 후 신고, 인쇄가 안 되는 브라우저 */
+export async function incomeYear({ page, base, state, seed, api, look }) {
+  const { calculateIncome, createBook, markFiled } = await import("@taxflow/tax-core");
+  const book = state.business, pay = state.personal.pays[0], year = book.period.year;
+  assert.equal(state.personal.year, year);
+  pay.settledTax = 700_000;
+  await seed();
+  await page.goto(`${base}/settings`);
+  const open = page.getByRole("button", { name: "개인 장부에서 가져오기" }), sheet = page.getByRole("dialog", { name: `개인 장부의 ${year}년 월급` });
+  const answers = async () => (await api("/api/state")).business.answers;
+  await open.click();
+  assert.ok(await sheet.getByLabel(/^총급여 46,000,000원$/).isChecked());
+  await look("wage-import");
+  await sheet.getByRole("button", { name: "가져오기" }).click();
+  await page.getByText("월급을 가져왔어요").waitFor();
+  const moved = await answers();
+  assert.deepEqual([moved.wageGross, moved.wageTax, moved.wagePension, moved.wageHealth, moved.wageEmployment], [46_000_000, 700_000, 2_070_000, 1_840_000, 414_000]);
+  assert.equal(await open.count(), 0, "옮길 것이 없으면 버튼도 없다");
+  await page.getByRole("button", { name: "되돌리기", exact: true }).click();
+  await open.waitFor();
+  assert.equal((await answers()).wageGross, null);
+  // 적어 둔 금액은 지금 값을 보이고, 고르지 않으면 바꾸지 않는다.
+  book.answers.wageGross = 45_000_000;
+  await seed();
+  await page.reload();
+  await open.click();
+  assert.equal(await sheet.getByLabel(/총급여 46,000,000원 \(지금 45,000,000원\)/).isChecked(), false);
+  await sheet.getByRole("button", { name: "가져오기" }).click();
+  await sheet.waitFor({ state: "detached" });
+  assert.deepEqual([(await answers()).wageGross, (await answers()).wageTax], [45_000_000, 700_000]);
+
+  // 부가세를 마치면 소득세가 앞에 오고, 어림한 금액 아래에 신고서의 금액이 있다.
+  book.answers.wageGross = null;
+  markFiled(book, "vat", true, 0);
+  await seed();
+  await page.goto(base);
+  const owed = Math.abs(calculateIncome(book).payable);
+  await page.getByText(`신고서에는 ${owed.toLocaleString("ko-KR")}원으로 적혀요.`).waitFor();
+  assert.equal(await page.getByRole("link", { name: "위택스 열기" }).count(), 0);
+  await look("income-home");
+  markFiled(book, "income", true, owed);
+  await seed();
+  await page.reload();
+  await page.getByText(/위택스에서 따로 신고해야 끝나요/).waitFor();
+  assert.equal(await page.getByRole("link", { name: "위택스 열기" }).getAttribute("href"), "https://www.wetax.go.kr");
+  await look("income-filed");
+
+  // 인쇄를 막는 브라우저에서는 새 탭으로 연다.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`${base}/forms/vat`);
+  const print = page.getByRole("button", { name: "서식 인쇄" });
+  await print.waitFor();
+  await page.evaluate(() => Object.defineProperty(document.querySelector("iframe"), "contentWindow", { value: { focus() {}, print() { throw new Error("막힘"); } } }));
+  const [tab] = await Promise.all([page.waitForEvent("popup"), print.click()]);
+  await tab.close();
+  await page.getByText(/새 탭에 연 서식에서 인쇄해 주세요/).waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  // 월급과 프리랜서 수입을 합치는데 결정세액을 모른다.
+  delete pay.settledTax;
+  state.mode = "personal";
+  state.personal.pays.push({ ...pay, id: "free", kind: "freelance", payer: "가상개발", gross: 5_000_000, tax: 150_000, pension: 0, health: 0, employment: 0 });
+  state.personal.answers.job = "both";
+  await seed();
+  await page.goto(base);
+  await page.getByText(/결정세액 확인 전/).waitFor();
+  await page.getByRole("link", { name: "결정세액 적기" }).waitFor();
+  await look("income-guess");
+
+  // 기한이 지난 해의 돌려받는 신고
+  const late = createBook("2025-12-31");
+  Object.assign(late.profile, { ...book.profile, taxpayer: "general", bizNo: "123-45-67891", bizType: "제조업", bizItem: "목공예", industryCode: "202200", openDate: "2020-03-02", closeDate: "" });
+  Object.assign(late.answers, { dependents: 0, children: 0, incomePrepaid: 3_000_000, pensionSavings: 0, retirementPension: 0, yellowUmbrella: 0, nationalPension: 0, healthInsurance: 0, vatPrepaid: 0, vehicle: "deductible" });
+  late.entries = [["sale", "sales", 40_000_000], ["purchase", "goods", 15_000_000]].map(([direction, account, supply], i) => ({ id: `e${i}`, docIds: [], date: "2025-09-10", merchant: "가상거래처", direction,
+    evidence: "tax_invoice", electronic: true, supply, vat: supply / 10, total: supply * 1.1, account, use: "business", reason: "" }));
+  Object.assign(state, { mode: "business", business: late });
+  await seed();
+  await page.goto(`${base}/forms/income`);
+  const card = page.getByRole("region", { name: "홈택스에 올리기", exact: true });
+  const confirm = card.getByRole("button", { name: "아직 신고하지 않았어요" });
+  await confirm.waitFor();
+  await look("owner-late", card);
+  await confirm.click();
+  await card.getByText(/^기한 후 신고 숫자와/).waitFor();
+  const save = card.getByRole("button", { name: "파일만 받기" });
+  await card.getByLabel("주민등록번호", { exact: true }).fill("900101-1234567");
+  await card.getByLabel("홈택스 아이디").fill("demo1234");
+  if (await card.getByLabel("휴대전화").count()) await card.getByLabel("휴대전화").fill("010-1234-5678");
+  await card.getByLabel("집 주소").fill("강원특별자치도 예시군 가상로 1");
+  const [download] = await Promise.all([page.waitForEvent("download"), save.click()]);
+  assert.match(download.suggestedFilename(), /^\d{8}\.C110700\.04$/);
+  assert.equal((await readFile(await download.path())).toString("latin1", 26, 28), "03");
+}
