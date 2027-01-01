@@ -13,7 +13,7 @@ const young = { birth: "1995-05-05" };
 const taxOf = (book: Book, relief?: "startup" | "small") => { book.answers.relief = relief ?? null; return calculateIncome(book, 2026); };
 
 it("과밀억제권역은 별표 1을 따른다", () => {
-  for (const at of ["서울특별시 마포구", "경기도 수원시 팔달구", "경기 성남시 분당구"]) expect(regionOf(at)).toEqual({ region: "crowded", sure: true });
+  for (const at of ["서울특별시 마포구", "경기도 수원시 팔달구", "경기 성남시 분당구", "(13529) 경기도 성남시 분당구", "대한민국 서울특별시 마포구"]) expect(regionOf(at)).toEqual({ region: "crowded", sure: true });
   for (const at of ["인천광역시 연수구", "경기도 남양주시", "경기 시흥시"]) expect(regionOf(at)).toEqual({ region: "crowded", sure: false });
   for (const at of ["경기도 화성시", "경기도 용인시 수지구", "경기 김포시", "인천광역시 강화군"]) expect(regionOf(at).region).toBe("metro");
   expect(regionOf("부산광역시 해운대구").region).toBe("local");

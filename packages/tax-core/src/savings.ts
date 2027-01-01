@@ -648,7 +648,7 @@ function reductions(book: Book, income: ReturnType<typeof calculateIncome>, year
     if (offer.kind === "startup") return [{
       id: "startup",
       title: applied ? `창업 감면 ${percent}%` : offer.young ? "청년 창업 감면 받기" : "창업 감면 받기",
-      why: `${offer.tiny ? `한 해 매출이 ${year >= 2025 ? "1억400만원" : "8천만원"} 이하라 나이와 상관없어요. ` : ""}창업하고 5년 동안 소득세의 ${percent}%${offer.sure ? "를" : " 이상을"} 깎아 주는 제도예요.`,
+      why: `${offer.tiny ? `한 해 매출이 ${year >= 2026 ? "1억400만원" : "8천만원"} 이하라 나이와 상관없어요. ` : ""}창업하고 5년 동안 소득세의 ${percent}%${offer.sure ? "를" : " 이상을"} 깎아 주는 제도예요.`,
       amount,
       state: applied ? "done" : "check",
       action: { type: "answer", key: "relief:startup" },

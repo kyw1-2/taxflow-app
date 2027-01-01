@@ -148,7 +148,8 @@ export function consumerTrade(book: Book): boolean {
     if (/^(?:자동차(?:종합|부분)?|컴퓨터(?:및주변기기)?|모터사이클|시계귀금속및악기)수리업?$/.test(item)) return true;
     if (/^(?:체력단련시설|당구장|볼링장|수영장|골프연습장(?:\(실내\)|\(야외\))?|노래연습장)(?:운영)?업?$/.test(item)) return true;
   }
-  return [type, item].some(name => /(?:소매|음식점?|한식점|제과점|(?<!스터디|키즈|만화|보드게임|애견|고양이|PC|피씨)카페|커피전문점|숙박|미용실?|이용업|세탁소?|목욕|욕탕)업?$/.test(name));
+  // "미용, 네일"처럼 늘어놓은 종목은 하나씩 본다.
+  return [type, item, ...`${bizType},${bizItem}`.split(/[ㆍ·,]/).map(name => name.replace(/\s/g, ""))].some(name => /(?:소매|음식점?|한식점|제과점|(?<!스터디|키즈|만화|보드게임|애견|고양이|PC|피씨)카페|커피전문점|숙박|미용실?|이용업|네일(?:아트)?|세탁소?|목욕|욕탕)업?$/.test(name));
 }
 
 function issueCredit(book: Book, slips: Entry[], limit: number, review: string[], notes: string[] = []): Money2 {

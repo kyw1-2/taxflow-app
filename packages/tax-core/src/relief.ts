@@ -42,7 +42,10 @@ const OUTER = /^(동두천시|안산시|오산시|평택시|파주시|용인시|
 const METRO = /서울|인천|경기/;
 /** 수도권의 인구감소지역. 2026년에 창업하면 지방과 같은 비율이다. */
 const SHRINKING = /^\s*(?:(?:인천(?:광역시|시)?|경기도?)\s*)?(강화군|옹진군|가평군|연천군)/;
+/** 우편번호나 나라 이름이 앞에 붙은 주소도 있다. */
+const placed = (address: string) => address.replace(/^[^가-힣]+/, "").replace(/^대한민국\s*/, "");
 export function regionOf(address: string): { region: "crowded" | "metro" | "local"; sure: boolean } {
+  address = placed(address);
   const city = address.trim().replace(/^경기도?\s*/, "");
   if (SHRINKING.test(address)) return { region: "metro", sure: true };
   if (/^남양주시\s*(호평|평내|금곡|일패|이패|삼패|가운|수석|지금|도농)동(?:\s|$)/.test(city)) return { region: "crowded", sure: true };
@@ -67,7 +70,7 @@ export function startupOffer(profile: Profile, year: number, revenue: number): R
   const months = opened === year ? 13 - Number(openDate.slice(5, 7)) : 12;
   const tiny = !young && revenue > 0 && revenue * 12 <= (year >= 2026 ? 104_000_000 : 80_000_000) * months;
   const { region, sure } = regionOf(address), high = young || tiny;
-  const shrinking = SHRINKING.test(address);
+  const shrinking = SHRINKING.test(placed(address));
   const rate = region === "crowded" ? (high ? 0.5 : 0)
     : region === "local" || opened <= 2025 || shrinking ? (high ? 1 : 0.5) : high ? 0.75 : 0.25;
   return rate ? { kind: "startup", rate, young, tiny, sure } : null;

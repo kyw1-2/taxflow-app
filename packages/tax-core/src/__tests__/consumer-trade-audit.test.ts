@@ -39,6 +39,14 @@ it.each([[true, eligible], [false, excluded]] as const)("등록증 100종 — �
   })).toEqual([]);
 });
 
+it("늘어놓은 종목은 하나씩 본다", () => {
+  const book = createBook("2026-11-30");
+  for (const [bizType, bizItem, expected] of [["서비스", "미용, 네일", true], ["소매업, 서비스", "의류, 수선", true], ["서비스", "커피전문점·베이커리", true], ["음식, 도소매", "한식, 주류 도매", false]] as const) {
+    Object.assign(book.profile, { bizType, bizItem, taxpayer: "general" });
+    expect.soft(consumerTrade(book), bizItem).toBe(expected);
+  }
+});
+
 it("고객 업종이나 장비 이름을 판매자의 소비자 업종으로 오인하지 않는다", () => {
   const book = createBook("2026-11-30");
   for (const [bizType, bizItem] of [["임대업", "미용기기 임대업"], ["서비스업", "음식점 경영 컨설팅"],

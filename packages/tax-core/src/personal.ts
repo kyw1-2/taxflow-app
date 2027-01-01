@@ -311,11 +311,12 @@ export function simpleExpense(gross: number, code: string | null): number {
   return Math.floor((Math.min(gross, 40_000_000) * Math.round(rate.base * 10) + Math.max(0, gross - 40_000_000) * Math.round(rate.over * 10)) / 1000);
 }
 
-/** 기준경비율로 뺄 비용. 임차료·인건비 증빙은 없다고 본다. 소득은 단순경비율 소득의 2.8배까지다 (시행령 제143조③1, 시행규칙 제67조). */
-export function standardExpense(gross: number, code: string | null): number {
+/** 기준경비율로 뺄 비용. 임차료·인건비 증빙은 없다고 본다. 소득은 단순경비율 소득의 2.8배까지다 (시행령 제143조③1, 시행규칙 제67조).
+ * 지난해 수입이 7,500만원 이상이면 복식부기 의무자라 기준경비율은 절반, 배율은 3.4배다. */
+export function standardExpense(gross: number, code: string | null, doubleEntry = false): number {
   const rate = FREELANCE_CODES.find((item) => item.code === code) ?? FREELANCE_CODES[1]!;
-  const cap = Math.floor((gross - simpleExpense(gross, code)) * 28 / 10);
-  return Math.max(Math.floor(gross * Math.round(rate.standard * 10) / 1000), gross - cap);
+  const cap = Math.floor((gross - simpleExpense(gross, code)) * (doubleEntry ? 34 : 28) / 10);
+  return Math.max(Math.floor(gross * Math.round(rate.standard * 10) / (doubleEntry ? 2000 : 1000)), gross - cap);
 }
 
 /** 소득세법 제47조 제2항: 근무지가 둘 이상이면 주된 근무지 급여에서 먼저 뺀다. 급여가 가장 큰 곳을 주된 근무지로 본다. */
@@ -930,7 +931,7 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
     }
   }
   if (combined && gross > 0 && (!yearly.length ? answers.withheld == null : yearly.some((pay) => pay.settledTax == null))) reviewReasons.add("회사에서 이미 낸 소득세는 원천징수영수증의 '결정세액'으로 셈해야 정확해요. 영수증을 올리거나 금액을 적어 주세요.");
-  const freelanceExpense = simpleOk ? simpleExpense(freelance, answers.freelanceCode) : standardExpense(freelance, answers.freelanceCode);
+  const freelanceExpense = simpleOk ? simpleExpense(freelance, answers.freelanceCode) : standardExpense(freelance, answers.freelanceCode, lastFree >= 75_000_000);
   const freelanceIncome = freelance - freelanceExpense;
   const income = wageIncome + freelanceIncome;
   // 3.3% 수입도 있다고 했으면 금액을 적기 전에도 5월 신고다. 0원이라고 답하면 연말정산으로 끝난다.
@@ -1138,7 +1139,7 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   if (freelance > 0 && !simpleOk) {
     // 소득세법 제81조의5: 산출세액 중 장부 없는 소득 몫의 20%. 지난해 수입 4,800만원 미만은 빼 준다 (시행령 제132조④).
     const penalty = income > 0 ? Math.floor(tax * freelanceIncome / income * 0.2) : 0;
-    if (penalty > 0) reviewReasons.add(`${year - 1}년 수입이 4,800만원 이상${lastFree >= 48_000_000 ? "이라" : "이면"} 장부를 쓰지 않은 가산세 ${short(penalty)}이 더 붙어요. 여기 세금에는 넣지 않았어요. 7,500만원 이상이면 기준경비율도 절반만 인정돼요.`);
+    if (penalty > 0) reviewReasons.add(`${year - 1}년 수입이 4,800만원 이상${lastFree >= 48_000_000 ? "이라" : "이면"} 장부를 쓰지 않은 가산세 ${short(penalty)}이 더 붙어요. 여기 세금에는 넣지 않았어요. ${lastFree >= 75_000_000 ? "7,500만원도 넘어 기준경비율은 절반만 넣었어요." : "7,500만원 이상이면 기준경비율도 절반만 인정돼요."}`);
   }
   if (yellow < yellowPaid && finalTax > 0) reviewReasons.add(umbrellaNote(yellowPaid, yellow));
   const pensionLeft = pensionNote(of("pensionSavings") + of("retirementPension"), pensionCredit, pensionRate);
