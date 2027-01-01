@@ -1713,7 +1713,7 @@ export async function incomeYear({ page, base, state, seed, api, look }) {
   await costs.fill("10000000");
   await costs.press("Tab");
   await page.waitForFunction(async () => (await (await fetch("/api/state")).json()).personal.answers.freelanceCosts === 10_000_000);
-  await look("freelance-costs");
+  await look("freelance-costs", page.locator("section.card").filter({ has: costs }));
   await page.goto(base);
   await page.getByRole("link", { name: "임차료·인건비 고치기" }).waitFor();
 
