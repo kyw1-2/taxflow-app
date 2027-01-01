@@ -13,6 +13,12 @@ import { todayKst } from "./store";
  * 총수입금액·필요경비명세서), 단순경비율이면 32다. 명세가 더 필요한 신고는 어림하지 않고 이유를 말하고 멈춘다.
  */
 
+/** 중소기업 특별세액감면의 한도. 직원이 줄면 한 사람에 500만원씩 낮아진다 (조특법 제7조①3). */
+const RELIEF_CAP = 100_000_000;
+/** 한도는 지난해보다 줄어든 직원 수로 정하므로 두 해의 급여를 함께 본다. */
+const hasStaff = (book: Book) => book.entries.some(e => e.direction === "purchase" && e.account === "payroll" && e.use !== "personal"
+  && [book.period.year, book.period.year - 1].includes(Number(e.date.slice(0, 4))));
+
 /** 지금 만들 수 없는 까닭. 사용자가 할 다음 일을 함께 말한다. */
 export function ownerBlock(book: Book, today = todayKst(), r = calculateIncome(book)): string | null {
   const { year } = book.period, { profile } = book;
@@ -30,7 +36,12 @@ export function ownerBlock(book: Book, today = todayKst(), r = calculateIncome(b
   if (r.simple?.standard) return `기준경비율 신고는 재료·임차료·급여 명세서를 함께 내야 해요. ${byHand}`;
   if (r.wage.gross || r.other.joined) return `월급이나 강연료를 합친 신고는 준 곳마다 명세가 필요해요. ${byHand}`;
   if (r.loss || r.carriedLoss) return `손실이 있으면 해마다 나눈 명세서를 함께 내야 해요. ${byHand}`;
-  if (r.relief?.amount) return `세액감면은 신청서를 함께 내야 해요. ${byHand}`;
+  if (r.relief?.amount) {
+    const { kind, rate, amount } = r.relief;
+    if (kind === "startup") return `창업 세액감면은 감면세액계산서를 함께 내야 해요. ${byHand}`;
+    if (hasStaff(book)) return `직원이 있는 가게의 세액감면은 달마다 직원 수를 적는 명세가 필요해요. ${byHand}`;
+    if (amount !== Math.min(Math.floor(r.tax * Math.round(rate * 100) / 100), RELIEF_CAP)) return `감면이 최저한세에 걸려 조정 명세서를 함께 내야 해요. ${byHand}`;
+  }
   if (r.penalty) return `장부를 쓰지 않은 가산세가 있는 신고예요. ${byHand}`;
   if (r.ruralTax) return `농어촌특별세가 붙는 공제가 있어요. ${byHand}`;
   if (r.expenses.donation || r.gifted.hometown) return `기부금은 받은 곳마다 명세서를 함께 내야 해요. ${byHand}`;
@@ -105,7 +116,8 @@ export function ownerFile(book: Book, settings: IncomeSettings, today = todayKst
   if (split) notes.push(`${split.toLocaleString("ko-KR")}원은 두 달 안에 나눠 내도록 적었어요.`);
   if (!simple) notes.push("재고는 연초와 연말이 같다고 보고 0원으로 적었어요. 팔고 남은 물건이 많다면 홈택스에서 고쳐 주세요.");
 
-  const { deductions: d, credits: c } = r;
+  const { deductions: d, credits: c } = r, cut = r.relief?.amount ?? 0;
+  if (cut) notes.push("세액감면 신청서에 직원이 없다고 적었어요. 올해나 지난해에 직원이 있었다면 홈택스에서 고쳐 주세요.");
   const start = (profile.openDate.startsWith(`${year}-`) ? profile.openDate : `${year}-01-01`).replaceAll("-", ""), end = `${year}1231`;
   const out: Buffer[] = [], add = (...lines: Buffer[]) => { out.push(...lines); };
   add(record("51C110700", 400, 61, text(self.idNo, 13), text("10", 2), text("01", 2), text("01", 2), text("A01", 3), text("1", 1), text(`${year}01`, 6), text("FA001", 5),
@@ -116,7 +128,7 @@ export function ownerFile(book: Book, settings: IncomeSettings, today = todayKst
   add(record("52C110700", 200, 88, text("", 14), text("", 14), text(phone(profile.mobile), 14), text("", 50), text(type, 2), text("02", 2), text("01", 2),
     text("1", 1), text("KR", 2), text("1", 1), text("2", 1)));
   add(record("53C110700", 600, 108, nums(13, r.income, d.total), num(r.base, 15), num(r.base ? Math.round(r.rate * 10_000) : 0, 5),
-    nums(15, r.tax, 0, c.total, r.finalTax, 0, r.finalTax, 0), nums(13, 0, r.finalTax), nums(15, r.prepaid, payable, 0, 0, split, payable - split),
+    nums(15, r.tax, cut, c.total, r.finalTax, 0, r.finalTax, 0), nums(13, 0, r.finalTax), nums(15, r.prepaid, payable, 0, 0, split, payable - split),
     num(0, 15), num(0, 5), nums(13, ...Array<number>(11).fill(0)), text("1", 1), nums(13, 0, 0, payable - split, 0)));
 
   const place = plain(profile.address, 60), trade = plain([profile.bizType, profile.bizItem].filter(Boolean).join(" "), 80);
@@ -149,6 +161,9 @@ export function ownerFile(book: Book, settings: IncomeSettings, today = todayKst
   }
   if (!simple && d.yellowUmbrella) for (const code of ["115", "197"]) add(record("55C110707", 100, 73, text(code, 3), num(d.yellowUmbrella, 15)));
 
+  if (cut) add(record("52C110709", 100, 55, text("000001", 6), text("317", 3), text("03", 2), num(cut, 15), text(no, 10)),
+    record("92C110709", 100, 55, text("000002", 6), text("399", 3), text("99", 2), num(cut, 15), text(TOTAL_NO, 10)));
+
   const saving = Math.min(answers.pensionSavings ?? 0, 6_000_000), retirement = Math.min(answers.retirementPension ?? 0, 9_000_000 - saving);
   const savingCredit = Math.min(c.pensionAccount, Math.floor(saving * Math.round(c.pensionRate * 100) / 100));
   const claims = ([
@@ -171,6 +186,23 @@ export function ownerFile(book: Book, settings: IncomeSettings, today = todayKst
       nums(13, line(7), line(8), line(9), line(10), line(11), line(12), line(13), line(14))));
   }
 
+  if (cut) {
+    // 감면신청서와 감면한도 계산(해당 연도, 직전 연도, 합계). 직원이 없어 사람 수는 모두 0이다.
+    const shopCells = [text("40", 2), text(no, 10)], range = [text(start, 8), text(end, 8)];
+    const claim = (head: string, code: string, law: string, form: string, rate: number) =>
+      record(head, 200, 67, ...shopCells, text(code, 3), text(law, 40), text(form, 3), num(Math.round(rate * 10_000), 5), nums(15, r.tax, cut, cut), ...range);
+    add(claim("52M100400", "317", "영 제6조제8항", "12", r.relief!.rate), claim("92M100400", "999", "XXXXXXXXXX", "30", 0));
+    const staff = (head: string, part: string, from: string, to: string, months: number, limit: number) =>
+      record(head, 200, 28, ...shopCells, text("01", 2), text(part, 2), text(from, 8), text(to, 8), nums(7, ...Array<number>(12).fill(0)), num(0, 10), num(months, 2), num(0, 10), num(0, 10), num(limit, 15));
+    const span = (from: string) => 13 - Number(from.slice(4, 6)), opened = profile.openDate.replaceAll("-", "");
+    add(staff("55M100400", "01", start, end, span(start), 0));
+    if (opened < `${year}0101`) {
+      const from = opened.startsWith(`${year - 1}`) ? opened : `${year - 1}0101`;
+      add(staff("55M100400", "02", from, `${year - 1}1231`, span(from), 0));
+    }
+    add(staff("95M100400", "ZZ", start, end, 0, RELIEF_CAP));
+  }
+
   const bytes = Buffer.concat(out), wrong = compareOwner(bytes, r);
   if (wrong) throw new EfileError(`만든 파일의 ${wrong} 칸이 TaxFlow 계산과 달라서 쓰지 않았어요. 아래 숫자를 홈택스에 옮겨 적어 주세요.`);
   return { filename: `${stamp}.C110700.01`, bytes, payable, notes };
@@ -185,6 +217,8 @@ export function compareOwner(bytes: Buffer, r: IncomeReturn): string | null {
   const checks: [string, number, number][] = [
     ["종합소득금액", at(main, 9, 13), r.income], ["소득공제", at(main, 22, 13), deduct("199")], ["과세표준", at(main, 35, 15), r.base], ["산출세액", at(main, 55, 15), r.tax],
     ["과세표준 계산", Math.max(0, at(main, 9, 13) - at(main, 22, 13)), r.base],
+    ["세액감면", at(main, 70, 15), r.relief?.amount ?? 0], ["세액감면 명세", all("52C110709", 20, 15), r.relief?.amount ?? 0], ["감면신청서", all("52M100400", 102, 15), r.relief?.amount ?? 0],
+    ["결정세액 계산", at(main, 55, 15) - at(main, 70, 15) - at(main, 85, 15), r.finalTax],
     ["세액공제", at(main, 85, 15), r.credits.total], ["세액공제 명세", all("52C110710", 35, 15), r.credits.total], ["결정세액", at(main, 130, 15), r.finalTax],
     ["기납부세액", at(main, 186, 15), r.prepaid], ["납부할 총세액", at(main, 201, 15), r.payable], ["기납부 합계", at(of("52C110713")[0], 152, 13), r.prepaid],
     ["총수입금액", at(shop, 184, 13), r.revenue], ["소득금액", at(shop, 184, 13) - at(shop, 197, 13), at(shop, 210, 13)], ["소득 종류별 금액", all("52C110705", 11, 15), r.income],
