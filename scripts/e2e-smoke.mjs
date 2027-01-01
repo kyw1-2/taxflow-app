@@ -187,8 +187,9 @@ ${year} 07 20,000,000 3 600,000 60,000 660,000`));
   await page.waitForFunction(() => !document.querySelector(".question-main h2")?.textContent.includes("어떤 차"));
   step("질문에 한 번 누르면 다음 질문으로 넘어간다");
   await page.goto(`${base}/savings`);
-  await page.getByRole("button", { name: "소득세법 제59조의3" }).click();
-  await page.locator(".law-text").getByText("연금계좌").first().waitFor();
+  // 연금처럼 12월 31일에 끝나는 방법은 1월에 사라진다. 언제나 보이는 가족 공제로 본다.
+  await page.getByRole("button", { name: "소득세법 제50조", exact: true }).first().click();
+  await page.locator(".law-text").getByText("기본공제").first().waitFor();
   await page.keyboard.press("Escape");
   step("절세 방법에서 법 조문 원문이 열린다");
   await page.goto(`${base}/files`);

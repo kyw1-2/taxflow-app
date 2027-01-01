@@ -156,6 +156,9 @@ export async function remaining({ page, base, state, seed }) {
   await page.getByRole("link", { name: "파일 확인 1개" }).press("Enter");
   await page.locator(".docs button:focus").waitFor();
   book.docs[0].status = "done";
+  // 도매가 섞인 업종은 카드 매출 공제를 저절로 넣지 않고 확인할 점으로 남긴다.
+  book.profile.bizItem = "커피 도매";
+  book.answers.consumerFacing = null;
   await seed();
   await page.goto(`${base}/forms/vat`);
   await page.getByRole("button", { name: "계산에서 확인할 점" }).press("Space");
