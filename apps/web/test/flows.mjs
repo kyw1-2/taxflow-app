@@ -136,7 +136,7 @@ export async function deductions({ page, base, state, seed, look }) {
 }
 
 export async function remaining({ page, base, state, seed }) {
-  const { createPersonalBook, createDemoBook } = await import("@taxflow/tax-core");
+  const { createPersonalBook, createDemoBook, materialPeriod } = await import("@taxflow/tax-core");
   state.mode = "personal";
   state.personal = createPersonalBook("2026-02-01");
   state.personal.answers.job = "freelancer";
@@ -159,6 +159,8 @@ export async function remaining({ page, base, state, seed }) {
   // 도매가 섞인 업종은 카드 매출 공제를 저절로 넣지 않고 확인할 점으로 남긴다.
   book.profile.bizItem = "커피 도매";
   book.answers.consumerFacing = null;
+  // 있으면 받는 자료(배달앱, 간소화 PDF, 월급)는 '해당 없음'으로 둔다.
+  book.materialSkips = { [materialPeriod(book)]: ["apps", "bundle", "wages"] };
   await seed();
   await page.goto(`${base}/forms/vat`);
   await page.getByRole("button", { name: "계산에서 확인할 점" }).press("Space");
