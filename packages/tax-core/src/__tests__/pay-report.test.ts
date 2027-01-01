@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { buildSavings, createBook, payReport, withholding, type Entry } from "../index";
+import { buildSavings, createBook, finishChore, payReport, withholding, type Entry } from "../index";
 
 const pay = (id: string, date: string, total = 2_000_000, patch: Partial<Entry> = {}): Entry => ({ id, docIds: [], date, direction: "purchase", merchant: "직원 급여", evidence: "none" as Entry["evidence"],
   electronic: false, account: "payroll", use: "business", reason: "", supply: total, vat: 0, total, ...patch });
@@ -38,4 +38,14 @@ test("반년에 한 번 내는 가게에는 1월과 7월에만 반년 치를 알
   expect(withholding(paid, "2027-03-05")).toBeNull();
   expect(withholding(paid, "2027-07-12")).toEqual({ from: "2027-01", to: "2027-06", due: "2027-07-12", paid: 2_000_000 });
   expect(buildSavings(paid, "2027-01-05").find(saving => saving.id === "withholding")!.why).toContain("7~12월에 급여 400만원");
+});
+
+test("마쳤다고 적은 일은 그 기한만 사라진다", () => {
+  const paid = book(pay("a", "2026-12-25"), pay("b", "2027-01-25"));
+  const ids = (day: string) => buildSavings(paid, day).filter(saving => saving.deadline).map(saving => saving.id);
+  expect(ids("2027-01-05")).toEqual(expect.arrayContaining(["withholding", "pay-report"]));
+  finishChore(paid, "withholding", "2027-01-05");
+  expect(ids("2027-01-05")).not.toContain("withholding");
+  expect(ids("2027-01-05")).toContain("pay-report");
+  expect(ids("2027-02-05")).toContain("withholding");
 });

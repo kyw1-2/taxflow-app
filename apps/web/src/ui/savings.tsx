@@ -147,7 +147,7 @@ export function SavingGroups({ savings, openFirst }: { savings: Saving[]; openFi
 }
 
 export function SavingList({ savings, openFirst }: { savings: Saving[]; openFirst?: string }) {
-  const { box } = useBox();
+  const { act, box } = useBox();
   const [open, setOpen] = useState<string | null>(openFirst ?? null);
   const [law, setLaw] = useState<{ law: string; article: string } | null>(null);
   return (
@@ -166,6 +166,7 @@ export function SavingList({ savings, openFirst }: { savings: Saving[]; openFirs
                 <div className="saving-body">
                   <p>{saving.why}</p>
                   {saving.steps.length === 1 ? <p>{saving.steps[0]}</p> : saving.steps.length > 0 && <ol>{saving.steps.map((step) => <li key={step}>{step}</li>)}</ol>}
+                  {isChore(saving) && <button type="button" className="button" onClick={() => void act("PATCH", "/api/filed", { id: saving.id, done: true }, { undo: "마친 것으로 적었어요" })}>마쳤어요</button>}
                   <ActionArea saving={saving} box={box} />
                   {saving.basis.length > 0 && (
                     <p className="basis">

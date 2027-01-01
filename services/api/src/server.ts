@@ -20,7 +20,7 @@ import { isIncluded,
   annualRange,
   businessFilings,
   calculatePersonal,
-  markFiled,
+  CHORES, finishChore, markFiled,
   vatPeriod,
   createBook,
   selectPersonalYear,
@@ -594,8 +594,9 @@ export async function buildServer(): Promise<FastifyInstance> {
       else delete business.vatFilingDates[key];
     })));
   app.patch("/api/filed", (request, reply) => undoable(request, reply, (ws, before) => {
-    const { id, done } = parse(z.object({ id: z.enum(["vat", "vat-simple", "exempt-status", "income", "personal"]), done: z.boolean() }), request.body);
+    const { id, done } = parse(z.object({ id: z.enum(["vat", "vat-simple", "exempt-status", "income", "personal", ...CHORES]), done: z.boolean() }), request.body);
     return scoped(id === "personal" ? "personal" : "business", ({ business, personal }) => {
+      if (CHORES.some(chore => chore === id)) return finishChore(business, id, todayKst());
       if (id !== "personal") return markFiled(business, id, done, businessFilings(business).find(filing => filing.id === id)?.amount ?? null);
       const { [personal.year]: _, ...rest } = personal.filed ?? {};
       personal.filed = done ? { ...rest, [personal.year]: -calculatePersonal(personal).refund } : rest;

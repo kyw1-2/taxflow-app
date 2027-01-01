@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
-import { buildSavings } from "@taxflow/tax-core";
+import { buildSavings, isChore } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { SavingGroups, SavingList } from "../ui/savings";
 import { UploadHero, UploadReportCard } from "../ui/upload";
@@ -18,7 +18,8 @@ export function SavingsPage() {
   }), [box, taxpayer]);
   const open = savings.filter((saving) => saving.state !== "done");
   const done = savings.filter((saving) => saving.state === "done");
-  const first = open.find(saving => saving.id === params.get("open"))?.id ?? open[0]?.id;
+  // 기한이 있는 일은 저절로 펼치지 않는다. 하나를 마친 자리에서 한 번 더 누르면 다음 일까지 마친 것이 된다.
+  const first = open.find(saving => saving.id === params.get("open"))?.id ?? open.find(saving => !isChore(saving))?.id;
   return (
     <div className="page">
       <header className="page-head">

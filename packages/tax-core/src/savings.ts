@@ -142,9 +142,16 @@ export function buildQuestions(book: Book): Question[] {
 
 const wait = (days: number) => (days < 0 ? "지난 기한" : days === 0 ? "오늘까지" : `${days}일 남음`);
 
+export const CHORES = ["withholding", "pay-report", "business-account"] as const;
 /** 세금을 줄이는 일이 아니라, 놓치면 가산세가 붙는 일 */
 export const isChore = (saving: Saving) => FINED.has(saving.id);
-const FINED = new Set(["withholding", "pay-report", "business-account"]);
+const FINED = new Set<string>(CHORES);
+const choreKey = (saving: Saving) => `${saving.id.split("-")[0]}-${saving.deadline}`;
+/** 기한이 있는 일을 마쳤다고 적는다. 다음 기한에는 다시 알린다. */
+export function finishChore(book: Book, id: string, today: string) {
+  const chore = buildSavings(book, today).find(saving => saving.id === id && isChore(saving));
+  if (chore) book.filed = { ...book.filed, [choreKey(chore)]: null };
+}
 // 농어촌특별세법 제2조·제5조①1. 비과세 목록(제4조, 시행령 제4조⑦)에 없는 조특법 공제에 붙는다.
 const RURAL = "줄어든 세금의 20%는 농어촌특별세로 내요.";
 /** 조특법 제128조②: 기한 후 신고에는 제6조·제7조·제96조의3이 없다. */
@@ -247,7 +254,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
       state: "todo",
       action: { type: "answer", key: "payTax" },
       hint: "자세히 보기",
-      steps: ["홈택스에서 '원천징수이행상황신고서'를 찾아 내고, 뗀 소득세를 납부하세요. 뗀 세금이 0원이어도 신고해요. 이미 냈다면 넘어가도 돼요.",
+      steps: ["홈택스에서 '원천징수이행상황신고서'를 찾아 내고, 뗀 소득세를 납부하세요. 뗀 세금이 0원이어도 신고해요.",
         "지방소득세는 뗀 소득세의 10%예요. 같은 날까지 위택스에 따로 내요.",
         "직원이 20명 이하면 세무서 승인을 받아 1월과 7월에 반년 치를 한 번에 낼 수 있어요. 7월부터 바꾸려면 6월에, 1월부터 바꾸려면 12월에 신청해요."],
       basis: [basis(INCOME, "제128조"), basis(`${INCOME} 시행령`, "제185조"), basis("국세기본법", "제47조의5"), basis("지방세법", "제103조의13")],
@@ -265,10 +272,9 @@ export function buildSavings(book: Book, today: string): Saving[] {
       amount: null,
       state: "todo",
       action: { type: "guide" },
-      steps: [`홈택스에서 '${report.name}'를 찾아 근로소득으로 내세요. 이미 냈다면 넘어가도 돼요.`,
-        "3.3%를 떼고 준 돈과 일용직 급여의 명세서는 준 달의 다음 달 말일까지 매달 따로 내요.",
-        "급여에서 뗀 소득세는 다음 달 10일까지 내요. 반기 납부를 승인받았으면 1월과 7월 10일이에요."],
-      basis: [basis(INCOME, yearly ? "제164조" : "제164조의3"), basis(INCOME, "제81조의11"), basis(INCOME, "제128조")],
+      steps: [`홈택스에서 '${report.name}'를 찾아 근로소득으로 내세요.`,
+        "3.3%를 떼고 준 돈과 일용직 급여의 명세서는 준 달의 다음 달 말일까지 매달 따로 내요."],
+      basis: [basis(INCOME, yearly ? "제164조" : "제164조의3"), basis(INCOME, "제81조의11")],
       deadline: report.due,
     });
   }
@@ -284,7 +290,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
       amount: null,
       state: "todo",
       action: { type: "guide" },
-      steps: ["홈택스에서 '사업용계좌'를 찾아 가게에서 쓰는 통장을 신고하세요. 이미 신고했다면 넘어가도 돼요.",
+      steps: ["홈택스에서 '사업용계좌'를 찾아 가게에서 쓰는 통장을 신고하세요.",
         "물건값과 급여, 임대료는 그 통장으로 주고받으세요. 다른 통장을 쓰면 그 금액의 0.2%가 가산세예요."],
       basis: [basis(INCOME, "제160조의5"), basis(INCOME, "제81조의8"), basis(SPECIAL, "제128조")],
       deadline: accountDue,
@@ -625,7 +631,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
 
   const order = { todo: 0, check: 1, done: 2 };
   return list
-    .filter((item) => item.amount === null || item.amount > 0)
+    .filter((item) => (item.amount === null || item.amount > 0) && !(isChore(item) && book.filed?.[choreKey(item)] !== undefined))
     // 기한을 넘기면 가산세가 붙는 일이 먼저다.
     .sort((a, b) => order[a.state] - order[b.state] || Number(isChore(b)) - Number(isChore(a)) || (isChore(a) && isChore(b) ? a.deadline!.localeCompare(b.deadline!) : 0) || (b.amount ?? 1) - (a.amount ?? 1));
 }
