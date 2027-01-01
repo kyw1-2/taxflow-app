@@ -83,7 +83,7 @@ it("명세가 더 필요한 신고와 맞지 않는 가족은 까닭을 말하�
   expect(why({ otherIncome: 5_000_000, otherTax: 1_000_000 })).toContain("강연료");
   expect(why({ carriedLoss: 1_000_000 })).toContain("손실");
   expect(why({}, book => { book.entries[0]!.supply = 1_000_000; })).toContain("손실");
-  expect(why({ relief: "startup" }, book => { book.profile.birth = "1995-03-01"; })).toContain("창업");
+  expect(why({ relief: "startup" }, book => { Object.assign(book.profile, { birth: "1995-03-01", bizItem: "한식" }); })).toContain("창업");
   expect(why({}, book => { book.profile.industryCode = "701201"; })).toContain("임대");
   expect(why({ dependents: null })).toContain("빈칸");
   expect(ownerBlock(shop(), "2026-04-30")).toContain("5월 1일");
