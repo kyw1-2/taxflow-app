@@ -117,7 +117,7 @@ function toss(rows: Cell[][], index: number, h: string[], name: string) {
       if (!sub || group < 0 || !clean(r[i])) continue;
       const value = parseWon(r[i]);
       if (value === null) return result(source, [], guide);
-      if (sub.endsWith("합계")) {
+      if (/(합계|소계|총계)$/.test(sub)) {
         if (subtotals[group] !== undefined) return result(source, [], guide);
         subtotals[group] = value;
       } else {

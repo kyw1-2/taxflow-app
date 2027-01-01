@@ -66,13 +66,14 @@ export function bankTable(rows: Cell[][], fileName: string): TableResult | null 
   const texts = (row: Cell[], column: Column) => (columns.get(column) ?? []).map(i => String(row[i] ?? "").replace(/\s+/g, " ").trim()).filter(Boolean);
   const money = (row: Cell[], column: Column) => parseWon(at(row, column));
   const split = columns.has("out") && columns.has("in");
-  const body = rows.slice(start).filter(row => row.some(cell => key(cell)));
+  const body = rows.slice(start).filter(row => row.some(cell => key(cell)) &&
+    !(["date", "kind", "who", "memo"] as const).some(c => columns.get(c)?.some(i => /^(소계|합계|총계|총합계)$/.test(key(row[i])))));
   const header = rows[start - 1]!;
   const currency = header.findIndex(c => currencyHeader.test(key(c)));
   const explicitWon = (split ? ["out", "in"] as const : ["amount"] as const)
     .every(k => /\((원|원화|KRW|₩)\)$/i.test(String(at(header, k)).replace(/\s/g, "")));
   const foreign = (row: Cell[]) => !explicitWon && currency >= 0 && nonWon(key(row[currency]));
-  const signed = !split && body.some(row => !foreign(row) && (money(row, "amount") ?? 0) < 0);
+  const signed = !split && body.some(row => !foreign(row) && (money(row, "amount") ?? 0) < 0 && parseDate(at(row, "date")));
 
   /**
    * 부호도 입출금 구분도 없는 표는 바로 앞 거래의 잔액으로 방향을 정한다. 뒤 거래의 잔액은 그 거래의 방향일 뿐이다.

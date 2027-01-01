@@ -201,6 +201,8 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
   const voids: { row: TableRow; amount: number; date: string; cancelled: boolean }[] = [];
   for (const row of body) {
     if (!row || row.every((cell) => key(cell) === "")) continue;
+    if (!key(at(row, "approval")) && (["merchant", "status"] as const).some(c =>
+      columns.get(c)?.some(i => /^(소계|합계|총계|총합계)$/.test(key(row[i]))))) continue;
     const date = dateOf(at(row, "date"));
     if (!date) {
       if (!/합계|소계|총계/.test(row.map(key).join(""))) {

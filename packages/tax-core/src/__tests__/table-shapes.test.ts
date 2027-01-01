@@ -39,3 +39,23 @@ it("통장과 매출표에서 통화 단위가 다른 줄만 뺀다", () => {
     expect.soft(result.issue).toContain("원화");
   }
 });
+
+it("날짜가 있는 합계·소계 줄과 안내문은 거래나 통장 부호의 근거가 아니다", () => {
+  const day = "20270105";
+  expect.soft(card([["이용일","가맹점","이용금액"],[day,"합계상회",11000],[day,"소 계",11000]]).rows.map(r => r.total)).toEqual([11000]);
+  const bank = (footer: Cell[]) => parseTable([["거래일","구분","거래금액","잔액"],[day,"출금",11000,500],footer],"통장.xlsx")!;
+  expect.soft(bank([day,"합계",11000,500]).rows.map(r => r.total)).toEqual([11000]);
+  expect.soft(bank(["합계","",-11000]).rows.map(r => r.total)).toEqual([11000]);
+  const toss = parseTable([["구분","결제수단","합계"],["신용·체크카드","카드",11000],["","소계",11000]],"토스페이먼츠 2027-01.xlsx")!;
+  expect.soft(toss.rows.map(r => r.total)).toEqual([11000]);
+});
+
+it("열 순서와 날짜 표시가 달라도 같은 면세 거래를 읽는다", () => {
+  for (const date of [46392,20270105,"27.1.5","2027-01-05 오후 1:03"]) {
+    const cells = [["이용일자",date],["가맹점명","합성문구"],["이용금액","1,100.00"],["공급가액",1100],["세액",""],["봉사료",0]];
+    for (const columns of [cells,[...cells].reverse()]) {
+      const r = card([["조회 안내"],columns.map(c=>c[0]),[],columns.map(c=>c[1]),["조회가 끝났습니다"]]);
+      expect(r.rows).toMatchObject([{date:"2027-01-05",total:1100,vat:0}]);
+    }
+  }
+});
