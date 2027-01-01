@@ -123,6 +123,7 @@ export type DocType =
   | "education_receipt"
   | "wage_statement"
   | "freelance_statement"
+  | "other_statement"
   | "year_end_bundle"
   | "table"
   | "unknown";
@@ -345,6 +346,7 @@ export const DOC_LABEL: Record<DocType, string> = {
   education_receipt: "교육비 납입증명서",
   wage_statement: "근로소득 원천징수영수증",
   freelance_statement: "사업소득 원천징수영수증",
+  other_statement: "기타소득 원천징수영수증",
   year_end_bundle: "연말정산 간소화 자료",
   table: "거래 목록",
   unknown: "알 수 없는 파일",

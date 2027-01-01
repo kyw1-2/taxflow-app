@@ -81,7 +81,7 @@ function showUpload(box: Box, item: Missing) {
   if (box.mode === "personal") {
     const book = box.personal;
     const skipped = book.materialSkips?.[materialPeriod(book)] ?? [];
-    return item.key !== "income" || (!skipped.some(id => id === "wages" || id === "freelance") &&
+    return item.key !== "income" || (!skipped.some(id => id === "wages" || id === "freelance" || id === "other") &&
       !book.pays.some(p => p.check && (p.dateMissing || p.date.startsWith(`${book.year}-`))));
   }
   const book = box.business;

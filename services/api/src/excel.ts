@@ -138,7 +138,7 @@ export async function renderExcel(workspace: Workspace): Promise<{ name: string;
   const skipped = current.materialSkips?.[materialPeriod(current)] ?? [];
   const coveredUpload = (key: string) => {
     if (workspace.mode === "personal") {
-      const income = (id: string) => id === "wages" || id === "freelance";
+      const income = (id: string) => id === "wages" || id === "freelance" || id === "other";
       return key === "income" && (materials.some(m => income(m.id)) || skipped.some(income) ||
         personal.pays.some(p => p.check && (p.dateMissing || p.date.startsWith(`${personal.year}-`))));
     }
@@ -208,7 +208,7 @@ export async function renderExcel(workspace: Workspace): Promise<{ name: string;
       }));
     sheet(book, "받은 돈", [["날짜", 16, DATE], ["어디서", 28], ["받은 돈", 16, MONEY], ["뗀 소득세", 16, MONEY], ["국민연금", 14, MONEY], ["건강보험", 14, MONEY], ["고용보험", 14, MONEY], ["결정 소득세", 16, MONEY], ["원본 파일 이름", 32], ["급여·수입 반영 기준", 44]],
       pays.map(pay => [pay.dateMissing ? "날짜 미상" : pay.date, pay.payer, pay.gross, pay.tax, pay.pension, pay.health, pay.employment, pay.settledTax ?? "", sources(pay),
-        pay.kind === "freelance" ? "프리랜서 수입" : pay.kind === "yearly" ? "연간 급여" : yearly ? "월급 제외 (연간 급여 사용)" : personal.answers.gross != null ? "월급 제외 (직접 입력한 급여 사용)" : "월급을 1년치로 환산"]));
+        pay.kind === "freelance" ? "프리랜서 수입" : pay.kind === "other" ? "강연료·원고료" : pay.kind === "yearly" ? "연간 급여" : yearly ? "월급 제외 (연간 급여 사용)" : personal.answers.gross != null ? "월급 제외 (직접 입력한 급여 사용)" : "월급을 1년치로 환산"]));
     pending([...personal.items, ...personal.pays].filter(i => i.check && (i.dateMissing || i.date.startsWith(`${personal.year}-`))).map(i =>
       [i.dateMissing ? "날짜 미상" : i.date, "gross" in i ? "받은 돈" : "지출", "gross" in i ? i.payer : i.name, "gross" in i ? i.gross : i.amount, i.check!, sources(i)]));
     const label = forms[0]?.id === "deduction" ? "연말정산" : "종합소득세";

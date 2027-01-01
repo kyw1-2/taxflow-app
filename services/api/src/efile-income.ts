@@ -2,7 +2,7 @@ import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promise
 import path from "node:path";
 import {
   type DeductItem, type Pay, type PersonalBook, type PersonalReturn, RATE_NOTICE, calculatePersonal, childCutoff, incomeDue, itemStatus,
-  personalQuestions, splitWageDeduction, yearPays,
+  otherCost, otherPays, personalQuestions, splitWageDeduction, yearPays,
 } from "@taxflow/tax-core";
 import { BANKS, EfileError, fit, efileStamp } from "./efile";
 import { DATA_DIR, todayKst } from "./store";
@@ -115,6 +115,7 @@ export function incomeBlock(book: PersonalBook, today = todayKst(), r = calculat
   if (today < `${year + 1}-05-01`) return `${year + 1}년 5월 1일부터 신고할 수 있어요.`;
   if (r.freelance > 0 && !r.simpleOk) return "단순경비율로 신고할 수 없는 수입이에요. 장부나 기준경비율로 홈택스에서 직접 신고해 주세요.";
   if (r.freelance > 0 && RATE_NOTICE.year !== year) return `${year}년 귀속 경비율이 아직 없어요.`;
+  if (r.other.joined && r.other.guess) return "강연료·원고료는 기타소득 원천징수영수증이 있어야 신고 파일에 넣을 수 있어요.";
   if (r.freelanceGuess) return "3.3% 소득은 사업소득 원천징수영수증이 있어야 신고 파일에 넣을 수 있어요.";
   const open = personalQuestions(book, r);
   if (open.length) return `남은 질문 ${open.length}개에 답하면 만들 수 있어요.`;
@@ -124,15 +125,16 @@ export function incomeBlock(book: PersonalBook, today = todayKst(), r = calculat
   return null;
 }
 
-interface Group { no: string; name: string; gross: number; tax: number; ids: string[]; /** 연말정산 결정세액을 모르는 영수증 */ unsettled: string[] }
+interface Group { no: string; name: string; gross: number; /** 기타소득의 필요경비 */ cost: number; tax: number; ids: string[]; /** 연말정산 결정세액을 모르는 영수증 */ unsettled: string[] }
 /** 한 회사에서 여러 번 받은 돈은 한 줄로 모은다. */
 function groups(pays: Pay[]): Group[] {
   const found = new Map<string, Group>();
   for (const pay of pays) {
     const no = digits(pay.payerNo);
     const key = no || pay.payer.replace(/\s/g, "") || pay.id;
-    const row = found.get(key) ?? { no, name: pay.payer, gross: 0, tax: 0, ids: [], unsettled: [] };
+    const row = found.get(key) ?? { no, name: pay.payer, gross: 0, cost: 0, tax: 0, ids: [], unsettled: [] };
     row.gross += pay.gross;
+    if (pay.kind === "other") row.cost += otherCost(pay);
     row.tax += pay.kind === "yearly" ? pay.settledTax ?? 0 : pay.tax;
     row.ids.push(pay.id);
     if (pay.kind === "yearly" && pay.settledTax == null) row.unsettled.push(pay.id);
@@ -141,6 +143,8 @@ function groups(pays: Pay[]): Group[] {
   return [...found.values()].sort((a, b) => b.gross - a.gross || a.no.localeCompare(b.no));
 }
 const employers = (book: PersonalBook) => groups(yearPays(book).filter(pay => pay.kind === "yearly"));
+/** 합쳐 신고하는 강연료·원고료 */
+const others = (book: PersonalBook, r: PersonalReturn) => r.other.joined ? groups(otherPays(book)) : [];
 const clients = (book: PersonalBook) => groups(yearPays(book).filter(pay => pay.kind === "freelance"));
 
 /** 화면이 물을 것. 주민등록번호와 계좌는 저장했는지만 알려 준다. */
@@ -152,7 +156,7 @@ export async function incomeView(book: PersonalBook, today = todayKst()) {
     const saved = settings.family?.[key];
     return { key, role, label, name: saved?.name ?? "", idSet: !!saved?.idNo, inlaw: !!saved?.inlaw, disabled: !!saved?.disabled };
   });
-  const payers = [...clients(book), ...employers(book)].filter(row => !isBizNo(row.no) || !row.name.trim() || row.unsettled.length)
+  const payers = [...clients(book), ...employers(book), ...others(book, r)].filter(row => !isBizNo(row.no) || !row.name.trim() || row.unsettled.length)
     .map(({ ids, name, no, unsettled }) => ({ ids, name, no: isBizNo(no) ? no : "", unsettled }));
   const donees = giftsToName(book, r).map(({ id, category, amount }) => ({ id, category, amount,
     name: settings.donees?.[id]?.name ?? "", no: settings.donees?.[id]?.no ?? "", religious: !!settings.donees?.[id]?.religious }));
@@ -328,12 +332,12 @@ export function incomeFile(book: PersonalBook, settings: IncomeSettings, today =
   const address = plain(person.address, 70);
   const people = members(book, r, settings);
   const self = people[0]!;
-  const jobs = clients(book), works = employers(book);
-  for (const row of [...jobs, ...works]) {
+  const jobs = clients(book), works = employers(book), extra = others(book, r);
+  for (const row of [...jobs, ...works, ...extra]) {
     if (!isBizNo(row.no) || !plain(row.name, 60)) throw new EfileError(`${row.name || "돈을 준 곳"}의 이름과 사업자등록번호를 확인해 주세요.`);
     if (row.unsettled.length) throw new EfileError(`${row.name}에서 연말정산한 결정세액을 적어 주세요.`);
   }
-  const jobTax = sum(jobs, row => row.tax), workTax = sum(works, row => row.tax);
+  const jobTax = sum(jobs, row => row.tax), workTax = sum(works, row => row.tax), extraTax = sum(extra, row => row.tax);
   if (jobTax > Math.floor(r.freelance * 6 / 100)) throw new EfileError("3.3% 소득에서 뗀 소득세가 수입의 6%를 넘어요. 지방소득세를 뺀 금액인지 확인해 주세요.");
   const notes: string[] = [];
   const detail = late ? "03" : "01";
@@ -387,8 +391,10 @@ export function incomeFile(book: PersonalBook, settings: IncomeSettings, today =
   const costs = splitWageDeduction(works.map(row => row.gross));
   for (const [i, row] of works.entries()) add(record("52C110704", 250, 94, text("51", 2), text(String(i + 1).padStart(6, "0"), 6), text(plain(row.name, 60), 60), text(row.no, 13),
     nums(13, row.gross, costs[i]!, row.gross - costs[i]!, row.tax, 0), text("1", 1)));
-  const incomes: [string, number][] = [["40", r.freelanceIncome], ["50", r.wageIncome]];
-  for (const [code, value] of incomes.filter(([code]) => code === "40" ? r.freelance : r.gross)) add(record("52C110705", 100, 14, text(code, 2), nums(15, value, 0, 0, 0, value)));
+  for (const [i, row] of extra.entries()) add(record("52C110704", 250, 94, text("60", 2), text(String(i + 1).padStart(6, "0"), 6), text(plain(row.name, 60), 60), text(row.no, 13),
+    nums(13, row.gross, row.cost, row.gross - row.cost, row.tax, 0), text("1", 1)));
+  const incomes: [string, number, number][] = [["40", r.freelanceIncome, r.freelance], ["50", r.wageIncome, r.gross], ["60", r.other.income, r.other.joined ? r.other.gross : 0]];
+  for (const [code, value] of incomes.filter(([, , paid]) => paid)) add(record("52C110705", 100, 14, text(code, 2), nums(15, value, 0, 0, 0, value)));
   add(record("92C110705", 100, 14, text("99", 2), nums(15, r.income, 0, 0, 0, r.income)));
 
   const deduct = (code: string, amount: number, count = 0, each = 0) => {
@@ -450,7 +456,7 @@ export function incomeFile(book: PersonalBook, settings: IncomeSettings, today =
   for (const [i, [code, base, credit]] of claimed.entries()) add(record("52C110710", 100, 40, text(String(i + 1).padStart(6, "0"), 6), text(code, 3), text("02", 2), nums(15, base, credit), text("", 10)));
   if (claimed.length) add(record("92C110710", 100, 40, text(String(claimed.length + 1).padStart(6, "0"), 6), text("299", 3), text("99", 2),
     nums(15, sum(claimed, ([, base]) => base), sum(claimed, ([, , credit]) => credit)), text(TOTAL_NO, 10)));
-  add(record("52C110713", 300, 83, nums(13, 0, 0, 0, 0, 0, 0, jobTax, workTax, 0, 0, 0, jobTax + workTax, 0, 0, 0, 0)));
+  add(record("52C110713", 300, 83, nums(13, 0, 0, 0, 0, 0, 0, jobTax, workTax, 0, 0, extraTax, jobTax + workTax + extraTax, 0, 0, 0, 0)));
   add(...gifts.lines);
   if (gifts.carried > 0) notes.push(`기부금 ${gifts.carried.toLocaleString("ko-KR")}원은 올해 낼 세금이 없어 다음 해로 넘겼어요.`);
 
@@ -480,7 +486,7 @@ export function compareIncome(bytes: Buffer, r: PersonalReturn): string | null {
     ["세액감면", at(main, 70, 15), r.reduction], ["세액공제", at(main, 85, 15), r.credits.total], ["결정세액", at(main, 130, 15), r.finalTax],
     ["기납부세액", at(main, 186, 15), r.withheld], ["납부할 총세액", at(main, 201, 15), -r.refund],
     ["소득금액 합계", all("52C110703", 210, 13) + all("52C110704", 116, 13), r.income],
-    ["소득 종류별 금액", all("52C110705", 11, 15), r.income], ["총수입금액", all("52C110703", 184, 13) + all("52C110704", 90, 13), r.freelance + r.gross],
+    ["소득 종류별 금액", all("52C110705", 11, 15), r.income], ["총수입금액", all("52C110703", 184, 13) + all("52C110704", 90, 13), r.freelance + r.gross + (r.other.joined ? r.other.gross : 0)],
     ["소득공제", at(main, 22, 13), deduct("199") - deduct("198")], ["과세표준 계산", Math.max(0, at(main, 9, 13) - at(main, 22, 13)), r.base],
     ["인적공제", sum(heads, value => value), deduct("F29")], ["인적공제 합계", deduct("F29"), r.deductions.basic + r.deductions.extra],
     ["조특법 소득공제", all("53C110707", 20, 15), deduct("F59")], ["세액공제 명세", all("52C110710", 35, 15), r.credits.total],

@@ -4,7 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import clsx from "clsx";
 import { toast } from "sonner";
 import { vatPeriod, type DeductCategory, type DeductItem, type Doc, type Entry, type Pay,
-  ACCOUNTS, DEDUCT_CATEGORIES, DEDUCT_LABEL, DOC_LABEL, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, asksPay, itemLabel, itemStatus, sellsExempt, servesOf, unconfirmedCulture, vatCredits, vatStatus,
+  ACCOUNTS, DEDUCT_CATEGORIES, DEDUCT_LABEL, DOC_LABEL, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, asksPay, isWage, itemLabel, itemStatus, otherCost, sellsExempt, servesOf, unconfirmedCulture, vatCredits, vatStatus,
   giftDecision, GIFT_SOURCE, RENTAL_CASE,
   isIncluded, isSaleOverlap, needsCheck, SALES_INCLUDED, isDeliveryApp, annualRange, josa, periodOf,
 } from "@taxflow/tax-core";
@@ -574,12 +574,14 @@ function PaySheet({ pay, onClose }: { pay: Pay; onClose: () => void }) {
   return (
     <Sheet title={pay.payer || "급여 자료"} onClose={onClose}>
       <Field label="소득 귀속일" type="date" value={pay.date} onSave={(date) => act("PATCH", `/api/pays/${pay.id}`, { date })} />
-      {money("gross", pay.kind === "freelance" ? "세전 금액" : "세전 총급여")}
+      {money("gross", isWage(pay) ? "세전 총급여" : "세전 금액")}
+      {pay.kind === "other" && <Field label="필요경비" money value={comma(otherCost(pay))} hint="영수증에 적힌 금액이에요. 강연료와 원고료는 60%예요."
+        onSave={(value) => act("PATCH", `/api/pays/${pay.id}`, { cost: toNumber(value) })} />}
       {money("tax", "이미 낸 소득세 · 지방소득세 제외")}
       {pay.kind === "yearly" && <Field label="연말정산 결정세액 · 소득세" money value={pay.settledTax === undefined ? "" : comma(pay.settledTax)}
         hint="3.3% 소득과 합산할 때 써요. 비어 있으면 급여에서 뗀 소득세로 어림해요."
         onSave={(value) => act("PATCH", `/api/pays/${pay.id}`, { settledTax: toNumber(value) })} />}
-      {pay.kind !== "freelance" && <>{money("pension", "국민연금")}{money("health", "건강보험(장기요양 포함)")}{money("employment", "고용보험")}</>}
+      {isWage(pay) && <>{money("pension", "국민연금")}{money("health", "건강보험(장기요양 포함)")}{money("employment", "고용보험")}</>}
       <Original docs={box.personal.docs.filter((doc) => pay.docIds.includes(doc.id))} />
       <button type="button" className="button danger" onClick={() => void remove(`/api/pays/${pay.id}`, "소득 자료를")}><Trash2 size={18} aria-hidden /> 이 자료 지우기</button>
     </Sheet>
@@ -604,7 +606,7 @@ function WriteSheet({ onClose }: { onClose: () => void }) {
   );
 }
 
-const PAY_KIND = { payslip: "급여명세서", yearly: "원천징수영수증", freelance: "3.3% 소득" };
+const PAY_KIND = { payslip: "급여명세서", yearly: "원천징수영수증", freelance: "3.3% 소득", other: "강연료·원고료" };
 function PersonalItems() {
   const { box } = useBox();
   const { personal: book } = box;

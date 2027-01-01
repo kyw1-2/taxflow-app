@@ -66,11 +66,15 @@ export interface Person {
 export interface PersonalAnswers {
   selfFiling?: boolean;
   /** 근로소득만이면 연말정산, 3.3% 소득이 있으면 5월 종합소득세 */
-  job: "employee" | "freelancer" | "both" | null;
+  job: "employee" | "freelancer" | "both" | "other" | null;
   gross: number | null;
   withheld: number | null;
   /** 3.3%를 떼고 통장에 들어온 돈. 원천징수영수증이 없을 때 어림하는 데만 쓴다. */
   freelanceNet?: number | null;
+  /** 8.8%를 떼고 통장에 들어온 강연료·원고료. 영수증이 없을 때만 쓴다. */
+  otherNet?: number | null;
+  /** 기타소득금액이 300만원 이하일 때 합쳐 신고할지. 비어 있으면 5월에 어차피 신고할 때만 유리한 쪽을 고른다. */
+  otherJoin?: boolean | null;
   spouse: boolean | null;
   olderChildren: number | null;
   youngerChildren: number | null;
@@ -125,7 +129,9 @@ export interface Pay {
   dateMissing?: boolean;
   id: string;
   docIds: string[];
-  kind: "payslip" | "yearly" | "freelance";
+  kind: "payslip" | "yearly" | "freelance" | "other";
+  /** 기타소득 영수증의 필요경비. 없으면 60%로 본다. */
+  cost?: number;
   date: string;
   payer: string;
   payerNo?: string;
@@ -235,12 +241,15 @@ export function selectPersonalYear(book: PersonalBook, year: number) {
   book.year = year;
 }
 
+/** 회사에서 받은 월급 자료인지 */
+export const isWage = (pay: Pick<Pay, "kind">) => pay.kind === "yearly" || pay.kind === "payslip";
+
 /** 올린 소득 자료로 알 수 있는 답은 묻지 않는다. */
 function settleIncome(book: PersonalBook, added?: Pay) {
   const pays = yearPays(book);
   const free = pays.filter((item) => item.kind === "freelance");
   const { job } = book.answers;
-  const wage = pays.length > free.length || !!book.answers.gross || job === "both";
+  const wage = pays.some(isWage) || !!book.answers.gross || job === "both";
   const freelance = free.length > 0 || job === "both" || (job !== "employee" && !!book.answers.freelanceNet);
   if (free.length || wage) book.answers.job = freelance && wage ? "both" : freelance ? "freelancer" : "employee";
   const codes = new Set(free.flatMap((item) => item.industry ?? []));
@@ -553,7 +562,7 @@ export function updateEmployer(book: PersonalBook, year: number, prior?: Pay) {
   const end = (p: Pay) => p.kind === "yearly" ? p.until : p.date;
   let latest: Pay | undefined;
   for (const pay of book.pays) {
-    if (!inYear(pay) || pay.check || pay.kind === "freelance" || !pay.payer) continue;
+    if (!inYear(pay) || pay.check || !isWage(pay) || !pay.payer) continue;
     if (!latest || (end(latest) && end(pay) && end(pay)! > end(latest)!)) latest = pay;
   }
   target.company = latest?.payer ?? "";
@@ -576,8 +585,9 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
   if (found.pay) {
     if (found.pay.gross <= 0) return failDoc(found.type, found.type === "freelance_statement"
       ? "3.3% 수입을 읽지 못했어요. 금액이 보이는 사업소득 원천징수영수증을 올려 주세요."
+      : found.type === "other_statement" ? "강연료·원고료 금액을 읽지 못했어요. 지급총액, 필요경비, 소득세가 보이는 기타소득 원천징수영수증을 올려 주세요."
       : "급여를 읽지 못했어요. 연간 총급여와 소득세를 확인해 주세요.");
-    const kind = found.type === "freelance_statement" ? "freelance" : found.type === "wage_statement" ? "yearly" : "payslip";
+    const kind = found.type === "freelance_statement" ? "freelance" : found.type === "other_statement" ? "other" : found.type === "wage_statement" ? "yearly" : "payslip";
     const date = found.date ?? `${book.year}-12-31`;
     const check = found.check ?? (found.date ? undefined : "귀속일을 읽지 못했어요. 날짜와 금액을 확인해 주세요.");
     const twin = book.pays.find((pay) => !check && (!pay.check || pay.check === payConflict) && pay.kind === kind && pay.gross === found.pay!.gross && pay.tax === found.pay!.tax && pay.payer === found.pay!.payer &&
@@ -593,9 +603,9 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
     }
     const pay: Pay = { id: nextId("p"), docIds: [docId], kind, date, check, dateMissing: !found.date || undefined, ...found.pay };
     book.pays.push(pay);
-    if (!check && kind !== "freelance" && date.startsWith(String(book.year))) updateEmployer(book, book.year);
+    if (!check && isWage({ kind }) && date.startsWith(String(book.year))) updateEmployer(book, book.year);
     settleIncome(book, pay);
-    const doc = okDoc(found.type, `${kind === "freelance" ? "3.3% 소득" : kind === "yearly" ? "총급여" : "급여"} ${won(pay.gross)}, 뗀 소득세 ${won(pay.tax)}`, [
+    const doc = okDoc(found.type, `${kind === "freelance" ? "3.3% 소득" : kind === "other" ? "강연료·원고료" : kind === "yearly" ? "총급여" : "급여"} ${won(pay.gross)}, 뗀 소득세 ${won(pay.tax)}`, [
         { label: "귀속일", value: found.date ?? "미확인" },
         { label: "받은 돈", value: won(pay.gross) },
         { label: "뗀 소득세", value: won(pay.tax) },
@@ -791,6 +801,8 @@ export interface PersonalReturn {
   freelanceIncome: number;
   /** 단순경비율을 쓸 수 있는지 */
   simpleOk: boolean;
+  /** 강연료·원고료 같은 기타소득. joined면 종합소득에 합쳤고, must면 꼭 합쳐야 한다. */
+  other: OtherIncome & { joined: boolean };
   income: number;
   pensionPaid: number;
   people: number;
@@ -828,6 +840,32 @@ export interface PersonalReturn {
   /** 3.3% 수입을 영수증 없이 통장에 들어온 돈으로 어림했다. */
   freelanceGuess: boolean;
 }
+
+export interface OtherIncome { gross: number; cost: number; income: number; tax: number; guess: boolean; must: boolean }
+/** 기타소득금액이 이보다 많으면 꼭 합쳐 신고한다 (소득세법 제14조③8) */
+export const OTHER_LIMIT = 3_000_000;
+/** 필요경비를 모르면 번 돈의 60%로 본다 (소득세법 시행령 제87조) */
+export const otherCost = (pay: Pick<Pay, "gross" | "cost">) => pay.cost ?? Math.floor(pay.gross * 60 / 100);
+/** 강연료·원고료처럼 한 번씩 번 돈. 한 건의 소득이 5만원 이하라 세금을 떼지 않은 돈은 신고하지 않는다 (소득세법 제84조). */
+export const otherPays = (book: PersonalBook) =>
+  yearPays(book).filter(pay => pay.kind === "other" && (pay.tax > 0 || pay.gross - otherCost(pay) > 50_000));
+export function otherIncome(book: PersonalBook): OtherIncome {
+  const net = yearPays(book).some(pay => pay.kind === "other") ? 0 : book.answers.otherNet ?? 0;
+  // 비용 60%를 뺀 돈의 20%와 그 10%인 지방소득세, 곧 8.8%를 뗀 돈이 통장에 들어온다.
+  const gross = Math.round(net * 1000 / 912);
+  const rows = net ? [{ gross, cost: undefined, tax: Math.floor(gross * 8 / 100) }] : otherPays(book);
+  const all = { gross: 0, cost: 0, income: 0, tax: 0, guess: net > 0, must: false };
+  for (const row of rows) {
+    const cost = otherCost(row);
+    all.gross += row.gross; all.cost += cost; all.income += row.gross - cost; all.tax += row.tax;
+    // 세금을 떼지 않은 돈은 떼는 것으로 끝낼 수 없다.
+    if (!row.tax) all.must = true;
+  }
+  all.must ||= all.income > OTHER_LIMIT;
+  return all;
+}
+/** 한 해에 드는 소득세. 합치지 않은 기타소득은 이미 뗀 세금으로 끝난다. */
+export const yearTax = (r: PersonalReturn) => r.finalTax + (r.other.joined ? 0 : r.other.tax);
 
 /** 영수증이 없을 때만 쓰는, 통장에 들어온 3.3% 수입 */
 function freelanceNet({ answers }: PersonalBook, documented: boolean): number {
@@ -868,21 +906,33 @@ export function coupleGain(book: PersonalBook, spouseGross: number): number {
   };
   put("publicPension", Math.min(spouseGross, 76_440_000) * 0.0475);
   put("healthInsurance", spouseGross * 0.0497);
-  const before = mine.finalTax + calculatePersonal(spouse).finalTax;
+  const before = yearTax(mine) + calculatePersonal(spouse).finalTax;
   const { olderChildren, youngerChildren, newborn } = book.answers;
   Object.assign(spouse.answers, { olderChildren, youngerChildren, newborn });
   for (const category of CHILD_COSTS) put(category, mine.sums[category] ?? 0);
-  return before - calculatePersonal(without).finalTax - calculatePersonal(spouse).finalTax;
+  return before - yearTax(calculatePersonal(without)) - calculatePersonal(spouse).finalTax;
 }
 
 export function calculatePersonal(book: PersonalBook): PersonalReturn {
-  const special = compute(book, true);
-  // 특별공제를 하나도 안 받고 표준세액공제(13만원)를 받는 편이 나으면 자동으로 고른다.
-  const standard = compute(book, false);
-  return special.finalTax <= standard.finalTax ? special : standard;
+  const best = (joined: boolean) => {
+    const special = compute(book, true, joined);
+    // 특별공제를 하나도 안 받고 표준세액공제(13만원)를 받는 편이 나으면 자동으로 고른다.
+    const standard = compute(book, false, joined);
+    return special.finalTax <= standard.finalTax ? special : standard;
+  };
+  const other = otherIncome(book), { otherJoin } = book.answers;
+  if (!other.income) return best(false);
+  const joined = best(true);
+  if (other.must || otherJoin) return joined;
+  const apart = best(false);
+  if (!apart.ready) return joined;
+  const better = yearTax(joined) < yearTax(apart);
+  if (better && otherJoin !== false && apart.filing === "income_tax") return joined;
+  if (!better) apart.reviewReasons.push("강연료·원고료는 이미 뗀 세금으로 끝내는 편이 나아서 합치지 않았어요. 소득이 300만원을 넘지 않으면 그대로 두어도 돼요.");
+  return apart;
 }
 
-function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
+function compute(book: PersonalBook, itemized: boolean, joined: boolean): PersonalReturn {
   const { answers, year } = book;
   const reviewReasons = new Set<string>();
   if (year === 2027) reviewReasons.add("2027년 귀속은 2026년 12월 22일에 공포된 법으로 계산했어요. 청년 나이와 지역 우대처럼 시행령이 정하는 기준은 아직 넣지 않았어요.");
@@ -914,16 +964,18 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const cut = freelanceTaxRate(year, answers.freelanceCode), cutName = freelanceTaxName(year, answers.freelanceCode);
   const freelance = net ? Math.round(net * 1000 / (1000 - cut * 11)) : free.reduce((acc, pay) => acc + pay.gross, 0);
   if (net) reviewReasons.add(`${cutName} 수입을 통장에 받은 돈으로 어림했어요. 신고하려면 사업소득 원천징수영수증을 올려 주세요.`);
-  const combined = freelance > 0 || multiple;
+  const other = otherIncome(book);
+  if (joined && other.guess) reviewReasons.add("강연료·원고료는 통장에 받은 돈으로 어림했어요. 신고하려면 기타소득 원천징수영수증을 올려 주세요.");
+  const combined = freelance > 0 || multiple || joined;
   const paidAtWork = yearly.length
     ? yearly.reduce((sum, pay) => sum + (combined ? pay.settledTax ?? pay.tax : pay.tax), 0)
     : answers.withheld ?? add("tax");
-  const withheld = paidAtWork + (net ? Math.floor(freelance * cut / 100) : free.reduce((acc, pay) => acc + pay.tax, 0));
+  const withheld = paidAtWork + (net ? Math.floor(freelance * cut / 100) : free.reduce((acc, pay) => acc + pay.tax, 0)) + (joined ? other.tax : 0);
 
   const wageIncome = gross - wageDeduction(gross);
   // 지난해 영수증이 있으면 묻지 않고도 안다. 적게 올렸을 수 있어 많은 쪽만 믿는다.
   const lastFree = book.pays.reduce((sum, pay) => pay.kind === "freelance" && !pay.check && !pay.dateMissing && pay.date.startsWith(`${year - 1}-`) ? sum + pay.gross : sum, 0);
-  const simpleOk = (multiple && !freelance) || ((answers.bigFreelance ?? lastFree >= 36_000_000) !== true && freelance < 75_000_000);
+  const simpleOk = ((multiple || joined) && !freelance) || ((answers.bigFreelance ?? lastFree >= 36_000_000) !== true && freelance < 75_000_000);
   if (freelance > 0) {
     if (!simpleOk) reviewReasons.add(`${freelance >= 75_000_000 ? `${year}년 수입이 7,500만원 이상이라` : `${year - 1}년 수입이 3,600만원 이상이라`} 단순경비율 대신 기준경비율로 셈했어요. 일하는 데 쓴 돈이 더 많으면 장부로 신고하는 편이 나아요.`);
     else {
@@ -933,7 +985,7 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   if (combined && gross > 0 && (!yearly.length ? answers.withheld == null : yearly.some((pay) => pay.settledTax == null))) reviewReasons.add("회사에서 이미 낸 소득세는 원천징수영수증의 '결정세액'으로 셈해야 정확해요. 영수증을 올리거나 금액을 적어 주세요.");
   const freelanceExpense = simpleOk ? simpleExpense(freelance, answers.freelanceCode) : standardExpense(freelance, answers.freelanceCode, lastFree >= 75_000_000);
   const freelanceIncome = freelance - freelanceExpense;
-  const income = wageIncome + freelanceIncome;
+  const income = wageIncome + freelanceIncome + (joined ? other.income : 0);
   // 3.3% 수입도 있다고 했으면 금액을 적기 전에도 5월 신고다. 0원이라고 답하면 연말정산으로 끝난다.
   const filing = combined || (answers.job === "both" && answers.freelanceNet == null) || (!gross && (answers.job === "freelancer" || answers.job === "both")) ? "income_tax" : "year_end";
 
@@ -990,7 +1042,7 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   // 신고서 제40호(4) 작성방법: 개인연금저축은 납입액의 40%와 72만원 중 적은 금액.
   const personalPension = Math.min(720_000, Math.floor(of("personalPension") * 40 / 100));
   // 조특법 제91조의20: 납입 600만원까지 40%. 근로소득만 있으면 총급여 8천만원, 아니면 종합소득 6,700만원을 넘는 해는 못 받는다.
-  const fundOk = freelance > 0 ? income <= 67_000_000 : gross <= 80_000_000;
+  const fundOk = freelance > 0 || joined ? income <= 67_000_000 : gross <= 80_000_000;
   const youthFund = fundOk ? Math.floor(Math.min(of("youthFund"), 6_000_000) * 40 / 100) : 0;
   if (of("youthFund")) reviewReasons.add(fundOk ? "청년형 장기펀드는 2025년까지 가입해 유지 중인 계좌만 돼요."
     : "올해 소득이 청년형 장기펀드 공제 기준을 넘어 빼지 않았어요.");
@@ -1040,7 +1092,7 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   const child = take(childCredit(older, year));
   const birth = take(birthCredit(answers.newborn ?? 0, year));
   const onlyWage = freelance === 0;
-  const pensionRate = (onlyWage ? gross <= 55_000_000 : income <= 45_000_000) ? 0.15 : 0.12;
+  const pensionRate = (onlyWage && !joined ? gross <= 55_000_000 : income <= 45_000_000) ? 0.15 : 0.12;
   const wants = itemized && hasWage;
   // 제61조①·시행령 제119조의3①: 아래 네 항목만 공유하는 한도. 제59조 근로소득세액공제는 별도다.
   let specialLeft = wageTax;
@@ -1146,11 +1198,11 @@ function compute(book: PersonalBook, itemized: boolean): PersonalReturn {
   if (pensionLeft) reviewReasons.add(pensionLeft);
   return {
     year, wageTax, reviewReasons: [...reviewReasons], filing, gross, payMonths: yearly.length || answers.gross !== null || months === 0 ? 12 : months,
-    wageIncome, freelance, freelanceExpense, freelanceIncome, simpleOk, income, pensionPaid, people, sums, card,
+    wageIncome, freelance, freelanceExpense, freelanceIncome, simpleOk, other: { ...other, joined }, income, pensionPaid, people, sums, card,
     deductions: { basic, extra, pension, health, loan, housing, card: hasWage ? card.deduction : 0, yellowUmbrella: yellow, personalPension, youthFund, employeeStock, growthFund, over: capped - others, total },
     extras, loans: { lease, mortgage },
     base, rate, minus, tax, reduction, credits, bases, pensionRate, rentRate, finalTax, withheld,
-    refund: withheld - finalTax, ready: gross > 0 || freelance > 0,
+    refund: withheld - finalTax, ready: gross > 0 || freelance > 0 || joined,
     paidUnknown: gross > 0 && !wages.length && answers.withheld == null, freelanceGuess: net > 0,
   };
 }
@@ -1189,7 +1241,7 @@ export function personalQuestions(book: PersonalBook, result = calculatePersonal
   const { answers, year } = book;
   const pays = yearPays(book);
   const list: PersonalQuestion[] = [];
-  const hasWage = pays.some((pay) => pay.kind !== "freelance") || answers.gross !== null;
+  const hasWage = pays.some(isWage) || answers.gross !== null;
   const documented = pays.some((pay) => pay.kind === "freelance");
   const hasFree = documented || result.freelanceGuess;
   const ask = (condition: boolean, question: PersonalQuestion) => {
@@ -1197,11 +1249,12 @@ export function personalQuestions(book: PersonalBook, result = calculatePersonal
   };
   ask(!hasWage && !hasFree, {
     key: "job", type: "choice", title: "어떻게 돈을 버세요?", detail: "맞는 신고 방법을 알아서 골라 드려요.",
-    options: [{ label: "회사에 다녀요", value: "employee" }, { label: `${freelanceTaxName(year)} 떼고 받아요`, value: "freelancer" }, { label: "둘 다요", value: "both" }],
+    options: [{ label: "회사에 다녀요", value: "employee" }, { label: `${freelanceTaxName(year)} 떼고 받아요`, value: "freelancer" }, { label: "둘 다요", value: "both" },
+      ...(result.other.gross ? [{ label: "강연료·원고료만 받았어요", value: "other" }] : [])],
   });
   const wage = answers.job === "employee" || answers.job === "both" || hasWage;
   ask(wage && !hasWage, { key: "gross", type: "money", title: `${year}년 세전 연봉은 얼마예요?`, detail: "급여명세서나 원천징수영수증을 올리면 자동으로 채워져요." });
-  ask(result.gross > 0 && !pays.some((pay) => pay.kind !== "freelance"), { key: "withheld", type: "money", title: `${year}년 월급에서 뗀 소득세는요?`, detail: "급여명세서 '소득세'를 1년치 더한 금액이에요. 적으면 돌려받거나 더 낼 돈이 나와요." });
+  ask(result.gross > 0 && !pays.some(isWage), { key: "withheld", type: "money", title: `${year}년 월급에서 뗀 소득세는요?`, detail: "급여명세서 '소득세'를 1년치 더한 금액이에요. 적으면 돌려받거나 더 낼 돈이 나와요." });
   ask(!documented && (answers.job === "both" || (answers.job === "freelancer" && !hasWage)), { key: "freelanceNet", type: "money", title: `${year}년에 ${freelanceTaxName(year, answers.freelanceCode)} 떼고 받은 돈은요?`, detail: "통장에 들어온 금액을 모두 더해 주세요. 떼기 전 금액과 뗀 세금은 알아서 셈해요." });
   // 영수증에 업종이 둘 이상이면 수입이 큰 일부터 보인다. 94로 시작하는 일은 한 건으로 합쳐 신고한다.
   const jobs = FREELANCE_CODES.map((item) => ({ ...item, gross: pays.reduce((sum, pay) => sum + (pay.kind === "freelance" && pay.industry === item.code ? pay.gross : 0), 0) }))
@@ -1270,12 +1323,21 @@ export function personalSavings(book: PersonalBook, today: string): Saving[] {
   const gain = (change: (copy: PersonalBook) => void): number => {
     const copy = structuredClone(book);
     change(copy);
-    return result.finalTax - calculatePersonal(copy).finalTax;
+    return yearTax(result) - yearTax(calculatePersonal(copy));
   };
   const addItem = (category: DeductCategory, amount: number, pay: PayMethod | null = null) => (copy: PersonalBook) => {
     copy.items.push({ id: "what-if", docIds: [], category, pay, date: yearEnd, name: "", amount, source: "manual", reason: "" });
   };
   const law = (...items: Basis[]) => items;
+
+  if (result.other.gross && !result.other.joined && answers.otherJoin !== false && today <= incomeDue(year)) {
+    push({
+      id: "other-income", title: "강연료·원고료도 합쳐 신고하기", why: `미리 뗀 소득세 ${won(result.other.tax)}이 내 세율로 낼 세금보다 많아요. 5월에 합쳐 신고하면 차액을 돌려받아요.`,
+      amount: gain((copy) => { copy.answers.otherJoin = true; }), state: "todo", action: { type: "answer", key: "otherJoin" },
+      steps: ["회사 연말정산은 그대로 하고, 5월에 홈택스에서 월급과 함께 신고해요.", "돈을 준 곳의 기타소득 원천징수영수증이 필요해요."],
+      basis: law(basis(INCOME, "제14조"), basis(INCOME, "제70조")), deadline: incomeDue(year),
+    });
+  }
 
   if (result.gross > 0 && answers.smallCompany === null) {
     push({

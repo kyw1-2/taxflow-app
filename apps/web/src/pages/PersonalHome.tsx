@@ -66,7 +66,7 @@ export function PersonalHome() {
   const settled = settledRefund(book, result, today), left = settled?.amount ?? null;
   const back = result.refund >= 0;
   const multipleJobs = yearPays(book).filter(p => p.kind === "yearly").length > 1;
-  const mixed = result.freelance > 0 && result.gross > 0;
+  const mixed = (result.freelance > 0 || result.other.joined) && result.gross > 0;
   const pending = [...book.pays, ...book.items].some(row => row.check && (row.dateMissing || row.date.startsWith(`${book.year}-`)));
   // 공제 자료가 하나도 없는 '더 낼 세금'은 정해진 돈처럼 보이지 않게 한다.
   const bare = result.gross > 0 && !back && !settled && !result.paidUnknown && !book.items.some(row => row.date.startsWith(`${book.year}-`))
@@ -74,7 +74,7 @@ export function PersonalHome() {
   // 바로 아래에서 묻고 있는 내용을 금액 옆에서 또 알리지 않는다.
   const asking = questions.some(q => q.key === "freelanceCode" || q.key === "bigFreelance");
   // 2025년 단순경비율 신고만 파일로 넘길 수 있다. 답할 것이 남았으면 질문이 먼저다.
-  const file = may && !box.shared && !result.freelanceGuess && result.simpleOk && result.year === 2025;
+  const file = may && !box.shared && !result.freelanceGuess && !(result.other.joined && result.other.guess) && result.simpleOk && result.year === 2025;
   // 종합소득세는 5월에 열린다. 신고했다고 적으면 남은 날과 늦은 신고 안내를 거둔다.
   const was = book.filed?.[book.year], filed = was !== undefined, news = filedNote(was, -result.refund, settled?.due ?? incomeDue(book.year), today), late = filed ? null : latePersonal(result, today);
   const canMark = !!news || result.ready && !filed && today >= `${book.year + 1}-05-01` && (settled ? settled.stage !== "wait" : may && (today <= incomeDue(book.year) || !!late));
@@ -122,6 +122,7 @@ export function PersonalHome() {
               <dl className="facts">
                 <div><dt>총급여</dt><dd>{won(result.gross)}</dd></div>
                 {result.freelance > 0 && <div><dt>프리랜서 수입</dt><dd>{won(result.freelance)}</dd></div>}
+                {result.other.joined && <div><dt>강연료·원고료</dt><dd>{won(result.other.gross)}</dd></div>}
                 <div><dt>근로소득공제·경비 차감 후 소득</dt><dd>{won(result.income)}</dd></div>
                 <div><dt>소득공제</dt><dd>{won(result.deductions.total)}</dd></div>
                 <div><dt>세율을 적용할 소득 <small>과세표준</small></dt><dd>{won(result.base)}</dd></div>

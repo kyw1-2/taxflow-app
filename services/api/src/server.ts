@@ -114,7 +114,7 @@ const personalSchema = z.object({
   year: z.number().int().min(2020).max(2035),
   person: z.object({ birth: text, name: text, company: text, companyNo: text, mobile: text, address: text }).partial(),
   answers: z.object({
-    selfFiling: z.boolean(), job: z.enum(["employee", "freelancer", "both"]).nullable(), gross: money.nullable(), withheld: money.nullable(), freelanceNet: money.nullable(), spouse: z.boolean().nullable(),
+    selfFiling: z.boolean(), job: z.enum(["employee", "freelancer", "both", "other"]).nullable(), gross: money.nullable(), withheld: money.nullable(), freelanceNet: money.nullable(), otherNet: money.nullable(), otherJoin: z.boolean().nullable(), spouse: z.boolean().nullable(),
     olderChildren: count.nullable(), youngerChildren: count.nullable(), newborn: count.nullable(), parents: count.nullable(), seniors: count.nullable(),
     disabled: count.nullable(), married: z.boolean().nullable(), noHouse: z.boolean().nullable(), smallCompany: z.enum(["youth", "other", "no"]).nullable(),
     freelanceCode: z.string().regex(/^\d{6}$/).nullable(), bigFreelance: z.boolean().nullable(),
@@ -126,7 +126,7 @@ const category = z.enum(DEDUCT_CATEGORIES as [DeductCategory, ...DeductCategory[
 const itemSchema = z.object({
   confirm: z.boolean(), category, pay: z.enum(["card", "debit", "cash"]).nullable(), date, name: text, amount: money, keep: z.boolean(),
 }).partial();
-const paySchema = z.object({ confirm: z.boolean(), gross: money, tax: money, settledTax: money, pension: money, health: money, employment: money, date, payer: text, payerNo: z.string().max(20).regex(/^[\d\s-]*$/) }).partial();
+const paySchema = z.object({ confirm: z.boolean(), gross: money, cost: money, tax: money, settledTax: money, pension: money, health: money, employment: money, date, payer: text, payerNo: z.string().max(20).regex(/^[\d\s-]*$/) }).partial();
 
 /** 화면에 그대로 보여줄 오류 */
 class UserError extends Error {
@@ -610,7 +610,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       const { confirm, ...values } = parse(paySchema, request.body);
       if (confirm && pay.check && (!values.date || !values.gross || values.tax === undefined)) throw new UserError("귀속일과 급여·소득세를 원본에서 확인해 주세요.");
       const next = { ...pay, ...clean(values) };
-      if (!next.gross || next.tax + next.health + next.pension + next.employment > next.gross || (next.settledTax ?? 0) > next.gross) {
+      if (!next.gross || next.tax + next.health + next.pension + next.employment > next.gross || (next.settledTax ?? 0) > next.gross || (next.cost ?? 0) > next.gross) {
         throw new UserError("급여와 세금·보험료 합계를 확인해 주세요.");
       }
       markPayEdits(pay, clean(values));

@@ -97,6 +97,7 @@ function ActionArea({ saving, box }: { saving: Saving; box: Box }) {
   if (action.key === "parents") {
     return <CountButtons label="60세 이상 부모님" value={box.personal.answers.parents} onPick={(parents) => void act("PATCH", "/api/personal", { answers: { parents } }, "계산에 넣었어요")} />;
   }
+  if (action.key === "otherJoin") return <button type="button" className="button" onClick={() => void act("PATCH", "/api/personal", { answers: { otherJoin: true } }, "5월 신고에 합쳤어요")}>합쳐 신고하기</button>;
   if (action.key === "spouseGross") return (
     <div className="action-form">
       <span>배우자의 {box.personal.year}년 세전 연봉</span>

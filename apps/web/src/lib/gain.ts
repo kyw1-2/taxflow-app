@@ -1,5 +1,8 @@
-import { calculatePersonal, calculateVat } from "@taxflow/tax-core";
+import { calculatePersonal, calculateVat, type PersonalReturn, yearTax } from "@taxflow/tax-core";
 import type { Box } from "./box";
+
+/** 번 돈이 그대로인지 */
+const samePay = (a: PersonalReturn, b: PersonalReturn) => a.gross === b.gross && a.freelance === b.freelance && a.other.gross === b.other.gross;
 
 /** 좋아진 만큼. 예시 자료를 보던 중이면 비교할 값이 없다. */
 export function gainOf(before: Box, after: Box): number {
@@ -7,7 +10,7 @@ export function gainOf(before: Box, after: Box): number {
     if (before.personal.demo || before.personal.year !== after.personal.year) return 0;
     // 소득이나 이미 낸 세금을 새로 안 것은 절세가 아니다. 같은 소득에서 줄어든 세금만 센다.
     const [old, now] = [calculatePersonal(before.personal), calculatePersonal(after.personal)];
-    return old.ready && old.gross === now.gross && old.freelance === now.freelance ? old.finalTax - now.finalTax : 0;
+    return old.ready && samePay(old, now) ? yearTax(old) - yearTax(now) : 0;
   }
   if (before.business.profile.taxpayer !== "general" || after.business.profile.taxpayer !== "general") return 0;
   const { period } = after.business;
@@ -18,7 +21,7 @@ export function gainOf(before: Box, after: Box): number {
 export function addGain(total: number, before: Box, after: Box): number {
   if (after.mode === "personal") {
     const [old, now] = [calculatePersonal(before.personal), calculatePersonal(after.personal)];
-    if (before.personal.year !== after.personal.year || old.gross !== now.gross || old.freelance !== now.freelance) return 0;
+    if (before.personal.year !== after.personal.year || !samePay(old, now)) return 0;
   }
   return total + gainOf(before, after);
 }

@@ -604,6 +604,7 @@ export function ingestExtraction(book: Book, found: Extraction, docId: string, t
     case "unknown": return failed(found, found.check === FOREIGN_RECEIPT ? FOREIGN_RECEIPT : "세금 자료로 보이지 않아요. 글자가 또렷한 사진으로 다시 올려 주세요.");
     case "year_end_bundle": return ingestBundle(book, found);
     case "wage_statement": return ingestWage(book, found);
+    case "other_statement": return failed(found, "강연료·원고료는 사업 장부에 넣지 않았어요. 소득금액이 300만원을 넘으면 5월 종합소득세에 직접 더해 신고해 주세요.");
     default:
   }
 

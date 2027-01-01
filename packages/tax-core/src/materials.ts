@@ -17,7 +17,7 @@ export interface Material {
 }
 
 import { appliedOf, isFiled, periodRange, vatKey, vatPeriod } from "./model";
-import { yearPays } from "./personal";
+import { isWage, yearPays } from "./personal";
 import { profileReady } from "./ledger";
 
 export const materialPeriod = (b: Book | PersonalBook) =>
@@ -154,14 +154,14 @@ export function personalMaterials(book: PersonalBook, today: string): Material[]
   const pays = yearPays(book);
   const pending = book.pays.filter(p=>p.check && p.date.startsWith(String(book.year)));
   const {job,gross,withheld} = book.answers;
-  const wage = pays.some(p=>p.kind !== "freelance") || !!gross ||
+  const wage = pays.some(isWage) || !!gross ||
     (gross !== 0 && (job==="employee" || job==="both"));
   const list: Material[] = [];
   if (wage) {
     const annual = pays.some(p=>p.kind==="yearly");
     const known = gross != null || pays.some(p=>p.kind==="payslip");
     const ready = annual || (gross != null && withheld != null) || (known && book.year===year);
-    if (ready || !pending.some(p=>p.kind!=="freelance")) {
+    if (ready || !pending.some(isWage)) {
       list.push(item("wages",ready && !annual ? "급여 자료" : annual || book.year<year ? "근로소득 원천징수영수증" : "급여명세서",
         "회사에서 받은 급여와 미리 낸 세금을 확인해요.","회사에서 받은 급여 자료를 올리세요.",
         ready ? "done" : known ? "maybe" : "missing"));
@@ -171,6 +171,11 @@ export function personalMaterials(book: PersonalBook, today: string): Material[]
   if (free || ((job === "freelancer" || job === "both") && !pending.some(p=>p.kind==="freelance"))) {
     list.push(item("freelance","3.3% 사업소득 원천징수영수증","일한 곳별로 수입과 미리 낸 세금이 필요해요.",
       "지급처에서 받은 사업소득 원천징수영수증을 올리세요.",free ? "done" : "missing"));
+  }
+  const other = pays.some(p=>p.kind==="other");
+  if (other || (book.answers.otherNet && !pending.some(p=>p.kind==="other"))) {
+    list.push(item("other","강연료·원고료 기타소득 원천징수영수증","합쳐 신고할 때 번 돈과 미리 뗀 세금이 필요해요.",
+      "돈을 준 곳에서 받은 기타소득 원천징수영수증을 올리세요.",other ? "done" : "missing"));
   }
   if (wage && book.year < year) {
     const hint = bundleHint(book.year,today);

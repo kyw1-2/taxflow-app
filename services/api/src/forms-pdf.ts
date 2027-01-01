@@ -25,6 +25,8 @@ import {
   vatPeriod,
   splitWageDeduction,
   POSTNATAL_CAP,
+  otherCost,
+  otherPays,
 } from "@taxflow/tax-core";
 import { REPO_ROOT, type Workspace, todayKst } from "./store";
 
@@ -805,14 +807,15 @@ async function deduction(book: PersonalBook, { add }: Draft): Promise<void> {
   }
 }
 
-type Payer = Pick<Pay, "payer" | "payerNo" | "gross" | "tax">;
+type Payer = Pick<Pay, "payer" | "payerNo" | "gross" | "cost" | "tax">;
 function byPayer(pays: Pay[], settled = false) {
   const groups = new Map<string, Payer>();
   for (const p of pays) {
     const no = p.payerNo?.replace(/\D/g, "");
     const key = no ? "n"+no : p.payer.trim() ? "p"+p.payer.trim() : "i"+p.id;
-    const row = groups.get(key) ?? { payer:p.payer, payerNo:p.payerNo, gross:0, tax:0 };
+    const row = groups.get(key) ?? { payer:p.payer, payerNo:p.payerNo, gross:0, cost:0, tax:0 };
     row.gross += p.gross;
+    if (p.kind === "other") row.cost = (row.cost ?? 0) + otherCost(p);
     row.tax += settled ? p.settledTax ?? p.tax : p.tax;
     groups.set(key,row);
   }
@@ -845,7 +848,7 @@ async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
   if (r.freelance) {
     one.ring(208, 191);
     one.ring(474, 191);
-  } else if (r.gross) {
+  } else if (r.gross || r.other.joined) {
     one.ring(208, 210); // ⑧ 40 비사업자
     one.ring(489, 210); // ⑨ 3 비사업자
   }
@@ -920,10 +923,13 @@ async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
   const jobs = byPayer(pays.filter(p=>p.kind==="freelance"));
   const three = await add(2);
   const cell = (y: number, value: number) => three.money(918, y, value);
+  // 제40호(4) 작성방법 15.가: 51은 국내 원천징수 근로소득, 60은 강연료·원고료 같은 기타소득. 순번은 종류마다 1부터다.
+  const paid: { code: string; no: number; name: string; id: string; gross: number; cost: number; tax: number }[] = [];
+  const extra = r.other.joined ? r.other : null;
   if (r.gross > 0) {
     const annual = pays.filter(p=>p.kind==="yearly");
     const wages = byPayer(annual.length ? annual : pays.filter(p=>p.kind==="payslip"), !!annual.length);
-    const tax = r.withheld - jobs.reduce((sum,p)=>sum+p.tax,0);
+    const tax = r.withheld - jobs.reduce((sum,p)=>sum+p.tax,0) - (extra?.tax ?? 0);
     // 직접 입력한 연간 합계는 지급처별 실제 금액을 알 수 없다.
     if (!wages.length || (!annual.length && wages.length>1 && (answers.gross != null || answers.withheld != null))) {
       wages.splice(0,wages.length,{ payer:wages.length ? "직접 입력 합계" : person.company,
@@ -932,22 +938,28 @@ async function incomeSimple(book: PersonalBook, { add }: Draft): Promise<void> {
     const gross = shares(r.gross,wages.map(p=>p.gross));
     const taxes = shares(tax,wages.map(p=>p.tax));
     const costs = splitWageDeduction(gross);
-    let sheet = three;
-    for (const [i,p] of wages.entries()) {
-      if (i && !(i%6)) {
-        sheet = await add(2);
-        sheet.text(92, 42, "별지  근로소득명세 (계속)");
-      }
-      const y = 193 + (i%6)*20;
-      sheet.text(119,y,"51",{align:"center"}); // 제40호(4) 작성방법 15.가.1) 국내 원천징수 근로소득
-      sheet.text(176,y,i+1,{align:"center",width:48});
-      sheet.text(244,y,p.payer || (wages.length===1 ? person.company : ""),{align:"center",width:78});
-      sheet.text(345,y,p.payerNo || (wages.length===1 && (!p.payer || p.payer===person.company) ? person.companyNo : ""),{align:"center",width:115});
-      sheet.money(530,y,gross[i],{width:121});
-      sheet.money(657,y,costs[i],{width:121});
-      sheet.money(737,y,gross[i]! - costs[i]!,{width:74,zero:true});
-      sheet.money(825,y,taxes[i],{width:82});
+    for (const [i,p] of wages.entries()) paid.push({ code:"51", no:i+1, name:p.payer || (wages.length===1 ? person.company : ""),
+      id:p.payerNo || (wages.length===1 && (!p.payer || p.payer===person.company) ? person.companyNo : ""), gross:gross[i]!, cost:costs[i]!, tax:taxes[i]! });
+  }
+  if (extra?.guess) paid.push({ code:"60", no:1, name:"직접 입력 합계", id:"", gross:extra.gross, cost:extra.cost, tax:extra.tax });
+  else if (extra) for (const [i,p] of byPayer(otherPays(book)).entries()) paid.push({ code:"60", no:i+1, name:p.payer, id:p.payerNo ?? "", gross:p.gross, cost:p.cost ?? 0, tax:p.tax });
+  let sheet = three;
+  for (const [i,p] of paid.entries()) {
+    if (i && !(i%6)) {
+      sheet = await add(2);
+      sheet.text(92, 42, extra ? "별지  근로소득·기타소득명세 (계속)" : "별지  근로소득명세 (계속)");
     }
+    const y = 193 + (i%6)*20;
+    sheet.text(119,y,p.code,{align:"center"});
+    sheet.text(176,y,p.no,{align:"center",width:48});
+    sheet.text(244,y,p.name,{align:"center",width:78});
+    sheet.text(345,y,p.id,{align:"center",width:115});
+    sheet.money(530,y,p.gross,{width:121});
+    sheet.money(657,y,p.cost,{width:121});
+    sheet.money(737,y,p.gross-p.cost,{width:74,zero:true});
+    sheet.money(825,y,p.tax,{width:82});
+  }
+  if (r.gross > 0) {
     cell(338, deductions.health);
     cell(361, deductions.loan);
     cell(383, deductions.housing);

@@ -543,11 +543,11 @@ export function personalForms(book: PersonalBook, today?: string): FormView[] {
       ],
     }];
   }
-  const wageOnly = result.gross > 0 && !result.freelance;
+  const wageOnly = !result.freelance && (result.gross > 0 || result.other.joined), other = result.other.joined ? result.other : null;
   return [{
     id: "income-simple",
-    estimateOnly: !result.simpleOk || result.freelanceGuess,
-    title: !result.simpleOk || result.freelanceGuess ? "종합소득세 예상 계산" : wageOnly ? "종합소득세 신고서(근로소득 합산)" : "종합소득세 신고서(단순경비율)",
+    estimateOnly: !result.simpleOk || result.freelanceGuess || !!other?.guess,
+    title: !result.simpleOk || result.freelanceGuess || other?.guess ? "종합소득세 예상 계산" : wageOnly ? (other ? "종합소득세 신고서(기타소득 합산)" : "종합소득세 신고서(근로소득 합산)") : "종합소득세 신고서(단순경비율)",
     official: "소득세법 시행규칙 별지 제40호서식(4)",
     where: wageOnly ? "홈택스 → 세금신고 → 종합소득세" : result.simpleOk ? "홈택스 → 세금신고 → 종합소득세 → 모두채움/단순경비율 신고" : "홈택스 → 세금신고 → 종합소득세 → 일반 신고(기준경비율 또는 간편장부)",
     due: incomeDue(year),
@@ -556,6 +556,7 @@ export function personalForms(book: PersonalBook, today?: string): FormView[] {
       { no: "76", label: "프리랜서 수입 합계", amount: result.freelance },
       { no: "78", label: result.simpleOk ? "자동으로 인정되는 비용 합계" : "비용(기준경비율)", amount: result.freelanceExpense },
       { no: "88", label: "월급에서 계산한 소득", amount: result.wageIncome },
+      { no: "88", label: "강연료·원고료에서 비용을 뺀 소득", amount: other?.income ?? 0 },
       { no: "13", label: "종합소득금액", amount: result.income, strong: true },
       { no: "14", label: "소득공제 합계", amount: deductions.total },
       { no: "31", label: "과세표준", amount: result.base },

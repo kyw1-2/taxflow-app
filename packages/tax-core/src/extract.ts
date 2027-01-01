@@ -47,6 +47,8 @@ export interface PayInfo {
   gross: number;
   tax: number;
   settledTax?: number;
+  /** 기타소득 원천징수영수증의 필요경비 */
+  cost?: number;
   /** 사업소득 원천징수영수증의 업종구분 여섯 자리 */
   industry?: string;
   /** 근로소득 원천징수영수증의 근무기간 마지막 날. 이직한 해에 지금 회사를 가린다. */
@@ -329,6 +331,7 @@ export function detectType(text: string): DocType {
   if (/소득(?:[·ㆍ・･.]?세액|\(세액\))공제증명서류|소득공제증명서류|연말정산간소화/.test(t)) return "year_end_bundle";
   if (/근로소득원천징수영수증/.test(t)) return "wage_statement";
   if (/사업소득원천징수영수증|거주자의사업소득|사업소득지급명세서/.test(t)) return "freelance_statement";
+  if (/기타소득(?:원천징수영수증|지급명세서)|거주자의기타소득/.test(t)) return "other_statement";
   if (/진료비.{0,8}(영수증|계산서)|약제비.{0,8}(영수증|계산서)|요양기관/.test(t)) return "medical_receipt";
   if (/교육비납입증명|수업료납입|등록금납입|교육비납부/.test(t)) return "education_receipt";
   if (/사업자등록증/.test(t) && /개업|일반과세자|간이과세자|면세사업자/.test(t)) return "business_registration";
@@ -510,6 +513,23 @@ function extractPay(source: string[], type: DocType): PayInfo {
     // 940909처럼 생년월일과 모양이 같은 코드가 있다. 업종 칸 바로 뒤에 하나만 적힌 값만 믿는다.
     const codes = new Set([...text.matchAll(/업종\s*(?:구분|코드)[^\d\n]{0,12}(9\d{5})(?![\d,]|\s*[-–~*])/g)].map(m => m[1]!));
     return { ...base, ...(codes.size === 1 && { industry: [...codes][0] }), gross: total, tax, pension: 0, health: 0, employment: 0 };
+  }
+  if (type === "other_statement") {
+    // 한 줄에 지급총액, (비과세), 필요경비, 소득금액, 세율, 소득세가 이어진다. 세 금액과 20%가 맞는 줄만 믿고, 같은 줄이 또 나오면 사본이다.
+    const rows = [...new Set(lines)].flatMap(line => {
+      const n = amountsIn(line);
+      for (let i = 0; i + 2 < n.length; i += 1) for (let j = i + 1; j <= i + 2 && j + 1 < n.length; j += 1) {
+        const [gross, cost, income] = [n[i]!, n[j]!, n[j + 1]!];
+        if (gross < 1000 || income <= 0 || gross - cost !== income) continue;
+        const tax = n.slice(j + 2).find(value => Math.abs(value - income * 0.2) <= 10);
+        if (tax !== undefined) return [{ gross, cost, tax, total: /합계|총계|^계/.test(compact(line)) }];
+      }
+      return [];
+    });
+    const add = (list: typeof rows, key: "gross" | "cost" | "tax") => list.reduce((sum, row) => sum + row[key], 0);
+    const last = rows.at(-1), before = rows.slice(0, -1);
+    const used = last && before.length && (last.total || (before.length > 1 && last.gross === add(before, "gross"))) ? [last] : rows;
+    return { ...base, gross: add(used, "gross"), cost: add(used, "cost"), tax: add(used, "tax"), pension: 0, health: 0, employment: 0 };
   }
   if (type === "wage_statement") {
     const gross = lines.filter((line) => /총급여/.test(compact(line)))
@@ -817,10 +837,11 @@ export function extractDocument(pages: string[][]): Extraction {
       return { ...base, registration: extractRegistration(lines), check: undefined };
     case "wage_statement":
     case "freelance_statement":
+    case "other_statement":
     case "payroll": {
       const pay = extractPay(lines, type);
       const month = packed.match(/(20\d{2})년(0?[1-9]|1[012])월/);
-      const statementMonth = type === "freelance_statement" ? text.match(/(?:^|\n)\s*(20\d{2})\s+(0?[1-9]|1[012])\s+\d/) : null;
+      const statementMonth = type === "freelance_statement" || type === "other_statement" ? text.match(/(?:^|\n)\s*(20\d{2})\s+(0?[1-9]|1[012])\s+\d/) : null;
       const period = lines.find((line) => /근무기간|귀속기간|지급일|귀속일/.test(compact(line)));
       const day = period ? findDates(period)[0] : undefined;
       // 주(현) 근무지 칸이 맨 앞이고 그 뒤에 종(전) 근무지 기간이 이어진다.

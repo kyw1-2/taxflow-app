@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { CheckCircle2, Circle } from "lucide-react";
-import { isDeliveryApp, annualEvidence, bundleHint, businessMaterials, businessMaterialScope, lateSales, materialPeriod, personalMaterials, yearPays, type Material } from "@taxflow/tax-core";
+import { isDeliveryApp, annualEvidence, bundleHint, businessMaterials, businessMaterialScope, isWage, lateSales, materialPeriod, personalMaterials, yearPays, type Material } from "@taxflow/tax-core";
 import { type Box, useBox, useUndo } from "../lib/box";
 import { day } from "../lib/format";
 import { useUpload } from "../lib/upload";
@@ -19,7 +19,7 @@ function wanted({ mode, business, personal, today }: Box, todo: Material[]): { p
     const skipped = personal.materialSkips?.[materialPeriod(personal)]?.includes("bundle");
     const { job, gross } = personal.answers;
     const pays = yearPays(personal);
-    const onlyFreelance = !gross && (job === "freelancer" || (!job && pays.length > 0)) && pays.every(p => p.kind === "freelance");
+    const onlyFreelance = !gross && (job === "freelancer" || (!job && pays.length > 0)) && !pays.some(isWage);
     // 받은 자료는 표시하되, 급여 없이 3.3% 소득만 있으면 연말정산 자료를 요청하지 않는다.
     const show = !skipped && !todo.some(m => m.id === "bundle") && (done || (!items.length && !onlyFreelance));
     return { period: `${personal.year}년`, list: show ? [{ title: "연말정산 간소화 PDF", done, hint: bundleHint(personal.year, today) }] : [] };

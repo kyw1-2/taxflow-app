@@ -24,6 +24,8 @@ function personalTarget(note: string, annualPay: boolean): Target | undefined {
   if (/^혼인공제|^혼인신고/.test(note)) return ["/settings#married", "혼인신고 연도 확인"];
   if (/^하는 일이나/.test(note)) return ["/settings#freelanceCode", "업종·수입 확인"];
   if (/^[23]\.[23]% 수입을/.test(note)) return ["/settings#freelanceNet", "받은 돈 고치기"];
+  if (/^강연료·원고료는 통장에/.test(note)) return ["/settings#otherNet", "받은 돈 고치기"];
+  if (/^강연료·원고료는 이미/.test(note)) return ["/settings#otherJoin", "합칠지 고르기"];
   if (/^\d{4}년 수입이 3,600만원 이상/.test(note)) return ["/settings#bigFreelance", "직전 연도 수입 확인"];
   if (/^근로소득 전액/.test(note)) return ["/settings#smallCompany", "중소기업 감면 확인"];
   if (/^월세는/.test(note)) return ["/settings#noHouse", "무주택 여부 확인"];
