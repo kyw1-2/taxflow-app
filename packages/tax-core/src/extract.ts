@@ -147,22 +147,26 @@ const LABELS = {
 
 const NOISE = /^[\s\-=_*.·1lI|]+$/;
 
-function labelled(lines: string[], label: RegExp, avoid?: RegExp): number | null {
+function labelledField(lines: string[], label: RegExp, avoid?: RegExp) {
   for (let i = 0; i < lines.length; i += 1) {
     const packed = compact(lines[i]!);
     if (!label.test(packed) || (avoid && avoid.test(packed))) continue;
     // 라벨 뒤에 있는 숫자만 본다. 띄어쓰기가 끼어 있어도 찾도록 글자 단위로 맞춘다.
     const after = sliceAfter(lines[i]!, label);
     const here = amountsIn(after);
-    if (here.length > 0) return here[here.length - 1]!;
+    if (here.length > 0) return { value: here[here.length - 1]!, text: after };
     // 제목 줄 아래에 값이 따로 있는 영수증
     const next = lines[i + 1];
     if (next && !/[가-힣]{2,}/.test(next)) {
       const below = amountsIn(next);
-      if (below.length === 1) return below[0]!;
+      if (below.length === 1) return { value: below[0]!, text: after + " " + next };
     }
   }
   return null;
+}
+
+function labelled(lines: string[], label: RegExp, avoid?: RegExp): number | null {
+  return labelledField(lines, label, avoid)?.value ?? null;
 }
 
 function sliceAfter(line: string, label: RegExp): string {
@@ -179,6 +183,7 @@ function sliceAfter(line: string, label: RegExp): string {
   return end >= map.length ? "" : line.slice(map[end]);
 }
 
+const foreignMoney = /[$€£¥]\s?\d|\d\s?(?:USD|EUR|JPY|GBP|CNY)|(?:USD|EUR|JPY|GBP|CNY)\s?\d/i;
 export const FOREIGN_RECEIPT = "외화로 적힌 영수증이에요. 원화 금액이 나오는 카드 이용내역을 올려 주세요.";
 
 interface Money {
@@ -214,8 +219,10 @@ export function reconcileMoney(lines: string[]): Money {
   // 한 줄에 나란히 인쇄된 금액, 승인번호, 잔액을 별개의 칸으로 읽는다.
   lines = lines.flatMap((line) => line.split(/(?<=\d원?)\s*(?=(?:공급가|부\s*가|세액|면세|봉사료|합\s*계|총액|결제|승인|카드번호|잔액|포인트|거스름돈|VAT))/i));
   const ignoreTotal = /세액|공급가|과세|면세|할인|소계|중간합계|포인트|누적|받은금액|SUBTOTAL/i;
-  const total = labelled(lines, /총결제금액|결제금액|승인금액|받을금액|최종합계/, /할인|취소전/) ??
-    labelled(lines, LABELS.total, ignoreTotal);
+  const field = labelledField(lines, /총결제금액|결제금액|승인금액|받을금액|최종합계/, /할인|취소전/) ??
+    labelledField(lines, LABELS.total, ignoreTotal);
+  if (field && foreignMoney.test(field.text)) return { total: 0, supply: 0, vat: 0, check: FOREIGN_RECEIPT };
+  const total = field?.value ?? null;
   const supply = labelled(lines, LABELS.supply, LABELS.free);
   const vat = labelled(lines, LABELS.vat, /포함|합계금액/);
   const free = labelled(lines, LABELS.free) ?? 0;
@@ -808,7 +815,7 @@ export function extractDocument(pages: string[][]): Extraction {
   const taxYear = years.size === 1 ? [...years][0] : undefined;
   const money: Money =
     lines.length > 0 ? reconcileMoney(lines) : { supply: 0, vat: 0, total: 0, check: "글자를 찾지 못했어요. 더 밝고 또렷하게 찍어 주세요." };
-  if (!money.total && /(?:\$|€|£)\s?\d|\d\s?(?:USD|EUR|JPY)|(?:USD|EUR|JPY)\s?\d/i.test(text)) money.check = FOREIGN_RECEIPT;
+  if (!money.total && foreignMoney.test(text)) money.check = FOREIGN_RECEIPT;
   const personalCash = /소득공제/.test(packed) && !/지출증빙/.test(packed);
   const evidence: Evidence =
     type === "card_receipt"

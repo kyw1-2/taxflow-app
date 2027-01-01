@@ -26,3 +26,12 @@ it("계산서에서 두 금액 끝의 O가 같이 잘려 비율이 맞아도 보
   expect(invoice("100000 10000").total).toBe(110000);
   expect(invoice("100000 10000").check).toBeUndefined();
 });
+
+it("합계가 또렷해도 외화 금액은 원으로 넣지 않는다", () => {
+  for (const lines of [["합계 $20"],["TOTAL 20 USD"],["결제금액","EUR 20"],["합계 20 JPY"]]) {
+    const r = slip(...lines);
+    expect.soft(r.check, lines.join("/")).toContain("원화");
+    expect.soft(r.total).toBe(0);
+  }
+  expect(slip("현지 통화 USD 20","결제금액 28,000원").total).toBe(28000);
+});
