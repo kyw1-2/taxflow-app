@@ -469,11 +469,15 @@ function readTable(buffer: Buffer, ext: string, passwords: string[]): Extract<Re
     const offset = book.Workbook?.WBProps?.date1904 ? 1462 : 0;
     const sheets = book.SheetNames.map((name) => {
       const sheet = book.Sheets[name]!;
-      // 날짜만 표준 일련번호로 바꾼다. 승인번호 등의 앞자리 0은 표시 형식을 유지한다.
+      // 날짜는 표준 일련번호로, 표시할 때 축소·반올림하거나 부호를 숨긴 숫자는 원래 값으로 읽는다.
       const data = sheet["!data"] as XLSX.CellObject[][] | undefined;
       data?.forEach(row => row.forEach(cell => {
         if (cell?.t === "n" && typeof cell.z === "string" && XLSX.SSF.is_date(cell.z)) {
           cell.w = String(Math.floor(Number(cell.v)) + offset);
+        } else if (cell?.t === "n" && cell.w !== undefined && cell.w !== String(cell.v)) {
+          const display = cell.w.replace(/[,₩￦원\s]/g, "");
+          // 앞자리 0이 있는 승인번호 등 값이 같은 표시는 그대로 둔다.
+          if (/^[+-]?\d+(?:\.\d+)?$/.test(display) && Number(display) !== cell.v) cell.w = String(cell.v);
         }
       }));
       return XLSX.utils.sheet_to_json<Cell[]>(sheet, { header: 1, raw: false, defval: "" });

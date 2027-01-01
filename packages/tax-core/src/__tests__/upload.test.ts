@@ -296,3 +296,16 @@ it("CSV로 잘못 이름 붙인 엑셀을 내용으로 읽고 다른 ZIP은 엑�
   expect(other.results[0]).toMatchObject({status:"failed",message:expect.stringMatching(/엑셀|ZIP/)});
   expect(other.state.business.entries).toHaveLength(1);
 });
+
+it("엑셀 표시 자릿수와 숨긴 음수 부호가 원래 금액을 바꾸지 않는다", async () => {
+  const XLSX = await import("xlsx");
+  const wb = XLSX.utils.book_new();
+  const sh = XLSX.utils.aoa_to_sheet([["이용일","가맹점","이용금액","승인번호"],
+    ["2026-08-01","합성문구",{t:"n",v:11000,z:"#,##0,"},{t:"n",v:91,z:"000000"}],
+    ["2026-08-02","합성문구",{t:"n",v:-11000,z:"0;0"},{t:"n",v:91,z:"000000"}]]);
+  XLSX.utils.book_append_sheet(wb,sh,"카드이용내역");
+  await mode("business");
+  await app.inject({method:"POST",url:"/api/clear",payload:{mode:"business"}});
+  const {state} = (await formFile("shape.xlsx",XLSX.write(wb,{type:"buffer"}))).json();
+  expect(state.business.entries.map((e:{total:number,approvalNo:string})=>[e.total,e.approvalNo])).toEqual([[11000,"000091"],[-11000,"000091"]]);
+});
