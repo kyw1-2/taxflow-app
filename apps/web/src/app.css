@@ -547,6 +547,8 @@ mark { background: var(--accent-wash-2); color: inherit; font-weight: 600; borde
 
 /* 설정·찾기 */
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: 20px 16px; align-items: end; }
+/* 안내 글이 있는 칸 때문에 옆 칸이 내려가지 않게 위를 맞춘다. */
+.grid:has(> .field > small) { align-items: start; }
 .grid.tight { grid-template-columns: repeat(auto-fit, minmax(min(10.5rem, 100%), 1fr)); }
 .grid.pair { grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr)); }
 .grid.tight :is(.wide, .field:has(small)) { grid-column: 1 / -1; }
