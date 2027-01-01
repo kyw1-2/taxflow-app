@@ -540,8 +540,8 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   const opening = parseDate(book.profile.openDate);
   const opened = opening?.startsWith(String(year)) ? 13 - Number(opening.slice(5, 7)) : 12;
   const entertainOver = Math.max(0, (expenses.entertain ?? 0) - entertainCap(salesRevenue, opened));
-  // 추계신고에는 이월결손금(소득세법 제45조④), 창업감면(조특법 제128조①2), 성실사업자 공제가 없다. 특별세액감면(제7조)은 받는다.
-  const answers = simple ? { ...book.answers, carriedLoss: null, faithful: null, relief: book.answers.relief === "startup" ? null : book.answers.relief } : book.answers;
+  // 추계신고의 창업감면 배제(조특법 제128조①2)는 법률 제22152호 부칙 제33조①에 따라 2027년 개시 과세연도부터다.
+  const answers = simple ? { ...book.answers, carriedLoss: null, faithful: null, relief: year >= 2027 && book.answers.relief === "startup" ? null : book.answers.relief } : book.answers;
   // 정치자금·고향사랑기부금은 10만원까지 세액공제하고 나머지만 비용이다 (조특법 제58·76조).
   const gifted = { political: Math.max(0, Math.min(100_000, given.political)), hometown: Math.max(0, Math.min(100_000, given.hometown)) };
   const credited = gifted.political + gifted.hometown;

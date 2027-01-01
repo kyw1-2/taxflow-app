@@ -58,6 +58,15 @@ it("장부로만 받는 공제는 빠지고, 지난해 매출이 4,800만원 이
   expect(calculateIncome(book, 2026).relief).toBeNull();
 });
 
+it("추계 창업감면 배제는 신고일이 아닌 2027년 개시 과세연도부터다", () => {
+  const book = shop({ "2026-08": 60_000_000, "2027-08": 60_000_000 }, { openDate: "2026-01-01", address: "대전광역시" });
+  Object.assign(book.answers, { simpleRate: true, relief: "startup" });
+  expect(calculateIncome(book, 2026).relief).toMatchObject({ kind: "startup", rate: 1, amount: 280_800 });
+  book.period = { year: 2027, half: 2 };
+  Object.assign(book.entries[0]!, { supply: 30_000_000, vat: 3_000_000, total: 33_000_000 });
+  expect(calculateIncome(book, 2027)).toMatchObject({ simple: { code: "552101" }, relief: null });
+});
+
 it("업종코드가 없으면 코드를 고르게 하고, 자격을 잃으면 장부로 돌아간다", () => {
   const book = shop({ "2026-08": 60_000_000 }, { openDate: "2026-07-01", industryCode: "" });
   expect(buildSavings(book, "2027-01-02").find(item => item.id === "simple-rate")).toMatchObject({ amount: null, action: { key: "industryCode" } });
