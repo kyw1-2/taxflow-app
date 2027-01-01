@@ -77,12 +77,25 @@ it("중소기업 특별세액감면은 신청서와 한도 계산까지 넣고, 
   expect(ownerBlock(retail(b => { b.entries[0]!.supply = 60_000_000; b.answers.pensionSavings = 6_000_000; }), MAY)).toBeNull();
 });
 
+it("손실이 난 해는 음수로 적고 남은 손실을 이월결손금 명세서에 남긴다", () => {
+  const book = shop();
+  book.entries[0]!.supply = 30_000_000;
+  // 3,000만 - 3,520만 = 520만원 손실. 세금은 0원이고 중간예납 50만원을 돌려받는다.
+  const r = calculateIncome(book), file = ownerFile(book, settings, MAY), lines = linesOf(file.bytes), of = (head: string) => lines.filter(line => line.startsWith(head));
+  expect([r.income, r.loss, r.tax, file.payable]).toEqual([0, 5_200_000, 0, -500_000]);
+  expect([...amounts(of("53C110700")[0]!, 9, 1), Number(of("53C110700")[0]!.slice(35, 50))]).toEqual([0, 0]);
+  for (const head of ["52C110705", "92C110705"]) expect(of(head)[0]!.slice(11, 86)).toBe(`-00000005200000${"0".repeat(60)}`);
+  expect(of("52C110706").map(line => [line.length, line.slice(9, 15), amounts(line, 15, 6, 15)])).toEqual([[200, "402025", [5_200_000, 0, 0, 0, 0, 5_200_000]]]);
+  expect(amounts(of("52C110703")[0]!, 184, 3)).toEqual([30_000_000, 35_200_000, -5_200_000]);
+  expect(amounts(of("52C115300")[0]!, 167, 12).at(-1)).toBe(-5_200_000);
+  expect(of("52C110710")).toEqual([]);
+});
+
 it("명세가 더 필요한 신고와 맞지 않는 가족은 까닭을 말하고 멈춘다", () => {
   const why = (answers: Partial<Book["answers"]>, change: (book: Book) => void = () => {}) => { const book = shop(answers); change(book); return ownerBlock(book, MAY); };
   expect(why({ wageGross: 30_000_000, wageTax: 0 })).toContain("월급");
   expect(why({ otherIncome: 5_000_000, otherTax: 1_000_000 })).toContain("강연료");
   expect(why({ carriedLoss: 1_000_000 })).toContain("손실");
-  expect(why({}, book => { book.entries[0]!.supply = 1_000_000; })).toContain("손실");
   expect(why({ relief: "startup" }, book => { Object.assign(book.profile, { birth: "1995-03-01", bizItem: "한식" }); })).toContain("창업");
   expect(why({}, book => { book.profile.industryCode = "701201"; })).toContain("임대");
   expect(why({ dependents: null })).toContain("빈칸");

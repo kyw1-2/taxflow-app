@@ -35,7 +35,7 @@ export function ownerBlock(book: Book, today = todayKst(), r = calculateIncome(b
   if (letsProperty(book)) return `부동산 임대는 보증금 명세서를 함께 내야 해요. ${byHand}`;
   if (r.simple?.standard) return `기준경비율 신고는 재료·임차료·급여 명세서를 함께 내야 해요. ${byHand}`;
   if (r.wage.gross || r.other.joined) return `월급이나 강연료를 합친 신고는 준 곳마다 명세가 필요해요. ${byHand}`;
-  if (r.loss || r.carriedLoss) return `손실이 있으면 해마다 나눈 명세서를 함께 내야 해요. ${byHand}`;
+  if (book.answers.carriedLoss && !r.simple) return `지난 손실은 해마다 나눈 명세서를 함께 내야 해요. ${byHand}`;
   if (r.relief?.amount) {
     const { kind, rate, amount } = r.relief;
     if (kind === "startup") return `창업 세액감면은 감면세액계산서를 함께 내야 해요. ${byHand}`;
@@ -116,7 +116,8 @@ export function ownerFile(book: Book, settings: IncomeSettings, today = todayKst
   if (split) notes.push(`${split.toLocaleString("ko-KR")}원은 두 달 안에 나눠 내도록 적었어요.`);
   if (!simple) notes.push("재고는 연초와 연말이 같다고 보고 0원으로 적었어요. 팔고 남은 물건이 많다면 홈택스에서 고쳐 주세요.");
 
-  const { deductions: d, credits: c } = r, cut = r.relief?.amount ?? 0;
+  const { deductions: d, credits: c } = r, cut = r.relief?.amount ?? 0, profit = r.revenue - r.expenseTotal;
+  if (r.loss) notes.push(`올해 손실 ${r.loss.toLocaleString("ko-KR")}원을 이월결손금 명세서에 적었어요. 다음 해부터 15년 동안 소득에서 빠져요.`);
   if (cut) notes.push("세액감면 신청서에 직원이 없다고 적었어요. 올해나 지난해에 직원이 있었다면 홈택스에서 고쳐 주세요.");
   const start = (profile.openDate.startsWith(`${year}-`) ? profile.openDate : `${year}-01-01`).replaceAll("-", ""), end = `${year}1231`;
   const out: Buffer[] = [], add = (...lines: Buffer[]) => { out.push(...lines); };
@@ -133,9 +134,11 @@ export function ownerFile(book: Book, settings: IncomeSettings, today = todayKst
 
   const place = plain(profile.address, 60), trade = plain([profile.bizType, profile.bizItem].filter(Boolean).join(" "), 80);
   add(record("52C110703", 350, 66, text("40", 2), text("000001", 6), text(plain(profile.address, 70), 70), text("1", 1), text("KR", 2), text(shop, 60), text(no, 10), text("", 14),
-    text("02", 2), text(type, 2), text(profile.industryCode, 6), nums(13, r.revenue, r.expenseTotal, r.income), text("", 13), text("", 2), text("", 30), text(start, 8), text(end, 8)));
-  add(record("52C110705", 100, 14, text("40", 2), nums(15, r.income, 0, 0, 0, r.income)));
-  add(record("92C110705", 100, 14, text("99", 2), nums(15, r.income, 0, 0, 0, r.income)));
+    text("02", 2), text(type, 2), text(profile.industryCode, 6), nums(13, r.revenue, r.expenseTotal, profit), text("", 13), text("", 2), text("", 30), text(start, 8), text(end, 8)));
+  // 손실은 음수로 적고 공제 뒤 금액만 0원으로 둔다. 남은 손실은 이월결손금 명세서에 적는다 (소득세법 시행규칙 별지 제40호서식(1) 작성방법).
+  add(record("52C110705", 100, 14, text("40", 2), nums(15, profit, 0, 0, 0, r.income)));
+  add(record("92C110705", 100, 14, text("99", 2), nums(15, profit, 0, 0, 0, r.income)));
+  if (r.loss) add(record("52C110706", 200, 95, text("40", 2), text(String(year), 4), nums(15, r.loss, 0, 0, 0, 0, r.loss)));
 
   const deduct = (code: string, amount: number, count = 0, each = 0) => {
     if (amount || count) add(record("52C110707", 100, 59, text(code, 3), num(amount, 13), num(count, 3), num(count * each, 13)));
@@ -179,7 +182,7 @@ export function ownerFile(book: Book, settings: IncomeSettings, today = todayKst
     const { rows, goods, total } = ledgerLines(book);
     const head = [text("40", 2), text(no, 10), text(place, 60), text(profile.industryCode, 6), text(trade, 80)], range = [text(start, 8), text(end, 8)];
     const cost = total - r.entertainOver;
-    add(record("52C115300", 400, 61, ...head, nums(13, r.revenue, 0, 0, r.revenue, total, r.entertainOver, 0, cost, r.revenue - cost, 0, 0, r.income), ...range));
+    add(record("52C115300", 400, 61, ...head, nums(13, r.revenue, 0, 0, r.revenue, total, r.entertainOver, 0, cost, r.revenue - cost, 0, 0, profit), ...range));
     // 부표의 순서: 급료, 제세공과금, 임차료, 지급이자, 기업업무추진비, 기부금, 기타. 나머지 여덟 줄은 기간 뒤에 온다.
     const line = (i: number) => rows[i]!.amount;
     add(record("52C115400", 650, 64, ...head, nums(13, r.revenue, 0, r.revenue, 0, goods, 0, goods, 0, 0, 0, 0, 0, 0, 0, line(1), line(2), line(3), line(4), line(5), line(6), line(15), total - goods, total), ...range,
@@ -221,7 +224,8 @@ export function compareOwner(bytes: Buffer, r: IncomeReturn): string | null {
     ["결정세액 계산", at(main, 55, 15) - at(main, 70, 15) - at(main, 85, 15), r.finalTax],
     ["세액공제", at(main, 85, 15), r.credits.total], ["세액공제 명세", all("52C110710", 35, 15), r.credits.total], ["결정세액", at(main, 130, 15), r.finalTax],
     ["기납부세액", at(main, 186, 15), r.prepaid], ["납부할 총세액", at(main, 201, 15), r.payable], ["기납부 합계", at(of("52C110713")[0], 152, 13), r.prepaid],
-    ["총수입금액", at(shop, 184, 13), r.revenue], ["소득금액", at(shop, 184, 13) - at(shop, 197, 13), at(shop, 210, 13)], ["소득 종류별 금액", all("52C110705", 11, 15), r.income],
+    ["총수입금액", at(shop, 184, 13), r.revenue], ["소득금액", at(shop, 184, 13) - at(shop, 197, 13), at(shop, 210, 13)], ["소득 종류별 금액", all("52C110705", 11, 15), at(shop, 210, 13)], ["공제 뒤 소득금액", all("52C110705", 71, 15), at(main, 9, 13)],
+    ["올해 손실", all("52C110706", 15, 15), r.loss], ["남은 손실", all("52C110706", 90, 15), Math.max(0, -at(shop, 210, 13))],
     ["인적공제", sum(of("52C110707"), line => at(line, 28, 13)), deduct("F29")], ["소득공제 합계", deduct("F29") + deduct("F31") + deduct("F59"), deduct("199")],
     ["가족 수", of("54C110707").length, r.deductions.people],
     ...(book ? [["장부 수입금액", at(book, 206, 13), at(shop, 184, 13)], ["장부 필요경비", at(book, 258, 13), at(shop, 197, 13)], ["장부 소득금액", at(book, 310, 13), at(shop, 210, 13)],
