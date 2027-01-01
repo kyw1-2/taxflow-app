@@ -139,7 +139,7 @@ function BusinessSettings() {
           <Choice label="직접 전자신고 예정" value={String(answers.selfFiling !== false)} options={YES} onChange={(value) => answer({ selfFiling: value === "true" })} />
           {profile.taxpayer !== "exempt" && <Choice id="consumerFacing" label="카드 공제 대상 업종·직전 연도 공급가액 10억원 이하" value={answers.consumerFacing === null && !consumerTrade(box.business) ? null : String(answers.consumerFacing ?? true)} options={YES} onChange={(value) => answer({ consumerFacing: value === "true" })} />}
           {profile.taxpayer !== "exempt" && <Choice id="vehicle" wide label="업무에 쓰는 차" value={answers.vehicle} options={[["passenger", "일반 승용차"], ["deductible", "경차·화물차·9인승 이상"]]} onChange={(vehicle) => answer({ vehicle: vehicle as Answers["vehicle"] })} />}
-          {general && (answers.sharedCosts != null || box.business.entries.some(isExemptSale)) && <Choice id="sharedCosts" wide label="면세 상품에도 함께 쓴 비용" value={String(answers.sharedCosts ?? true)}
+          {(general || simple) && (answers.sharedCosts != null || box.business.entries.some(entry => general ? isExemptSale(entry) : entry.direction === "sale" && entry.evidence === "invoice")) && <Choice id="sharedCosts" wide label="면세 상품에도 함께 쓴 비용" value={String(answers.sharedCosts ?? true)}
             options={[["true", "월세·전기 등을 함께 써요"], ["false", "과세 상품에만 써요"]]} onChange={value => answer({ sharedCosts: value === "true" })} />}
           {simple && answers.simpleIndustry && !industry.rate && !industry.mixed &&
             <Choice wide label="직접 고른 업종" value={answers.simpleIndustry} options={Object.entries(industries)}

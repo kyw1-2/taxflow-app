@@ -6,7 +6,7 @@ import path from "node:path";
 import {
   type Book, type Entry, annualRange, businessForms, calculateVat, cardSlips, eligiblePurchase, exemptInvoices, groupInvoices, inScope,
   type InvoiceParty, isIncluded, offTenPercent, periodRange, sentLate, simpleVat, vatPeriod, vatRefundBy, vatStatus,
-  isExemptSale, lettings, letsProperty,
+  lettings, letsProperty,
 } from "@taxflow/tax-core";
 import { DATA_DIR, REPO_ROOT, todayKst } from "./store";
 
@@ -134,7 +134,6 @@ export function efileBlock(book: Book, today = todayKst()): string | null {
   const waiting = rows.filter(entry => entry.check);
   if (waiting.length) return `원본을 확인할 거래가 있어요: ${names(waiting)}`;
   const sales = rows.filter(entry => entry.direction === "sale"), buys = rows.filter(entry => entry.direction === "purchase");
-  if (!general && sales.some(isExemptSale)) return "면세 매출이 있어요. 간이과세자는 홈택스에서 아래 숫자를 옮겨 적고 면세 수입금액도 적어 주세요.";
   if (sales.some(entry => entry.evidence === "tax_invoice" && entry.vat === 0))
     return "영세율 매출이 있어요. 따로 내는 명세서가 있어서 홈택스에서 직접 신고해 주세요.";
   if (general && calculateVat(book).held) return "아직 확인할 내용이 있어요. 아래 안내를 먼저 풀어 주세요.";
@@ -210,9 +209,9 @@ export function efileInput(book: Book, settings: Settings, today: string) {
   };
   const rows = book.entries.filter(entry => inScope(entry, book) && entry.use !== "personal");
   const sales = rows.filter(entry => entry.direction === "sale"), buys = rows.filter(entry => entry.direction === "purchase");
-  const gross = (evidence: Entry["evidence"][]) => sales.filter(entry => evidence.includes(entry.evidence) && entry.vat !== 0).reduce((n, entry) => n + entry.total, 0);
+  const gross = (evidence: Entry["evidence"][]) => sales.filter(entry => evidence.includes(entry.evidence) && (!general || entry.vat !== 0)).reduce((n, entry) => n + entry.total, 0);
   const slips = { card: gross(["card"]), cash_receipt: gross(["cash_receipt", "cash_receipt_personal"]) };
-  const free = (evidence: Entry["evidence"][]) => sales.filter(entry => evidence.includes(entry.evidence) && entry.vat === 0).reduce((n, entry) => n + entry.total, 0);
+  const free = (evidence: Entry["evidence"][]) => sales.filter(entry => general && evidence.includes(entry.evidence) && entry.vat === 0).reduce((n, entry) => n + entry.total, 0);
   const freeSlips = { card: free(["card"]), cash_receipt: free(["cash_receipt", "cash_receipt_personal"]) };
   // 합계표는 인쇄할 때와 같은 번호로 먼저 묶어야 거래처 수와 명세 건수가 일치한다.
   const grouped = { ...book, entries: rows.map(row => ({ ...row,
@@ -244,14 +243,16 @@ export function efileInput(book: Book, settings: Settings, today: string) {
           ...(vat.slips ? { card_cash: { gross: slips } } : {}),
         },
         ...rentals,
-        purchases: { ...tables, ...some("cards", Object.keys(cards), () => cards), ...some("non_deductible", blocked, () => ({ supply, tax })) },
+        ...(vat.exemptSales ? { exempt_sales: [{ business_type: fit(profile.bizType, 30), business_item: fit(profile.bizItem, 50), industry_code: code, amount: vat.exemptSales }] } : {}),
+        purchases: { ...tables, ...some("cards", Object.keys(cards), () => cards), ...some("non_deductible", blocked, () => ({ supply, tax })),
+          ...(vat.sharedCut ? { exempt_share_gross: vat.sharedCut } : {}) },
         credits: { ...(vat.filingCredit ? { efiling: true } : {}), ...(vat.issueCredit ? { card_sales: vat.issueCredit } : {}),
           ...(vat.invoiceCredit ? { e_invoice: { count: vat.sent, credit: vat.invoiceCredit, limit: 1_000_000, small_business: true } } : {}) },
         ...(vat.prepaid ? { prepaid: { preliminary_notice: vat.prepaid } } : {}),
       },
       expect: { "I106000.17": {
         과세표준금액: vat.total, 산출세액: vat.output, "매입세금계산서등공제금액_21.7.1.이후": vat.purchases, "매입세금계산서등공제세액_21.7.1.이후": vat.purchaseCredit,
-        공제세액: vat.credits, "예정부과(신고)세액": vat.prepaid, 실차감납부할세액: vat.payable!,
+        면세수입금액합계: vat.exemptSales, 공제세액: vat.credits, "예정부과(신고)세액": vat.prepaid, 실차감납부할세액: vat.payable!,
       } },
       payable: vat.payable!,
     };

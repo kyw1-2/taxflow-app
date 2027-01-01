@@ -115,14 +115,20 @@ export function simpleVat(book: Book) {
   if (year < 2022) blocked.push("간이과세 신고는 2022년부터 셈해요.");
   else if (halves.includes("과세유형 전환 확인")) blocked.push("지난 매출로 보면 일반과세로 바뀌는 해일 수 있어요. 세무서에서 받은 유형 전환 안내를 확인해 주세요.");
   const rows = book.entries.filter(e => inYear(e, year));
-  const sales = rows.filter(e => e.direction === "sale");
+  // 간이과세자는 영수증에 부가세를 따로 적지 않으므로(제36조①) 부가세 0원만으로 면세라고 볼 수 없다. 계산서로 판 것만 면세다.
+  const sold = rows.filter(e => e.direction === "sale"), sales = sold.filter(e => e.evidence !== "invoice");
   const invoiced = sales.filter(e => e.evidence === "tax_invoice");
   const slips = sales.filter(slip);
   const interest = depositInterest(book, book.period);
   const total = gross(sales) + interest.supply;
-  const purchases = gross(rows.filter(e => eligiblePurchase(e, book).ok));
-  if (sales.some(e => e.evidence === "invoice") || invoiced.some(e => !e.vat || e.vatMissing))
-    blocked.push("면세나 영세율로 판 매출이 있어요. 과세 매출과 나눠야 해서 아직 셈하지 않았어요.");
+  const bought = rows.filter(e => eligiblePurchase(e, book).ok);
+  // 시행령 제111조⑦: 과세와 면세에 함께 쓴 매입은 과세공급대가 ÷ 총공급대가만큼만 공제 대상이다. 부가세를 내고 산 상품·재료는 과세 몫으로 본다.
+  const exemptSales = gross(sold.filter(e => e.evidence === "invoice")), shared = book.answers.sharedCosts === false || exemptSales <= 0 || total <= 0 ? 0 : gross(bought.filter(e => e.account !== "goods"));
+  const sharedCut = shared > 0 ? Math.floor(shared * exemptSales / (total + exemptSales)) : 0;
+  const purchases = gross(bought) - sharedCut;
+  if (invoiced.some(e => !e.vat || e.vatMissing))
+    blocked.push("부가세가 없는 세금계산서 매출이 있어요. 영세율인지 확인해 주세요. 영세율은 아직 셈하지 않아요.");
+  if (exemptSales < 0) blocked.push("면세로 판 것보다 취소한 금액이 많아요. 취소 내역을 확인해 주세요.");
   if (!Number.isSafeInteger(total) || !Number.isSafeInteger(purchases) || total < 0 || purchases < 0)
     blocked.push("취소한 금액이 원래 거래보다 많아요. 취소 내역을 확인해 주세요.");
   // 확인된 첫 매출일보다 늦게 개업할 수는 없다. 최단 영업기간으로도 면제면 날짜를 추정할 필요가 없다.
@@ -133,6 +139,8 @@ export function simpleVat(book: Book) {
   if (book.entries.some(e => e.date.startsWith(year + "-") && needsCheck(e))) review.push("확인 중인 거래는 합계에서 뺐어요.");
   if (interest.ask) review.push(interest.ask);
   if (interest.supply) notes.push(`매출에는 세입자 보증금의 이자 ${interest.supply.toLocaleString("ko-KR")}원이 들어 있어요.`);
+  if (exemptSales && slips.length) notes.push("계산서로 판 것만 면세로 셌어요. 카드·현금영수증으로 판 면세 상품은 구분할 수 없어 과세 매출에 들어 있어요.");
+  if (sharedCut) notes.push(`면세 매출이 있어서 월세·전기처럼 함께 쓴 비용 ${shared.toLocaleString("ko-KR")}원 중 ${sharedCut.toLocaleString("ko-KR")}원은 공제에서 뺐어요. 과세 상품에만 쓴 비용뿐이라면 설정의 '면세 상품에도 함께 쓴 비용'에서 바꿔 주세요.`);
   const prepaid = book.answers.vatPrepaid ?? 0;
   const notice = book.docs.some(d => appliedOf(d).some(a => a.key === "vatPrepaid" && !a.half && a.year === year));
   if (invoiced.some(e => e.date <= year + "-06-30")) {
@@ -144,6 +152,7 @@ export function simpleVat(book: Book) {
   const filingDate = book.vatFilingDates?.[year + "-simplified"] ?? due;
   if (filingDate <= end || filingDate > due) blocked.push(`신고일이 신고 기간을 벗어났어요. ${end.slice(0, 4)}년이 끝난 뒤부터 ${due} 사이로 고쳐 주세요.`);
   const exempt = total < 4_000_000 * months(book, year);
+  if (exempt && total + exemptSales >= 4_000_000 * months(book, year)) review.push("과세 매출만 세어 납부 면제로 봤어요. 면세 매출까지 더하면 연 4,800만원이 넘으니 세무서에 확인해 주세요.");
   if (exempt && notice) blocked.push("낼 부가세가 없는 해예요. 고지서만으로는 실제로 냈는지 알 수 없으니 7월에 낸 금액을 적어 주세요.");
   const output = blocked.length ? 0 : perThousand(total, Number(rate));
   const purchaseCredit = blocked.length ? 0 : perThousand(purchases, 5);
@@ -175,7 +184,7 @@ export function simpleVat(book: Book) {
   const credits = Math.min(output, purchaseCredit + filingCredit + invoiceCredit + issueCredit);
   const payable = blocked.length ? null : (exempt ? 0 : output - credits) - prepaid + late.vat;
   if (payable !== null && exempt) notes.push(`매출이 적어 낼 부가세가 없어요.${late.vat ? " 가산세만 내요." : ""} 신고는 해야 해요.${prepaid || book.answers.vatPrepaid == null ? " 7월에 낸 부가세가 있으면 돌려받아요." : ""}`);
-  return { rate, total, depositInterest: interest.supply, notice, invoice: gross(invoiced), slips: gross(slips), issued, output, purchases, purchaseCredit, filingCredit,
+  return { rate, total, exemptSales, sharedCut, depositInterest: interest.supply, notice, invoice: gross(invoiced), slips: gross(slips), issued, output, purchases, purchaseCredit, filingCredit,
     consumerNeeded, sent, invoiceCredit, issueCredit, credits, late, prepaid, exempt, payable, notes, review: [...blocked, ...review] };
 }
 

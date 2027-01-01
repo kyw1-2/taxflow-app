@@ -437,6 +437,28 @@ it("면세 매출이 섞인 가게도 신고 파일을 받고 안분 명세와 �
   expect(efile.efileBlock(demo(next => freeSale(next, 1_000_000, { evidence: "tax_invoice" })), today)).toContain("영세율");
 });
 
+it("간이과세 가게도 면세 매출을 나눠 신고 파일에 넣는다", async () => {
+  const make = (shared: boolean | null) => demo(next => {
+    next.profile.taxpayer = "simplified"; next.profile.openDate = "2020-01-01"; next.answers.sharedCosts = shared;
+    // 간이과세자의 영수증에는 부가세가 따로 적히지 않는다. 그래도 과세 매출이다.
+    const card = { ...next.entries.find(e => e.direction === "sale" && e.evidence === "card")!, date: "2026-08-10", supply: 55_000_000, vat: 0, total: 55_000_000 };
+    buy(next, { supply: 20_000_000, vat: 2_000_000, total: 22_000_000, account: "goods" });
+    buy(next, { supply: 6_000_000, vat: 600_000, total: 6_600_000, account: "rent" });
+    next.entries = [card, ...next.entries.slice(-2)];
+    freeSale(next, 55_000_000);
+  });
+  const book = make(null), vat = simpleVat(book);
+  // 시행령 제111조⑦: 월세 660만원은 과세공급대가 ÷ 총공급대가(50%)만 공제 대상이다.
+  expect([vat.total, vat.exemptSales, vat.sharedCut, vat.purchases, vat.purchaseCredit]).toEqual([55_000_000, 55_000_000, 3_300_000, 25_300_000, 126_500]);
+  expect([simpleVat(make(false)).sharedCut, simpleVat(make(false)).purchaseCredit]).toEqual([0, 143_000]);
+  const made = await build(book), main = read(made.path).find(row => row.record === "I106000.17")!.fields;
+  expect(made.filename).toMatch(/\.102$/);
+  expect([main["과세표준금액"], main["면세수입금액합계"], main["매입세금계산서등공제세액_21.7.1.이후"], main["실차감납부할세액"]].map(Number)).toEqual([55_000_000, 55_000_000, 126_500, vat.payable]);
+  const small = make(null); Object.assign(small.entries[0]!, { supply: 22_000_000, total: 22_000_000 });
+  expect(simpleVat(small)).toMatchObject({ exempt: true, payable: 0 });
+  expect(simpleVat(small).review.join()).toContain("세무서에 확인");
+});
+
 it("상가 임대인은 세입자의 보증금 이자를 매출에 더하고 임대 명세서까지 만든다", async () => {
   const landlord = (change: (book: Book) => void = () => undefined) => demo(next => {
     Object.assign(next.profile, { industryCode: "701201", bizType: "부동산업", bizItem: "비주거용 건물 임대업" });

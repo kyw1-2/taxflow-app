@@ -60,6 +60,7 @@ SIMPLIFIED_SCHEMA = {
             "tax_invoices": BUYS["tax_invoices"],
             "cards": without(BUYS["cards"], "fixed_assets"),
             "non_deductible": obj({"supply": WON, "tax": WON}, ("supply", "tax"), "tax_invoices 안에 든 공제받지 못할 매입(법 제39조)의 합계"),
+            "exempt_share_gross": {**WON, "description": "과세와 면세에 함께 쓴 매입 가운데 면세 몫(시행령 제111조 제7항). 공급대가로 적는다"},
         }),
         "credits": obj({
             "efiling": {"type": "boolean", "description": "본인이 직접 전자신고하는지. 공제액(최대 5,000원)은 납부할 세액에 맞춰 계산한다"},
@@ -108,7 +109,7 @@ class Simplified(Filing):
             **common, "period": {"year": year, "half": 2, "stage": "final", "start": data["period"].get("start", f"{year}-01-01")},
             "sales": {**({"tax_invoices": sales["tax_invoices"]} if "tax_invoices" in sales else {}),
                       **({"card_cash": {**self.card, "supply": self.card_net, "tax": 0}} if self.card else {})},
-            "purchases": {k: v for k, v in data.get("purchases", {}).items() if k != "non_deductible"}})
+            "purchases": {k: v for k, v in data.get("purchases", {}).items() if k not in ("non_deductible", "exempt_share_gross")}})
         self.input = data
         t = self.t
         self.rows = sales.get("by_industry") or [{"business_type": t["business_type"], "business_item": t["business_item"],
@@ -182,6 +183,10 @@ class Simplified(Filing):
                 self.err("NON_DEDUCTIBLE_EXCEEDS", "공제받지 못할 매입이 매입 세금계산서 합계보다 큽니다.", f"$.purchases.non_deductible.{k}", got=lost[k],
                          expected=f"{b_inv[k]} 이하")
         bought = b_inv["supply"] + b_inv["tax"] + self.cards["supply"] + self.cards["tax"] - lost["supply"] - lost["tax"]
+        share = self.input.get("purchases", {}).get("exempt_share_gross", 0)
+        if share and not 0 < share < bought:
+            self.err("NON_DEDUCTIBLE_EXCEEDS", "면세 몫이 공제 대상 매입보다 크거나 음수입니다.", "$.purchases.exempt_share_gross", got=share, expected=f"1 이상 {bought} 미만")
+        bought -= share
         in_credit = cut(bought * 5, 1000)  # 공급대가 × 0.5%(법 제63조 제3항 제1호, 서식 (15)란)
         c = self.input.get("credits", {})
         self.card_credit = c.get("card_sales", 0)

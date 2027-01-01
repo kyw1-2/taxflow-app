@@ -216,6 +216,13 @@ async function simplified(book: Book, { add }: Draft, lines: FormLine[], today: 
   sheet.text(138, 903, p.bizType, { width: 170 });
   sheet.text(316, 903, p.bizItem, { width: 225 });
   sheet.digits([555, 580, 613, 649, 689, 738], 903, p.industryCode);
+  const free = lines.find(line => line.no === "37")?.amount;
+  if (free) {
+    sheet.text(138, 1019, p.bizType, { width: 170 });
+    sheet.text(316, 1019, p.bizItem, { width: 225 });
+    sheet.digits([555, 580, 613, 649, 689, 738], 1019, p.industryCode);
+    for (const y of [1019, 1070]) sheet.money(908, y, free, { width: 140 });
+  }
   dates(sheet, 1242, [780, 830, 880], today);
   sheet.text(660, 1260, p.owner, { width: 144 });
   sheet.text(137, 1321, p.taxOffice, { align: "right", width: 66 });

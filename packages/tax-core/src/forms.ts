@@ -238,6 +238,7 @@ function annualForm(book: Book, missing: Missing[]): FormView {
       { no: "26", label: "예정부과 또는 예정신고", tax: v.prepaid },
       { no: "28", label: "늦은 세금계산서 가산세", amount: v.late.supply, tax: v.late.vat },
       { no: "29", label: v.exempt ? "납부의무 면제 적용 후" : "차감 납부할 세액", tax: dueTax, strong: true },
+      { no: "37", label: "면세 수입금액", amount: v.exemptSales },
       { no: String(base), label: "세금계산서 발급", amount: v.invoice },
       { no: String(base + 2), label: "카드·현금영수증 발행", amount: v.slips },
       { no: String(base + 3), label: "기타 매출", amount: v.total - v.invoice - v.slips },

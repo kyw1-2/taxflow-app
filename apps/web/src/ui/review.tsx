@@ -15,7 +15,7 @@ function businessTarget(note: string, changed: boolean): Target | undefined {
   if (/^과세 유형이/.test(note)) return changed ? ["/settings#taxpayerChanged", "전환 여부 확인"] : ["/files?show=docs", "등록증 확인"];
   if (/^지난 매출로 보면|^간이과세 신고는/.test(note)) return ["/settings#taxpayer", "과세 유형 확인"];
   if (/^확인 중인 거래/.test(note)) return ["/files?show=review", "확인할 거래 보기"];
-  if (/^세금계산서 매출|^카드 매출 공제를.*부가세가|^면세나 영세율|^부가세가 /.test(note)) return ["/files?show=sale", "매출 확인"];
+  if (/^세금계산서 매출|^카드 매출 공제를.*부가세가|^면세로 판|^부가세가 없는 세금계산서|^부가세가 /.test(note)) return ["/files?show=sale", "매출 확인"];
   if (/^취소한 금액|^세금계산서와 가게|^계산서가 전자|^전자·종이|^카드 매출 공제를|^재고를 직접| · /.test(note)) return ["/files", "거래·증빙 확인"];
 }
 
