@@ -537,6 +537,30 @@ function ingestWage(book: Book, found: Extraction): Ingested {
   ], pay.settledTax == null ? "결정세액을 찾지 못해 떼인 소득세를 넣었어요. 설정에서 확인해 주세요." : "");
 }
 
+/** 강연료·원고료는 여러 곳에서 받는다. 영수증마다 더하고, 지우면 그만큼 뺀다. */
+function ingestOther(book: Book, found: Extraction, docId: string): Ingested {
+  const { pay } = found, year = found.taxYear ?? Number(found.date?.slice(0, 4));
+  if (found.check || !pay || pay.gross <= 0) return failed(found, found.check ?? "강연료·원고료 금액을 읽지 못했어요. 설정의 '강연료·원고료'에 적어 주세요.");
+  if (!year || year < 2000 || year > 2099) return failed(found, "소득 귀속연도를 원본에서 확인해 주세요.");
+  const answers = year === book.period.year ? book.answers : ((book.pastAnswers ??= {})[year] ??= { ...EMPTY_ANSWERS });
+  const income = pay.gross - (pay.cost ?? 0);
+  const fields = [...(pay.payer ? [{ label: "준 곳", value: pay.payer }] : []), ...(found.date ? [{ label: "받은 날", value: found.date }] : []),
+    { label: "받은 돈", value: won(pay.gross) }, { label: "필요경비", value: won(pay.cost ?? 0) }, { label: "뗀 소득세", value: won(pay.tax) }];
+  if (book.docs.some(d => d.id !== docId && d.type === found.type && appliedOf(d).some(a => a.year === year) && JSON.stringify(d.fields) === JSON.stringify(fields)))
+    return failed(found, "같은 영수증이 이미 있어 더하지 않았어요. 다른 강연료라면 설정의 '강연료·원고료'에 더한 금액을 적어 주세요.");
+  answers.otherIncome = (answers.otherIncome ?? 0) + income;
+  answers.otherTax = (answers.otherTax ?? 0) + pay.tax;
+  return {
+    doc: {
+      type: found.type, status: "done", entryCount: 0, duplicateCount: 0,
+      message: `${year}년 강연료·원고료에서 비용을 뺀 소득 ${won(income)}을 넣었어요. 합쳐 신고할지는 세금이 적은 쪽으로 골라요.`,
+      fields,
+      applied: [{ key: "otherIncome", year, amount: income }, { key: "otherTax", year, amount: pay.tax }],
+    },
+    entries: [],
+  };
+}
+
 /** 비어 있는 답만 채우고, 자료를 지우면 함께 지울 수 있게 출처를 남긴다. */
 function fillAnswers(book: Book, found: Extraction, year: number, rows: { key: keyof Book["answers"]; name: string; amount: number }[], more: string): Ingested {
   const answers = year === book.period.year ? book.answers : ((book.pastAnswers ??= {})[year] ??= { ...EMPTY_ANSWERS });
@@ -604,7 +628,7 @@ export function ingestExtraction(book: Book, found: Extraction, docId: string, t
     case "unknown": return failed(found, found.check === FOREIGN_RECEIPT ? FOREIGN_RECEIPT : "세금 자료로 보이지 않아요. 글자가 또렷한 사진으로 다시 올려 주세요.");
     case "year_end_bundle": return ingestBundle(book, found);
     case "wage_statement": return ingestWage(book, found);
-    case "other_statement": return failed(found, "강연료·원고료는 사업 장부에 넣지 않았어요. 소득금액이 300만원을 넘으면 5월 종합소득세에 직접 더해 신고해 주세요.");
+    case "other_statement": return ingestOther(book, found, docId);
     default:
   }
 
@@ -841,6 +865,9 @@ export function removeDoc(book: Book, docId: string): void {
     const period = year + "-" + (half ?? "simplified");
     if (key === "vatPrepaid" && period !== vatKey(book.profile.taxpayer, book.period)) {
       if (book.pastVat?.[period] === amount) book.pastVat[period] = null;
+    } else if (key === "otherIncome" || key === "otherTax") {
+      // 남은 소득이 있으면 뗀 세금 0원은 "떼지 않음"이라 그대로 둔다.
+      if (answers?.[key] != null) answers[key] = Math.max(0, answers[key]! - amount) || (key === "otherTax" && answers.otherIncome ? 0 : null);
     } else if (answers?.[key] === amount) Object.assign(answers, { [key]: null });
   }
   book.docs = book.docs.filter((doc) => doc.id !== docId);

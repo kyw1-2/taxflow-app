@@ -411,9 +411,11 @@ export function businessForms(book: Book): FormView[] {
         { no: "", label: "재료·물건값(매입비용)", amount: income.simple.major.goods }, { no: "", label: "임차료", amount: income.simple.major.rent }, { no: "", label: "직원 급여", amount: income.simple.major.payroll },
         { no: "", label: `기준경비율 ${income.simple.standard}%`, amount: Math.floor(income.revenue * Math.round(income.simple.standard * 10) / 1000) }] : []),
         { no: "", label: income.simple.standard ? "인정되는 비용" : `비용(단순경비율 ${income.simple.base}%)`, amount: income.expenseTotal }] : []),
-      ...(income.carriedLoss || income.wage.gross ? [{ no: "", label: "사업소득금액", amount: Math.max(0, balance) }] : []),
+      ...(income.carriedLoss || income.wage.gross || income.other.joined ? [{ no: "", label: "사업소득금액", amount: Math.max(0, balance) }] : []),
       ...(income.wage.gross ? [{ no: "", label: "근로소득금액(근로소득공제를 뺀 월급)", amount: income.wage.income }] : []),
       ...(income.wage.offset ? [{ no: "", label: "월급에서 뺀 올해 사업 손실", amount: -income.wage.offset }] : []),
+      ...(income.other.joined ? [{ no: "", label: "기타소득금액(강연료·원고료에서 비용을 뺀 돈)", amount: income.other.income }] : []),
+      ...(income.other.offset ? [{ no: "", label: "기타소득에서 뺀 올해 사업 손실", amount: -income.other.offset }] : []),
       ...(income.carriedLoss ? [
         { no: "", label: "지난해까지의 손실(이월결손금)", amount: -income.carriedLoss }] : []),
       { no: "19", label: "종합소득금액", amount: income.income, strong: true },
@@ -445,7 +447,7 @@ export function businessForms(book: Book): FormView[] {
       { no: "29", label: "장부를 쓰지 않은 가산세", amount: income.penalty },
       { no: "31", label: "이미 낸 세금을 빼기 전 금액", amount: income.finalTax + income.penalty },
       { no: "53", label: "농어촌특별세(공제액의 20%)", amount: income.ruralTax },
-      { no: "32", label: income.wage.tax ? "이미 낸 세금(중간예납·직장에서 낸 소득세)" : "이미 낸 세금(중간예납)", amount: income.prepaid },
+      { no: "32", label: `이미 낸 세금(${["중간예납", income.wage.tax && "직장에서 낸 소득세", income.other.joined && income.other.tax && "강연료에서 뗀 소득세"].filter(Boolean).join("·")})`, amount: income.prepaid },
       { no: "37", label: income.payable >= 0 ? "낼 세금" : "돌려받을 세금", amount: income.payable, strong: true },
     ]),
     missing: [
@@ -454,7 +456,7 @@ export function businessForms(book: Book): FormView[] {
       ...ask("nationalPension", "올해 낸 국민연금"), ...(income.simple ? [] : ask("healthInsurance", "올해 낸 건강보험료")),
       ...ask("yellowUmbrella", "올해 낸 노란우산"), ...ask("pensionSavings", "올해 넣은 연금저축"), ...ask("incomePrepaid", "11월에 낸 중간예납"),
     ],
-    notes: [...(income.wage.gross ? ["홈택스 신고서의 근로소득은 회사가 낸 자료로 '근로소득 불러오기'에서 채워요. 연말정산에서 받은 공제도 거기서 함께 넣어 주세요."] : []), ...(income.carriedLoss ? ["이월결손금은 홈택스 신고서의 '이월결손금명세서'에도 발생한 해별로 적어 주세요."] : []), "이 금액은 소득세예요. 10%쯤인 개인지방소득세는 홈택스 신고를 마치고 위택스로 넘어가 한 번 더 신고해요."],
+    notes: [...(income.other.joined ? ["강연료·원고료는 홈택스 신고서에서 기타소득을 고르고, 원천징수영수증의 지급액·필요경비·소득세를 옮겨 적어 주세요."] : []), ...(income.wage.gross ? ["홈택스 신고서의 근로소득은 회사가 낸 자료로 '근로소득 불러오기'에서 채워요. 연말정산에서 받은 공제도 거기서 함께 넣어 주세요."] : []), ...(income.carriedLoss ? ["이월결손금은 홈택스 신고서의 '이월결손금명세서'에도 발생한 해별로 적어 주세요."] : []), "이 금액은 소득세예요. 10%쯤인 개인지방소득세는 홈택스 신고를 마치고 위택스로 넘어가 한 번 더 신고해요."],
   });
   for (const form of forms) {
     const annual = form.id === "income" || form.id === "ledger";

@@ -33,7 +33,7 @@ import {
 } from "./rates";
 import type { Saving } from "./savings";
 import type { TableResult } from "./table";
-import { daysUntil, incomeDue } from "./tax";
+import { daysUntil, incomeDue, OTHER_LIMIT } from "./tax";
 
 /** 개인(직장인·프리랜서) 장부. 사업자 장부와 저장 파일부터 다르다. */
 export interface PersonalBook {
@@ -842,8 +842,6 @@ export interface PersonalReturn {
 }
 
 export interface OtherIncome { gross: number; cost: number; income: number; tax: number; guess: boolean; must: boolean }
-/** 기타소득금액이 이보다 많으면 꼭 합쳐 신고한다 (소득세법 제14조③8) */
-export const OTHER_LIMIT = 3_000_000;
 /** 필요경비를 모르면 번 돈의 60%로 본다 (소득세법 시행령 제87조) */
 export const otherCost = (pay: Pick<Pay, "gross" | "cost">) => pay.cost ?? Math.floor(pay.gross * 60 / 100);
 /** 강연료·원고료처럼 한 번씩 번 돈. 한 건의 소득이 5만원 이하라 세금을 떼지 않은 돈은 신고하지 않는다 (소득세법 제84조). */

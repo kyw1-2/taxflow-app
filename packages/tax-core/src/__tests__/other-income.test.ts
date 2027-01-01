@@ -76,6 +76,7 @@ it("기타소득 원천징수영수증을 읽고, 사업 장부에는 급여로 
   const { doc } = ingestPersonal(b, found, "d1", MAY);
   expect([doc.status, b.pays[0]!.kind, b.pays[0]!.cost, b.person.company]).toEqual(["done", "other", 3_600_000, ""]);
   const shop = createBook(MAY);
-  expect(ingestExtraction(shop, found, "d1", MAY).doc.status).toBe("failed");
+  expect(ingestExtraction(shop, found, "d1", MAY).doc.status).toBe("done");
+  expect(shop.pastAnswers?.[2025] ?? shop.answers).toMatchObject({ otherIncome: 2_400_000, otherTax: 480_000 });
   expect(shop.entries).toEqual([]);
 });

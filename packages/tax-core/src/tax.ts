@@ -475,6 +475,8 @@ export interface IncomeReturn {
   businessIncome: number;
   /** 직장 월급. income은 근로소득공제와 사업 손실을 뺀 금액, offset은 월급에서 뺀 올해 사업 손실이다. */
   wage: { gross: number; income: number; offset: number; tax: number };
+  /** 강연료·원고료 같은 기타소득. income은 소득금액, offset은 여기서 뺀 올해 사업 손실, joined는 합쳐 신고하는지 */
+  other: { income: number; offset: number; tax: number; joined: boolean };
   /** 다음 해로 넘길 올해 손실 */
   loss: number;
   /** 올해 쓴 이월결손금 */
@@ -559,10 +561,23 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
     book = { ...book, pastVat: { ...book.pastVat }, pastAnswers: { ...book.pastAnswers } };
     selectPeriod(book, { year, half: 2 });
   }
-  const plain = computeIncome(book, year, false);
+  // 기타소득금액이 300만원을 넘거나 세금을 떼지 않았으면 꼭 합치고, 아니면 덜 내는 쪽을 고른다 (소득세법 제14조③8).
+  const { otherIncome, otherTax } = book.answers;
+  if (!otherIncome) return bestIncome(book, year, false);
+  const joined = bestIncome(book, year, true);
+  if (otherIncome > OTHER_LIMIT || otherTax === 0) return joined;
+  const apart = bestIncome(book, year, false);
+  return joined.payable < apart.payable ? joined : apart;
+}
+
+/** 기타소득금액이 이보다 많으면 꼭 합쳐 신고한다 (소득세법 제14조③8) */
+export const OTHER_LIMIT = 3_000_000;
+
+function bestIncome(book: Book, year: number, withOther: boolean): IncomeReturn {
+  const plain = computeIncome(book, year, false, withOther);
   if (!book.answers.wageGross) return plain;
   // 특별소득공제(건강·고용보험, 주택자금)와 특별세액공제·월세를 받거나, 받지 않고 표준세액공제 13만원을 받는다 (소득세법 제59조의4⑨1).
-  const insured = computeIncome(book, year, true);
+  const insured = computeIncome(book, year, true, withOther);
   return insured.finalTax + insured.ruralTax <= plain.finalTax + plain.ruralTax ? insured : plain;
 }
 
@@ -570,7 +585,7 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
 const fromBundle = (book: Book, key: "nationalPension" | "healthInsurance", year: number) =>
   book.docs.some(doc => doc.type === "year_end_bundle" && appliedOf(doc).some(a => a.key === key && a.year === year));
 
-function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn {
+function computeIncome(book: Book, year: number, insured: boolean, withOther: boolean): IncomeReturn {
   const entries = book.entries.filter((entry) => inYear(entry, year));
   const simplified = book.profile.taxpayer !== "general";
   const salesRevenue = entries
@@ -639,9 +654,13 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   const offset = rental ? 0 : Math.min(wageBefore, Math.max(0, -profit));
   const ownCarried = Math.min(Math.max(0, profit), answers.carriedLoss ?? 0);
   const wageCarried = rental ? 0 : Math.min(wageBefore - offset, (answers.carriedLoss ?? 0) - ownCarried);
-  const carriedLoss = ownCarried + wageCarried;
-  const businessIncome = Math.max(0, profit) - ownCarried, wageIncome = wageBefore - offset - wageCarried;
-  const income = businessIncome + wageIncome;
+  // 손실은 근로소득 다음에 기타소득에서 뺀다 (제45조①③).
+  const otherBefore = withOther ? book.answers.otherIncome ?? 0 : 0;
+  const otherOffset = rental ? 0 : Math.min(otherBefore, Math.max(0, -profit) - offset);
+  const otherCarried = rental ? 0 : Math.min(otherBefore - otherOffset, (answers.carriedLoss ?? 0) - ownCarried - wageCarried);
+  const carriedLoss = ownCarried + wageCarried + otherCarried;
+  const businessIncome = Math.max(0, profit) - ownCarried, wageIncome = wageBefore - offset - wageCarried, otherLeft = otherBefore - otherOffset - otherCarried;
+  const income = businessIncome + wageIncome + otherLeft;
   const share = income > 0 ? businessIncome / income : 1;
 
   const people = 1 + (answers.dependents ?? answers.children ?? 0);
@@ -672,6 +691,10 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   if (atWork("wageCredits") && income > 45_000_000)
     review.push(`직장에서 월세 공제를 받았다면 확인해 주세요. 사업소득까지 합친 소득이 4,500만원을 넘으면 공제율이 17%가 아니라 15%${income > 70_000_000 ? "이고, 7천만원을 넘으면 받을 수 없어요" : "예요"}.`);
   if (gross && answers.wageTax == null) review.push("직장에서 낸 소득세를 몰라 빼지 않았어요. 원천징수영수증을 올리거나 설정에 결정세액을 적어 주세요.");
+  const { otherIncome, otherTax } = book.answers;
+  if (otherIncome && otherTax == null) review.push("강연료·원고료에서 뗀 소득세를 몰라요. 기타소득 원천징수영수증을 올리거나 설정에 적으면 덜 내는 쪽으로 셈해요.");
+  else if (otherIncome && !withOther) review.push("강연료·원고료는 합치지 않는 편이 나아서 뺐어요. 소득이 300만원을 넘지 않으면 이미 뗀 세금으로 끝나요.");
+  if (otherOffset) review.push(`사업 손실 ${otherOffset.toLocaleString("ko-KR")}원을 강연료·원고료에서 뺐어요.`);
   if (simple) review.push(`비용은 영수증 대신 업종코드 ${simple.code}의 ${simple.name} ${simple.standard || simple.base}%로 셈했어요.${year === RATE_YEAR ? "" : ` ${year}년 비율은 ${year + 1}년 3월 말에 나와서 ${RATE_YEAR}년 비율로 어림했어요.`}${simple.sure ? "" : simple.standard ? ` ${year - 1}년 매출이 커서 복식부기를 써야 하면 쓸 수 없어요.` : ` ${year - 1}년 매출이 ${simple.limit}보다 적었어야 쓸 수 있어요.`}`);
   if (simple?.standard) review.push("재료·물건값, 임차료, 급여는 증빙이 있는 것만 더 뺐어요. 급여는 세무서에 지급명세서를 낸 것만 되고, 재고가 남았다면 그만큼 줄여야 해요.");
   if (offset) review.push(`사업 손실 ${offset.toLocaleString("ko-KR")}원을 월급에서 뺐어요. 장부로 신고할 때만 되고, 남은 손실은 15년 동안 빠져요.`);
@@ -696,10 +719,12 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   const pensionRate = income <= 45_000_000 ? 0.15 : 0.12;
   // 근로소득세액공제는 산출세액 중 근로소득의 몫으로 셈한다 (소득세법 제59조①).
   const wageShare = wageIncome ? Number(BigInt(tax) * BigInt(wageIncome) / BigInt(income)) : 0;
+  // 세액감면과 가산세는 사업소득의 몫으로만 셈한다.
+  const otherShare = otherLeft ? Number(BigInt(tax) * BigInt(otherLeft) / BigInt(income)) : 0, ownTax = tax - wageShare - otherShare;
   // 세액감면이 세액공제보다 먼저다 (소득세법 제60조①). 전액 감면이 아니면 최저한세 아래로 못 내린다 (조특법 제132조②4).
   const minimumRoom = Math.max(0, tax - minimumTax(incomeTaxOn(beforeUmbrella), share));
   const offer = answers.relief ? reliefOffer(book.profile, answers.relief, year, revenue) : null;
-  const wanted = offer ? Math.min(Math.floor((tax - wageShare) * Math.round(offer.rate * 100) / 100), offer.kind === "small" ? 100_000_000 : Infinity) : 0;
+  const wanted = offer ? Math.min(Math.floor(ownTax * Math.round(offer.rate * 100) / 100), offer.kind === "small" ? 100_000_000 : Infinity) : 0;
   const reliefAmount = offer && offer.rate < 1 ? Math.min(wanted, minimumRoom) : wanted;
   const relief = offer ? { kind: offer.kind, rate: offer.rate, amount: reliefAmount } : null;
   if (offer && !offer.sure) review.push(book.profile.openDate.startsWith("2027") && regionOf(book.profile.address ?? "").sure
@@ -763,8 +788,8 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   const pensionLeft = pensionNote((answers.pensionSavings ?? 0) + (answers.retirementPension ?? 0), pensionAccount, pensionRate);
   if (pensionLeft) review.push(pensionLeft);
   // 소득세법 제81조의5: 산출세액 중 장부를 쓰지 않은 소득의 몫에 20%
-  const penalty = simple?.penalty ? Math.floor((tax - wageShare) * 20 / 100) : 0;
-  const prepaid = (answers.incomePrepaid ?? 0) + atWork("wageTax");
+  const penalty = simple?.penalty ? Math.floor(ownTax * 20 / 100) : 0;
+  const prepaid = (answers.incomePrepaid ?? 0) + atWork("wageTax") + (withOther ? answers.otherTax ?? 0 : 0);
   return {
     year,
     review,
@@ -778,7 +803,8 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
     income,
     businessIncome,
     wage: { gross, income: wageBefore, offset, tax: atWork("wageTax") },
-    loss: Math.max(0, -profit) - offset,
+    other: { income: book.answers.otherIncome ?? 0, offset: otherOffset, tax: book.answers.otherTax ?? 0, joined: withOther },
+    loss: Math.max(0, -profit) - offset - otherOffset,
     carriedLoss,
     gifted,
     deductions: { basic, extra, extras, pension, yellowUmbrella, insurance, housing, card, total: deductionTotal, people },
@@ -786,7 +812,7 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
     rate,
     minus,
     tax,
-    ownTax: tax - wageShare,
+    ownTax,
     due: incomeDue(year, certified?.sure),
     relief,
     simple: simple && { ...simple, major },

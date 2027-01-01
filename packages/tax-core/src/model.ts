@@ -212,6 +212,9 @@ export interface Answers {
   wageCard?: number | null;
   wageHousing?: number | null;
   wageCredits?: number | null;
+  /** 강연료·원고료 같은 기타소득. 필요경비를 뺀 소득금액과 미리 뗀 소득세 */
+  otherIncome?: number | null;
+  otherTax?: number | null;
   /** 지난해까지 장부로 신고한 손실 중 아직 쓰지 않은 금액 */
   carriedLoss?: number | null;
   /** 신고서에 넣기로 한 세액감면 (조특법 제6조·제7조). 둘 중 하나만 받는다. */

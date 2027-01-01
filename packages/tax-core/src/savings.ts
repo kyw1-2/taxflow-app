@@ -149,7 +149,7 @@ const RURAL = "줄어든 세금의 20%는 농어촌특별세로 내요.";
 /** 조특법 제128조②: 기한 후 신고에는 제6조·제7조·제96조의3이 없다. */
 const ON_TIME = "신고 기한을 넘기면 받을 수 없어요.";
 
-const owed = (income: ReturnType<typeof calculateIncome>) => income.finalTax + income.ruralTax + income.penalty;
+const owed = (income: ReturnType<typeof calculateIncome>) => income.finalTax + income.ruralTax + income.penalty + (income.other.joined ? 0 : income.other.tax);
 
 export function buildSavings(book: Book, today: string): Saving[] {
   const list: Saving[] = [];

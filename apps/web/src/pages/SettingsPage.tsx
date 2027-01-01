@@ -30,6 +30,7 @@ const WAGE: { key: keyof Answers; label: string }[] = [
   { key: "wageCard", label: "연말정산의 신용카드 등 소득공제" }, { key: "wageHousing", label: "연말정산의 주택자금 공제" },
   { key: "wageCredits", label: "보험·의료비·교육비·기부금·월세 세액공제 합계" },
 ];
+const OTHER: { key: keyof Answers; label: string; hint?: string }[] = [{ key: "otherIncome", label: "비용을 뺀 소득금액", hint: "받은 돈의 40%예요." }, { key: "otherTax", label: "미리 뗀 소득세" }];
 const LIVING: { key: keyof Answers; label: string }[] = [
   { key: "rentPaid", label: "사는 집 월세 (무주택)" }, { key: "medicalSelf", label: "의료비 · 본인, 65세 이상, 장애인" }, { key: "medicalFamily", label: "의료비 · 그 밖의 가족" },
   { key: "educationChild", label: "교육비 · 고등학생까지" }, { key: "educationUniv", label: "교육비 · 대학생과 본인" },
@@ -122,6 +123,13 @@ function BusinessSettings() {
         <p className="note">직장도 다녔다면 사업소득과 합쳐 신고해요. 근로소득 원천징수영수증을 올리면 채워져요.</p>
         <div className="grid" key={periodLabel(period)}>
           {WAGE.slice(0, answers.wageGross ? undefined : 1).map(({ key, label }) => <Field key={key} id={key} label={label} money value={answers[key] == null ? "" : comma(answers[key] as number)} onSave={(value) => act("PATCH", "/api/answers", { [key]: toNumber(value) })} />)}
+        </div>
+      </section>
+      <section className="card">
+        <h2>강연료·원고료</h2>
+        <p className="note">8.8%를 떼고 받은 돈이에요. 기타소득 원천징수영수증을 올리면 채워져요.</p>
+        <div className="grid" key={periodLabel(period)}>
+          {OTHER.slice(0, answers.otherIncome ? undefined : 1).map(({ key, label, hint }) => <Field key={key} id={key} label={label} hint={hint} money value={answers[key] == null ? "" : comma(answers[key] as number)} onSave={(value) => act("PATCH", "/api/answers", { [key]: toNumber(value) })} />)}
         </div>
       </section>
       {period.year <= 2029 && <section className="card">

@@ -5,6 +5,7 @@ import { useBox } from "../lib/box";
 type Target = [string, string];
 function businessTarget(note: string, changed: boolean): Target | undefined {
   if (/^등록증의 업종/.test(note)) return ["/#questions", "업종 고르기"];
+  if (/^강연료·원고료에서 뗀/.test(note)) return ["/settings#otherTax", "뗀 세금 적기"];
   if (/^업종마다/.test(note)) return ["/settings#bizType", "업태·종목 확인"];
   if (/^개업일|^부가세를 안 내도/.test(note)) return ["/settings#openDate", "개업일 확인"];
   if (/세입자에게 받은 보증금|세입자 목록에/.test(note)) return ["/settings#tenants", "세입자 적기"];
