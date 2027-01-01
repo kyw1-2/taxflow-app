@@ -161,7 +161,7 @@ ${year} 07 20,000,000 3 600,000 60,000 660,000`));
     await page.goto(`${base}/forms/vat`);
     await page.locator("tr").filter({ hasText: "재고 사용·증여 포함" }).filter({ hasText: "10,000" }).waitFor();
     await page.goto(`${base}/forms/income`);
-    await page.getByText(/재고 소비·지급 가액 95,000원/).waitFor();
+    await page.getByText(/남에게 준 95,000원도 매출에 넣었어요/).waitFor();
     const exported = new ExcelJS.Workbook();
     await exported.xlsx.load(await (await context.request.get(`${base}/api/export.xlsx`)).body());
     const row = exported.getWorksheet("재고 사용·증여").getRow(2);
