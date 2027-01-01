@@ -198,8 +198,10 @@ class Filing:
             if abs(nd[k]) > abs(b_inv[k]):
                 self.err("NON_DEDUCTIBLE_EXCEEDS", "공제받지 못할 매입이 매입 세금계산서 합계보다 큽니다.", f"$.purchases.non_deductible[*].{k}", got=nd[k],
                          expected=f"{b_inv[k]} 이하", fix="불공제 매입도 매입 세금계산서 합계 안에 넣어야 합니다.")
+        shared = self.shared_input()
+        denied = {k: nd[k] + shared.get(f"denied_{k}", 0) for k in ("supply", "tax")}
         in_amt, in_tax = b_inv["supply"] + etc_amt, b_inv["tax"] + etc_tax
-        net_in = in_tax - nd["tax"]
+        net_in = in_tax - denied["tax"]
         due = out_tax - net_in
         c = self.d.get("credits", {})
         self.efile = EFILING_CREDIT if c.get("efiling") else 0
@@ -238,9 +240,10 @@ class Filing:
             "매입세금계산서수취고정자산금액": fa["supply"], "매입세금계산서수취고정자산세액": fa["tax"],
             "매입기타공제매입금액": etc_amt, "매입기타공제매입세액": etc_tax, "그밖의공제매입명세합계금액": etc_amt, "그밖의공제매입명세합계세액": etc_tax,
             "매입세액합계금액": in_amt, "매입세액합계세액": in_tax,
-            "공제받지못할매입합계금액": nd["supply"], "공제받지못할매입합계세액": nd["tax"], "공제받지못할매입금액": nd["supply"],
-            "공제받지못할매입세액": nd["tax"], "공제받지못할매입명세합계금액": nd["supply"], "공제받지못할매입명세합계세액": nd["tax"],
-            "차감합계금액": in_amt - nd["supply"], "차감합계세액": net_in, "납부(환급)세액": due,
+            "공제받지못할매입합계금액": denied["supply"], "공제받지못할매입합계세액": denied["tax"], "공제받지못할매입금액": nd["supply"],
+            "공제받지못할매입세액": nd["tax"], "공제받지못할매입명세합계금액": denied["supply"], "공제받지못할매입명세합계세액": denied["tax"],
+            "공제받지못할공통매입면세사업금액": shared.get("denied_supply", 0), "공제받지못할공통매입면세사업세액": shared.get("denied_tax", 0),
+            "차감합계금액": in_amt - denied["supply"], "차감합계세액": net_in, "납부(환급)세액": due,
             "그밖의경감공제세액": other_credit, "그밖의경감공제명세합계세액": other_credit, "경감공제합계세액": other_credit + self.card_credit,
             "예정신고미환급세액": pre.get("preliminary_unrefunded", 0), "예정고지세액": pre.get("preliminary_notice", 0), "가산세액계": fine, "차감납부할세액": total,
             "과세표준명세수입금액제외금액": excluded, "과세표준명세합계수입금액": out_amt, "면세사업합계수입금액": exempt,
@@ -574,17 +577,35 @@ class Filing:
         self.add("CARD.TL", 레코드구분="TL", **base, DATA건수=n, 총거래건수=s["count"], 총공급가액_음수표시="-" if s["supply"] < 0 else None,
                  총공급가액=abs(s["supply"]), 총세액_음수표시="-" if s["tax"] < 0 else None, 총세액=abs(s["tax"]))
 
+    def shared_input(self):
+        """과세·면세에 함께 쓴 매입세액의 안분 (부가가치세법 시행령 제81조①, 별지 제22호서식 3. ⑩~⑭)"""
+        s, path = self.buys.get("shared") or {}, "$.purchases.shared"
+        if not s:
+            return s
+        if not 0 < s["exempt_sales"] < s["total_sales"]:
+            self.err("SHARED_RATIO", "면세공급가액은 0보다 크고 총공급가액보다 작아야 합니다.", f"{path}.exempt_sales", got=s["exempt_sales"], expected=f"1~{s['total_sales'] - 1}")
+            return s
+        for k in ("supply", "tax"):
+            want = s[k] * s["exempt_sales"] // s["total_sales"]
+            if abs(s[f"denied_{k}"] - want) > 1:
+                self.err("SHARED_DENIED", "공제받지 못할 금액이 공통매입 × 면세공급가액 ÷ 총공급가액과 다릅니다.", f"{path}.denied_{k}", got=s[f"denied_{k}"], expected=want)
+        return s
+
     def non_deductible(self):
-        rows = self.buys.get("non_deductible")
-        if not rows:
+        rows, shared = self.buys.get("non_deductible", []), self.buys.get("shared")
+        if not rows and not shared:
             return
         reasons = [r["reason"] for r in rows]
         for x in sorted({x for x in reasons if reasons.count(x) > 1}):  # 설명서 5495줄: 불공제사유마다 한 줄
             self.err("REASON_DUPLICATE", "같은 불공제 사유가 두 줄로 나뉘어 있습니다.", "$.purchases.non_deductible", got=x, fix="한 줄로 합치세요.")
         s = {k: sum(r[k] for r in rows) for k in ("count", "supply", "tax")}
-        self.add("I103300.17", 자료구분="17", 서식코드="I103300", 매수합계_세금계산서=s["count"], 공급가액합계_세금계산서=s["supply"], 매입세액합계_세금계산서=s["tax"])
+        split = {"공통매입공급가액합계_안분계산": shared["supply"], "공통매입세액합계_안분계산": shared["tax"], "불공제매입세액합계_안분계산": shared["denied_tax"]} if shared else {}
+        self.add("I103300.17", 자료구분="17", 서식코드="I103300", 매수합계_세금계산서=s["count"], 공급가액합계_세금계산서=s["supply"], 매입세액합계_세금계산서=s["tax"], **split)
         for r in sorted(rows, key=lambda r: r["reason"]):
             self.add("I103300.18", 자료구분="18", 서식코드="I103300", 불공제사유구분=r["reason"], 세금계산서매수=r["count"], 공급가액=r["supply"], 매입세액=r["tax"])
+        if shared:
+            self.add("I103300.19", 자료구분="19", 서식코드="I103300", 일련번호="000001", 공통매입공급가액=shared["supply"], 공통매입세액=shared["tax"],
+                     총공급가액등=shared["total_sales"], 면세공급가액등=shared["exempt_sales"], 불공제매입세액=shared["denied_tax"])
 
     def tax_invoices(self, s_inv, b_inv):
         if not (s_inv["any"] or b_inv["any"]):

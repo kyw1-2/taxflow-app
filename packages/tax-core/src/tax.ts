@@ -96,6 +96,10 @@ export interface VatReturn {
   inputVat: number;
   /** 의제매입세액 계산 내역. 받을 수 없거나 정할 수 없으면 null */
   deemed: Deemed | null;
+  /** 과세와 면세에 함께 쓴 비용. 나누지 않아도 되면 null */
+  shared: SharedInput | null;
+  /** 면세사업 수입금액 */
+  exemptSales: number;
 }
 
 const sum = (entries: Entry[]): Money2 => ({
@@ -271,6 +275,36 @@ export function lateInvoices(book: Book, invoices: Entry[], due: string) {
     received: fine(late.filter(e => e.direction === "purchase" && e.vat > 0 && vatStatus(e, book).ok), 5) };
 }
 
+/** 면세 매출. 계산서를 발급했거나 부가세가 0원인 카드·현금영수증 매출이다. 세금계산서의 0원은 영세율이라 여기에 넣지 않는다. */
+export const isExemptSale = (e: Entry) => e.direction === "sale" && (e.evidence === "invoice" || (isSlip(e) && e.vat === 0));
+
+export interface SharedInput {
+  /** 함께 쓴 비용의 공급가액과 부가세 */
+  supply: number; vat: number;
+  /** 총공급가액과 그중 면세 */
+  total: number; exempt: number;
+  /** 공제하지 못하는 몫 */
+  cut: Money2;
+  has: (entry: Entry) => boolean;
+}
+
+/**
+ * 과세와 면세 장사에 함께 쓴 비용 중 공제하지 못하는 몫 (부가가치세법 제40조, 시행령 제81조①②).
+ * 상품·재료는 부가세를 내고 샀으면 과세 상품으로 팔았다고 보고, 나머지 비용은 함께 쓴 것으로 본다.
+ */
+export function sharedInput(book: Book, period: Period): SharedInput | null {
+  if (book.profile.taxpayer !== "general" || book.answers.sharedCosts === false) return null;
+  const entries = book.entries.filter(e => inPeriod(e, period)), sales = entries.filter(e => e.direction === "sale");
+  const exempt = sum(sales.filter(isExemptSale)).supply;
+  if (exempt <= 0) return null;
+  const taxed = sum(sales.filter(e => !isExemptSale(e))).supply + giftAdjustment(book, period).supply + depositInterest(book, period).supply;
+  const has = (e: Entry) => e.direction === "purchase" && e.use !== "personal" && e.account !== "goods" && e.vat !== 0 && vatStatus(e, book).ok;
+  const { supply, vat } = sum(entries.filter(has)), total = exempt + taxed;
+  // 면세가 5% 미만이면서 함께 쓴 부가세가 500만원 미만이거나, 그 부가세가 5만원 미만이면 모두 공제한다.
+  if (taxed <= 0 || vat < 50_000 || (exempt < total * 0.05 && vat < 5_000_000)) return null;
+  return { supply, vat, total, exempt, has, cut: only(Math.floor(vat * exempt / total), Math.floor(supply * exempt / total)) };
+}
+
 export function calculateVat(book: Book, period: Period = book.period): VatReturn {
   if (period.year !== book.period.year || period.half !== book.period.half) {
     book = { ...book, answers: { ...book.answers }, pastVat: { ...book.pastVat }, pastAnswers: { ...book.pastAnswers } };
@@ -293,7 +327,7 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   const slips = sales.filter(isSlip);
   const taxableSlips = slips.filter(e => e.vat !== 0);
   if (slips.length !== taxableSlips.length) {
-    review.push("부가세가 0원인 카드·현금영수증 매출은 과세 매출과 카드 매출 공제에서 뺐어요. 면세 상품이 맞는지 봐 주세요. 맞다면 신고서의 면세 수입금액에 따로 적어야 해요.");
+    review.push("부가세가 0원인 카드·현금영수증 매출은 면세로 보고 과세 매출과 카드 매출 공제에서 뺐어요. 면세 상품이 맞는지 봐 주세요.");
   }
   // 별지 제21호 2쪽 3.가: 과세매출은 각 줄 금액 × 세율. 매입은 3.마에 따라 기재 세액 합산.
   const { ask, ...interest } = depositInterest(book, period);
@@ -321,24 +355,19 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   const line12 = sum(invoices.filter(isAsset));
   const line44 = sum(cards.filter((entry) => !isAsset(entry)));
   const line45 = sum(cards.filter(isAsset));
-  const exemptSales = sales.some(entry => entry.evidence === "invoice") || slips.length !== taxableSlips.length;
+  const exemptSales = sales.some(isExemptSale);
   const deemed = deemedInput(book, period, line9.supply, exemptSales);
   const line46: Money2 = deemed ? { supply: deemed.amount, vat: deemed.credit, count: deemed.invoices.length + deemed.slips.length } : only(0);
   const line15 = plus(line44, line45, line46);
   const line16 = plus(line10, line12, line15);
-  const line17 = sum(invoices.filter((entry) => !vatStatus(entry, book).ok && entry.vat !== 0));
+  const line53 = sum(invoices.filter((entry) => !vatStatus(entry, book).ok && entry.vat !== 0));
+  const shared = sharedInput(book, period), line54 = shared?.cut ?? only(0);
+  const line17 = plus(line53, line54);
   const line18: Money2 = { supply: line16.supply - line17.supply, vat: line16.vat - line17.vat, count: 0 };
-  // 부가가치세법 제40조, 시행령 제81조①·②. 어느 비용이 공통인지는 자료로 알 수 없어 셈에 넣지 않고 가장 많이 줄 때의 금액을 알린다.
-  const exempt = sum(sales.filter(e => e.evidence === "invoice" || (isSlip(e) && e.vat === 0))).supply;
-  const shared = line18.vat - line46.vat, share = exempt / (exempt + line9.supply);
-  if (exempt > 0 && line9.supply > 0 && shared >= 50_000 && (share >= 0.05 || shared >= 5_000_000)) {
-    review.push(`면세 매출이 전체의 ${Math.round(share * 1000) / 10}%예요. 과세와 면세에 함께 쓴 비용의 부가세는 이 비율만큼 공제받지 못하고, 면세에만 쓴 비용의 부가세는 모두 공제받지 못해요. `
-      + `지금은 빼지 않았어요. 모두 함께 쓴 비용이라면 낼 세금이 ${Math.floor(shared * share).toLocaleString("ko-KR")}원 늘어요.`);
-  }
+  if (shared) notes.push(`면세 매출이 전체의 ${Math.round(shared.exempt / shared.total * 1000) / 10}%라서, 월세·전기처럼 함께 쓴 비용의 부가세 ${shared.vat.toLocaleString("ko-KR")}원 중 ${line54.vat.toLocaleString("ko-KR")}원을 공제에서 뺐어요. `
+    + "상품과 재료의 부가세는 모두 공제했어요. 과세 상품에만 쓴 비용뿐이라면 설정의 '면세 상품에도 함께 쓴 비용'에서 바꿔 주세요.");
   const net = line9.vat - line18.vat;
   if (book.profile.taxpayer === "general") {
-    if (line18.vat && sales.some(e => e.evidence === "invoice"))
-      review.push("면세 매출이 있어요. 산 것을 모두 과세 장사에 쓴 것으로 셈했어요. 면세 장사에만 쓴 것은 공제에서 빼고, 같이 쓴 것은 매출 비율로 나눠야 해요.");
     if (deemed) {
       review.push(`면세로 산 재료 ${deemed.amount.toLocaleString("ko-KR")}원의 의제매입세액을 넣었어요. 농산물·축산물·수산물이 아닌 것이 섞였다면 분류를 바꿔 주세요.`);
     } else if (line9.supply && exemptGoods(book, period).some(e => e.evidence === "invoice")) {
@@ -387,12 +416,14 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
       "10": line10, "12": line12, "15": line15, "16": line16, "17": line17, "18": line18,
       "net": only(net),
       "19": line19, "20": line20, "21": line21, "24": line24, "29": line29, "30": only(payable),
-      "44": line44, "45": line45, "46": line46, "52": line15, "53": line17, "56": line17, "57": line57, "58": line58, "63": line19, "65": fines.issued, "66": fines.received, "84": line29,
+      "44": line44, "45": line45, "46": line46, "52": line15, "53": line53, "54": line54, "56": line17, "57": line57, "58": line58, "63": line19, "65": fines.issued, "66": fines.received, "84": line29,
     },
     payable,
     outputVat: line9.vat,
     inputVat: line18.vat,
     deemed,
+    shared,
+    exemptSales: sum(sales.filter(isExemptSale)).supply,
   };
 }
 
@@ -527,17 +558,23 @@ function computeIncome(book: Book, year: number, insured: boolean): IncomeReturn
   const deemedRent = halves.reduce((n, half) => n + depositInterest(book, { year, half }).supply, 0);
   const revenue = salesRevenue + gifts.revenue + (simple ? deemedRent : 0);
   const expenses: Partial<Record<AccountCode, number>> = {};
+  // 면세 몫으로 공제하지 못한 부가세는 비용이다 (소득세법 제33조①9 단서).
+  const shares = ([1, 2] as const).map(half => ({ half, shared: sharedInput(book, { year, half }) }));
+  const costWithVat = (entry: Entry) => {
+    const shared = shares.find(({ half }) => inPeriod(entry, { year, half }))?.shared;
+    return costOf(entry, book) + (shared?.has(entry) ? Math.round(entry.vat * shared.exempt / shared.total) : 0);
+  };
   const given = { political: 0, hometown: 0 }, major = { goods: 0, rent: 0, payroll: 0 };
   for (const entry of entries.filter(isDirectCost)) {
     if (entry.account === "asset") continue;
-    const cost = costOf(entry, book);
+    const cost = costWithVat(entry);
     expenses[entry.account] = (expenses[entry.account] ?? 0) + cost;
     const part = majorCost(entry, book.profile);
     if (part) major[part] += cost;
     const kind = entry.account === "donation" && (entry.donation ?? donationKind(entry.merchant));
     if (kind) given[kind] += cost;
   }
-  const equipment = depreciation(book, year, entry => costOf(entry, book));
+  const equipment = depreciation(book, year, costWithVat);
   if (equipment.used) expenses.asset = equipment.used;
   // 공제받은 의제매입세액은 원재료 값에서 뺀다 (소득세법 시행령 제89조④).
   if (([1, 2] as const).some(half => exemptGoods(book, { year, half }).length)) {

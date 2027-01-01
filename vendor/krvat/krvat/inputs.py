@@ -159,6 +159,9 @@ INPUT_SCHEMA = {
             "non_deductible": arr(obj({"reason": {"enum": ["01", "02", "03", "04", "05", "06", "07", "08"]}, "count": COUNT, "supply": WON, "tax": WON},
                                       ("reason", "count", "supply", "tax")),
                                   "공제받지 못할 매입. 사유마다 한 줄이고 tax_invoices 합계 안에 이미 들어 있는 금액이다. 03=비영업용 승용차, 04=기업업무추진비, 05=면세사업 관련"),
+            "shared": obj({"supply": WON, "tax": WON, "total_sales": COUNT, "exempt_sales": COUNT, "denied_supply": WON, "denied_tax": WON},
+                          ("supply", "tax", "total_sales", "exempt_sales", "denied_supply", "denied_tax"),
+                          "과세·면세사업에 함께 쓴 매입의 안분. supply·tax 는 이미 위 매입 안에 들어 있는 금액이고 denied_* 는 그중 면세 비율만큼이다"),
             "cards": obj({
                 "business_card": CARD_SUM, "cash_receipt": CARD_SUM, "freight_card": CARD_SUM,
                 "other_cards": arr(obj({"card_no": {"type": "string", "pattern": r"^(\d-?){9,18}\d$", "description": "카드번호 10~19자리"}, "supplier_business_no": BRN, "count": COUNT,

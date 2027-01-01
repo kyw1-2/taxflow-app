@@ -304,7 +304,7 @@ async function statements(book: Book, sale: boolean, { add }: Draft, today: stri
 
 async function vat(book: Book, { add }: Draft): Promise<void> {
   const { profile } = book;
-  const { lines, payable } = calculateVat(book);
+  const { lines, payable, exemptSales } = calculateVat(book);
   const one = await add(0);
   one.tick(537, 63);
   periodHeader(one, book, 181, [194, 246, 298, 333, 381, 415]);
@@ -339,7 +339,7 @@ async function vat(book: Book, { add }: Draft): Promise<void> {
 
   const two = await add(1);
   two.digits([234, 257, 277, 312, 333, 369, 388, 408, 428, 448], 167, profile.bizNo);
-  const more: Record<string, number> = { "44": 389, "45": 407, "46": 425, "52": 535, "53": 579, "56": 633 };
+  const more: Record<string, number> = { "44": 389, "45": 407, "46": 425, "52": 535, "53": 579, "54": 597, "56": 633 };
   for (const [no, y] of Object.entries(more)) {
     two.money(681, y, lines[no]!.supply);
     two.money(908, y, lines[no]!.vat);
@@ -352,6 +352,12 @@ async function vat(book: Book, { add }: Draft): Promise<void> {
     two.money(908, y, lines[no]!.vat);
   }
   const exempt = exemptInvoices(book);
+  if (exemptSales) {
+    two.text(259, 1242, profile.bizType, { width: 110, size: 8 });
+    two.text(377, 1242, profile.bizItem, { width: 232, size: 8 });
+    two.digits([629, 652, 675, 698, 721, 745], 1242, profile.industryCode);
+    for (const y of [1242, 1298]) two.money(908, y, exemptSales);
+  }
   two.money(908, 1315, exempt.sale);
   two.money(908, 1338, exempt.purchase);
 }

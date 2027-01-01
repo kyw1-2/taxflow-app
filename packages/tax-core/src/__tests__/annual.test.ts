@@ -39,8 +39,8 @@ it("사업장 계산에서 자동 안분·이월할 수 없는 금액을 신고�
     row(2_200_000, { direction: "purchase", account: "goods", evidence: "tax_invoice", supply: 2_000_000, vat: 200_000 })];
   selectPeriod(b, { year: 2026, half: 1 });
   const [vat, income] = businessFilings(b);
-  // 전액 공통이면 불공제 20만 × 1/2. 원재료 적격분은 별도 심사 전 자동 반영하지 않는다.
-  expect(vat!.review.join()).toContain("같이 쓴 것은 매출 비율로");
+  // 부가세를 내고 산 재료는 과세 장사에 쓴 것이라 나누지 않는다. 원재료 적격분은 별도 심사 전 자동 반영하지 않는다.
+  expect(calculateVat(b).shared).toBeNull();
   expect(vat!.review.join()).toContain("의제매입");
   expect(income!.review.join()).toContain("결손금");
   b.profile.bizType = "부동산임대업";

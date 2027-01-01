@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { SALES_INCLUDED, calculateIncome, calculateVat, createDemoBook, lettings, suggestedTenants, simpleVat, type Book, type Entry } from "@taxflow/tax-core";
+import { SALES_INCLUDED, calculateIncome, calculateVat, createDemoBook, lettings, suggestedTenants, simpleVat, type Book, type Entry, vatStatus } from "@taxflow/tax-core";
 
 // 모두 지어낸 값이다.
 let efile: typeof import("../../../../services/api/src/efile");
@@ -389,18 +389,52 @@ it("제때 전송한 전자세금계산서에 한 장 200원씩, 상반기에 �
   expect(calculateVat(book).lines["58"]!.vat).toBe(0);
 });
 
-it("면세 매출이 섞이면 함께 쓴 비용의 부가세가 줄 수 있다고 알린다", () => {
-  const book = demo(next => buy(next, { supply: 2_000_000, vat: 200_000, total: 2_200_000 })), before = calculateVat(book);
-  const taxed = before.lines["9"]!.supply, input = before.lines["18"]!.vat - before.lines["46"]!.vat;
-  const warned = (supply: number) => {
-    const next = structuredClone(book);
-    next.entries.push({ ...next.entries.find(e => e.direction === "sale")!, id: "ex", date: "2026-10-05", evidence: "invoice", supply, vat: 0, total: supply });
-    return calculateVat(next).review.find(line => line.startsWith("면세 매출이 전체의"));
-  };
-  expect(before.review.some(line => line.startsWith("면세 매출이"))).toBe(false);
-  expect(warned(Math.floor(taxed / 100))).toBeUndefined(); // 5%가 안 되고 공통매입세액도 500만원보다 적다.
-  expect(warned(taxed)).toContain(`50%예요`);
-  expect(warned(taxed)).toContain(`${Math.floor(input / 2).toLocaleString("ko-KR")}원 늘어요`);
+const freeSale = (book: Book, supply: number, over: Partial<Entry> = {}) => book.entries.push({ ...book.entries.find(e => e.direction === "sale")!, id: `free${id++}`, date: "2026-10-05",
+  evidence: "invoice", electronic: true, merchant: "합성상사", merchantNo: "1208147521", supply, vat: 0, total: supply, ...over });
+
+it("면세 매출이 섞이면 함께 쓴 비용의 부가세를 매출 비율로 나누고 그만큼 비용에 넣는다", () => {
+  const book = demo(next => buy(next, { supply: 2_000_000, vat: 200_000, total: 2_200_000, account: "rent" })), before = calculateVat(book);
+  const taxed = before.lines["9"]!.supply;
+  const mixed = (supply: number, change: (next: Book) => void = () => undefined) => { const next = structuredClone(book); freeSale(next, supply); change(next); return next; };
+  expect([before.shared, before.exemptSales]).toEqual([null, 0]);
+  expect(calculateVat(mixed(Math.floor(taxed / 100))).shared).toBeNull(); // 5%가 안 되고 함께 쓴 부가세도 500만원보다 적다.
+
+  const half = mixed(taxed), vat = calculateVat(half), shared = vat.shared!;
+  const costs = half.entries.filter(e => e.date >= "2026-07-01" && e.direction === "purchase" && e.use === "business" && e.account !== "goods" && vatStatus(e, half).ok).reduce((n, e) => n + e.vat, 0);
+  expect(shared.vat).toBe(costs);
+  expect(vat.lines["54"]!.vat).toBe(Math.floor(costs / 2));
+  expect(vat.lines["17"]!.vat).toBe(before.lines["17"]!.vat + Math.floor(costs / 2));
+  expect(vat.notes.join()).toContain("전체의 50%");
+
+  const apart = mixed(taxed, next => { next.answers.sharedCosts = false; });
+  expect(calculateVat(apart).lines["54"]!.vat).toBe(0);
+  const spent = (next: Book) => Object.values(calculateIncome(next, 2026).expenses).reduce((n, amount) => n + amount, 0);
+  const extra = spent(half) - spent(apart);
+  expect(Math.abs(extra - costs / 2)).toBeLessThan(20);
+});
+
+it("면세 매출이 섞인 가게도 신고 파일을 받고 안분 명세와 면세 수입금액이 들어간다", async () => {
+  const make = (rate: number) => demo(next => {
+    buy(next, { supply: 2_000_000, vat: 200_000, total: 2_200_000, account: "rent" });
+    const taxed = calculateVat(next).lines["9"]!.supply;
+    freeSale(next, Math.floor(taxed * rate));
+    freeSale(next, 330_000, { evidence: "card", merchantNo: undefined, electronic: undefined });
+  });
+  for (const rate of [0.01, 0.5]) {
+    const book = make(rate), vat = calculateVat(book);
+    expect(efile.efileBlock(book, today)).toBeNull();
+    const made = await build(book), rows = read(made.path), one = (record: string) => rows.find(row => row.record === record)?.fields;
+    expect(made.payable).toBe(vat.payable);
+    expect(Number(one("I103200.17")!["면세사업합계수입금액"])).toBe(vat.exemptSales);
+    expect(Number(one("I103400.17")!["발행금액합계_면세매출분"])).toBe(330_000);
+    expect(rows.filter(row => row.record === "VAT.15" && row.fields["수입금액종류구분코드"] === "08").map(row => Number(row.fields["수입금액"]))).toEqual([vat.exemptSales]);
+    const split = one("I103300.19");
+    if (rate < 0.05) { expect([vat.shared, split]).toEqual([null, undefined]); continue; }
+    expect([split!["공통매입세액"], split!["총공급가액등"], split!["면세공급가액등"], split!["불공제매입세액"]].map(Number))
+      .toEqual([vat.shared!.vat, vat.shared!.total, vat.shared!.exempt, vat.lines["54"]!.vat]);
+    expect(Number(one("I103200.17")!["공제받지못할공통매입면세사업세액"])).toBe(vat.lines["54"]!.vat);
+  }
+  expect(efile.efileBlock(demo(next => freeSale(next, 1_000_000, { evidence: "tax_invoice" })), today)).toContain("영세율");
 });
 
 it("상가 임대인은 세입자의 보증금 이자를 매출에 더하고 임대 명세서까지 만든다", async () => {

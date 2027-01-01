@@ -224,6 +224,8 @@ export interface Answers {
   medicalFamily?: number | null;
   educationChild?: number | null;
   educationUniv?: number | null;
+  /** 월세·전기 같은 비용을 면세 상품에도 함께 썼는지. 아니라고 답하면 부가세를 나누지 않는다. */
+  sharedCosts?: boolean | null;
   vatPrepaid: number | null;
   /** 음식점·소매처럼 손님이 주로 일반 소비자인 업종인지 */
   consumerFacing: boolean | null;
