@@ -74,7 +74,7 @@ function BusinessSettings() {
       <section className="card">
         <h2>신고할 기간</h2>
         <div className="grid tight">
-          <Choice id="period" label="연도" value={String(period.year)} options={years.map((year) => [String(year), `${year}년`])} onChange={(year) => void act("PATCH", "/api/period", { year: Number(year) })} />
+          <Choice id="period" label="연도" value={String(period.year)} options={years.map((year) => [String(year), `${year}년`])} onChange={(year) => void act("PATCH", "/api/period", general && year === box.today.slice(0, 4) && box.today.slice(5, 7) < "07" ? { year: Number(year), half: 1 } : { year: Number(year) })} />
           {general && <Choice label="부가세 기간" value={String(period.half)} options={[["1", "상반기 (1~6월)"], ["2", "하반기 (7~12월)"]]} onChange={(half) => void act("PATCH", "/api/period", { half: Number(half) })} />}
           <Choice id="taxpayer" label="과세유형" value={profile.taxpayer} options={[["general", "일반과세자"], ["simplified", "간이과세자"], ["exempt", "면세사업자"]]} onChange={(taxpayer) => void act("PATCH", "/api/profile", { taxpayer })} />
         </div>
