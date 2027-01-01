@@ -319,7 +319,7 @@ export async function uploadToHometax(file: string, site: Site = HOMETAX, every 
     const until = Date.now() + WAIT_MS, memory: Flow = { today, root, moved: false, mine, portal: 0 };
     while (mine === run) {
       // 화면이 바뀌는 순간에는 읽지 못할 수 있다. 다음 차례에 다시 보되, 잇달아 못 읽으면 기록하고 화면에 알린다.
-      let next = step;
+      let next: UploadStep = step;
       try {
         next = today !== todayKst() ? "late" : await advance(browser, site, file, memory);
         if (mine === run) misses.read();
