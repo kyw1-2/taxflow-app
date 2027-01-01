@@ -107,8 +107,10 @@ export function bankTable(rows: Cell[][], fileName: string): TableResult | null 
     } else {
       const amount = money(row, "amount");
       const kind = texts(row, "kind").join(" ");
-      change = amount === null ? null : signed ? amount
-        : /출금|지급|인출|보냄/.test(kind) ? -amount : /입금|받음/.test(kind) ? amount : byBalance(index, amount);
+      const out = /출금|지급|인출|보냄/.test(kind), incoming = /입금|받음/.test(kind);
+      change = amount === null ? null
+        : signed && amount > 0 && out && !incoming ? byBalance(index, amount)
+        : signed ? amount : out ? -amount : incoming ? amount : byBalance(index, amount);
     }
     if (!date) {
       if (change && !/합계|소계|총계|이월|누계/.test(row.map(key).join(""))) skipped += 1;
@@ -132,7 +134,10 @@ export function bankTable(rows: Cell[][], fileName: string): TableResult | null 
       hint: INTEREST.test(`${name} ${hint}`) && use === "cost" ? `대출이자 ${hint}`.trim() : hint,
     });
   }
-  if (!result.length && !deposits.count && !excluded) return null;
+  if (!result.length && !deposits.count && !excluded) {
+    if (!skipped) return null;
+    issue ??= "통장에서 입금과 출금을 구분하지 못했어요. 날짜와 입출금 구분이 있는 내역을 올려 주세요.";
+  }
   const explained = excluded + (issue ? 1 : 0);
   if (excluded) issue = [issue, unitWarning].filter(Boolean).join(" ");
   return { title: `통장 출금 ${result.length}건`, rows: result, skipped, explained, issue, unsure: false, deposits };
