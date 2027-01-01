@@ -71,3 +71,29 @@ it("간이·면세 엑셀은 일반과세자용 열을 빼고 이름에 신고 �
     expect.soft(column("근거와 검토", 2).filter(label => blanks.includes(label))).toEqual([]);
   }
 });
+
+it("큰 장부와 보류 표도 날짜·음수·문자·필터·인쇄 서식을 유지한다", async () => {
+  const s = fresh();
+  s.business.period = { year: 2026, half: 1 };
+  for (let i=0; i<1000; i++) {
+    const row: Entry = { date, id:"r"+i, docIds:[], merchant:"=1+2 <합성> & "+i+" ", reason:"", use:"business",
+      account:"sales", direction:"sale", supply:-20000, vat:-2000, total:-22000, evidence:"card" };
+    s.business.entries.push(row, {...row,id:"p"+i,check:"보류",dateMissing:true});
+  }
+  const {buffer}=await renderExcel({...s,mode:"business"});
+  const wb=new ExcelJS.Workbook();
+  await wb.xlsx.load(Uint8Array.from(buffer).buffer);
+  const ledger=wb.getWorksheet("장부")!, pending=wb.getWorksheet("원본 확인 전 제외")!;
+  expect(ledger.rowCount).toBe(1001);
+  expect(ledger.getCell("A2").value).toEqual(new Date(date+"T00:00:00Z"));
+  expect(ledger.getCell("C1001").value).toBe("=1+2 <합성> & 999 ");
+  expect(ledger.getCell("C1001").type).toBe(ExcelJS.ValueType.String);
+  expect(ledger.getCell("I514").value).toBe(-22000);
+  expect(ledger.getCell("I514").numFmt).toBe("#,##0");
+  expect(ledger.getCell("O1001").value).toBe(-20000);
+  expect(ledger.autoFilter).toBe("A1:Q1001");
+  expect(ledger.pageSetup.printTitlesRow).toBe("1:1");
+  expect(ledger.views[0]?.state).toBe("frozen");
+  expect(pending.rowCount).toBe(1001);
+  expect(pending.getCell("A1001").value).toBe("날짜 미상");
+});
