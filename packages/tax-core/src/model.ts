@@ -89,6 +89,8 @@ export interface Entry {
   vatMissing?: boolean;
   /** 홈택스에서 받은 자료가 이미 공제 불가로 표시한 경우 */
   vatBlocked?: string;
+  /** 면세 상품도 파는 가게가 직접 고른 쓰임. 없으면 상품·재료는 과세 상품에, 나머지는 함께 쓴 것으로 본다. */
+  serves?: "shared" | "taxed" | "exempt";
   /** 읽은 값이 서로 맞지 않아 사람이 한 번 봐야 하는 경우 */
   check?: string;
   dateMissing?: boolean;

@@ -162,6 +162,7 @@ export function efileBlock(book: Book, today = todayKst()): string | null {
 
 /** 공제받지 못할 매입세액명세서의 사유 번호. 모르는 것을 지어내지 않는다. */
 function reasonOf(entry: Entry, vehicle: Book["answers"]["vehicle"]) {
+  if (entry.serves === "exempt") return "05";
   if (entry.account === "entertain") return "04";
   if (entry.account === "vehicle" && vehicle === "passenger") return "03";
   return null;

@@ -47,6 +47,7 @@ export function eligiblePurchase(entry: Entry, book: Pick<Book, "answers" | "pro
   if (entry.use === "personal") return { ok: false, why: "개인 지출은 공제되지 않아요." };
   if (entry.use === "ask") return { ok: false, why: "업무용인지 먼저 골라 주세요." };
   if (entry.vatBlocked) return { ok: false, why: entry.vatBlocked };
+  if (entry.serves === "exempt") return { ok: false, why: "면세 상품에만 쓴 비용이라 부가세를 돌려받지 못해요." };
   switch (entry.evidence) {
     case "invoice": return { ok: false, why: entry.account === "goods" && book.profile.taxpayer === "general"
       ? "면세 거래라 적힌 부가세가 없어요. 음식점·제조업 재료는 신고서에서 의제매입으로 따로 셈해요." : "면세 거래라 돌려받을 부가세가 없어요." };
@@ -278,6 +279,13 @@ export function lateInvoices(book: Book, invoices: Entry[], due: string) {
 /** 면세 매출. 계산서를 발급했거나 부가세가 0원인 카드·현금영수증 매출이다. 세금계산서의 0원은 영세율이라 여기에 넣지 않는다. */
 export const isExemptSale = (e: Entry) => e.direction === "sale" && (e.evidence === "invoice" || (isSlip(e) && e.vat === 0));
 
+/** 면세 상품도 파는 가게. 간이과세자는 영수증에 부가세를 적지 않아 계산서로 판 것만 센다. */
+export const sellsExempt = (book: Book) => book.profile.taxpayer !== "exempt" &&
+  book.entries.some(e => book.profile.taxpayer === "general" ? isExemptSale(e) : e.direction === "sale" && e.evidence === "invoice");
+
+/** 이 비용을 과세·면세 중 어디에 썼는지. 거래에서 고른 것이 먼저고, 쓰임이 분명한 비용은 나누지 않는다 (시행령 제81조①). */
+export const servesOf = (e: Entry, { answers }: Pick<Book, "answers">) => e.serves ?? (e.account === "goods" || answers.sharedCosts === false ? "taxed" : "shared");
+
 export interface SharedInput {
   /** 함께 쓴 비용의 공급가액과 부가세 */
   supply: number; vat: number;
@@ -293,16 +301,28 @@ export interface SharedInput {
  * 상품·재료는 부가세를 내고 샀으면 과세 상품으로 팔았다고 보고, 나머지 비용은 함께 쓴 것으로 본다.
  */
 export function sharedInput(book: Book, period: Period): SharedInput | null {
-  if (book.profile.taxpayer !== "general" || book.answers.sharedCosts === false) return null;
+  if (book.profile.taxpayer !== "general") return null;
   const entries = book.entries.filter(e => inPeriod(e, period)), sales = entries.filter(e => e.direction === "sale");
   const exempt = sum(sales.filter(isExemptSale)).supply;
   if (exempt <= 0) return null;
   const taxed = sum(sales.filter(e => !isExemptSale(e))).supply + giftAdjustment(book, period).supply + depositInterest(book, period).supply;
-  const has = (e: Entry) => e.direction === "purchase" && e.use !== "personal" && e.account !== "goods" && e.vat !== 0 && vatStatus(e, book).ok;
+  const has = (e: Entry) => e.direction === "purchase" && e.use !== "personal" && servesOf(e, book) === "shared" && e.vat !== 0 && vatStatus(e, book).ok;
   const { supply, vat } = sum(entries.filter(has)), total = exempt + taxed;
   // 면세가 5% 미만이면서 함께 쓴 부가세가 500만원 미만이거나, 그 부가세가 5만원 미만이면 모두 공제한다.
   if (taxed <= 0 || vat < 50_000 || (exempt < total * 0.05 && vat < 5_000_000)) return null;
   return { supply, vat, total, exempt, has, cut: only(Math.floor(vat * exempt / total), Math.floor(supply * exempt / total)) };
+}
+
+/** 거래마다 실제로 공제하는 부가세. 함께 쓴 비용은 면세 몫을 뺀 어림이고(신고서는 합계로 나눈다), 공제되지 않으면 null이다. */
+export function vatCredits(book: Book): (entry: Entry) => number | null {
+  const halves = new Map<string, SharedInput | null>();
+  return entry => {
+    if (!vatStatus(entry, book).ok) return null;
+    const year = Number(entry.date.slice(0, 4)), half = entry.date.slice(5, 7) < "07" ? 1 : 2, key = `${year}-${half}`;
+    if (!halves.has(key)) halves.set(key, sharedInput(book, { year, half }));
+    const shared = halves.get(key);
+    return shared?.has(entry) ? entry.vat - Math.round(entry.vat * shared.exempt / shared.total) : entry.vat;
+  };
 }
 
 export function calculateVat(book: Book, period: Period = book.period): VatReturn {
@@ -366,7 +386,7 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   const line17 = plus(line53, line54);
   const line18: Money2 = { supply: line16.supply - line17.supply, vat: line16.vat - line17.vat, count: 0 };
   if (shared) notes.push(`면세 매출이 전체의 ${Math.round(shared.exempt / shared.total * 1000) / 10}%라서, 월세·전기처럼 함께 쓴 비용의 부가세 ${shared.vat.toLocaleString("ko-KR")}원 중 ${line54.vat.toLocaleString("ko-KR")}원을 공제에서 뺐어요. `
-    + "상품과 재료의 부가세는 모두 공제했어요. 과세 상품에만 쓴 비용뿐이라면 설정의 '면세 상품에도 함께 쓴 비용'에서 바꿔 주세요.");
+    + "상품과 재료의 부가세는 모두 공제했어요. 과세 상품에만 쓴 비용은 그 거래를 열어 바꾸고, 모두 그렇다면 설정의 '면세 상품에도 함께 쓴 비용'에서 바꿔 주세요.");
   const net = line9.vat - line18.vat;
   if (book.profile.taxpayer === "general") {
     if (deemed) {

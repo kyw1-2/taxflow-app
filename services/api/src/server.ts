@@ -95,7 +95,7 @@ const entrySchema = z.object({
   }).nullable(),
   confirm: z.boolean(), date, merchant: text.min(1), supply: signed, vat: signed, evidence, electronic: z.boolean().nullable(),
   account: z.enum(["sales", ...EXPENSE_ACCOUNTS]),
-  use: z.enum(["business", "personal"]), direction: z.enum(["sale", "purchase"]),
+  use: z.enum(["business", "personal"]), direction: z.enum(["sale", "purchase"]), serves: z.enum(["shared", "taxed", "exempt"]),
 }).partial();
 const answersSchema = z.object({
   simpleVatPaid: money.nullable(), simpleIndustry: z.enum(["15", "20", "25", "30", "40"]), taxpayerChanged: z.boolean(),

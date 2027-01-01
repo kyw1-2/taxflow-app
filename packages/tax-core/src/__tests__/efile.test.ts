@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { SALES_INCLUDED, calculateIncome, calculateVat, createDemoBook, lettings, suggestedTenants, simpleVat, type Book, type Entry, vatStatus } from "@taxflow/tax-core";
+import { SALES_INCLUDED, calculateIncome, calculateVat, createDemoBook, lettings, suggestedTenants, simpleVat, type Book, type Entry, vatCredits, vatStatus } from "@taxflow/tax-core";
 
 // 모두 지어낸 값이다.
 let efile: typeof import("../../../../services/api/src/efile");
@@ -414,6 +414,24 @@ it("면세 매출이 섞이면 함께 쓴 비용의 부가세를 매출 비율�
   const spent = (next: Book) => Object.values(calculateIncome(next, 2026).expenses).reduce((n, amount) => n + amount, 0);
   const extra = spent(half) - spent(apart);
   expect(Math.abs(extra - costs / 2)).toBeLessThan(20);
+});
+
+it("과세나 면세 상품에만 쓴 비용은 나누지 않고, 면세에만 쓴 세금계산서는 사유 05로 적는다", async () => {
+  const sales = calculateVat(demo()).lines["9"]!.supply;
+  const book = demo(next => {
+    freeSale(next, sales);
+    buy(next, { account: "asset", supply: 10_000_000, vat: 1_000_000, total: 11_000_000, serves: "taxed" });
+    buy(next, { account: "supplies", supply: 3_000_000, vat: 300_000, total: 3_300_000, serves: "exempt" });
+  });
+  const vat = calculateVat(book), plain = calculateVat(demo(next => freeSale(next, sales)));
+  expect([vat.shared!.vat, vat.lines["54"]!.vat]).toEqual([plain.shared!.vat, plain.lines["54"]!.vat]);
+  expect(vat.payable).toBe(plain.payable - 1_000_000);
+  // 화면의 거래마다 적는 공제액을 더하면 신고서의 공제액과 어림으로 같다.
+  const each = vatCredits(book), sum = book.entries.filter(e => e.date >= "2026-07-01" && e.direction === "purchase").reduce((n, e) => n + (each(e) ?? 0), 0);
+  expect(Math.abs(sum - vat.lines["18"]!.vat)).toBeLessThan(20);
+  const made = await build(book);
+  expect(made.payable).toBe(vat.payable);
+  expect(read(made.path).some(row => row.record.startsWith("I103300") && Object.values(row.fields).includes("05") && Object.values(row.fields).some(value => Number(value) === 300_000))).toBe(true);
 });
 
 it("국세청 작성사례(2022년 1기 건설업)의 공통매입세액 안분과 같다", () => {

@@ -3,7 +3,7 @@ import { inYear } from "./ledger";
 import { needsCheck, SALES_INCLUDED } from "./sales";
 import { appliedOf, closingDue, filingDay, type Book, type Entry } from "./model";
 import { cardIssueRule, vatFilingCredit } from "./rates";
-import { calculateVat, consumerReview, consumerTrade, eInvoiceDuty, eligiblePurchase, lateInvoices, sentInTime } from "./tax";
+import { calculateVat, consumerReview, consumerTrade, eInvoiceDuty, eligiblePurchase, lateInvoices, sentInTime, servesOf } from "./tax";
 
 export const industries = {
   "15": "소매·재생재료 수집 판매·음식점",
@@ -123,7 +123,7 @@ export function simpleVat(book: Book) {
   const total = gross(sales) + interest.supply;
   const bought = rows.filter(e => eligiblePurchase(e, book).ok);
   // 시행령 제111조⑦: 과세와 면세에 함께 쓴 매입은 과세공급대가 ÷ 총공급대가만큼만 공제 대상이다. 부가세를 내고 산 상품·재료는 과세 몫으로 본다.
-  const exemptSales = gross(sold.filter(e => e.evidence === "invoice")), shared = book.answers.sharedCosts === false || exemptSales <= 0 || total <= 0 ? 0 : gross(bought.filter(e => e.account !== "goods"));
+  const exemptSales = gross(sold.filter(e => e.evidence === "invoice")), shared = exemptSales <= 0 || total <= 0 ? 0 : gross(bought.filter(e => servesOf(e, book) === "shared"));
   const sharedCut = shared > 0 ? Math.floor(shared * exemptSales / (total + exemptSales)) : 0;
   const purchases = gross(bought) - sharedCut;
   if (invoiced.some(e => !e.vat || e.vatMissing))
@@ -140,7 +140,7 @@ export function simpleVat(book: Book) {
   if (interest.ask) review.push(interest.ask);
   if (interest.supply) notes.push(`매출에는 세입자 보증금의 이자 ${interest.supply.toLocaleString("ko-KR")}원이 들어 있어요.`);
   if (exemptSales && slips.length) notes.push("계산서로 판 것만 면세로 셌어요. 카드·현금영수증으로 판 면세 상품은 구분할 수 없어 과세 매출에 들어 있어요.");
-  if (sharedCut) notes.push(`면세 매출이 있어서 월세·전기처럼 함께 쓴 비용 ${shared.toLocaleString("ko-KR")}원 중 ${sharedCut.toLocaleString("ko-KR")}원은 공제에서 뺐어요. 과세 상품에만 쓴 비용뿐이라면 설정의 '면세 상품에도 함께 쓴 비용'에서 바꿔 주세요.`);
+  if (sharedCut) notes.push(`면세 매출이 있어서 월세·전기처럼 함께 쓴 비용 ${shared.toLocaleString("ko-KR")}원 중 ${sharedCut.toLocaleString("ko-KR")}원은 공제에서 뺐어요. 과세 상품에만 쓴 비용은 그 거래를 열어 바꾸고, 모두 그렇다면 설정의 '면세 상품에도 함께 쓴 비용'에서 바꿔 주세요.`);
   const prepaid = book.answers.vatPrepaid ?? 0;
   const notice = book.docs.some(d => appliedOf(d).some(a => a.key === "vatPrepaid" && !a.half && a.year === year));
   if (invoiced.some(e => e.date <= year + "-06-30")) {

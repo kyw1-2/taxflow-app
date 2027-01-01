@@ -4,7 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import clsx from "clsx";
 import { toast } from "sonner";
 import { vatPeriod, type DeductCategory, type DeductItem, type Doc, type Entry, type Pay,
-  ACCOUNTS, DEDUCT_CATEGORIES, DEDUCT_LABEL, DOC_LABEL, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, asksPay, itemLabel, itemStatus, unconfirmedCulture, vatStatus,
+  ACCOUNTS, DEDUCT_CATEGORIES, DEDUCT_LABEL, DOC_LABEL, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, asksPay, itemLabel, itemStatus, sellsExempt, servesOf, unconfirmedCulture, vatCredits, vatStatus,
   giftDecision, GIFT_SOURCE, RENTAL_CASE,
   isIncluded, isSaleOverlap, needsCheck, SALES_INCLUDED, isDeliveryApp, annualRange, josa, periodOf,
 } from "@taxflow/tax-core";
@@ -236,6 +236,7 @@ function EntrySheet({ entry, onClose, remaining }: { entry: Entry; onClose: () =
   const remove = useDelete(onClose);
   const { business: book } = box;
   const status = book.profile.taxpayer === "general" ? vatStatus(entry, book) : null;
+  const credit = status?.ok ? vatCredits(book)(entry) ?? entry.vat : 0;
   const otherYear = !entry.date.startsWith(`${book.period.year}-`);
   const patch = (body: object) => act("PATCH", `/api/entries/${entry.id}`, body);
   const sale = entry.direction === "sale";
@@ -260,8 +261,11 @@ function EntrySheet({ entry, onClose, remaining }: { entry: Entry; onClose: () =
               {EXPENSE_ACCOUNTS.map((code) => <option key={code} value={code}>{ACCOUNTS[code].label}</option>)}
             </select>
           </label>
+          {entry.vat !== 0 && entry.use === "business" && entry.account !== "entertain" && !entry.vatBlocked && !isIncluded(entry) && (entry.serves || sellsExempt(book)) &&
+            <Segmented label="무엇을 파는 데 쓴 돈인가요" value={servesOf(entry, book)} onChange={(serves) => void patch({ serves })}
+              options={[{ value: "shared", label: "과세·면세 함께" }, { value: "taxed", label: "과세 상품만" }, { value: "exempt", label: "면세 상품만" }]} />}
           {status && !isIncluded(entry) && <p className={clsx("vat-line", status.ok && "ok")}>
-            {otherYear ? <Link className="text-link" to="/settings#period">다른 연도예요. 신고 연도 변경</Link> : status.ok ? `매입세액 ${won(entry.vat)} 공제 추정` : status.why}
+            {otherYear ? <Link className="text-link" to="/settings#period">다른 연도예요. 신고 연도 변경</Link> : status.ok ? credit === entry.vat ? `매입세액 ${won(entry.vat)} 공제 추정` : `매입세액 ${won(entry.vat)} 중 ${won(credit)} 공제 추정` : status.why}
             {!otherYear && status.why.startsWith("차 종류") && <Link className="text-link" to="/settings#vehicle"> 차 종류 고르기</Link>}
           </p>}
         </>
@@ -462,6 +466,7 @@ function Entries() {
       if (group) group.push(entry);
       else groups.set(month, [entry]);
     }
+    const credits = vatCredits(book);
     return [...groups].map(([month, entries]) => <section className="card month" key={month}>
       <header>
         <h2>{month}</h2>
@@ -469,7 +474,7 @@ function Entries() {
       </header>
       <ul className="rows">
         {entries.map(entry => <EntryRow key={entry.id} entry={entry} year={book.period.year} inCash={inHomeCash(entry,cash)}
-          deductible={general ? vatStatus(entry, book).ok : null} choose={choose} />)}
+          credit={general ? credits(entry) : undefined} choose={choose} />)}
       </ul>
     </section>);
   }, [book, general, list, limit, choose]);
@@ -511,8 +516,8 @@ function Entries() {
   );
 }
 
-const EntryRow = memo(function EntryRow({ entry, year, inCash, deductible, choose }: {
-  entry: Entry; year: number; inCash: boolean; deductible: boolean | null; choose: (entry: Entry) => void;
+const EntryRow = memo(function EntryRow({ entry, year, inCash, credit, choose }: {
+  entry: Entry; year: number; inCash: boolean; /** 공제하는 부가세. 공제되지 않으면 null */ credit?: number | null; choose: (entry: Entry) => void;
 }) {
   const sale = entry.direction === "sale";
   const plus = sale && !entry.check && entry.total > 0;
@@ -527,7 +532,7 @@ const EntryRow = memo(function EntryRow({ entry, year, inCash, deductible, choos
         {needsReview(entry) ? <span className="tag warn">{isSaleOverlap(entry) ? "중복 확인" : entry.check ? "원본 확인" : "용도 확인"}</span>
           : entry.check ? <span>{inCash ? "홈택스에 이미 포함" : "이미 포함"}</span>
           : !entry.date.startsWith(`${year}-`) ? <span>다른 연도 · 제외</span>
-          : !sale && deductible !== null && <span className={deductible ? "ok" : undefined}>{deductible ? `공제 ${won(entry.vat)}` : "공제 안 됨"}</span>}
+          : !sale && credit !== undefined && <span className={credit !== null ? "ok" : undefined}>{credit !== null ? `공제 ${won(credit)}` : "공제 안 됨"}</span>}
       </span>
     </button>
   </li>;

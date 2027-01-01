@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateVat, cardSlips, createBook, simpleVat, type Book, type Entry, type Tenant } from "../index";
+import { calculateIncome, calculateVat, cardSlips, createBook, simpleVat, type Book, type Entry, type Tenant } from "../index";
 
 /**
  * 국세청이 2026-12-31에 낸 2026년 2기 확정 업종별 신고서 작성사례 (주요서식 작성요령/사례, 일반 6건과 간이 4건).
@@ -44,7 +44,7 @@ it("일반 부동산임대업: 보증금 이자를 세입자마다 날짜로 셈
   expect(calculateVat(book).payable).toBe(2_330_284);
 });
 
-it("일반 화물운수업·제조업은 낼 세금이, 건설업은 공제받지 못할 세액이 같다", () => {
+it("일반 화물운수업·제조업·건설업: 낼 세금이 같다", () => {
   const truck = shop("general", "운수업", "화물", "602301", 1_200_000, [sale(40_000_000, 4_000_000), buy(1_400_000, 140_000, { account: "supplies" }), buy(14_100_000, 1_410_000, { ...card, account: "supplies" })]);
   expect(calculateVat(truck).payable).toBe(1_250_000);
   // 직수출 2천만원은 앱이 받는 증빙에 없어 뺐다. 세액은 0원이라 낼 세금은 그대로다.
@@ -52,10 +52,13 @@ it("일반 화물운수업·제조업은 낼 세금이, 건설업은 공제받�
     buy(10_000_000, 1_000_000, { account: "vehicle" }), buy(1_500_000, 150_000, { ...card, account: "supplies" })]);
   expect(at(maker, "5", "10", "17", "18")).toEqual([[10_000_000, 0], [120_000_000, 12_000_000], [10_000_000, 1_000_000], [121_500_000, 12_150_000]]);
   expect(calculateVat(maker).payable).toBe(650_000);
-  const builder = shop("general", "건설", "신축판매", "451102", 6_000_000, [sale(300_000_000, 30_000_000), sale(100_000_000, 0, "invoice"), buy(118_500_000, 11_850_000), buy(40_000_000, 4_000_000, { vatBlocked: "면세사업에만 쓴 매입" }),
-    buy(41_500_000, 4_150_000, { account: "supplies" })]);
-  // 사례는 감가상각자산 1,000만원과 카드 150만원을 과세사업에만 쓴 것으로 봤다. 앱은 거래마다 가르지 않으므로 둘을 빼고 안분만 맞춘다.
-  expect(at(builder, "53", "54", "17")).toEqual([[40_000_000, 4_000_000], [10_375_000, 1_037_500], [50_375_000, 5_037_500]]);
+  const builder = shop("general", "건설", "신축판매", "451102", 6_000_000, [sale(300_000_000, 30_000_000), sale(100_000_000, 0, "invoice"), buy(118_500_000, 11_850_000), buy(40_000_000, 4_000_000, { serves: "exempt" }),
+    buy(41_500_000, 4_150_000, { account: "supplies" }), buy(10_000_000, 1_000_000, { account: "asset", serves: "taxed" }), buy(1_500_000, 150_000, { ...card, account: "ads", serves: "taxed" })]);
+  expect(at(builder, "10", "12", "15", "16", "53", "54", "17", "18")).toEqual([[200_000_000, 20_000_000], [10_000_000, 1_000_000], [1_500_000, 150_000], [211_500_000, 21_150_000],
+    [40_000_000, 4_000_000], [10_375_000, 1_037_500], [50_375_000, 5_037_500], [161_125_000, 16_112_500]]);
+  expect(calculateVat(builder).payable).toBe(7_887_500);
+  // 공제받지 못한 부가세는 비용으로 옮겨 간다. 과세에만 쓴 비용은 그대로다.
+  expect(calculateIncome(builder).expenses).toMatchObject({ goods: 118_500_000 + 44_000_000, supplies: 41_500_000 + 1_037_500, ads: 1_500_000 });
 });
 
 it("간이과세 4개 업종: 과세표준·공제·낼 세금이 같다", () => {
