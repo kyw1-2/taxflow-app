@@ -831,12 +831,16 @@ export interface PersonalReturn {
   pensionRate: number;
   rentRate: number;
   finalTax: number;
+  /** 장부를 쓰지 않은 가산세. 지난해 수입이 4,800만원 이상인 것을 영수증으로 확인한 때만 */
+  penalty: number;
   withheld: number;
   /** 양수면 돌려받을 소득세, 음수면 더 낼 소득세 */
   refund: number;
   ready: boolean;
   /** 월급에서 뗀 소득세를 아직 모른다. refund는 한 푼도 안 냈다고 본 값이라 ‘더 낼 세금’으로 보여 주면 안 된다. */
   paidUnknown: boolean;
+  /** 회사에서 정산을 끝낸 세금(결정세액)을 몰라 월급에서 뗀 세금으로 어림했다. 연말정산에서 돌려받았다면 환급이 실제보다 크게 나온다. */
+  paidGuess: boolean;
   /** 3.3% 수입을 영수증 없이 통장에 들어온 돈으로 어림했다. */
   freelanceGuess: boolean;
 }
@@ -863,7 +867,7 @@ export function otherIncome(book: PersonalBook): OtherIncome {
   return all;
 }
 /** 한 해에 드는 소득세. 합치지 않은 기타소득은 이미 뗀 세금으로 끝난다. */
-export const yearTax = (r: PersonalReturn) => r.finalTax + (r.other.joined ? 0 : r.other.tax);
+export const yearTax = (r: PersonalReturn) => r.finalTax + r.penalty + (r.other.joined ? 0 : r.other.tax);
 
 /** 영수증이 없을 때만 쓰는, 통장에 들어온 3.3% 수입 */
 function freelanceNet({ answers }: PersonalBook, documented: boolean): number {
@@ -889,6 +893,15 @@ export function settledRefund(book: PersonalBook, result: PersonalReturn, today:
 
 const CHILD_COSTS = ["educationChild", "educationUniv", "uniform"] as const;
 
+/** 직장인이 월급에서 내는 몫. 국민연금은 2026년부터 해마다 0.25%p씩 오르고 상한은 7월에 바뀐다(보건복지부고시 제2026-31호, 2027년 7월부터는 아직 안 정해졌다).
+ * health는 건강보험(2025년까지 3.545%, 2026·2027년 3.595%)에 장기요양과 고용보험 0.9%를 더한 비율이다. */
+const WORKER_SHARE: Record<number, { pension: number; most: number; health: number }> = {
+  2023: { pension: 0.045, most: 6 * (5_530_000 + 5_900_000), health: 0.0490 }, 2024: { pension: 0.045, most: 6 * (5_900_000 + 6_170_000), health: 0.0490 },
+  2025: { pension: 0.045, most: 6 * (6_170_000 + 6_370_000), health: 0.0490 }, 2026: { pension: 0.0475, most: 6 * (6_370_000 + 6_590_000), health: 0.0497 },
+  2027: { pension: 0.05, most: 12 * 6_590_000, health: 0.0499 },
+};
+const workerShare = (year: number) => WORKER_SHARE[Math.min(2027, Math.max(2023, year))]!;
+
 /** 자녀와 자녀 교육비를 배우자가 받으면 부부 소득세를 더한 금액이 얼마나 줄어드는지. 음수면 지금처럼 내가 받는 편이 낫다.
  * 한 자녀는 신고서에 적은 한 사람만 공제받는다(소득세법 시행령 제106조①). 배우자는 급여와 보험료만 아는 것으로 어림한다. */
 export function coupleGain(book: PersonalBook, spouseGross: number): number {
@@ -902,8 +915,9 @@ export function coupleGain(book: PersonalBook, spouseGross: number): number {
   const put = (category: DeductCategory, amount: number) => {
     if (amount > 0) spouse.items.push({ id: category, docIds: [], category, pay: null, date: `${book.year}-12-31`, name: "", amount: Math.round(amount), source: "manual", reason: "" });
   };
-  put("publicPension", Math.min(spouseGross, 76_440_000) * 0.0475);
-  put("healthInsurance", spouseGross * 0.0497);
+  const share = workerShare(book.year);
+  put("publicPension", Math.min(spouseGross, share.most) * share.pension);
+  put("healthInsurance", spouseGross * share.health);
   const before = yearTax(mine) + calculatePersonal(spouse).finalTax;
   const { olderChildren, youngerChildren, newborn } = book.answers;
   Object.assign(spouse.answers, { olderChildren, youngerChildren, newborn });
@@ -916,7 +930,7 @@ export function calculatePersonal(book: PersonalBook): PersonalReturn {
     const special = compute(book, true, joined);
     // 특별공제를 하나도 안 받고 표준세액공제(13만원)를 받는 편이 나으면 자동으로 고른다.
     const standard = compute(book, false, joined);
-    return special.finalTax <= standard.finalTax ? special : standard;
+    return special.finalTax + special.penalty <= standard.finalTax + standard.penalty ? special : standard;
   };
   const other = otherIncome(book), { otherJoin } = book.answers;
   if (!other.income) return best(false);
@@ -980,7 +994,8 @@ function compute(book: PersonalBook, itemized: boolean, joined: boolean): Person
       if (!FREELANCE_CODES.some(({ code }) => code === answers.freelanceCode) || answers.bigFreelance == null) reviewReasons.add(`하는 일이나 ${year - 1}년 프리랜서 수입을 아직 답하지 않았어요. 답하면 인정받는 비용이 정해져요.`);
     }
   }
-  if (combined && gross > 0 && (!yearly.length ? answers.withheld == null : yearly.some((pay) => pay.settledTax == null))) reviewReasons.add("회사에서 이미 낸 소득세는 원천징수영수증의 '결정세액'으로 셈해야 정확해요. 영수증을 올리거나 금액을 적어 주세요.");
+  const unsettled = combined && gross > 0 && (!yearly.length ? answers.withheld == null : yearly.some((pay) => pay.settledTax == null));
+  if (unsettled) reviewReasons.add("회사에서 이미 낸 소득세는 원천징수영수증의 '결정세액'으로 셈해야 정확해요. 영수증을 올리거나 금액을 적어 주세요.");
   const freelanceExpense = simpleOk ? simpleExpense(freelance, answers.freelanceCode) : standardExpense(freelance, answers.freelanceCode, lastFree >= 75_000_000);
   const freelanceIncome = freelance - freelanceExpense;
   const income = wageIncome + freelanceIncome + (joined ? other.income : 0);
@@ -1186,11 +1201,13 @@ function compute(book: PersonalBook, itemized: boolean, joined: boolean): Person
     donation: wants ? gift : 0,
   };
   const finalTax = tax - reduction - credits.total;
-  if (freelance > 0 && !simpleOk) {
-    // 소득세법 제81조의5: 산출세액 중 장부 없는 소득 몫의 20%. 지난해 수입 4,800만원 미만은 빼 준다 (시행령 제132조④).
-    const penalty = income > 0 ? Math.floor(tax * freelanceIncome / income * 0.2) : 0;
-    if (penalty > 0) reviewReasons.add(`${year - 1}년 수입이 4,800만원 이상${lastFree >= 48_000_000 ? "이라" : "이면"} 장부를 쓰지 않은 가산세 ${short(penalty)}이 더 붙어요. 여기 세금에는 넣지 않았어요. ${lastFree >= 75_000_000 ? "7,500만원도 넘어 기준경비율은 절반만 넣었어요." : "7,500만원 이상이면 기준경비율도 절반만 인정돼요."}`);
-  }
+  // 소득세법 제81조의5: 산출세액 중 장부 없는 소득 몫의 20%. 지난해 수입 4,800만원 미만은 빼 준다 (시행령 제147조①·제132조④).
+  // 회사가 연말정산해 주는 보험 모집·음료 배달·방문판매 소득만 있으면 뺀다 (같은 항 제3호, 법 제73조①4). 복식부기 의무자는 아니다.
+  const exempt = KEEPS_THREE.has(answers.freelanceCode ?? "") && lastFree < 75_000_000 && !gross && !joined;
+  const unkept = freelance > 0 && !simpleOk && income > 0 && !exempt ? Math.floor(tax * freelanceIncome / income * 0.2) : 0;
+  // 지난해 영수증으로 확인한 때에만 예상 세금에 넣는다. 모르는 수입을 넘겨짚지 않는다.
+  const penalty = lastFree >= 48_000_000 ? unkept : 0;
+  if (unkept > 0) reviewReasons.add(`${year - 1}년 수입이 4,800만원 이상${penalty ? "이라" : "이면"} 장부를 쓰지 않은 가산세 ${short(unkept)}이 더 붙어요. ${penalty ? "예상 세금에 넣었어요." : "여기 세금에는 넣지 않았어요."} ${lastFree >= 75_000_000 ? "7,500만원도 넘어 기준경비율은 절반만 넣었어요." : "7,500만원 이상이면 기준경비율도 절반만 인정돼요."}`);
   if (yellow < yellowPaid && finalTax > 0) reviewReasons.add(umbrellaNote(yellowPaid, yellow));
   const pensionLeft = pensionNote(of("pensionSavings") + of("retirementPension"), pensionCredit, pensionRate);
   if (pensionLeft) reviewReasons.add(pensionLeft);
@@ -1199,9 +1216,9 @@ function compute(book: PersonalBook, itemized: boolean, joined: boolean): Person
     wageIncome, freelance, freelanceExpense, freelanceIncome, simpleOk, other: { ...other, joined }, income, pensionPaid, people, sums, card,
     deductions: { basic, extra, pension, health, loan, housing, card: hasWage ? card.deduction : 0, yellowUmbrella: yellow, personalPension, youthFund, employeeStock, growthFund, over: capped - others, total },
     extras, loans: { lease, mortgage },
-    base, rate, minus, tax, reduction, credits, bases, pensionRate, rentRate, finalTax, withheld,
-    refund: withheld - finalTax, ready: gross > 0 || freelance > 0 || joined,
-    paidUnknown: gross > 0 && !wages.length && answers.withheld == null, freelanceGuess: net > 0,
+    base, rate, minus, tax, reduction, credits, bases, pensionRate, rentRate, finalTax, penalty, withheld,
+    refund: withheld - finalTax - penalty, ready: gross > 0 || freelance > 0 || joined,
+    paidUnknown: gross > 0 && !wages.length && answers.withheld == null, paidGuess: unsettled && wages.length > 0, freelanceGuess: net > 0,
   };
 }
 

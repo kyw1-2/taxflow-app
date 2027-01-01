@@ -65,6 +65,7 @@ export function PersonalHome() {
   const may = result.filing === "income_tax";
   const settled = settledRefund(book, result, today), left = settled?.amount ?? null;
   const back = result.refund >= 0;
+  const yearly = yearPays(book).some(p => p.kind === "yearly");
   const multipleJobs = yearPays(book).filter(p => p.kind === "yearly").length > 1;
   const mixed = (result.freelance > 0 || result.other.joined) && result.gross > 0;
   const pending = [...book.pays, ...book.items].some(row => row.check && (row.dateMissing || row.date.startsWith(`${book.year}-`)));
@@ -90,8 +91,9 @@ export function PersonalHome() {
         <p>{yearPicker} {may ? "종합소득세" : "연말정산"}</p>
         {result.ready ? (
           <>
-            <h1><small>{pending && "확인 전 자료 제외 · "}{left !== null ? "더 돌려받을 소득세" : result.paidUnknown ? "예상 1년 소득세" : back ? "예상 환급액" : "예상 추가 납부액"}</small><b><Rolling value={left ?? (result.paidUnknown ? result.finalTax : Math.abs(result.refund))} /></b>원</h1>
+            <h1><small>{pending && "확인 전 자료 제외 · "}{result.paidGuess && left === null && "결정세액 확인 전 · "}{left !== null ? "더 돌려받을 소득세" : result.paidUnknown ? "예상 1년 소득세" : back ? "예상 환급액" : "예상 추가 납부액"}</small><b><Rolling value={left ?? (result.paidUnknown ? result.finalTax : Math.abs(result.refund))} /></b>원</h1>
             {result.paidUnknown && left === null && <p className="hero-note">월급에서 이미 뗀 세금을 빼기 전이에요. <Link className="text-link" to="/settings#withheld">뗀 세금 적기</Link></p>}
+            {result.paidGuess && left === null && <p className="hero-note">회사에서 정산을 끝낸 소득세를 몰라 월급에서 뗀 세금으로 어림했어요. 연말정산에서 돌려받았다면 {back ? "환급이 이보다 적거나 더 내야 해요" : "이보다 더 내야 해요"}. <Link className="text-link" to={yearly ? "/files" : "/settings#withheld"}>결정세액 적기</Link></p>}
             <ReviewNotice />
             {filed ? <><p>신고했어요. 지방소득세는 따로예요. <button type="button" className="text-link" onClick={() => mark(false)}>되돌리기</button></p>{news && <p className="hero-note">{news}</p>}</> : <p className="hero-due">
               {settled ? settled.stage === "file" ? <><Left date={settled.due} today={today} /><Deadline date={settled.due} kind="settled" /></>
@@ -111,9 +113,9 @@ export function PersonalHome() {
               <p className="hero-note">{!result.simpleOk ? "작년이나 올해 수입이 많아 기준경비율로 셈했어요. 장부로 신고하면 쓴 돈을 다 뺄 수 있어요."
                 : !book.answers.freelanceCode || book.answers.bigFreelance === null ? "하는 일과 작년 수입을 답하면 인정받는 비용이 정해져요."
                 : `${result.year}년 경비율은 아직 나오지 않아 ${RATE_NOTICE.year}년 비율로 어림했어요.`} <Link className="text-link" to="/settings#freelanceCode">하는 일 보기</Link></p>}
-            {(multipleJobs || mixed) && <p className="hero-note">
+            {(multipleJobs || (mixed && !result.paidGuess)) && <p className="hero-note">
               {multipleJobs && "전 직장 급여를 두 번 더하지 않았는지 확인하세요. "}
-              {mixed && "급여에서 이미 낸 세금은 연말정산 결정세액을 써요. 없으면 급여에서 뗀 세금으로 어림해요. "}
+              {mixed && !result.paidGuess && "급여에서 이미 낸 세금은 연말정산 결정세액을 써요. "}
               <Link className="text-link" to="/files">급여 자료 확인</Link>{" "}
               {multipleJobs && <Link className="text-link" to="/settings#company">회사 이름 확인</Link>}
             </p>}
@@ -131,6 +133,7 @@ export function PersonalHome() {
                 <div><dt>세액감면</dt><dd>{won(result.reduction)}</dd></div>
                 <div><dt>세액공제</dt><dd>{won(result.credits.total)}</dd></div>
                 <div><dt>최종 소득세 <small>결정세액</small></dt><dd>{won(result.finalTax)}</dd></div>
+                {result.penalty > 0 && <div><dt>장부를 쓰지 않은 가산세</dt><dd>{won(result.penalty)}</dd></div>}
                 <div><dt>이미 낸 소득세 <small>기납부 세액</small></dt><dd>{won(result.withheld)}</dd></div>
               </dl>
               <p className="note">이미 낸 소득세가 최종 소득세보다 많으면 차액을 돌려받고, 적으면 더 내요.</p>

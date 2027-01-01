@@ -1,4 +1,4 @@
-import { type ReliefKind, smallOffer, startupOffer, hiringCredit } from "./relief";
+import { type ReliefKind, cappedStartup, smallOffer, startupOffer, hiringCredit } from "./relief";
 import { businessIncentive } from "./incentive";
 import { letsProperty } from "./rent";
 import { bookkeepingDuty, simpleRateOffer, standardRateOffer } from "./bookkeeping";
@@ -358,8 +358,11 @@ export function buildSavings(book: Book, today: string): Saving[] {
         "1년 이상 일하기로 계약하고 월급에서 세금이나 4대보험을 낸 직원만 세요. 사장님의 배우자와 가족은 빼요.",
         "한 달에 60시간보다 적게 일하는 직원도 빼요.",
         "늘어난 직원을 계속 두면 다음 해와 그다음 해에는 더 많이 빼 줘요.",
-        // 제127조④ 단서: 창업 감면(제6조)을 받는 해에는 이 공제를 받지 못한다. 특별세액감면(제7조)과는 함께 된다.
-        ...(answers.relief === "startup" || startupOffer(profile, year, income.revenue) ? ["창업중소기업 세액감면과는 같은 해에 함께 받을 수 없어요. 더 많이 줄여 주는 쪽을 고르세요."] : []),
+        // 제127조④ 단서: 2025년부터 창업했으면 창업 감면(제6조)을 받는 해에 이 공제를 받지 못한다. 그 전에 창업했으면 추가 감면(제6조⑦)과만 겹치지 않는다
+        // (법률 제20617호 부칙 제2조). 특별세액감면(제7조)과는 함께 된다.
+        ...(answers.relief === "startup" || startupOffer(profile, year, income.revenue) ? [!profile.openDate || cappedStartup(profile.openDate)
+          ? "창업중소기업 세액감면과는 같은 해에 함께 받을 수 없어요. 더 많이 줄여 주는 쪽을 고르세요."
+          : "2024년까지 창업했으니 창업중소기업 세액감면과 같은 해에 함께 받을 수 있어요. 직원이 늘어서 창업 감면을 더 받는 '추가 감면'과는 하나만 골라야 해요."] : []),
         RURAL,
         "종합소득세를 신고할 때 통합고용세액공제 신청서, 공제세액계산서, 상시근로자 명세서를 함께 내세요. 장부로 신고할 때만 돼요.",
       ],
@@ -685,7 +688,8 @@ function reductions(book: Book, income: ReturnType<typeof calculateIncome>, year
       state: applied ? "done" : "check",
       action: { type: "answer", key: "relief:startup" },
       steps: ["음식점·제조·정보통신·미용·통신판매업 등 대상 업종이어야 해요. 카페·주점·일반 소매·임대업은 안 돼요.", "가게를 그대로 넘겨받았거나 같은 업종을 다시 시작한 경우는 안 돼요.",
-        ...(offer.young || offer.tiny ? [] : ["만 34세 이하에 창업했다면 더 받아요. 군 복무 기간은 나이에서 빼 줘요."]), `신고할 때 '세액감면신청서'를 같이 내세요. ${ON_TIME}`],
+        ...(offer.young || offer.tiny ? [] : ["만 34세 이하에 창업했다면 더 받아요. 군 복무 기간은 나이에서 빼 줘요."]),
+        ...(cappedStartup(profile.openDate) ? ["2025년부터 창업한 가게는 한 해에 5억원까지 깎아 줘요."] : []), `신고할 때 '세액감면신청서'를 같이 내세요. ${ON_TIME}`],
       basis: [basis(SPECIAL, "제6조"), basis(`${SPECIAL} 시행령`, "제5조")],
     }];
     return [{

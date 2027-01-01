@@ -1,8 +1,8 @@
-import { type Book, bookkeepingDuty, businessForms, calculateIncome, certifiedDuty, childCutoff, incomeDue, ledgerLines, letsProperty, type IncomeReturn } from "@taxflow/tax-core";
+import { type Book, bookkeepingDuty, businessForms, calculateIncome, certifiedDuty, childCutoff, ledgerLines, letsProperty, type IncomeReturn } from "@taxflow/tax-core";
 import { BANKS, EfileError } from "./efile";
 import {
   INCOME_SPEC_YEAR, type IncomeFile, type IncomeSettings, type Member, RELATION, type Role, TOTAL_NO, UNREGISTERED,
-  born, day, digits, flag, isBizNo, keepIncomeFile, nums, num, personName, phone, plain, readSettings, record, reread, sum, tenth, text,
+  born, digits, flag, isBizNo, isLate, keepIncomeFile, nums, num, personName, phone, plain, readSettings, record, reread, sum, tenth, text,
 } from "./efile-income";
 import { todayKst } from "./store";
 
@@ -19,14 +19,17 @@ const RELIEF_CAP = 100_000_000;
 const hasStaff = (book: Book) => book.entries.some(e => e.direction === "purchase" && e.account === "payroll" && e.use !== "personal"
   && [book.period.year, book.period.year - 1].includes(Number(e.date.slice(0, 4))));
 
+/** 기한이 지났으면 감면과 전자신고 공제 없이 셈한다. 확인을 받기 전에도 낼 세금이 있는지 이 금액으로 본다. */
+const returnOf = (book: Book, today: string) =>
+  calculateIncome(isLate(book.period.year, today) ? { ...book, answers: { ...book.answers, lateFiling: true } } : book);
+
 /** 지금 만들 수 없는 까닭. 사용자가 할 다음 일을 함께 말한다. */
-export function ownerBlock(book: Book, today = todayKst(), r = calculateIncome(book)): string | null {
+export function ownerBlock(book: Book, today = todayKst(), r = returnOf(book, today)): string | null {
   const { year } = book.period, { profile } = book;
   const byHand = "아래 숫자를 홈택스에 옮겨 적어 주세요.";
   if (year < INCOME_SPEC_YEAR) return `${INCOME_SPEC_YEAR}년 귀속부터 만들 수 있어요.`;
   if (year > INCOME_SPEC_YEAR) return `${today < `${year + 1}-05-01` ? `${year}년 귀속 신고는 ${year + 1}년 5월에 시작해요. ` : ""}국세청이 ${year}년 귀속 파일 규격을 내놓으면 업데이트로 열려요.`;
   if (today < `${year + 1}-05-01`) return `${year + 1}년 5월 1일부터 신고할 수 있어요.`;
-  if (today > incomeDue(year)) return `신고 기한(${day(incomeDue(year))})이 지났어요. 기한후신고는 가산세를 계산해야 해서 홈택스에서 직접 해 주세요.`;
   const missing = businessForms(book).find(form => form.id === "income")?.missing ?? [];
   if (missing.length) return `위의 빈칸 ${missing.length}개를 채우면 만들 수 있어요.`;
   if (!r.revenue) return "매출 자료를 먼저 올려 주세요.";
@@ -42,6 +45,7 @@ export function ownerBlock(book: Book, today = todayKst(), r = calculateIncome(b
     if (hasStaff(book)) return `직원이 있는 가게의 세액감면은 달마다 직원 수를 적는 명세가 필요해요. ${byHand}`;
     if (amount !== Math.min(Math.floor(r.tax * Math.round(rate * 100) / 100), RELIEF_CAP)) return `감면이 최저한세에 걸려 조정 명세서를 함께 내야 해요. ${byHand}`;
   }
+  if (isLate(year, today) && r.payable > 0) return "기한이 지났고 더 낼 세금이 있어요. 가산세를 계산해야 해서 홈택스에서 직접 신고해 주세요.";
   if (r.penalty) return `장부를 쓰지 않은 가산세가 있는 신고예요. ${byHand}`;
   if (r.ruralTax) return `농어촌특별세가 붙는 공제가 있어요. ${byHand}`;
   if (r.expenses.donation || r.gifted.hometown) return `기부금은 받은 곳마다 명세서를 함께 내야 해요. ${byHand}`;
@@ -53,13 +57,13 @@ const slotsOf = (r: IncomeReturn) => Array.from({ length: r.deductions.people - 
 
 /** 화면이 물을 것. 주민등록번호와 계좌는 저장했는지만 알려 준다. */
 export async function ownerView(book: Book, today = todayKst()) {
-  const settings = await readSettings(), r = calculateIncome(book);
+  const settings = await readSettings(), r = returnOf(book, today);
   const slots = slotsOf(r).map(({ key, label }) => {
     const saved = settings.family?.[key];
     return { key, label, name: saved?.name ?? "", idSet: !!saved?.idNo, relation: saved?.relation ? (saved.inlaw ? "inlaw" : saved.relation) : "", disabled: !!saved?.disabled };
   });
   return {
-    block: ownerBlock(book, today, r), year: book.period.year, refund: -r.payable, idSet: !!settings.idNo, hometaxId: settings.hometaxId ?? "", disabled: !!settings.disabled,
+    block: ownerBlock(book, today, r), late: isLate(book.period.year, today), lateFiling: book.answers.lateFiling === true, year: book.period.year, refund: -r.payable, idSet: !!settings.idNo, hometaxId: settings.hometaxId ?? "", disabled: !!settings.disabled,
     home: settings.home ?? "", askMobile: !digits(book.profile.mobile), bank: settings.bank ?? "", accountSet: !!settings.account, askDisabled: r.deductions.extras.disabled > 0, slots,
     ready: !!settings.idNo && !!settings.hometaxId && !!settings.home?.trim() && !!digits(book.profile.mobile) && slots.every(slot => slot.idSet && slot.name && slot.relation),
   };
@@ -92,15 +96,16 @@ function membersOf(book: Book, r: IncomeReturn, settings: IncomeSettings): Membe
 }
 
 export function ownerFile(book: Book, settings: IncomeSettings, today = todayKst()): IncomeFile {
-  const r = calculateIncome(book), block = ownerBlock(book, today, r);
+  const r = returnOf(book, today), block = ownerBlock(book, today, r), late = isLate(book.period.year, today);
   if (block) throw new EfileError(block);
+  if (late && book.answers.lateFiling !== true) throw new EfileError("아직 신고하지 않은 해인지 먼저 알려 주세요.");
   const { profile, answers } = book, { year } = r;
   if (digits(settings.idNo).length !== 13 || !settings.hometaxId) throw new EfileError("주민등록번호와 홈택스 아이디를 먼저 적어 주세요.");
   if (!settings.home?.trim()) throw new EfileError("집 주소를 적어 주세요.");
   const no = digits(profile.bizNo), shop = plain(profile.name, 60);
   if (!isBizNo(no) || !shop) throw new EfileError("설정의 상호와 사업자등록번호를 확인해 주세요.");
   const people = membersOf(book, r, settings), self = people[0]!, home = plain(settings.home, 70);
-  const notes: string[] = [], stamp = today.replaceAll("-", ""), payable = r.payable, simple = !!r.simple, type = simple ? "32" : "20";
+  const notes: string[] = [], stamp = today.replaceAll("-", ""), payable = r.payable, simple = !!r.simple, type = simple ? "32" : "20", detail = late ? "03" : "01";
 
   let bank = "", account = "";
   if (payable < 0 && settings.bank && settings.account) {
@@ -121,12 +126,12 @@ export function ownerFile(book: Book, settings: IncomeSettings, today = todayKst
   if (cut) notes.push("세액감면 신청서에 직원이 없다고 적었어요. 올해나 지난해에 직원이 있었다면 홈택스에서 고쳐 주세요.");
   const start = (profile.openDate.startsWith(`${year}-`) ? profile.openDate : `${year}-01-01`).replaceAll("-", ""), end = `${year}1231`;
   const out: Buffer[] = [], add = (...lines: Buffer[]) => { out.push(...lines); };
-  add(record("51C110700", 400, 61, text(self.idNo, 13), text("10", 2), text("01", 2), text("01", 2), text("A01", 3), text("1", 1), text(`${year}01`, 6), text("FA001", 5),
+  add(record("51C110700", 400, 61, text(self.idNo, 13), text("10", 2), text("01", 2), text(detail, 2), text("A01", 3), text("1", 1), text(`${year}01`, 6), text("FA001", 5),
     text(settings.hometaxId, 20), text(stamp.slice(0, 6), 6), text(self.name, 30), text(bank, 3), text(account, 20), text("", 20),
     text("", 13), text("", 30), text("", 14), text("", 2), text("", 6), text("", 5), text("", 10), text(home, 70),
     text(`${year}0101`, 8), text(end, 8), text(`${year - 1}0101`, 8), text(`${year - 1}1231`, 8), text("9000", 4), text(stamp, 8),
     flag(simple), flag(false), flag(false)));
-  add(record("52C110700", 200, 88, text("", 14), text("", 14), text(phone(profile.mobile), 14), text("", 50), text(type, 2), text("02", 2), text("01", 2),
+  add(record("52C110700", 200, 88, text("", 14), text("", 14), text(phone(profile.mobile), 14), text("", 50), text(type, 2), text("02", 2), text(detail, 2),
     text("1", 1), text("KR", 2), text("1", 1), text("2", 1)));
   add(record("53C110700", 600, 108, nums(13, r.income, d.total), num(r.base, 15), num(r.base ? Math.round(r.rate * 10_000) : 0, 5),
     nums(15, r.tax, cut, c.total, r.finalTax, 0, r.finalTax, 0), nums(13, 0, r.finalTax), nums(15, r.prepaid, payable, 0, 0, split, payable - split),
@@ -208,7 +213,7 @@ export function ownerFile(book: Book, settings: IncomeSettings, today = todayKst
 
   const bytes = Buffer.concat(out), wrong = compareOwner(bytes, r);
   if (wrong) throw new EfileError(`만든 파일의 ${wrong} 칸이 TaxFlow 계산과 달라서 쓰지 않았어요. 아래 숫자를 홈택스에 옮겨 적어 주세요.`);
-  return { filename: `${stamp}.C110700.01`, bytes, payable, notes };
+  return { filename: `${stamp}.C110700.${late ? "04" : "01"}`, bytes, payable, notes };
 }
 
 /** 다 쓴 파일을 다시 읽어 화면의 숫자, 명세의 합계와 맞춘다. 다른 칸의 이름을 돌려준다. */

@@ -89,6 +89,10 @@ export function smallOffer(profile: Profile, year: number): ReliefOffer | null {
 }
 export const reliefOffer = (profile: Profile, kind: ReliefKind, year: number, revenue: number) =>
   kind === "startup" ? startupOffer(profile, year, revenue) : smallOffer(profile, year);
+/** 2025년부터 창업한 사업자의 감면은 한 해 5억원까지고, 그 전에 창업했으면 한도가 없다 (제6조⑬, 법률 제20617호 부칙 제2조). */
+export const cappedStartup = (openDate: string) => openDate >= "2025-01-01";
+/** 한 해에 깎아 주는 세금의 한도. 특별세액감면은 1억원이다 (제7조①3). */
+export const reliefCap = (kind: ReliefKind, openDate: string) => kind === "small" ? 100_000_000 : cappedStartup(openDate) ? 500_000_000 : Infinity;
 export const RELIEF_LABEL: Record<ReliefKind, string> = { startup: "창업중소기업 세액감면", small: "중소기업 특별세액감면" };
 
 /** 통합고용세액공제 첫해 한 사람 몫, 만원 (조특법 제29조의8①, 중소기업). 2026~2028년 소득에 쓴다. */

@@ -493,7 +493,7 @@ export function personalForms(book: PersonalBook, today?: string): FormView[] {
     ...(questions ? [{ key: "review", label: `답하지 않은 질문 ${questions}개`, kind: "review" as const }] : []),
   ];
   const refund = result.paidUnknown ? { label: "1년 소득세 (뗀 세금 빼기 전)", amount: result.finalTax }
-    : { label: result.refund >= 0 ? "돌려받을 소득세" : "더 낼 소득세", amount: Math.abs(result.refund) };
+    : { label: (result.refund >= 0 ? "돌려받을 소득세" : "더 낼 소득세") + (result.paidGuess ? " (어림)" : ""), amount: Math.abs(result.refund) };
   const of = (key: keyof typeof sums) => sums[key] ?? 0;
   const itemLines: FormLine[] = [
     { no: "", label: `기본공제 ${result.people}명`, amount: deductions.basic },
@@ -569,8 +569,9 @@ export function personalForms(book: PersonalBook, today?: string): FormView[] {
       { no: "35", label: "근로소득자 감면 합계", amount: result.reduction },
       { no: "36", label: "세액공제 합계", amount: credits.total },
       { no: "48", label: "결정세액", amount: result.finalTax, strong: true },
+      { no: "참고", label: "장부를 쓰지 않은 가산세", amount: result.penalty },
       { no: "60", label: "이미 뗀 세금", amount: result.withheld },
-      { no: "63", label: result.refund >= 0 ? "돌려받을 소득세" : "더 낼 소득세", amount: result.finalTax - result.withheld, strong: true },
+      { no: "63", label: result.refund >= 0 ? "돌려받을 소득세" : "더 낼 소득세", amount: result.finalTax + result.penalty - result.withheld, strong: true },
     ]),
     missing: open,
     notes: [

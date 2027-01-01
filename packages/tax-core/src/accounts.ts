@@ -107,7 +107,9 @@ const TYPES: [Rule, string][] = [
   [{ account: "books" }, "문고|서점|서적|도서|강의|교육|세미나"],
   [{ account: "books", ask: true }, "학원|교습소"],
   [{ account: "books", ask: true, noVat: true }, "운전학원|운전전문학원|무도학원|댄스학원"],
-  [{ account: "tax" }, "[시군구도]청(?=\\s|$|세무|민원|재무|징수)|교육청|주민센터|등록면허세|자동차세|재산세|지방세|면허세|인지세"],
+  [{ account: "tax" }, "[시군구도]청(?=\\s|$|세무|민원|재무|징수)|교육청|주민센터|등록면허세|면허세|인지세"],
+  // 집과 내 차에 붙은 세금, 소득에 붙은 지방소득세는 비용이 아니다 (소득세법 제33조①1·5). 이름만으로는 알 수 없어 묻는다.
+  [{ account: "tax", ask: true }, "지방세|재산세|자동차세|주민세|위택스|이택스|(?<![A-Z])E-?TAX(?![A-Z])"],
   [{ account: "interest" }, "대출\\s?이자|이자\\s?납입|이자\\s?수납"],
   [{ account: "donation" }, "기부|후원금|모금회"],
   [{ account: "entertain", ask: true }, "화환|경조|골프|유흥|주점|꽃집|꽃배달|플라워|화원"],
@@ -248,7 +250,7 @@ export function classify({ merchant, hint = "", supply, evidence }: ClassifyInpu
     return {
       account: rule.account,
       use: ask ? "ask" : "business",
-      reason: ask ? `'${hit}'에서 쓴 돈은 업무용인지 확인이 필요해요.` : `'${hit}' → ${label}`,
+      reason: ask ? rule.account === "tax" ? `'${hit}'는 사업에 쓰는 차나 건물에 붙은 것만 비용이에요. 집이나 내 소득에 붙은 세금이면 개인으로 골라 주세요.` : `'${hit}'에서 쓴 돈은 업무용인지 확인이 필요해요.` : `'${hit}' → ${label}`,
     };
   }
   if (evidence === "tax_invoice" || evidence === "invoice") {

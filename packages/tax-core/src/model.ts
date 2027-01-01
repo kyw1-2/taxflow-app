@@ -239,6 +239,8 @@ export interface Answers {
   vatPrepaid: number | null;
   /** 직전 연도 공급가액(면세 포함)이 3억원 미만인지. 장부에 지난해 매출이 없을 때만 묻는다 (부가가치세법 시행령 제89조①1). */
   smallPriorSales?: boolean | null;
+  /** 종합소득세를 기한 안에 신고하지 않은 해라고 확인했는지. 기한후신고에는 창업·중소기업 감면과 전자신고 공제가 없다. */
+  lateFiling?: boolean | null;
   /** 음식점·소매처럼 손님이 주로 일반 소비자인 업종인지 */
   consumerFacing: boolean | null;
   /** 승용차인지, 경차·화물차·9인승 이상인지 */

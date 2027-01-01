@@ -33,14 +33,16 @@ export interface Late {
  * 기한 후 신고의 가산세. 무신고가산세는 낼 세금의 20%이고, 늦은 날마다 0.022%가 붙는다
  * (국세기본법 제47조의2·제47조의4, 시행령 제27조의4). least는 복식부기 의무자가 적어도 내는 무신고가산세다.
  * 여섯 달이 지나면 깎아 주지 않으므로 알리지 않는다.
+ * unkept는 이미 셈한 장부를 쓰지 않은 가산세다. 무신고가산세와 함께면 큰 쪽 하나만 낸다 (제47조의2⑥).
  */
-export function lateFiling(tax: number, due: string, today: string, least = 0): Late | null {
+export function lateFiling(tax: number, due: string, today: string, least = 0, unkept = 0): Late | null {
   if (today <= due) return null;
   const step = CUTS.filter(c => !c.days || today >= "2027-01-01").map(c => ({ until: after(due, c), cut: c.cut })).find(c => today <= c.until);
   if (!step) return null;
   const owed = Math.max(0, tax), days = Math.round((Date.parse(today) - Date.parse(due)) / 86_400_000);
   const missed = Math.max(Math.floor(owed * 20 / 100), least);
-  return { ...step, penalty: Math.floor(missed * (100 - step.cut) / 100) + Math.floor(owed * days * 22 / 100_000) };
+  const more = missed < unkept ? 0 : Math.max(0, Math.floor(missed * (100 - step.cut) / 100) - unkept);
+  return { ...step, penalty: more + Math.floor(owed * days * 22 / 100_000) };
 }
 
 /** 무신고가산세를 매길 때는 이미 붙은 가산세를 빼고, 기한 뒤에는 못 받는 전자신고 공제를 되돌린다. */
@@ -55,7 +57,7 @@ export function lateIncome(book: Book, income: IncomeReturn, today: string): Lat
   // 기한 후 신고에는 창업감면(제6조)과 특별세액감면(제7조)이 없다 (조특법 제128조②).
   const plain = today > income.due && income.relief?.amount ? calculateIncome({ ...book, answers: { ...book.answers, relief: null } }, income.year) : income;
   const late = lateFiling(plain.finalTax - plain.prepaid + plain.credits.efile, income.due, today,
-    bookkeepingDuty(book, income.year).kind === "double" ? Math.floor(income.revenue * 7 / 10_000) : 0);
+    bookkeepingDuty(book, income.year).kind === "double" ? Math.floor(income.revenue * 7 / 10_000) : 0, plain.penalty);
   const lost = plain.finalTax - income.finalTax;
   return late && lost > 0 ? { ...late, lost } : late;
 }
@@ -71,7 +73,7 @@ export function lateBusiness(book: Book, id: string, today: string): Late | null
 /** 개인의 종합소득세. 월급에서 뗀 세금을 모르면 낼 세금도 몰라 말하지 않는다. 환급 신고는 여섯 달 뒤에도 할 수 있다. */
 export function latePersonal(result: PersonalReturn, today: string): Late | null {
   if (result.filing !== "income_tax" || !result.ready || result.paidUnknown) return null;
-  const due = incomeDue(result.year), late = lateFiling(result.credits.efile - result.refund, due, today);
+  const due = incomeDue(result.year), late = lateFiling(result.credits.efile - result.refund - result.penalty, due, today, 0, result.penalty);
   return late ?? (today > due && result.refund > 0 ? { until: due, cut: 0, penalty: 0 } : null);
 }
 

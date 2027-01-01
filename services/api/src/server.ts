@@ -104,7 +104,7 @@ const answersSchema = z.object({
   yellowUmbrella: money.nullable(), nationalPension: money.nullable(), healthInsurance: money.nullable(), incomePrepaid: money.nullable(), carriedLoss: money.nullable(),
   wageGross: money.nullable(), otherIncome: money.nullable(), otherTax: money.nullable(), wageTax: money.nullable(), wagePension: money.nullable(), wageHealth: money.nullable(), wageEmployment: money.nullable(), wageCard: money.nullable(), wageHousing: money.nullable(), wageCredits: money.nullable(),
   relief: z.enum(["startup", "small"]).nullable(), simpleRate: z.boolean().nullable(), standardRate: z.boolean().nullable(), faithful: z.boolean().nullable(), rentPaid: money.nullable(), medicalSelf: money.nullable(), medicalFamily: money.nullable(), educationChild: money.nullable(), educationUniv: money.nullable(),
-  sharedCosts: z.boolean().nullable(), vatPrepaid: money.nullable(), smallPriorSales: z.boolean().nullable(), consumerFacing: z.boolean().nullable(), vehicle: z.enum(["passenger", "deductible"]).nullable(),
+  sharedCosts: z.boolean().nullable(), vatPrepaid: money.nullable(), smallPriorSales: z.boolean().nullable(), lateFiling: z.boolean().nullable(), consumerFacing: z.boolean().nullable(), vehicle: z.enum(["passenger", "deductible"]).nullable(),
 }).partial();
 const profileSchema = z.object({
   name: text, owner: text, bizNo: text, birth: text, openDate: text, closeDate: text, address: text, bizType: text, bizItem: text, industryCode: text,
@@ -489,7 +489,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   app.get("/api/efile-owner/:name", (request, reply) => efile(request, reply, async book => {
     const { name } = request.params as { name: string };
     const data = await readIncomeEfile(name, book);
-    if (!data || (await ownerView(book)).block) throw new UserError("신고 파일을 다시 만들어 주세요.", 404);
+    if (!data || isLate(book.period.year, todayKst()) !== name.endsWith(".04") || (await ownerView(book)).block) throw new UserError("신고 파일을 다시 만들어 주세요.", 404);
     return reply.header("Content-Type", "application/octet-stream").header("Content-Disposition", `attachment; filename="${name}"`)
       .header("Cache-Control", "no-store").send(data);
   }));

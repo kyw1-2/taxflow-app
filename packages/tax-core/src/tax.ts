@@ -538,6 +538,14 @@ export const costOf = (entry: Entry, book: Pick<Book, "answers" | "profile">) =>
     book.profile.taxpayer === "general" && vatStatus(entry, book).ok ? entry.supply : entry.total;
 
 /** 소득세법 제35조③: 중소기업 기본한도 + 특수관계인 거래가 없는 단일 사업장 매출 기준. */
+/** 그해에 가게를 연 달수. 달력대로 세고 한 달이 안 되는 날은 한 달로 친다 (소득세법 제35조③1, 시행령 제85조②). */
+export function openMonths({ openDate, closeDate }: Pick<Book["profile"], "openDate" | "closeDate">, year: number): number {
+  const inside = (date: string | null) => date?.startsWith(`${year}-`) ? date : null;
+  const from = inside(parseDate(openDate)) ?? `${year}-01-01`, to = inside(parseDate(closeDate ?? "")) ?? `${year}-12-31`;
+  const part = (date: string, at: number) => Number(date.slice(at, at + 2));
+  return Math.max(1, part(to, 5) - part(from, 5) + (part(to, 8) >= part(from, 8) ? 1 : 0));
+}
+
 function entertainCap(revenue: number, months: number) {
   const sales = Math.max(0, revenue);
   const variable = sales <= 10_000_000_000 ? Math.floor(sales * 30 / 10_000)
@@ -643,11 +651,12 @@ function computeIncome(book: Book, year: number, insured: boolean, withOther: bo
   const gross = book.answers.wageGross ?? 0, atWork = (key: "wagePension" | "wageHealth" | "wageEmployment" | "wageTax" | "wageCard" | "wageHousing" | "wageCredits") => gross ? book.answers[key] ?? 0 : 0;
   const ownHealth = Math.max(0, (book.answers.healthInsurance ?? 0) - (fromBundle(book, "healthInsurance", year) ? atWork("wageHealth") : 0));
   if (ownHealth) expenses.insurance = (expenses.insurance ?? 0) + ownHealth;
-  const opening = parseDate(book.profile.openDate);
-  const opened = opening?.startsWith(String(year)) ? 13 - Number(opening.slice(5, 7)) : 12;
+  const opened = openMonths(book.profile, year);
   const entertainOver = Math.max(0, (expenses.entertain ?? 0) - entertainCap(salesRevenue, opened));
   // 추계신고의 창업감면 배제(조특법 제128조①2)는 법률 제22152호 부칙 제33조①에 따라 2027년 개시 과세연도부터다.
-  const answers = simple ? { ...book.answers, carriedLoss: null, faithful: null, relief: year >= 2027 && book.answers.relief === "startup" ? null : book.answers.relief } : book.answers;
+  // 기한 후 신고에도 창업감면과 특별세액감면이 없다 (제128조②).
+  const late = book.answers.lateFiling === true, chosen = late ? null : book.answers.relief;
+  const answers = simple ? { ...book.answers, carriedLoss: null, faithful: null, relief: year >= 2027 && chosen === "startup" ? null : chosen } : { ...book.answers, relief: chosen };
   // 정치자금·고향사랑기부금은 10만원까지 세액공제하고 나머지만 비용이다 (조특법 제58·76조).
   const gifted = { political: Math.max(0, Math.min(100_000, given.political)), hometown: Math.max(0, Math.min(100_000, given.hometown)) };
   const credited = gifted.political + gifted.hometown;
@@ -737,7 +746,7 @@ function computeIncome(book: Book, year: number, insured: boolean, withOther: bo
   // 세액감면이 세액공제보다 먼저다 (소득세법 제60조①). 전액 감면이 아니면 최저한세 아래로 못 내린다 (조특법 제132조②4).
   const minimumRoom = Math.max(0, tax - minimumTax(incomeTaxOn(beforeUmbrella), share));
   const offer = answers.relief ? reliefOffer(book.profile, answers.relief, year, revenue) : null;
-  const wanted = offer ? Math.min(Math.floor(ownTax * Math.round(offer.rate * 100) / 100), offer.kind === "small" ? 100_000_000 : Infinity) : 0;
+  const wanted = offer ? Math.min(Math.floor(ownTax * Math.round(offer.rate * 100) / 100), reliefCap(offer.kind, book.profile.openDate)) : 0;
   const reliefAmount = offer && offer.rate < 1 ? Math.min(wanted, minimumRoom) : wanted;
   const relief = offer ? { kind: offer.kind, rate: offer.rate, amount: reliefAmount } : null;
   if (offer && !offer.sure) review.push(book.profile.openDate.startsWith("2027") && regionOf(book.profile.address ?? "").sure
@@ -764,7 +773,7 @@ function computeIncome(book: Book, year: number, insured: boolean, withOther: bo
   const hometown = take(gifted.hometown * 100 / 110);
   // 조특법 제122조의3과 전자신고 공제(제104조의8)는 최저한세 아래로 못 내린다. 넘으면 조문이 앞선 전자신고부터 빠진다.
   const limitedRoom = minimumRoom - (offer && offer.rate < 1 ? reliefAmount : 0);
-  const filing = answers.selfFiling === false ? 0 : incomeFilingCredit(year);
+  const filing = answers.selfFiling === false || late ? 0 : incomeFilingCredit(year);
   const pensionWanted = Math.floor(pensionCreditBase(answers.pensionSavings ?? 0, answers.retirementPension ?? 0) * Math.round(pensionRate * 100) / 100);
   const living = livingCredit(answers, income, businessIncome + ownCarried, people - 1, year);
   const finish = (takeCare: boolean, takeRent: boolean) => {

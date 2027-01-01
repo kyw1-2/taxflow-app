@@ -53,14 +53,17 @@ export function incentiveRate({ profile }: Pick<Book, "profile">): number | null
   return rates.length ? Math.max(...rates) : null;
 }
 
-interface Income { year: number; home: Household; pay: number; kids: number; /** 계산에 넣은 자녀세액공제 */ childCredit: number; notes: string[]; unsure?: boolean; wageOnly?: boolean }
+interface Income { year: number; home: Household; pay: number; /** 자격을 볼 때만 더하는 강연료·원고료 소득 */ extra: number; kids: number; /** 계산에 넣은 자녀세액공제 */ childCredit: number; notes: string[]; unsure?: boolean; wageOnly?: boolean }
 
 /** 해가 끝난 뒤부터 늦은 신청(여섯 달)이 끝날 때까지만 알린다. */
-function offer({ year, home, pay, kids, childCredit, notes, unsure, wageOnly }: Income, today: string): Saving[] {
+function offer({ year, home, pay, extra, kids, childCredit, notes, unsure, wageOnly }: Income, today: string): Saving[] {
   const due = incomeDue(year), last = afterMonths(due, 6), next = year + 1;
   if (year < 2025 || today <= `${year}-12-31` || today > last) return [];
   // 자녀장려금과 자녀세액공제는 겹쳐 못 받는다 (제100조의30②).
-  const work = workIncentive(year, home, pay), child = Math.max(0, childIncentive(home, pay, kids) - childCredit);
+  // 받을 금액은 일해서 번 돈으로 정하고, 자격은 기타소득까지 더한 총소득으로 본다 (제100조의3①2·제100조의28①2, 시행령 제100조의3①7).
+  const total = pay + extra;
+  const work = total < incentiveLimit(year, home) ? workIncentive(year, home, pay) : 0;
+  const child = total < 7000 * MAN ? Math.max(0, childIncentive(home, pay, kids) - childCredit) : 0;
   const whole = work + child, late = today > due, open = today >= `${next}-05-01`;
   if (!whole) return [];
   const got = Math.floor((late ? whole * 0.95 : whole) / MAN) * MAN, name = work && child ? "근로·자녀장려금" : work ? "근로장려금" : "자녀장려금";
@@ -87,11 +90,12 @@ export function personalIncentive(book: PersonalBook, result: PersonalReturn, to
   if (!result.ready || result.gross >= 60_000_000) return [];
   const kids = (answers.olderChildren ?? 0) + (answers.youngerChildren ?? 0), other = answers.spouse === true ? 0 : answers.spouseGross ?? 0;
   const home: Household = other >= 3_000_000 ? "two" : answers.spouse || other || kids ? "one" : "alone";
-  return offer({ year: result.year, home, kids, pay: result.gross + Math.floor(result.freelance * 0.9) + other, childCredit: result.credits.child, wageOnly: result.gross > 0 && !result.freelance,
+  return offer({ year: result.year, home, kids, extra: result.other.income, pay: result.gross + Math.floor(result.freelance * 0.9) + other, childCredit: result.credits.child, wageOnly: result.gross > 0 && !result.freelance,
     notes: [
       ...(other ? [] : [`배우자도 벌면 두 사람 소득을 더하고, ${short(incentiveLimit(result.year, "two"))}보다 적으면 돼요.`]),
       ...(kids ? ["자녀는 18세 미만만 세요."] : []),
       ...(result.freelance ? ["프리랜서 수입은 90%만 소득으로 쳐요."] : []),
+      ...(result.other.income ? ["강연료·원고료는 비용을 뺀 소득을 더해서 자격을 봐요."] : []),
     ] }, today);
 }
 
@@ -99,7 +103,7 @@ export function businessIncentive(book: Book, revenue: number, childCredit: numb
   const rate = incentiveRate(book), wage = book.answers.wageGross ?? 0, year = book.period.year;
   if (rate === null || revenue <= 0 || wage >= 60_000_000) return [];
   const kids = book.answers.children ?? 0, family = Math.max(kids, book.answers.dependents ?? 0);
-  return offer({ year, home: family ? "one" : "alone", kids, pay: Math.floor(revenue * rate / 100) + wage, childCredit, unsure: family > kids,
+  return offer({ year, home: family ? "one" : "alone", kids, extra: book.answers.otherIncome ?? 0, pay: Math.floor(revenue * rate / 100) + wage, childCredit, unsure: family > kids,
     notes: [`사업은 매출의 ${rate}%를 소득으로 쳐요.`, `배우자도 벌면 두 사람 소득을 더하고, ${short(incentiveLimit(year, "two"))}보다 적으면 돼요.`,
       ...(kids ? ["자녀는 18세 미만만 세요."] : [])] }, today);
 }
