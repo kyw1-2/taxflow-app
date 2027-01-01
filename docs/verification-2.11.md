@@ -1,4 +1,4 @@
-# v2.11 검증 기록
+# v2.11.0 검증 기록
 
 기준: 2027-01-01 KST, 브랜치 `claude/2.11`. [v2.10](verification-2.10.md)을 포함한다. 계산 결과는 신고서 초안이다. 세법 근거는 [SOURCES.md](../data/forms/SOURCES.md)에 조문과 함께 적었다.
 
