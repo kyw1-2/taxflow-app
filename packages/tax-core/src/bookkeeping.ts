@@ -3,11 +3,11 @@ import { expenseRate } from "./expense-rates";
 import { inYear } from "./ledger";
 
 /** 규모와 상관없이 복식부기를 써야 하는 전문직 (소득세법 시행령 제208조⑤ 단서, 제147조의2, 부가가치세법 시행령 제109조②7) */
-export const PROFESSION = /변호사|변리사|법무사|회계사|세무사|경영지도|기술지도|감정평가|손해사정|통관|관세사|기술사|건축사|도선사|측량|노무사|의원|치과|한의|병원|약국|약사|수의|동물병원/;
+export const PROFESSION = /변호사|심판변론인|변리사|법무사|회계사|세무사|경영지도|기술지도|감정평가|손해사정|통관|관세사|기술사|건축사|도선사|측량|노무사|의원|치과|한의|병원|약국|약사|수의|동물병원|(?:^|업|서비스|의료)의사업$/;
 /** 시행령 제208조⑤2의 가·나·다목. 한 사업자가 여러 업종이면 가장 높은 기준과 낮은 기준을 함께 본다. */
 const LIMITS: [number, RegExp][] = [
   [300_000_000, /도매|소매|통신판매|전자상거래|농업|임업|어업|축산|재배|광업|부동산매매/],
-  [150_000_000, /제조|숙박|음식|커피|카페|주점|건설|공사|운수|운송|택배|화물|창고|정보통신|소프트웨어|프로그램|출판|방송|금융|보험|상품중개|폐기물|목욕|욕탕/],
+  [150_000_000, /제조|숙박|음식|커피|카페|주점|건설|공사|운수|운송|택배|화물|창고|정보통신|소프트웨어|프로그램|출판|방송|금융|보험|상품중개|폐기물|목욕|욕탕|(?:전기|가스|증기|공기조절)공급업/],
   [75_000_000, /부동산(?!매매|개발)|임대|전문서비스|과학|기술서비스|엔지니어링|사업시설|사업지원|교육|학원|보건|복지|예술|스포츠|여가|협회|단체|수리|미용|세탁|개인서비스|서비스/],
 ];
 const NAMES: Record<number, string> = { 300_000_000: "3억원", 150_000_000: "1억5천만원", 75_000_000: "7,500만원" };
@@ -15,7 +15,12 @@ const NAMES: Record<number, string> = { 300_000_000: "3억원", 150_000_000: "1�
 const CERTIFIED: Record<number, [number, string]> = { 300_000_000: [1_500_000_000, "15억원"], 150_000_000: [750_000_000, "7억5천만원"], 75_000_000: [500_000_000, "5억원"] };
 
 const trade = ({ profile }: Book) => (profile.bizType + profile.bizItem).replace(/\s/g, "");
-const limitsOf = (text: string) => LIMITS.filter(([, words]) => words.test(text)).map(([limit]) => limit);
+function limitsOf(text: string) {
+  // 시행령 제122조①·제208조⑤2: 단일 종목이 대분류의 예외인 경우.
+  if (/^(?:건설업?|부동산업?)?비주거용건물(?:건설|개발및공급)업?$/.test(text)) return [300_000_000];
+  if (/^(?:건설업?|부동산업?)?주거용건물개발및공급업?$|^(?:도매및소매업?|도소매업?|도매업?)?상품중개업?$/.test(text)) return [150_000_000];
+  return LIMITS.filter(([, words]) => words.test(text)).map(([limit]) => limit);
+}
 const salesRows = (book: Book, year: number) => book.entries.filter(e => e.direction === "sale" && inYear(e, year));
 const salesOf = (book: Book, year: number) => salesRows(book, year).reduce((n, e) => n + (book.profile.taxpayer === "general" ? e.supply : e.total), 0);
 
@@ -70,7 +75,11 @@ export function simpleRateOffer(book: Book, year: number): SimpleRate | null {
   const text = trade(book), code = book.profile.industryCode.replace(/\D/g, ""), rate = expenseRate(code);
   if (!text || PROFESSION.test(text) || (code && !rate) || rate?.[0] === 0) return null;
   // 여러 업종이면 가장 낮은 기준으로 본다.
-  const limit = Math.min(...limitsOf(text), ...(limitsOf(text).length ? [] : [75_000_000])), [cap, name] = SIMPLE[limit]!;
+  const limits = limitsOf(text);
+  // 940 인적용역은 직전 연도에만 제143조④2나, 당년에는 제208조⑤2다 적용.
+  const personal = /^940\d{3}$/.test(code) && book.profile.taxpayer === "exempt";
+  const limit = personal || !limits.length ? 75_000_000 : Math.min(...limits);
+  const [cap, name] = SIMPLE[personal ? 150_000_000 : limit]!;
   if (salesOf(book, year) >= limit) return null;
   const fresh = book.profile.openDate.startsWith(`${year}-`), last = salesOf(book, year - 1);
   if (!fresh && last >= cap) return null;

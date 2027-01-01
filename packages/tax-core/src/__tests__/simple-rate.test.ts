@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { type Entry, buildSavings, businessForms, calculateIncome, createBook, simpleRateOffer } from "../index";
 import { expenseRate } from "../expense-rates";
+import { bookkeepingDuty, simpleCost } from "../bookkeeping";
 
 /** 한식당. sales는 "연-월": 금액 */
 function shop(sales: Record<string, number>, over: Record<string, string> = {}) {
@@ -26,6 +27,40 @@ it("직전 연도 매출과 업종으로 대상자를 가린다", () => {
   // 지난해 자료가 없으면 대상일 수 있다고만 본다
   expect(ok({ "2026-08": 50_000_000 })).toBe(false);
   expect(ok({ "2026-08": 50_000_000 }, { bizType: "보건업", bizItem: "치과의원", industryCode: "851201", openDate: "2026-07-01" })).toBeUndefined();
+});
+
+it("940 인적용역은 전년 3,600만원과 당년 7,500만원을 따로 적용한다", () => {
+  const profile = { taxpayer: "exempt", bizType: "서비스", bizItem: "작가", industryCode: "940100" };
+  const offer = (prior: number, now: number) => {
+    const book = shop({ "2025-03": prior, "2026-08": now }, profile);
+    for (const row of book.entries) Object.assign(row, { vat: 0, total: row.supply });
+    return simpleRateOffer(book, 2026);
+  };
+  const rate = offer(35_999_999, 74_999_999);
+  expect(rate?.limit).toBe("3,600만원");
+  expect(offer(36_000_000, 50_000_000)).toBeNull();
+  expect(offer(30_000_000, 75_000_000)).toBeNull();
+  expect(simpleCost(rate!, 50_000_000)).toBe(27_700_000);
+});
+
+it.each([
+  ["도매 및 소매업", "상품 중개업", 150_000_000, "3,600만원"],
+  ["건설업", "비주거용 건물 건설업", 300_000_000, "6천만원"],
+  ["부동산업", "주거용 건물 개발 및 공급업", 150_000_000, "3,600만원"],
+  ["부동산업", "비주거용 건물 개발 및 공급업", 300_000_000, "6천만원"],
+  ["전기, 가스, 증기 및 공기조절 공급업", "전기 공급업", 150_000_000, "3,600만원"],
+] as const)("단일 업종 %s/%s의 복식부기 및 단순경비율 경계", (bizType, bizItem, limit, cap) => {
+  const sample = (last: number, now: number) => shop({ "2025-03": last, "2026-03": now }, { bizType, bizItem, industryCode: "" });
+  expect(bookkeepingDuty(sample(limit, 1), 2026).kind).toBe("double");
+  expect(bookkeepingDuty(sample(limit - 1, 1), 2026).kind).toBe("simple");
+  expect(simpleRateOffer(sample(1, limit - 1), 2026)?.limit).toBe(cap);
+  expect(simpleRateOffer(sample(1, limit), 2026)).toBeNull();
+});
+
+it.each(["심판변론인업", "의사업"])("신규 %s도 복식부기 의무이고 단순경비율 제외", bizItem => {
+  const book = shop({ "2026-06": 1_000_000 }, { openDate: "2026-01-01", bizType: "서비스업", bizItem, industryCode: "" });
+  expect(bookkeepingDuty(book, 2026).kind).toBe("double");
+  expect(simpleRateOffer(book, 2026)).toBeNull();
 });
 
 it("영수증이 적은 새 가게는 단순경비율이 더 싸고, 고르면 신고서가 바뀐다", () => {
