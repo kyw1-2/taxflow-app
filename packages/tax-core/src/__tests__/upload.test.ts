@@ -309,3 +309,19 @@ it("엑셀 표시 자릿수와 숨긴 음수 부호가 원래 금액을 바꾸�
   const {state} = (await formFile("shape.xlsx",XLSX.write(wb,{type:"buffer"}))).json();
   expect(state.business.entries.map((e:{total:number,approvalNo:string})=>[e.total,e.approvalNo])).toEqual([[11000,"000091"],[-11000,"000091"]]);
 });
+
+it("빠진 시트가 있으면 정상 31시트 뒤에서도 어느 시트인지 알린다", async () => {
+  const XLSX = await import("xlsx");
+  const wb = XLSX.utils.book_new();
+  const head = ["이용일","가맹점","이용금액","승인번호"];
+  for(let i=1;i<=32;i++) XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([head,
+    ["2026-08-01","합성문구",i===32?"1O,000":11000,900000+i]]),"카드이용내역"+i);
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([["사용 안내"],["원본을 확인하세요"]]),"안내");
+  await mode("business");
+  await app.inject({method:"POST",url:"/api/clear",payload:{mode:"business"}});
+  const {state,results} = (await formFile("sheets.xlsx",XLSX.write(wb,{type:"buffer"}))).json();
+  expect(state.business.entries).toHaveLength(31);
+  expect(results[0].message).toContain("카드이용내역32");
+  expect(results[0].message).not.toContain("안내");
+  expect(results[0].status).toBe("check");
+});

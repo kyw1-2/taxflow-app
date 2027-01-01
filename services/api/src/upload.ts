@@ -103,9 +103,21 @@ export function refreshTables(workspace: Workspace) {
 
 type Sheet = Extract<ReadResult, { kind: "table" }>;
 function transactionTables(read: Sheet, name: string, own: string, { source, byName }: Pick<UploadFile, "source" | "byName"> = {}) {
-  return read.sheets.flatMap((sheet, i) => {
+  const unread: string[] = [];
+  const tables = read.sheets.flatMap((sheet, i) => {
     const table = parseTable(sheet, name + " " + read.names[i], own);
-    if (!table) return [];
+    if (!table) {
+      if (read.sheets.length < 2) return [];
+      const header = sheet.findIndex(row => {
+        const labels = row.map(c => String(c ?? "").replace(/\s/g, ""));
+        return labels.some(c => /^(?:이용|사용|승인|거래|매출|작성|공급|결제|매입)?(?:일시|일자|일|날짜|연월일|년월)$/.test(c)) &&
+          labels.some(c => /금액|공급가액|출금|입금|실매출|승인액|이용액/.test(c));
+      });
+      if (header >= 0 && sheet.some((r, at) => at > header && r.some(c => /\d/.test(String(c))))) {
+        unread.push(read.names[i] ?? String(i + 1));
+      }
+      return [];
+    }
     if (source === "seller" && !table.rows.some(r => r.sales && r.sales.source !== "매출표")) return [];
     if (source === "card" && !table.rows.length) return [];
     // 브라우저가 주소를 남기지 않은 경우 파일 이름이 매출 증빙이 되지 않게 한다.
@@ -117,6 +129,11 @@ function transactionTables(read: Sheet, name: string, own: string, { source, byN
         })) return [];
     return [table];
   });
+  if (unread.length && tables.length) {
+    const message = unread.join(", ") + " 시트는 읽지 못했어요. 날짜와 금액을 확인해 주세요.";
+    tables[0]!.issue = [tables[0]!.issue, message].filter(Boolean).join(" ");
+  }
+  return tables;
 }
 
 /** 통장 내역에서 넣지 않은 돈을 이유별로 알린다. */
