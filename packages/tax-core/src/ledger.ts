@@ -1,3 +1,4 @@
+import type { CardRecord } from "./table";
 import { PAYROLL } from "./bank";
 import { isIncluded, isSalesReport, PAID_BANK, PAID_INVOICE, reconcileSales, SALES_OVERLAP } from "./sales";
 import { ACCOUNTS, HOUSEHOLD, classify, isVatExcludedMerchant } from "./accounts";
@@ -160,11 +161,12 @@ const sameApproval = (a: Entry, b: Entry) => a.direction === "purchase" && b.dir
   a.total === b.total && !differentOriginal(a,b) && sameCard(a.cardNo, b.cardNo) && dayGap(a.date, b.date) <= 7 && !a.dateMissing && !b.dateMissing;
 
 /** 세금계산서를 받고 카드로 낸 거래는 자료가 두 장이다. 비용과 매입세액을 두 번 넣지 않게 카드 쪽을 뺀다. */
-function reconcilePurchases(entries: Entry[]) {
+function reconcilePurchases(entries: Entry[], reversed: Set<CardRecord>) {
   const ready = entries.filter(e => e.direction === "purchase" && !e.check && e.use !== "personal");
   const invoices = ready.filter(e => ["tax_invoice", "invoice"].includes(e.evidence) && e.total > 0);
   if (!invoices.length) return;
-  const cards = ready.filter(e => ["card", "cash_receipt"].includes(e.evidence) && (e.total < 0 || !e.separateSale));
+  // 짝이 확실한 전액 취소는 그 승인만 뺀다. 짝을 모르는 취소만 날짜로 대조한다.
+  const cards = ready.filter(e => !reversed.has(e) && ["card", "cash_receipt"].includes(e.evidence) && (e.total < 0 || !e.separateSale));
   invoices.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
   for (const { take } of paymentCandidates(invoices, cards, false)) {
     for (let gap = 0; gap <= 31; gap++) {
@@ -337,14 +339,15 @@ export function reconcileLedger(book: Book) {
   }
   refunds.sort((a,b) => a.total - b.total || (a.approvalNo ?? "").localeCompare(b.approvalNo ?? ""));
   for (const row of refunds) cards.push(row);
+  const reversed = new Set<CardRecord>();
   const match = () => {
-    reconcileCards(cards);
+    reconcileCards(cards, reversed);
     // 산 돈의 취소는 원래 결제가 없어도 비용과 공제를 줄이는 쪽이라 그대로 뺀다. 판 돈의 취소만 원본을 확인한다.
     for (const row of cards) if (row.check === REFUND_CHECK && (row.direction === "purchase" || row.sales?.refundConfirmed)) delete row.check;
   };
   match();
   reconcileSales(book.entries);
-  reconcilePurchases(book.entries);
+  reconcilePurchases(book.entries, reversed);
   reconcileBank(book.entries);
   settleManual(book);
   // 입력 순서에 따라 마지막 한 줄만 빠지지 않도록 같은 해·방향·부호의 거래를 함께 대조한다.

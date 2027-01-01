@@ -36,3 +36,39 @@ it("같은 파일 뒤에 적힌 일치 승인도 번호 없는 줄보다 우선�
   expect(sum(book)).toBe(22000);
   expect(book.entries.map(e => e.docIds)).toEqual([["cards","other"],["cards","other"]]);
 });
+
+it("다른 승인 한 건이 취소돼도 남은 결제와 계산서는 한 번만 센다", () => {
+  const b = createBook(day);
+  put(b,"card",[{...base,approvalNo:"900001"},{...base,approvalNo:"900002"}]);
+  put(b,"cancel",[{...base,date:"2026-09-05",approvalNo:"900001",total:-11000,supply:-10000,vat:-1000}]);
+  put(b,"invoice",[{...base,date:"2026-09-06",evidence:"tax_invoice",approvalNo:"TEST900003"}]);
+  expect(sum(b)).toBe(11000);
+});
+
+it("합성 장부 240개에서 카드·계산서·통장·매출표 순서와 삭제 후 복원이 합계를 바꾸지 않는다", () => {
+  let seed = 20270105;
+  const random = (n: number) => (seed = (Math.imul(seed,1664525) + 1013904223) >>> 0) % n;
+  for (let i=0; i<240; i++) {
+    const b = createBook(day);
+    const vat = 100 + random(10000), total = vat * 11;
+    const row = {...base,total,vat,supply:total-vat};
+    const docs: Record<string,TableRow[]> = {
+      card: [{...row,approvalNo:"900001"},{...row,approvalNo:"900002"}],
+      invoice: [{...row,evidence:"tax_invoice",approvalNo:"TEST900003",date:"2026-09-06"}],
+      bank: parseTable([["거래일","거래내용","출금액","입금액"],[day,row.merchant,total,0]],"통장.xls")!.rows,
+      cancel: [{...row,date:"2026-09-05",approvalNo:"900001",total:-total,supply:-row.supply,vat:-vat}],
+      pos: parseTable([["일자","실매출","카드","현금","간편결제"],[day,total,total,0,0]],"포스.xls")!.rows,
+      home: parseTable([["승인년월","자료구분","매출액계","신용카드결제","구매전용카드결제","비과세금액"],["202609","신용카드자료",total,total,0,0]],"매출.xls")!.rows,
+    };
+    const keys = Object.keys(docs);
+    while (keys.length) {
+      const key = keys.splice(random(keys.length),1)[0]!;
+      put(b,key,docs[key]!);
+    }
+    expect([sum(b),sum(b,"sale")]).toEqual([total,total]);
+    const key = Object.keys(docs)[random(6)]!;
+    removeDoc(b,key);
+    put(b,key,docs[key]!);
+    expect([sum(b),sum(b,"sale")]).toEqual([total,total]);
+  }
+});

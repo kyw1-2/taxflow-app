@@ -391,7 +391,7 @@ export function sameCard(a?: string, b?: string): boolean {
 export const approvalKey = (id: string) => id.replace(/[\s-]/g, "").toUpperCase().replace(/^0+(?=.)/, "");
 
 /** 원승인이 늦게 들어오거나 삭제될 수 있어 날짜순으로 잔액을 다시 계산한다. */
-export function reconcileCards(rows: CardRecord[]) {
+export function reconcileCards(rows: CardRecord[], reversed?: Set<CardRecord>) {
   const remaining = new Map<CardRecord, number>();
   const approvals = new Map<string, CardRecord[]>();
   const name = (r: CardRecord) => r.merchant.replace(/\s/g, "").toLowerCase();
@@ -441,7 +441,12 @@ export function reconcileCards(rows: CardRecord[]) {
     }
     let original = ref ? match(["a/" + approvalKey(ref)]) : undefined;
     if (original === undefined && !r.originalApprovalNo) original = match(storeKeys(r, !!r.partialRefund, !!ref));
-    if (original) remaining.set(original, remaining.get(original)! - amount);
-    else r.check = REFUND_CHECK;
+    if (original) {
+      remaining.set(original, remaining.get(original)! - amount);
+      if (original.total === amount) {
+        reversed?.add(original);
+        reversed?.add(r);
+      }
+    } else r.check = REFUND_CHECK;
   }
 }
