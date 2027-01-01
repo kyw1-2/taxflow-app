@@ -369,3 +369,19 @@ it("축소된 시트 범위 뒤의 거래도 읽거나 누락을 알린다",asyn
   if(results[0].status==="done") expect(state.business.entries.map((e:{total:number})=>e.total)).toEqual([1100,2200]);
   else expect(results[0].message).toMatch(/범위|원본/);
 });
+
+it("병합한 판매와 환불 머리글에서 결제수단별 금액이 바뀌지 않는다", async () => {
+  const X = await import("xlsx");
+  const wb = X.utils.book_new();
+  const sh = X.utils.aoa_to_sheet([["매출인식시점","판매","","","환불","",""],
+    ["","카드","기타","현금","현금","카드","기타"],["2026-11-30",11000,3300,2200,1100,"2,200-",0]]);
+  sh["!merges"]=["A1:A2","B1:D1","E1:G1"].map(s=>X.utils.decode_range(s));
+  X.utils.book_append_sheet(wb,sh,"매출");
+  X.utils.book_append_sheet(wb,X.utils.aoa_to_sheet([["이용일","가맹점","이용금액"],["2026-11-30","합성문구",1100]]),"카드이용내역");
+  await mode("business");
+  await app.inject({method:"POST",url:"/api/clear",payload:{mode:"business"}});
+  const {results,state} = (await formFile("통합.xlsx",X.write(wb,{type:"buffer"}))).json();
+  expect(results[0].status).toBe("done");
+  const rows = state.business.entries.filter((r:{direction:string})=>r.direction==="sale");
+  expect(rows.map((r:{evidence:string,total:number})=>[r.evidence,r.total])).toEqual([["card",8800],["cash_receipt",1100],["etc",3300]]);
+});

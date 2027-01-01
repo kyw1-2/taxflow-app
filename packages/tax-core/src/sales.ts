@@ -146,7 +146,7 @@ function stacked(upper: string[], lower: string[]) {
     if (s) group = s;
     const t = lower[i] ?? "";
     if (!t) return s;
-    for (const key of [s + t, t + "(" + group + ")", group + "(" + t + ")", t, s]) {
+    for (const key of [t + "(" + group + ")", group + "(" + t + ")", s + t, t, s]) {
       const label = normalizeCard(key);
       if (dates.test(label) || eats.includes(label) || smart.includes(label) || pos.includes(label)) return label;
     }
