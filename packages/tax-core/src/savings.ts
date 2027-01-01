@@ -362,7 +362,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
     const back = Math.min(incomeTaxOn(last.base) - incomeTaxOn(Math.max(0, last.base - income.loss)), Math.floor(last.finalTax * share));
     if (!last.revenue || back > 0) list.push({
       id: "loss-back",
-      title: `올해 손실로 ${year - 1}년 세금 돌려받기`,
+      title: `${year}년 손실로 ${year - 1}년 세금 돌려받기`,
       why: `${year}년 손실 ${short(income.loss)}을 지난해 소득에서 빼고, 지난해 낸 소득세를 돌려받는 제도예요.${last.revenue ? " 표시 금액은 여기 있는 지난해 장부로 어림했어요." : ""}`,
       amount: last.revenue ? back : null,
       ...(last.revenue ? {} : { hint: "지난해 낸 소득세까지" }),
@@ -648,7 +648,7 @@ function reductions(book: Book, income: ReturnType<typeof calculateIncome>, year
     if (offer.kind === "startup") return [{
       id: "startup",
       title: applied ? `창업 감면 ${percent}%` : offer.young ? "청년 창업 감면 받기" : "창업 감면 받기",
-      why: `${offer.tiny ? `한 해 매출이 ${year >= 2025 ? "1억400만원" : "8천만원"} 이하라 나이와 상관없어요. ` : ""}창업하고 5년 동안 소득세의 ${percent}%${offer.sure ? "" : " 이상"}를 깎아 주는 제도예요.`,
+      why: `${offer.tiny ? `한 해 매출이 ${year >= 2025 ? "1억400만원" : "8천만원"} 이하라 나이와 상관없어요. ` : ""}창업하고 5년 동안 소득세의 ${percent}%${offer.sure ? "를" : " 이상을"} 깎아 주는 제도예요.`,
       amount,
       state: applied ? "done" : "check",
       action: { type: "answer", key: "relief:startup" },

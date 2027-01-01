@@ -49,7 +49,7 @@ export function bookkeepingDuty(book: Book, year: number): BookkeepingDuty {
     const partial = new Set(salesRows(book, year - 1).map(e => e.date.slice(5, 7))).size < months;
     if (last >= low || (partial && now >= low)) return { kind: "maybe", note: `${year - 1}년 매출이 ${NAMES[low]} 이상이었다면 복식부기로 신고해야 해요. ${danger}` };
   }
-  return { kind: "simple", note: now >= top ? `올해 매출이 ${NAMES[top]} 이상이라 ${year + 1}년 장부부터는 복식부기로 써야 해요.` : "" };
+  return { kind: "simple", note: now >= top ? `${year}년 매출이 ${NAMES[top]} 이상이라 ${year + 1}년 장부부터는 복식부기로 써야 해요.` : "" };
 }
 
 /** 단순경비율로 신고할 수 있는 직전 연도 매출 (시행령 제143조④2) */

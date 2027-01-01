@@ -115,7 +115,7 @@ export const umbrellaNote = (wanted: number, used: number) =>
 export function pensionNote(paid: number, credit: number, rate: number): string | null {
   const left = paid - Math.ceil(credit / rate);
   return left < 100_000 ? null
-    : `연금저축·IRP에 넣은 ${paid.toLocaleString("ko-KR")}원 중 ${left.toLocaleString("ko-KR")}원은 이번에 공제받지 못했어요. 가입한 금융회사에 신청하면 다음 해에 넣은 돈으로 돌려 공제받을 수 있어요.`;
+    : `연금저축·IRP에 넣은 ${left < paid ? `${paid.toLocaleString("ko-KR")}원 중 ` : ""}${left.toLocaleString("ko-KR")}원은 이번에 공제받지 못했어요. 가입한 금융회사에 신청하면 다음 해에 넣은 돈으로 돌려 공제받을 수 있어요.`;
 }
 
 /** 신용카드매출전표 발행세액공제 (부가가치세법 제46조, 시행령 제88조) */
