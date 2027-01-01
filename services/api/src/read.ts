@@ -491,7 +491,8 @@ function readTable(buffer: Buffer, ext: string, passwords: string[]): Extract<Re
         } else if (cell?.t === "n" && cell.w !== undefined && cell.w !== String(cell.v)) {
           const display = cell.w.replace(/[,₩￦원\s]/g, "");
           // 앞자리 0이 있는 승인번호 등 값이 같은 표시는 그대로 둔다.
-          if (/^[+-]?\d+(?:\.\d+)?$/.test(display) && Number(display) !== cell.v) cell.w = String(cell.v);
+          // 수식이 만든 소수점 아래 찌꺼기는 화면에 보이는 반올림 금액이 맞다.
+          if (/^[+-]?\d+(?:\.\d+)?$/.test(display) && Math.abs(Number(display) - Number(cell.v)) >= 1) cell.w = String(cell.v);
         }
       }));
       return XLSX.utils.sheet_to_json<Cell[]>(sheet, { header: 1, raw: false, defval: "" });

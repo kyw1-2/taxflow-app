@@ -79,3 +79,11 @@ it("봉사료가 따로 있고 총액이 없으면 공급가와 세액만 결제
   expect(read(2000).check).toContain("봉사료");
   expect(read(0).check).toBeUndefined();
 });
+
+it("적립 포인트 열이 옆에 있어도 원화 결제는 그대로 읽는다", () => {
+  for (const points of ["적립예정금액(포인트)","포인트사용금액(P)"]) {
+    const r = card([["이용일","가맹점","이용금액",points],["20270105","합성점",28000,280]]);
+    expect(r.rows).toMatchObject([{total:28000,check:undefined}]);
+    expect(r.issue).toBeUndefined();
+  }
+});

@@ -134,6 +134,13 @@ function findHeader(rows: Cell[][]): Header | null {
         columns.set(kind, indices.filter(i => !/^결제금액/.test(key(row[i]))));
       }
     }
+    // 적립 포인트나 천원 단위 열은 원화 금액 열이 따로 있으면 참고일 뿐이다.
+    const points = columns.get("foreign");
+    if (points && (columns.has("won") || columns.has("total"))) {
+      const rest = points.filter(i => !/\((포인트|천원|만원|백만원|P)\)$/i.test(key(row[i])));
+      if (rest.length) columns.set("foreign", rest);
+      else columns.delete("foreign");
+    }
     const money = columns.has("foreign") || columns.has("won") || columns.has("total") || columns.has("supply");
     if (!columns.has("date") || !money) return;
     if (columns.size > bestScore) {

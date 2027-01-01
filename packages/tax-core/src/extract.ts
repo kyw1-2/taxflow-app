@@ -198,6 +198,9 @@ const nearVat = (vat: number, base: number) => Math.abs(vat - base) <= Math.max(
 
 const brokenDigits = /\d[OoIl|]|[OoIl|][\d,]|\d원?[-−]$/;
 
+/** 품목 이름(10l, 3Mol)이나 표의 세로줄이 아니라, 금액 길이의 숫자에 글자가 섞인 것만 본다. */
+const brokenAmount = /(?<![A-Za-z\d,])(?=[\d,]*[OoIl])(?=[\d,OoIl]*\d)[\d,OoIl]{4,}(?![A-Za-z\d,])/;
+
 /** 같은 필드가 반복되거나 숫자가 잘렸을 때 마지막 숫자 하나만 채택하지 않는다. */
 function suspectField(lines: string[], label: RegExp, avoid?: RegExp): boolean {
   const amounts = new Set<number>();
@@ -390,7 +393,7 @@ function extractInvoice(lines: string[], base: Extraction): Extraction {
         const values = amountsIn(line).filter((value) => Math.abs(value) >= 100);
         if (found && values.length >= 1) {
           date = found;
-          if (brokenDigits.test(line)) check = "세금계산서의 공급가액·세액·합계를 확인해 주세요.";
+          if (brokenAmount.test(line)) check = "세금계산서의 공급가액·세액·합계를 확인해 주세요.";
           supply = values[0]!;
           vat = base.type === "invoice" ? 0 : (values[1] ?? 0);
           total = supply + vat;

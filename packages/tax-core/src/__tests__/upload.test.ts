@@ -385,3 +385,14 @@ it("병합한 판매와 환불 머리글에서 결제수단별 금액이 바뀌�
   const rows = state.business.entries.filter((r:{direction:string})=>r.direction==="sale");
   expect(rows.map((r:{evidence:string,total:number})=>[r.evidence,r.total])).toEqual([["card",8800],["cash_receipt",1100],["etc",3300]]);
 });
+
+it("수식이 남긴 소수점 찌꺼기는 화면에 보이는 금액으로 읽는다", async () => {
+  const X = await import("xlsx");
+  const wb = X.utils.book_new();
+  X.utils.book_append_sheet(wb,X.utils.aoa_to_sheet([["이용일","가맹점","이용금액","공급가액","부가세"],
+    ["2026-08-01","합성문구",11000,{t:"n",v:9999.999999999998,z:"#,##0"},{t:"n",v:1000.0000000000018,z:"#,##0"}]]),"카드이용내역");
+  await mode("business");
+  await app.inject({method:"POST",url:"/api/clear",payload:{mode:"business"}});
+  const {state} = (await formFile("formula.xlsx",X.write(wb,{type:"buffer"}))).json();
+  expect(state.business.entries.map((e:{supply:number,vat:number,check?:string})=>[e.supply,e.vat,e.check])).toEqual([[10000,1000,undefined]]);
+});

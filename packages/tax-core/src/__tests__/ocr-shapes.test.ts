@@ -35,3 +35,10 @@ it("합계가 또렷해도 외화 금액은 원으로 넣지 않는다", () => {
   }
   expect(slip("현지 통화 USD 20","결제금액 28,000원").total).toBe(28000);
 });
+
+it("계산서 줄의 품목 이름과 세로줄은 깨진 금액으로 보지 않는다", () => {
+  for (const line of ["2026-11-20 생수10l 100000 10000","2026-11-20|100000|10000"]) {
+    const r = extractDocument([["전자세금계산서","공급자 합성문구","작성일자 공급가액 세액",line]]);
+    expect.soft([r.total,r.check], line).toEqual([110000,undefined]);
+  }
+});
