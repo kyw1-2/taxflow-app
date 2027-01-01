@@ -413,6 +413,19 @@ it("면세 매출이 섞이면 함께 쓴 비용의 부가세를 매출 비율�
   expect(Math.abs(extra - costs / 2)).toBeLessThan(20);
 });
 
+it("국세청 작성사례(2022년 1기 건설업)의 공통매입세액 안분과 같다", () => {
+  const book = demo(next => { next.entries = []; });
+  const like = { ...createDemoBook("2026-12-30").entries[0]!, date: "2026-10-05", use: "business" as const, check: undefined, electronic: true, evidence: "tax_invoice" as const, merchantNo: "1208147521" };
+  const put = (over: Partial<Entry>) => book.entries.push({ ...like, id: `nts${id++}`, ...over });
+  put({ direction: "sale", account: "sales", supply: 300_000_000, vat: 30_000_000, total: 330_000_000 });
+  put({ direction: "sale", account: "sales", evidence: "invoice", supply: 100_000_000, vat: 0, total: 100_000_000 });
+  put({ direction: "purchase", account: "rent", supply: 41_500_000, vat: 4_150_000, total: 45_650_000 });
+  const vat = calculateVat(book);
+  expect(vat.shared).toMatchObject({ supply: 41_500_000, vat: 4_150_000, total: 400_000_000, exempt: 100_000_000 });
+  expect(vat.lines["54"]).toMatchObject({ supply: 10_375_000, vat: 1_037_500 });
+  expect(vat.exemptSales).toBe(100_000_000);
+});
+
 it("면세 매출이 섞인 가게도 신고 파일을 받고 안분 명세와 면세 수입금액이 들어간다", async () => {
   const make = (rate: number) => demo(next => {
     buy(next, { supply: 2_000_000, vat: 200_000, total: 2_200_000, account: "rent" });
