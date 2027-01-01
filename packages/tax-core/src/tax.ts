@@ -537,7 +537,6 @@ export const costOf = (entry: Entry, book: Pick<Book, "answers" | "profile">) =>
   entry.manual && !entry.docIds.length && entry.direction === "purchase" && entry.evidence === "etc" ? 0 :
     book.profile.taxpayer === "general" && vatStatus(entry, book).ok ? entry.supply : entry.total;
 
-/** 소득세법 제35조③: 중소기업 기본한도 + 특수관계인 거래가 없는 단일 사업장 매출 기준. */
 /** 그해에 가게를 연 달수. 달력대로 세고 한 달이 안 되는 날은 한 달로 친다 (소득세법 제35조③1, 시행령 제85조②). */
 export function openMonths({ openDate, closeDate }: Pick<Book["profile"], "openDate" | "closeDate">, year: number): number {
   const inside = (date: string | null) => date?.startsWith(`${year}-`) ? date : null;
@@ -546,6 +545,7 @@ export function openMonths({ openDate, closeDate }: Pick<Book["profile"], "openD
   return Math.max(1, part(to, 5) - part(from, 5) + (part(to, 8) >= part(from, 8) ? 1 : 0));
 }
 
+/** 소득세법 제35조③: 중소기업 기본한도 + 특수관계인 거래가 없는 단일 사업장 매출 기준. */
 function entertainCap(revenue: number, months: number) {
   const sales = Math.max(0, revenue);
   const variable = sales <= 10_000_000_000 ? Math.floor(sales * 30 / 10_000)
