@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { suggestIndustry } from "../src/lib/industry";
-import { INDUSTRIES, matchIndustry, searchIndustry } from "../src/lib/industry-names";
+import { everydayIndustry, suggestIndustry } from "../src/lib/industry";
+import { findIndustry, INDUSTRIES, matchIndustry, searchIndustry } from "../src/lib/industry-names";
 import { expenseRate } from "../../../packages/tax-core/src/expense-rates";
 
 const codes = (type: string, item: string) => suggestIndustry(type, item).map(row => row.code);
@@ -29,4 +29,13 @@ it("자주 쓰는 업종에 없으면 고시의 이름에서 찾는다", () => {
 it("이름표와 경비율표의 업종이 같다", () => {
   expect(INDUSTRIES).toHaveLength(1542);
   expect(INDUSTRIES.filter(row => !expenseRate(row.code))).toEqual([]);
+});
+it("가게를 부르는 말로 업종을 찾는다", () => {
+  for (const [word, code] of [["카페", "552303"], ["빵집", "552301"], ["중국집", "552102"], ["횟집", "552116"], ["옷가게", "523234"], ["필라테스", "809015"], ["카센터", "922202"], ["원룸", "701102"],
+    ["유튜버", "940306"], ["동물병원", "852000"], ["키즈카페", "924902"], ["스터디카페", "923102"], ["여행사", "630600"], ["이삿짐", "630905"]])
+    expect(findIndustry(word!)[0]?.code, word).toBe(code);
+  expect(findIndustry("카")).toEqual([]);
+  expect(findIndustry("없는업종말")).toEqual([]);
+  const known = new Set(INDUSTRIES.map(row => row.code));
+  for (const word of ["카페", "떡집", "공방", "농사", "고물상", "개발자", "이벤트", "영상제작"]) expect(everydayIndustry(word).every(row => known.has(row.code)), word).toBe(true);
 });

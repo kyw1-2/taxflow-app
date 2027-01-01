@@ -1,3 +1,5 @@
+import { everydayIndustry } from "./industry";
+
 /** 국세청고시 제2026-14호(2025년 귀속 경비율 고시)의 업종 이름 1,542개. 업종을 고를 때만 불러온다. */
 const TABLE = `
 농업|011000:곡물 및 기타 식량작물재배;011001:채소작물재배;011002:화훼작물재배;011003:종자 및 묘목생산;011004:과실작물재배;011005:음료 및 향신작물재배;011006:기타 작물재배;011007:콩나물재배;011008:채소, 화훼 및 과실작물시설재배;011009:기타 시설작물재배;014300:축산관련 서비스;014301:작물재배 및 축산복합농업;014302:작물재배 지원서비스;014303:농산물건조, 선별 및 기타 수확후 서비스;015000:수렵 및 관련서비스
@@ -54,6 +56,13 @@ export function searchIndustry(text: string, limit = 6): Industry[] {
   if (word.length < 2) return [];
   return INDUSTRIES.map(row => ({ row, at: plain(row.name).indexOf(word) })).filter(({ at }) => at >= 0)
     .sort((a, b) => a.at - b.at || a.row.name.length - b.row.name.length).slice(0, limit).map(({ row }) => row);
+}
+
+/** 이름이 똑같은 업종, 흔히 부르는 말에 맞는 업종, 그 말이 이름에 든 업종 차례로 */
+export function findIndustry(text: string, limit = 6): { code: string; name: string }[] {
+  const word = plain(text), rows = searchIndustry(text, limit);
+  const found = [...rows.filter(row => plain(row.name) === word), ...everydayIndustry(text), ...rows];
+  return found.filter((row, at) => found.findIndex(other => other.code === row.code) === at).slice(0, limit);
 }
 
 /** 등록증의 업태·종목과 글자가 많이 겹치는 업종 */

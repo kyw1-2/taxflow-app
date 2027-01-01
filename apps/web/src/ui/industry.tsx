@@ -18,7 +18,7 @@ export function IndustryChoices({ typed, bizType, bizItem, onPick }: { typed: st
   const names = useNames();
   const code = tidy(typed), word = /\D/.test(code) ? code : "";
   const known = /^\d{6}$/.test(code) ? names?.INDUSTRIES.find(row => row.code === code) : undefined;
-  const rows = word ? names?.searchIndustry(word) ?? [] : suggestIndustry(bizType, bizItem, names?.matchIndustry);
+  const rows = word ? names?.findIndustry(word) ?? [] : suggestIndustry(bizType, bizItem, names?.matchIndustry);
   const note = known ? `${known.group} · ${known.name}`
     : /^\d{6}$/.test(code) && names ? "국세청 업종표에 없는 코드예요. 홈택스의 사업자등록 정보와 견줘 주세요."
     : code && !word && code.length !== 6 ? "업종코드는 숫자 6자리예요."
