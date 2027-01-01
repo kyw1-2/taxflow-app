@@ -644,6 +644,11 @@ export function buildSavings(book: Book, today: string): Saving[] {
     .sort((a, b) => order[a.state] - order[b.state] || Number(isChore(b)) - Number(isChore(a)) || (isChore(a) && isChore(b) ? a.deadline!.localeCompare(b.deadline!) : 0) || (b.amount ?? 1) - (a.amount ?? 1));
 }
 
+/** 경비율로 신고하기로 했을 때 장부로 신고하는 것보다 적은 세금. 음수면 장부가 더 적다. 장부를 고른 해에는 null. */
+export function rateGain(book: Book, income: ReturnType<typeof calculateIncome>): number | null {
+  return income.simple ? owed(calculateIncome({ ...book, answers: { ...book.answers, simpleRate: false, standardRate: false } }, income.year)) - owed(income) : null;
+}
+
 /** 영수증이 적으면 장부보다 경비율 신고가 쌀 수 있다. 두 방법을 모두 셈해 더 적을 때만 권한다. */
 function simpleRate(book: Book, income: ReturnType<typeof calculateIncome>, year: number): Saving[] {
   const offer = simpleRateOffer(book, year) ?? standardRateOffer(book, year), applied = !!income.simple;
@@ -657,7 +662,7 @@ function simpleRate(book: Book, income: ReturnType<typeof calculateIncome>, year
     why: standard ? "재료값·임차료·급여는 증빙대로 빼고, 나머지는 업종마다 정해진 비율로 빼는 신고예요." : "영수증 대신 업종마다 정해진 비율로 비용을 빼는 신고예요.", action: { type: "answer", key: "industryCode" },
     steps: [last], basis: [basis(`${INCOME} 시행령`, "제143조")],
   }];
-  const amount = applied ? cost(false) - owed(income) : owed(income) - cost(true);
+  const amount = rateGain(book, income) ?? owed(income) - cost(true);
   return [{
     id: "simple-rate", title: applied ? `${name} ${standard || offer.base}%로 신고` : `${name}로 신고하기`, state: applied ? "done" : offer.sure ? "todo" : "check",
     // 더 비싸져도 고른 것은 남겨 다시 뺄 수 있게 한다.

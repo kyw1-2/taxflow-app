@@ -1,11 +1,11 @@
 import { useRef, useState } from "react";
 import { ChevronRight, Download, Upload } from "lucide-react";
 import { Link } from "react-router-dom";
-import { type Answers, type PersonalAnswers, type Profile, buildQuestions, calculatePersonal, childCutoff, consumerTrade, FREELANCE_CODES, freelanceTaxName, industries, sellsExempt, letsProperty, sector, vatKey, periodLabel, yearPays } from "@taxflow/tax-core";
+import { type Answers, type PersonalAnswers, type Profile, buildQuestions, calculatePersonal, childCutoff, consumerTrade, CREDIT_ENDED, wageImport, FREELANCE_CODES, freelanceTaxName, industries, sellsExempt, letsProperty, sector, vatKey, periodLabel, yearPays } from "@taxflow/tax-core";
 import { fileUrl, useBox, useUndo } from "../lib/box";
 import { useUpload } from "../lib/upload";
-import { comma, personalYears, toNumber } from "../lib/format";
-import { Field } from "../ui/base";
+import { comma, personalYears, toNumber, won } from "../lib/format";
+import { Field, Sheet } from "../ui/base";
 import { HometaxFolder } from "../ui/hometax";
 import { IndustryField } from "../ui/industry";
 import { Tenants } from "../ui/tenants";
@@ -60,6 +60,29 @@ const FILING_GUIDE = {
   exempt: "부가세 대신 사업장현황신고서에 한 해 수입을 적어요. 종합소득세도 따로 신고해요.",
 };
 
+/** 개인 장부에 올린 그해 월급을 옮긴다. 무엇이 들어가는지 먼저 보이고, 적어 둔 금액은 고른 것만 바꾼다. */
+function WageFromPersonal() {
+  const { box, act } = useBox();
+  const [open, setOpen] = useState(false);
+  const { answers, period } = box.business, found = wageImport(box.personal, period.year);
+  const rows = (found?.rows ?? []).filter(({ key, amount }) => answers[key] !== amount);
+  if (!found || !rows.length) return null;
+  return <>
+    <button type="button" className="button quiet" onClick={() => setOpen(true)}>개인 장부에서 가져오기</button>
+    {open && <Sheet title={`개인 장부의 ${period.year}년 월급`} onClose={() => setOpen(false)}>
+      <form className="review-form" onSubmit={async event => {
+        event.preventDefault();
+        const picked = new FormData(event.currentTarget).getAll("wage"), chosen = rows.filter(row => picked.includes(row.key));
+        if (!chosen.length || await act("PATCH", "/api/answers", Object.fromEntries(chosen.map(({ key, amount }) => [key, amount])), { undo: "월급을 가져왔어요" })) setOpen(false);
+      }}>
+        {rows.map(({ key, amount }) => <label key={key}><input type="checkbox" name="wage" value={key} defaultChecked={answers[key] == null} /> {WAGE.find(row => row.key === key)!.label} {won(amount)}{answers[key] != null && ` (지금 ${won(answers[key]!)})`}</label>)}
+        <p className="note">{rows.some(({ key }) => answers[key] != null) && "이미 적어 둔 금액은 표시한 것만 바꿔요. "}{found.unsettled && "결정세액은 원천징수영수증에서 확인해 따로 적어 주세요. "}공제는 개인 장부의 자료로 셈한 값이라 회사 연말정산과 다르면 영수증을 따라 고쳐 주세요.</p>
+        <button type="submit" className="button big">가져오기</button>
+      </form>
+    </Sheet>}
+  </>;
+}
+
 function BusinessSettings() {
   const { box, act } = useBox();
   const { busy, pick, progress } = useUpload();
@@ -105,6 +128,7 @@ function BusinessSettings() {
             <Choice id="married" label={`${period.year}년 혼인신고 · 생애 첫 혼인공제`} value={answers.married == null ? null : String(answers.married)} options={YES} onChange={(value) => answer({ married: value === "true" })} />
           </>}
         </div>
+        {period.year >= 2027 && <p className="note">{CREDIT_ENDED}</p>}
       </section>
       <section className="card">
         <h2>이미 낸 세금과 보험·저축</h2>
@@ -121,6 +145,7 @@ function BusinessSettings() {
       <section className="card">
         <h2>직장 월급</h2>
         <p className="note">직장도 다녔다면 사업소득과 합쳐 신고해요. 근로소득 원천징수영수증을 올리면 채워져요.</p>
+        <WageFromPersonal />
         <div className="grid" key={periodLabel(period)}>
           {WAGE.slice(0, answers.wageGross ? undefined : 1).map(({ key, label }) => <Field key={key} id={key} label={label} money value={answers[key] == null ? "" : comma(answers[key] as number)} onSave={(value) => act("PATCH", "/api/answers", { [key]: toNumber(value) })} />)}
         </div>
@@ -145,6 +170,7 @@ function BusinessSettings() {
         <p className="note">전자신고 공제는 직접 신고할 때만 적용하세요.</p>
         <div className="grid" key={periodLabel(period)}>
           <Choice label="직접 전자신고 예정" value={String(answers.selfFiling !== false)} options={YES} onChange={(value) => answer({ selfFiling: value === "true" })} />
+          {answers.lateFiling != null && <Choice id="lateFiling" label={`${period.year}년 종합소득세를 기한 안에 신고하지 않았어요`} value={String(answers.lateFiling)} options={YES} onChange={(value) => answer({ lateFiling: value === "true" })} />}
           {profile.taxpayer !== "exempt" && <Choice id="consumerFacing" label="카드 공제 대상 업종·직전 연도 공급가액 10억원 이하" value={answers.consumerFacing === null && !consumerTrade(box.business) ? null : String(answers.consumerFacing ?? true)} options={YES} onChange={(value) => answer({ consumerFacing: value === "true" })} />}
           {general && (answers.smallPriorSales != null || buildQuestions(box.business).some(question => question.answerKey === "smallPriorSales")) &&
             <Choice id="smallPriorSales" label={`${period.year - 1}년 공급가액 3억원 미만 (면세 포함)`} value={answers.smallPriorSales == null ? null : String(answers.smallPriorSales)} options={YES} onChange={(value) => answer({ smallPriorSales: value === "true" })} />}

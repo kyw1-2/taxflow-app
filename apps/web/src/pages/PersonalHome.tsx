@@ -7,7 +7,7 @@ import { personalYears, won } from "../lib/format";
 import { Rolling } from "../ui/base";
 import { HomeUploads } from "../ui/hometax";
 import { Backing } from "../ui/materials";
-import { Deadline, Left } from "../ui/deadline";
+import { Deadline, Left, Wetax } from "../ui/deadline";
 import { LateNote } from "../ui/late";
 import { type Ask, Questions, said } from "../ui/questions";
 import { SavingGroups, SavingList } from "../ui/savings";
@@ -95,7 +95,7 @@ export function PersonalHome() {
             {result.paidUnknown && left === null && <p className="hero-note">월급에서 이미 뗀 세금을 빼기 전이에요. <Link className="text-link" to="/settings#withheld">뗀 세금 적기</Link></p>}
             {result.paidGuess && left === null && <p className="hero-note">회사에서 정산을 끝낸 소득세를 몰라 월급에서 뗀 세금으로 어림했어요. 연말정산에서 돌려받았다면 {back ? "환급이 이보다 적거나 더 내야 해요" : "이보다 더 내야 해요"}. <Link className="text-link" to={yearly ? "/files" : "/settings#withheld"}>결정세액 적기</Link></p>}
             <ReviewNotice />
-            {filed ? <><p>신고했어요. 지방소득세는 따로예요. <button type="button" className="text-link" onClick={() => mark(false)}>되돌리기</button></p>{news && <p className="hero-note">{news}</p>}</> : <p className="hero-due">
+            {filed ? <><p>신고했어요. 지방소득세는 따로예요. {may && <Wetax />} <button type="button" className="text-link" onClick={() => mark(false)}>되돌리기</button></p>{news && <p className="hero-note">{news}</p>}</> : <p className="hero-due">
               {settled ? settled.stage === "file" ? <><Left date={settled.due} today={today} /><Deadline date={settled.due} kind="settled" /></>
                 : settled.stage === "wait" ? "5월에 홈택스에서 직접 신고해요" : <Deadline date={settled.due} kind="settled" />
                 : may ? <><Left date={incomeDue(result.year)} today={today} /><Deadline date={incomeDue(result.year)} kind="income" /></> : `${result.year + 1}년 1~2월 회사 연말정산 기준`}

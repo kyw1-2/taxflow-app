@@ -8,6 +8,9 @@ export function about(value: number): string {
   return `약 ${comma(Math.round(value / 10_000))}만원`;
 }
 
+/** about()이 줄여 보인 금액의 원래 값. 신고서에는 이 값이 적힌다. */
+export const exact = (value: number) => Math.abs(value) < 10_000 ? "" : won(value);
+
 export function day(date: string): string {
   const [, month = "", rest = ""] = date.split("-");
   return `${Number(month)}월 ${Number(rest)}일`;

@@ -241,6 +241,27 @@ export function selectPersonalYear(book: PersonalBook, year: number) {
   book.year = year;
 }
 
+export interface WageImport { rows: { key: "wageGross" | "wageTax" | "wagePension" | "wageHealth" | "wageEmployment" | "wageCard" | "wageHousing" | "wageCredits"; amount: number }[]; /** 결정세액을 모르는 영수증이 있다 */ unsettled: boolean }
+
+/** 개인 장부의 그해 월급을 사업자의 '직장 월급' 칸에 맞춘다. 회사가 연말정산한 것처럼 월급만으로 다시 셈한다.
+ * 한 해 월급을 정확히 알 때만 준다. 급여명세서 몇 달 치로 어림한 금액은 옮기지 않는다. */
+export function wageImport(personal: PersonalBook, year: number): WageImport | null {
+  const answers = year === personal.year ? personal.answers : { ...EMPTY, ...personal.pastAnswers?.[year] };
+  const pays = personal.pays.filter(pay => isWage(pay) && !pay.check && !pay.dateMissing && pay.date.startsWith(`${year}-`)), yearly = pays.filter(pay => pay.kind === "yearly");
+  if (!yearly.length && answers.gross == null) return null;
+  const r = calculatePersonal({ ...personal, year, pays, answers: { ...answers, job: "employee", freelanceNet: null, otherNet: null, otherJoin: null } });
+  if (r.gross <= 0) return null;
+  const unsettled = !yearly.length || yearly.some(pay => pay.settledTax == null), c = r.credits;
+  const sum = (key: "pension" | "health" | "employment") => yearly.reduce((n, pay) => n + pay[key], 0);
+  const rows: WageImport["rows"] = [
+    { key: "wageGross", amount: r.gross }, { key: "wageTax", amount: unsettled ? 0 : yearly.reduce((n, pay) => n + pay.settledTax!, 0) },
+    { key: "wagePension", amount: sum("pension") }, { key: "wageHealth", amount: sum("health") }, { key: "wageEmployment", amount: sum("employment") },
+    { key: "wageCard", amount: r.deductions.card }, { key: "wageHousing", amount: r.deductions.housing + r.deductions.loan },
+    { key: "wageCredits", amount: c.insurance + c.insuranceDisabled + c.medical + c.education + c.donation + c.rent },
+  ];
+  return { rows: rows.filter(row => row.amount > 0 || (row.key === "wageTax" && !unsettled)), unsettled };
+}
+
 /** 회사에서 받은 월급 자료인지 */
 export const isWage = (pay: Pick<Pay, "kind">) => pay.kind === "yearly" || pay.kind === "payslip";
 

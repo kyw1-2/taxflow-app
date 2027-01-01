@@ -37,3 +37,6 @@ export function Deadline({ date, kind }: { date: string; kind: keyof typeof even
     {label}{kind === "deduction" ? " 기준" : "까지"}<CalendarPlus size={18} aria-hidden />
   </a>;
 }
+
+/** 종합소득세를 신고한 뒤 개인지방소득세를 마저 신고하는 곳 */
+export const Wetax = () => <a className="text-link" href="https://www.wetax.go.kr" target="_blank" rel="noreferrer">위택스 열기</a>;

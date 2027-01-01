@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { childCutoff, familyHint, personalQuestions, type PersonalBook } from "@taxflow/tax-core";
+import { childCutoff, CREDIT_ENDED, familyHint, personalQuestions, type PersonalBook } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 
 // personalQuestions는 미응답만 주므로 이전 장부와 수정 화면에서도 같은 연도의 전체 묶음을 구한다.
@@ -68,6 +68,7 @@ function FamilyFields({ close }: { close?: () => void }) {
         <button key={key} type="button" className="button choice" aria-pressed={!!values[key]} onClick={() => setValues({ ...values, [key]: !values[key] })}>
           {label}<span className="switch" aria-hidden />
         </button>)}
+      {personal.year >= 2027 && <p className="note">{CREDIT_ENDED}</p>}
       <details className="more"><summary>공제 대상 확인</summary>
         {fields.map(q => <p key={q.key}><b>{q.label}</b> · {q.detail}</p>)}
       </details>

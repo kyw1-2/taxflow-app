@@ -2,14 +2,14 @@ import { useMemo, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import clsx from "clsx";
-import { closedBefore, filedAmount, filedNote, isFiled, periodRange, buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, depositsToAsk, lastYearIncomeDue, type IncomeReturn, isChore, type Saving, lateBusiness, lateSales, paymentNotice, needsCheck, vatRefundBy } from "@taxflow/tax-core";
+import { closedBefore, filedAmount, filedNote, isFiled, periodRange, buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, depositsToAsk, lastYearIncomeDue, type IncomeReturn, isChore, type Saving, lateBusiness, lateSales, paymentNotice, rateGain, needsCheck, vatRefundBy } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
-import { about, comma, day } from "../lib/format";
+import { about, comma, day, exact, won } from "../lib/format";
 import { PeriodPicker } from "../ui/period";
 import { Rolling } from "../ui/base";
 import { HomeUploads } from "../ui/hometax";
 import { Backing } from "../ui/materials";
-import { Deadline, Left } from "../ui/deadline";
+import { Deadline, Left, Wetax } from "../ui/deadline";
 import { LateNote } from "../ui/late";
 import { type Ask, Questions, said } from "../ui/questions";
 import { savingHint } from "../ui/savings";
@@ -43,7 +43,7 @@ function Home({ onWrite }: { onWrite: () => void }) {
   const { business: book, today } = box;
   const view = useMemo(() => ({
     filings: businessFilings(book, today), vat: book.profile.taxpayer === "general" && !closedBefore(book, periodRange(book.period).start) ? calculateVat(book) : null,
-    income: calculateIncome(book), questions: buildQuestions(book),
+    income: calculateIncome(book), gain: rateGain(book, calculateIncome(book)), questions: buildQuestions(book),
     savings: buildSavings(book, today).filter((saving) => saving.state !== "done" && saving.id !== "review"),
   }), [book, today]);
 
@@ -71,7 +71,7 @@ function Home({ onWrite }: { onWrite: () => void }) {
     );
   }
 
-  const { filings, vat, income, questions, savings } = view;
+  const { filings, vat, income, gain, questions, savings } = view;
   const [first, ...rest] = filings;
   // 개업 전 연도에는 연간 서식이 없다. 다른 서식으로 조용히 넘어가지 않는다.
   if (!vat && filings.some(f => f.start > f.end)) return <div className="page">
@@ -107,6 +107,9 @@ function Home({ onWrite }: { onWrite: () => void }) {
     <dt>{vat && f.id === "income" ? "소득세 신고" : f.form ? <Link className="text-link" to={`/forms/${f.form}`}>{f.title}</Link> : f.title}</dt>
     <dd>{isFiled(book, f.id) ? <>신고했어요 {unfile(f.id)}</> : f.due < today ? `${day(f.due)} 마감` : <Deadline date={f.due} kind={f.id} />}</dd>
   </div>);
+  // 개인지방소득세는 중간예납이 없어 홈에 보이는 낼 세금의 10%와 다를 수 있다. 회사와 강연료에서는 이미 뗐다.
+  const localTax = Math.floor((income.finalTax + income.penalty - income.wage.tax - (income.other.joined ? income.other.tax : 0)) / 10);
+  const local = isFiled(book, "income") && <p className="hero-note">{localTax > 0 ? `지방소득세 ${about(localTax)}도 위택스에서 따로 신고해야 끝나요.` : "지방소득세도 위택스에서 따로 신고해야 끝나요."} <Wetax /></p>;
   const refile = rest.map(f => changed(f) && <p key={f.id} className="hero-note"><b>{f.title}</b> {changed(f)} <button type="button" className="text-link" onClick={() => mark(f.id, true)}>다시 신고했어요</button></p>);
   const deposits: Ask[] = depositsToAsk(book, book.period).map(({ id, name }) => ({
     id: `deposit-${id}`, title: `${name || "이름을 안 적은 세입자"}에게 받은 보증금은 얼마예요?`, type: "money",
@@ -140,6 +143,7 @@ function Home({ onWrite }: { onWrite: () => void }) {
           <h1><small>{pending && "확인 전 거래 제외 · "}{amount >= 0 ? "예상 납부액" : "예상 환급액"}</small>
             {first.id === "income" ? about(Math.abs(amount)) : <><b><Rolling value={Math.abs(amount)} /></b>원</>}
           </h1>}
+        {first.id === "income" && amount !== null && exact(amount) && <p>신고서에는 {exact(Math.abs(amount))}으로 적혀요.</p>}
         {first.note && first.id !== "exempt-status" && <p>{first.note}</p>}
         {unsold && <p className="hero-note">판 돈 자료가 아직 없어요. 매출이 있으면 금액이 달라져요.</p>}
         {amount === null && <ReviewLinks reasons={first.review} />}
@@ -149,6 +153,7 @@ function Home({ onWrite }: { onWrite: () => void }) {
         {first.id === "vat" && (amount ?? 0) < 0 && !unsold && today <= due && <p className="hero-note">신고하면 {day(vatRefundBy(book))}까지 환급금이 들어와요.</p>}
         {!vat && rest.length > 0 && <dl className="facts">{deadlines}</dl>}
         {!vat && refile}
+        {local}
         {bill}{lastYear}
         <Link to={(!vat || first.id === "income") && first.form ? `/forms/${first.form}` : "/forms"} className={clsx("button big wide", !ripe && "weak")}>{file && !filed ? "신고 파일 만들기" : "신고서 보기"}</Link>
         {canMark && <button type="button" className="text-link filed" onClick={() => mark(first.id, true)}>{news ? "다시 신고했어요" : "신고했어요"}</button>}
@@ -158,12 +163,12 @@ function Home({ onWrite }: { onWrite: () => void }) {
       </div>
       <div className="col">
       {(vat || annual?.amount != null || income.gifts.revenue > 0 || (taxed && amount !== null)) && <section className="card"><h2>이렇게 계산했어요</h2>
-        {taxed && amount !== null && <IncomeFacts income={income} />}
+        {taxed && amount !== null && <IncomeFacts income={income} gain={gain} />}
         {!past && vatFacts}
         {(annual?.amount != null || income.gifts.revenue > 0 || (vat && rest.length > 0)) && <>
         {vat && <h3>다른 신고</h3>}
         <dl className="facts">
-        {annual?.amount != null && <div><dt>{income.year}년 소득세 예상{incomePending && " (확인 전 거래 제외)"}</dt><dd>{annual.amount >= 0 ? "" : "환급 "}{about(Math.abs(annual.amount))}</dd></div>}
+        {annual?.amount != null && <div><dt>{income.year}년 소득세 예상{incomePending && " (확인 전 거래 제외)"}</dt><dd>{annual.amount >= 0 ? "" : "환급 "}{about(Math.abs(annual.amount))}{exact(annual.amount) && <small>{exact(Math.abs(annual.amount))}</small>}</dd></div>}
         {income.gifts.revenue > 0 && <div><dt>재고 사용·증여 총수입 산입</dt><dd>{comma(income.gifts.revenue)}원</dd></div>}
         {vat && deadlines}
       </dl>
@@ -200,7 +205,7 @@ function SavingLinks({ title, list, today }: { title: string; list: Saving[]; to
   );
 }
 
-function IncomeFacts({ income }: { income: IncomeReturn }) {
+function IncomeFacts({ income, gain }: { income: IncomeReturn; gain: number | null }) {
   const { wage, credits, relief, payable } = income;
   const added = income.ruralTax + income.penalty;
   return <dl className="facts">
@@ -216,5 +221,6 @@ function IncomeFacts({ income }: { income: IncomeReturn }) {
     {added > 0 && <div><dt>{income.penalty ? "가산세" : "농어촌특별세"}</dt><dd>{comma(added)}원</dd></div>}
     <div><dt>미리 낸 소득세</dt><dd>{less(income.prepaid)}</dd></div>
     <div className="sum"><dt>{payable >= 0 ? "예상 납부액" : "예상 환급액"}</dt><dd>{comma(Math.abs(payable))}원</dd></div>
+    {gain !== null && <div><dt>장부로 신고할 때와 비교</dt><dd>{gain === 0 ? "같아요" : `${won(Math.abs(gain))} ${gain > 0 ? "적어요" : "많아요"}`}</dd></div>}
   </dl>;
 }

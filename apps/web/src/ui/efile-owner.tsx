@@ -85,7 +85,7 @@ export function OwnerEfilePanel() {
         : /매출 자료/.test(block) && <Link className="button weak" to="/files">자료 올리기</Link>}</>
       : view.late && !view.lateFiling ? <>
         <p className="note">{view.year}년 귀속 신고 기한이 지났지만, 아직 신고하지 않았다면 지금도 신고할 수 있어요. 낼 세금이 없어 무신고가산세도 없어요. 늦게 신고하면 세액감면과 전자신고 공제는 빠져요.</p>
-        <button type="button" className="button big" disabled={!!busy} onClick={async () => { setBusy("late"); await act("PATCH", "/api/answers", { lateFiling: true }); setBusy(null); }}>아직 신고하지 않았어요</button>
+        <button type="button" className="button big" disabled={!!busy} onClick={async () => { setBusy("late"); await act("PATCH", "/api/answers", { lateFiling: true }, { undo: "기한 후 신고로 셈해요" }); setBusy(null); }}>아직 신고하지 않았어요</button>
         <p className="note">이미 신고했다면 홈택스의 경정청구로 고쳐야 해요.</p>
       </> : <>
       <p className="note">{view.late ? "기한 후 신고" : "신고"} 숫자와 장부 명세를 파일로 만들어 홈택스에 넣어요. 로그인과 검증, 제출은 직접 해요.</p>

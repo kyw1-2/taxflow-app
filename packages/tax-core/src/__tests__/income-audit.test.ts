@@ -3,7 +3,7 @@ import { isBizNo } from "../../../../services/api/src/efile-income";
 import { ownerBlock, ownerFile } from "../../../../services/api/src/efile-owner";
 import {
   bankUse, buildSavings, calculateIncome, calculatePersonal, childIncentive, classify, coupleGain, createBook, createPersonalBook, latePersonal, lateIncome, openMonths,
-  personalForms, personalSavings, type Book, type PersonalBook,
+  personalForms, personalSavings, rateGain, wageImport, type Book, type PersonalBook,
 } from "../index";
 
 /** 2.12에서 법령과 다시 대조한 소득세 규칙. 모두 지어낸 자료다. */
@@ -148,4 +148,39 @@ it("사업자도 기한이 지난 뒤 돌려받는 신고는 기한 후 파일�
   Object.assign(startup.answers, { lateFiling: true });
   expect(calculateIncome(startup).relief).toBeNull();
   expect(lateIncome(startup, calculateIncome(startup), JULY)!.lost).toBeUndefined();
+});
+
+it("개인 장부의 그해 월급을 사업자의 직장 월급 칸으로 옮긴다", () => {
+  const book = worker({ job: "employee", noHouse: true }, ["yearly", "2025-12-31", 40_000_000, 2_000_000, 900_000]);
+  Object.assign(book.pays[0]!, { pension: 1_800_000, health: 1_500_000, employment: 360_000 });
+  const item = (category: string, amount: number, pay: string | null = null) => book.items.push({ id: category, docIds: [], category, pay, date: "2025-06-01", name: "가상", amount, source: "manual", reason: "" } as never);
+  item("usage", 20_000_000, "card");
+  item("insurance", 1_000_000);
+  item("medicalSelf", 3_000_000);
+  const r = calculatePersonal(book), moved = wageImport(book, 2025)!;
+  expect(moved.unsettled).toBe(false);
+  expect(Object.fromEntries(moved.rows.map(row => [row.key, row.amount]))).toEqual({ wageGross: 40_000_000, wageTax: 900_000, wagePension: 1_800_000, wageHealth: 1_500_000, wageEmployment: 360_000,
+    wageCard: r.deductions.card, wageCredits: r.credits.insurance + r.credits.medical });
+  expect(r.deductions.card).toBe(1_500_000);
+  // 프리랜서 수입이 있어도 회사가 정산한 몫만 옮기고, 개인 장부는 그대로다.
+  const before = structuredClone(book);
+  before.pays.push({ ...book.pays[0]!, id: "f", kind: "freelance", payer: "가상9", gross: 10_000_000, tax: 300_000 });
+  const copy = structuredClone(before);
+  expect(wageImport(before, 2025)!.rows).toEqual(moved.rows);
+  expect(before).toEqual(copy);
+  // 결정세액을 모르면 그 칸은 비워 두게 하고, 다른 해나 명세서 몇 달 치로는 옮기지 않는다.
+  delete book.pays[0]!.settledTax;
+  expect(wageImport(book, 2025)).toMatchObject({ unsettled: true });
+  expect(wageImport(book, 2025)!.rows.some(row => row.key === "wageTax")).toBe(false);
+  expect(wageImport(book, 2024)).toBeNull();
+  book.pays[0]!.kind = "payslip";
+  expect(wageImport(book, 2025)).toBeNull();
+});
+
+it("경비율을 고른 해에는 장부로 신고할 때와의 차이를 알려 준다", () => {
+  const book = shop(2026, [["sale", "sales", 30_000_000], ["purchase", "goods", 3_000_000]], {}, { simpleRate: true }), income = calculateIncome(book);
+  expect(income.simple).not.toBeNull();
+  const books = calculateIncome({ ...book, answers: { ...book.answers, simpleRate: false } });
+  expect(rateGain(book, income)).toBe(books.payable - income.payable);
+  expect(rateGain(book, books)).toBeNull();
 });

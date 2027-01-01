@@ -263,8 +263,15 @@ function Detail({ forms, form, stamp, blanks, hasReport }: { forms: FormView[]; 
     const target = frame.current;
     // 휴대폰처럼 미리보기가 없는 화면에서는 PDF를 새 창으로 연다.
     if (!target || target.offsetParent === null) { window.open(url, "_blank", "noopener"); return; }
-    target.contentWindow?.focus();
-    target.contentWindow?.print();
+    // 사파리는 PDF 미리보기의 인쇄를 조용히 무시하고, 파이어폭스는 막을 때 오류를 던진다.
+    try {
+      if (/safari/i.test(navigator.userAgent) && !/chrom|crios|fxios|edg|android/i.test(navigator.userAgent)) throw new Error("no print");
+      target.contentWindow!.focus();
+      target.contentWindow!.print();
+    } catch {
+      window.open(url, "_blank", "noopener");
+      toast("새 탭에 연 서식에서 인쇄해 주세요. 탭이 열리지 않았다면 'PDF 받기'를 눌러 주세요.");
+    }
   };
   return (
     <div className="form-detail">

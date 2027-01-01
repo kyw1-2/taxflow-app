@@ -57,6 +57,10 @@ export function childCredit(children: number, year = 2026): number {
 }
 
 /** 출산·입양: 첫째 30만, 둘째 50만, 셋째부터 70만. 2026년 귀속까지 (제59조의2 제3항, 2026. 12. 22. 삭제) */
+/** 혼인공제(조특법 제92조)는 2026년 혼인신고까지, 출산·입양공제(소득세법 제59조의2③)는 법률 제22151호로 2027년 소득부터 없다.
+ * 지원금 이름은 인구전략위원회 2026-12-22 안내를 따랐다. 금액과 신청 방법은 세금이 아니라서 적지 않는다. */
+export const CREDIT_ENDED = "2027년부터 혼인·출산 세액공제가 없어졌어요. 세금과 상관없이 받는 혼인지원금과 아이맞이지원금으로 바뀌니, 신청하는 때와 방법은 정부24나 주민센터에서 확인해 주세요.";
+
 export function birthCredit(order: number, year: number): number {
   if (year > 2026 || order <= 0) return 0;
   return order === 1 ? 300_000 : order === 2 ? 500_000 : 700_000;
