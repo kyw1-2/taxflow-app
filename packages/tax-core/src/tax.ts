@@ -7,7 +7,7 @@ import { isIncluded, PAID_INVOICE } from "./sales";
 import { giftAdjustment, giftIncome } from "./gift";
 import { depositInterest, letsProperty } from "./rent";
 import { type SimpleRate, bookkeepingDuty, certifiedDuty, simpleCost, simpleRateOffer, standardCost, standardRateOffer } from "./bookkeeping";
-import { regionOf, type ReliefKind, reliefOffer } from "./relief";
+import { regionOf, reliefCap, type ReliefKind, reliefOffer } from "./relief";
 import { parseDate } from "./parse";
 import {
   BASIC_DEDUCTION,

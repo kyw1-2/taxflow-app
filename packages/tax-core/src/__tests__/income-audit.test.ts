@@ -136,7 +136,7 @@ it("사업자도 기한이 지난 뒤 돌려받는 신고는 기한 후 파일�
   expect([ownerBlock(book, MAY), ownerBlock(book, JULY)]).toEqual([null, null]);
   expect(() => ownerFile(book, settings, JULY)).toThrow("아직 신고하지 않은 해인지");
   const late = make({ lateFiling: true }), file = ownerFile(late, settings, JULY), lines = file.bytes.toString("latin1").split("\r\n");
-  expect([file.filename, lines[0]!.slice(24, 30)]).toEqual(["20260710.C110700.04", "100103"]);
+  expect([file.filename, lines[0]!.slice(22, 28)]).toEqual(["20260710.C110700.04", "100103"]);
   // 늦으면 전자신고 공제 1만원이 없다.
   expect([calculateIncome(book).credits.efile, calculateIncome(late).credits.efile, file.payable - ownerFile(book, settings, MAY).payable]).toEqual([10_000, 0, 10_000]);
   // 낼 세금이 있으면 가산세를 셈해야 해서 만들지 않는다. 감면으로 0원이 된 세금도 늦으면 되살아난다.

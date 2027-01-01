@@ -4,7 +4,7 @@ export { josa } from "./josa";
 export * from "./accounts";
 export * from "./extract";
 export * from "./table";
-export { bankPages } from "./bank";
+export { bankPages, bankUse } from "./bank";
 export { isDeliveryApp, isIncluded, needsCheck, PAID_INVOICE, PAID_BANK, SALES_INCLUDED } from "./sales";
 export * from "./ledger";
 export * from "./tax";
