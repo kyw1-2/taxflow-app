@@ -353,10 +353,11 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
 
   const line10 = sum(invoices.filter((entry) => !isAsset(entry)));
   const line12 = sum(invoices.filter(isAsset));
-  const line44 = sum(cards.filter((entry) => !isAsset(entry)));
-  const line45 = sum(cards.filter(isAsset));
   const exemptSales = sales.some(isExemptSale);
   const deemed = deemedInput(book, period, line9.supply, exemptSales);
+  // 카드로 산 면세 재료는 수령명세서에 적어야 의제매입이 된다(시행령 제84조⑤). (44)의 금액에도 들어간다.
+  const line44 = sum([...cards.filter((entry) => !isAsset(entry)), ...(deemed?.slips ?? [])]);
+  const line45 = sum(cards.filter(isAsset));
   const line46: Money2 = deemed ? { supply: deemed.amount, vat: deemed.credit, count: deemed.invoices.length + deemed.slips.length } : only(0);
   const line15 = plus(line44, line45, line46);
   const line16 = plus(line10, line12, line15);

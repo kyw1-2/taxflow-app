@@ -95,6 +95,9 @@ it("음식점이 면세로 산 재료의 의제매입세액과 공제신고서�
   const form = read(made.path).find(row => row.record === "I102300.17")!.fields;
   expect(["과세표준_합계", "당기매입액", "공제(납부)할세액", "거래처수_계산서", "매입금액_신용카드"].map(name => Number(form[name])))
     .toEqual([vat.lines["9"]!.supply, 3_270_000, 270_000, 1, 1_090_000]);
+  // 카드로 산 재료는 수령명세서에 적어야 공제된다(시행령 제84조⑤). 번호가 가려졌으면 적을 수 없다.
+  expect(read(made.path).filter(row => row.record === "CARD.DL").some(row => Number(row.fields["공급가액"]) === 1_090_000 && Number(row.fields["세액"]) === 0)).toBe(true);
+  await expect(build(demo(next => buy(next, { ...rice, evidence: "card", electronic: undefined, cardNo: "9410-****-****-9012", supply: 1_090_000, total: 1_090_000 })))).rejects.toThrow(/카드번호나 가맹점.*합성농산/);
 });
 
 it("사실대로 적을 수 없는 자료는 이유를 말하고 멈춘다", async () => {
@@ -488,16 +491,16 @@ it("상가 임대인은 세입자의 보증금 이자를 매출에 더하고 임
   const tenant = { id: "t1", name: "합성상사", no: "1208147521", floor: "1", unit: "101", area: "85.5", deposit: 100_000_000, rent: 1_000_000 };
   const before = calculateVat(blank).lines["4"]!.supply;
   const book = landlord(next => { next.tenants = [tenant]; });
-  // 1억원 × 3.1% × 184일 ÷ 365일 = 1,562,739원
-  expect(calculateVat(book).lines["4"]!.supply - before).toBe(1_562_739);
+  // 1억원 × 3.1% × 184일 ÷ 365일 = 1,562,739.7원, 끝수는 반올림
+  expect(calculateVat(book).lines["4"]!.supply - before).toBe(1_562_740);
   expect(calculateVat(book).review.some(line => line.includes("보증금"))).toBe(false);
   expect(efile.efileBlock(landlord(next => { next.tenants = [{ ...tenant, floor: "" }]; }), today)).toContain("빈칸을 채워 주세요: 합성상사");
   const rows = read((await build(book)).path);
-  expect(rows.find(row => row.record === "I103600.18")!.fields).toMatchObject({ 임대료보증금이자금액: 1_562_739, 임대료수입월세금액: 6_000_000, 임대계약보증금: 100_000_000 });
+  expect(rows.find(row => row.record === "I103600.18")!.fields).toMatchObject({ 임대료보증금이자금액: 1_562_740, 임대료수입월세금액: 6_000_000, 임대계약보증금: 100_000_000 });
 
   // 보증금을 안 적은 세입자가 있어도 적은 세입자의 이자는 빠지지 않는다.
   const half = calculateVat(landlord(next => { next.tenants = [tenant, { ...tenant, id: "t2", name: "새 가게", no: "", deposit: null }]; }));
-  expect(half.lines["4"]!.supply - before).toBe(1_562_739);
+  expect(half.lines["4"]!.supply - before).toBe(1_562_740);
   expect(half.review.some(line => line.startsWith("세입자에게 받은 보증금") && line.endsWith("새 가게"))).toBe(true);
 
   // 8월 말에 나가고 9월에 새로 들어온 세입자는 있던 날만큼만 셈한다.

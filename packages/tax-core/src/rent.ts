@@ -30,7 +30,7 @@ const amountOf = (book: Book, e: Entry) => general(book) ? e.supply : e.total;
 
 export interface Let extends Tenant { interest: number; /** 이 기간의 월세 */ received: number }
 
-/** 이 기간에 있던 세입자마다 보증금 이자(시행령 제65조①)와 받은 월세. 월세는 세금계산서를 따르고, 없으면 적은 월세 × 달수로 본다. */
+/** 이 기간에 있던 세입자마다 보증금 이자(시행령 제65조①, 끝수는 국세청 2026년 2기 작성사례처럼 반올림)와 받은 월세. 월세는 세금계산서를 따르고, 없으면 적은 월세 × 달수로 본다. */
 export function lettings(book: Book, period: Period): Let[] {
   const { start, end } = rangeOf(book, period), rate = DEPOSIT_RATE[period.year] ?? 0;
   const here = (book.tenants ?? []).filter(t => (t.from ?? start) <= end && (t.to ?? end) >= start);
@@ -41,7 +41,7 @@ export function lettings(book: Book, period: Period): Let[] {
     const months = Number(to.slice(5, 7)) - Number(from.slice(5, 7)) + 1;
     const { from: _from, to: _to, ...rest } = t;
     return { ...rest, ...(from > start || to < end ? { from, to } : {}), received: (t.rent ?? 0) * months,
-      interest: Math.floor((t.deposit ?? 0) * rate * days / (1000 * (period.year % 4 ? 365 : 366))) };
+      interest: Math.round((t.deposit ?? 0) * rate * days / (1000 * (period.year % 4 ? 365 : 366))) };
   });
   // 한 사람이 여러 칸을 빌리면 세금계산서 합계를 적은 월세의 비율로 나눈다.
   for (const no of new Set(rows.map(row => row.no).filter(Boolean))) {

@@ -5,7 +5,7 @@
 """
 from calendar import monthrange
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from .checks import brn_ok, check_records, is_food, is_rental, needs_cash_sales, needs_premises
 from .codec import encode_file
@@ -752,7 +752,7 @@ class Filing:
             if len(no) == 10 and not brn_ok(no):
                 self.err("BRN_INVALID", "임차인 사업자등록번호의 검증번호가 맞지 않습니다.", path + ".tenant_no", got=no)
             days = (day(end) - day(begin)).days + 1
-            interest = int(u["deposit"] * Decimal(rate) * days / (100 * of_year))  # 부가세법 시행령 65조 1항, 설명서 4700줄
+            interest = int((u["deposit"] * Decimal(rate) * days / (100 * of_year)).quantize(Decimal(1), ROUND_HALF_UP))  # 부가세법 시행령 65조 1항, 끝수는 국세청 2026년 2기 작성사례
             area = u["area_m2"] if "." not in u["area_m2"] else f"{Decimal(u['area_m2']):.2f}"
             rows.append({"층주소": u["floor"], "동주소": u.get("building"), "호주소": u.get("unit"), "건축물면적": area.zfill(10), "임차인상호(성명)": u["tenant"],
                          "임차인사업자등록번호": no, "임대계약입주일자": digits(u.get("moved_in", "")), "임대계약퇴거일자": digits(u.get("moved_out", "")),

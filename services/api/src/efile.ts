@@ -149,7 +149,8 @@ export function efileBlock(book: Book, today = todayKst()): string | null {
   if (unknown.length) return `내역에서 읽은 값 고치기 → 증빙에서 전자 또는 종이를 골라 주세요: ${names(unknown)}`;
   const nameless = invoices.filter(entry => (entry.electronic === false || sentLate(entry, book)) && ![10, 13].includes(digits(entry.merchantNo).length));
   if (nameless.length) return `종이나 늦게 전송된 세금계산서에는 거래처 사업자등록번호가 필요해요: ${names(nameless)}. 번호가 있는 원본을 올리거나 홈택스에서 직접 작성해 주세요.`;
-  const deductible = (entry: Entry) => vatStatus(entry, book).ok;
+  const materials = new Set(general ? calculateVat(book).deemed?.slips : []);
+  const deductible = (entry: Entry) => materials.has(entry) || vatStatus(entry, book).ok;
   // 등록하지 않은 카드는 카드번호와 가맹점 번호를 모두 적는다. 등록한 카드인 것처럼 합계로 적지 않는다.
   const cards = buys.filter(entry => entry.evidence === "card" && !entry.registered && deductible(entry)
     && !(/^\d{10,19}$/.test((entry.cardNo ?? "").replace(/[\s-]/g, "")) && isBizNo(digits(entry.merchantNo))));

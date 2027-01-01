@@ -140,8 +140,10 @@ export interface CardSlips {
 
 /** 신용카드매출전표등 수령명세서(별지 제16호) */
 export function cardSlips(book: Book): CardSlips {
+  // 의제매입을 받는 면세 재료도 이 명세서가 증명서류다(시행령 제84조⑤).
+  const materials = new Set(book.profile.taxpayer === "general" ? calculateVat(book).deemed?.slips : []);
   const rows = book.entries.filter(
-    (entry) => (entry.evidence === "card" || entry.evidence === "cash_receipt") && inScope(entry, book) && vatStatus(entry, book).ok,
+    (entry) => (entry.evidence === "card" || entry.evidence === "cash_receipt") && inScope(entry, book) && (materials.has(entry) || vatStatus(entry, book).ok),
   );
   const sum = (entries: Entry[]): SlipSum => ({
     count: entries.length,

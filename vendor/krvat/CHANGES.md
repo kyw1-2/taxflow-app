@@ -12,4 +12,5 @@
 - `krvat/simplified.py`: 간이과세자의 전자세금계산서 발급세액공제(`credits.e_invoice`)를 받는다. 신고서 공제감면코드 321과 공제신고서(I103100)를 적는다(법 제63조④).
 - `krvat/inputs.py`·`filing.py`: 공통매입세액 안분(`purchases.shared`)을 받아 신고서 (54)와 공제받지 못할 매입세액 명세서의 안분 계산 줄(자료구분 19)을 적는다(시행령 제81조①, 별지 제22호서식 작성방법 2).
 - `krvat/simplified.py`: 간이과세자가 과세와 면세에 함께 쓴 매입의 면세 몫(`purchases.exempt_share_gross`)을 수취세액공제에서 뺀다(시행령 제111조⑦).
+- `krvat/filing.py`: 간주임대료의 끝수를 버리지 않고 반올림한다(국세청 2026년 2기 부동산임대업 작성사례).
 - `run.py`는 TaxFlow가 쓴 연결 부분이다.
