@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ExternalLink } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { type DeductCategory, type Saving, DEDUCT_LABEL, lawLines, splitWords } from "@taxflow/tax-core";
+import { type DeductCategory, type Saving, DEDUCT_LABEL, isChore, lawLines, splitWords } from "@taxflow/tax-core";
 import { type Box, call, useBox } from "../lib/box";
 import { about, dday, won } from "../lib/format";
 import { useUpload } from "../lib/upload";
@@ -132,7 +132,8 @@ export function savingHint(saving: Saving, today: string) {
 /** 바로 할 수 있는 일과, 조건부터 맞춰 봐야 하는 일을 나눈다. */
 export function SavingGroups({ savings, openFirst }: { savings: Saving[]; openFirst?: string }) {
   const groups = [
-    { title: "지금 줄일 수 있는 세금", list: savings.filter(saving => saving.state === "todo") },
+    { title: "기한이 있는 일", list: savings.filter(isChore) },
+    { title: "지금 줄일 수 있는 세금", list: savings.filter(saving => saving.state === "todo" && !isChore(saving)) },
     { title: "조건이 맞으면 줄어드는 세금", list: savings.filter(saving => saving.state === "check") },
   ];
   return <>{groups.filter(({ list }) => list.length).map(({ title, list }) => <section className="card" key={title}>

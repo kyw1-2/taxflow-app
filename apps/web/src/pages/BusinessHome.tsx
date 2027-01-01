@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import clsx from "clsx";
-import { closedBefore, filedAmount, filedNote, isFiled, periodRange, buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, depositsToAsk, lastYearIncomeDue, type IncomeReturn, lateBusiness, lateSales, paymentNotice, needsCheck, vatRefundBy } from "@taxflow/tax-core";
+import { closedBefore, filedAmount, filedNote, isFiled, periodRange, buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, depositsToAsk, lastYearIncomeDue, type IncomeReturn, isChore, type Saving, lateBusiness, lateSales, paymentNotice, needsCheck, vatRefundBy } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { about, comma, day } from "../lib/format";
 import { PeriodPicker } from "../ui/period";
@@ -44,7 +44,7 @@ function Home({ onWrite }: { onWrite: () => void }) {
   const view = useMemo(() => ({
     filings: businessFilings(book, today), vat: book.profile.taxpayer === "general" && !closedBefore(book, periodRange(book.period).start) ? calculateVat(book) : null,
     income: calculateIncome(book), questions: buildQuestions(book),
-    savings: buildSavings(book, today).filter((saving) => saving.state !== "done" && saving.id !== "review").slice(0, 3),
+    savings: buildSavings(book, today).filter((saving) => saving.state !== "done" && saving.id !== "review"),
   }), [book, today]);
 
   const lastDue = lastYearIncomeDue(book, today), last = book.period.year - 1;
@@ -173,25 +173,30 @@ function Home({ onWrite }: { onWrite: () => void }) {
       {past && pastLate && pastLate.cut >= 50 && <LateNote late={pastLate} refund={(past.amount ?? 0) < 0} />}
       </>}</section>}
 
-      {savings.length > 0 && (
-        <section className="card">
-          <h2>{vat ? "세금" : "소득세"} 줄이는 방법</h2>
-          <ul className="link-rows">
-            {savings.map((saving) => (
-              <li key={saving.id}>
-                <Link to={`/savings?open=${encodeURIComponent(saving.id)}`}>
-                  <Tile look={savingLook(saving)} />
-                  <span className="saving-title">{saving.title}{savingHint(saving, today)}</span>
-                  <ChevronRight size={20} aria-hidden />
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <SavingLinks title="기한이 있는 일" list={savings.filter(isChore)} today={today} />
+      <SavingLinks title={`${vat ? "세금" : "소득세"} 줄이는 방법`} list={savings.filter(saving => !isChore(saving)).slice(0, 3)} today={today} />
       <Backing reasons={checks}><ReviewLinks reasons={checks} /></Backing>
       </div>
     </div>
+  );
+}
+
+function SavingLinks({ title, list, today }: { title: string; list: Saving[]; today: string }) {
+  return list.length > 0 && (
+    <section className="card">
+      <h2>{title}</h2>
+      <ul className="link-rows">
+        {list.map((saving) => (
+          <li key={saving.id}>
+            <Link to={`/savings?open=${encodeURIComponent(saving.id)}`}>
+              <Tile look={savingLook(saving)} />
+              <span className="saving-title">{saving.title}{savingHint(saving, today)}</span>
+              <ChevronRight size={20} aria-hidden />
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

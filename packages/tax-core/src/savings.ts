@@ -142,7 +142,8 @@ export function buildQuestions(book: Book): Question[] {
 
 const wait = (days: number) => (days < 0 ? "지난 기한" : days === 0 ? "오늘까지" : `${days}일 남음`);
 
-/** 놓치면 가산세가 붙는 일 */
+/** 세금을 줄이는 일이 아니라, 놓치면 가산세가 붙는 일 */
+export const isChore = (saving: Saving) => FINED.has(saving.id);
 const FINED = new Set(["withholding", "pay-report", "business-account"]);
 // 농어촌특별세법 제2조·제5조①1. 비과세 목록(제4조, 시행령 제4조⑦)에 없는 조특법 공제에 붙는다.
 const RURAL = "줄어든 세금의 20%는 농어촌특별세로 내요.";
@@ -625,7 +626,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
   return list
     .filter((item) => item.amount === null || item.amount > 0)
     // 기한을 넘기면 가산세가 붙는 일이 먼저다.
-    .sort((a, b) => order[a.state] - order[b.state] || Number(FINED.has(b.id)) - Number(FINED.has(a.id)) || (b.amount ?? 1) - (a.amount ?? 1));
+    .sort((a, b) => order[a.state] - order[b.state] || Number(isChore(b)) - Number(isChore(a)) || (isChore(a) && isChore(b) ? a.deadline!.localeCompare(b.deadline!) : 0) || (b.amount ?? 1) - (a.amount ?? 1));
 }
 
 /** 영수증이 적으면 장부보다 경비율 신고가 쌀 수 있다. 두 방법을 모두 셈해 더 적을 때만 권한다. */
