@@ -197,14 +197,18 @@ export function eInvoiceDuty(book: Book, sales: Entry[], due: string): string[] 
     const year = Number(e.date.slice(0, 4));
     yearly.set(year, (yearly.get(year) ?? 0) + e.supply);
   }
-  const first = [...yearly].filter(([, supply]) => supply >= 80_000_000).map(([year]) => year).sort((a, b) => a - b)[0];
-  if (first === undefined) return [];
-  const bound = sales.filter(e => e.evidence === "tax_invoice" && e.supply > 0 && e.date >= `${first + 1}-07-01`);
+  // 영 제31445호 부칙 제7조, 제33271호 부칙 제3조. 2022년 공급분 기준부터 의무가 계속된다.
+  const years = [...yearly].filter(([year, supply]) => supply >= (year >= 2023 ? 80_000_000
+    : year === 2022 ? 100_000_000 : year === 2021 ? 200_000_000 : 300_000_000));
+  if (!years.length) return [];
+  const bound = sales.filter(e => e.evidence === "tax_invoice" && e.supply > 0 && (!e.issuedOn || e.issuedOn <= due)
+    && !issuedLate(e, due) && years.some(([year]) => e.date >= `${year + 1}-07-01` && (year >= 2022 || e.date <= `${year + 2}-06-30`)));
   const paper = bound.filter(e => e.electronic === false);
-  const tardy = bound.filter(e => e.electronic && e.issuedOn && e.sentOn && e.sentOn > nextWorkday(e.issuedOn) && e.sentOn <= due && !issuedLate(e, due));
-  return ([[paper, "종이로 발급한", 10], [tardy, "발급하고 다음 날을 넘겨 국세청에 보낸", 3]] as const).flatMap(([rows, what, perMille]) => {
+  const late = bound.filter(e => e.electronic && e.issuedOn && e.sentOn && e.sentOn > nextWorkday(e.issuedOn));
+  return ([[paper, "종이로 발급한", 10], [late.filter(e => e.sentOn! <= due), "발급하고 다음 날을 넘겨 국세청에 보낸", 3],
+    [late.filter(e => e.sentOn! > due), "확정신고 기한이 지나 국세청에 보낸", 5]] as const).flatMap(([rows, what, perMille]) => {
     const fine = Math.floor(sum(rows).supply * perMille / 1000);
-    return fine ? [`${what} 세금계산서가 ${rows.length}장 있어요. 전자세금계산서를 꼭 발급하라는 세무서 통지를 받았다면 가산세 ${fine.toLocaleString("ko-KR")}원을 홈택스에서 더해 주세요.`] : [];
+    return fine ? [`${what} 세금계산서가 ${rows.length}장 있어요. 세무서 통지의 전자발급 의무기간에 모두 해당한다면 가산세 ${fine.toLocaleString("ko-KR")}원을 홈택스에서 더해 주세요. 의무 시작 한 달 전까지 통지를 못 받았다면 받은 달의 다음 다음 달 1일부터예요.`] : [];
   });
 }
 

@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { sector } from "../annual";
+import { eInvoiceDuty } from "../tax";
 import { calculateVat, letsProperty, changeAnswers, buildSavings, settlePeriod, entriesFromTable, parseTable, addEntries, businessForms, exemptStatus, changeProfile, ledgerLines, buildQuestions, businessFilings, businessMaterials, calculateIncome, createBook, extractDocument,
   ingestExtraction, removeDoc, selectPeriod, simpleVat, type Book, type Entry } from "../index";
 
@@ -400,6 +401,30 @@ it("간이과세자가 늦게 발급한 세금계산서는 납부가 면제돼�
   expect(v.payable).toBe(v.output - v.credits + 10_000);
   const lines = businessForms(b).find(f => f.id === "vat-simple")!.lines;
   expect(["20", "24", "28", "29"].map(no => lines.find(l => l.no === no)?.tax)).toEqual([400, 5_400, 10_000, 937_600]);
+});
+
+it.each([[2020, 300_000_000], [2021, 200_000_000], [2022, 100_000_000], [2023, 80_000_000]] as const)("의무발급 %i년 면세 포함 경계와 종전 의무 종료", (year, threshold) => {
+  const b = store("general");
+  const told = (date: string) => eInvoiceDuty(b, [row(1_100_000, { date, evidence: "tax_invoice", supply: 1_000_000, vat: 100_000, electronic: false })], "2027-01-25");
+  b.entries = [row(threshold - 1, { date: `${year}-02-01` })];
+  expect(told(`${year + 1}-07-01`)).toHaveLength(0);
+  b.entries.push(row(1, { date: `${year}-12-31`, evidence: "invoice" }));
+  expect(told(`${year + 1}-06-30`)).toHaveLength(0);
+  expect(told(`${year + 1}-07-01`).join()).toContain("10,000원");
+  expect(told(`${year + 2}-06-30`)).toHaveLength(1);
+  expect(told(`${year + 2}-07-01`)).toHaveLength(year >= 2022 ? 1 : 0);
+});
+
+it("의무발급 지연발급과 종이·전송 가산세를 중복하지 않고 기한 후 전송은 0.5%다", () => {
+  const b = store("general");
+  const bill = (electronic: boolean, issuedOn: string, sentOn?: string) => row(1_100_000, { date: "2026-08-01", supply: 1_000_000, vat: 100_000, evidence: "tax_invoice", electronic, issuedOn, sentOn });
+  b.entries = [row(80_000_000, { date: "2025-01-01" }), bill(false, "2026-09-11"), bill(true, "2026-09-11", "2026-09-25"),
+    bill(true, "2026-08-03", "2027-01-26"), bill(true, "2026-08-03", "2027-01-25"), bill(true, "2026-08-03")];
+  const vat = calculateVat(b);
+  expect(vat.lines["29"]!.vat).toBe(20_000);
+  const notes = vat.notes.filter(n => n.includes("세무서 통지"));
+  expect(notes.map(n => n.match(/가산세 ([\d,]+)원/)?.[1])).toEqual(["3,000", "5,000"]);
+  expect(notes.join()).toContain("다음 다음 달 1일");
 });
 
 it("종이로 발급했거나 늦게 전송한 세금계산서는 의무발급 대상일 때만 가산세를 알려 준다", () => {
