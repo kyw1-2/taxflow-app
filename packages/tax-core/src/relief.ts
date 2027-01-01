@@ -14,14 +14,21 @@ const NOT_SMALL = new RegExp(`부동산|임대|음식|식당|${DRINKS}|숙박|�
 const SMALL = /도매|소매|통신판매|전자상거래|쇼핑몰|관광숙박|제조|건설|공사/;
 
 const lesson = (text: string) => LESSON.test(text) && !JOB_LESSON.test(text);
+const excludedBoth = /비디오물감상실운영|가상자산(?:매매|중개)|자영예술가/;
+// 조특령 제5조⑦: 중개·임대 중에서도 물류산업으로 열거된 업종.
+const logistics = /화물운송(?:중개|대리)|파렛트임대업?$/;
 /** 조특법 제6조③의 창업감면 업종일 수 있는지. 목록에 없는 것이 분명한 업종만 뺀다. */
 export const startupFits = (profile: Pick<Profile, "bizType" | "bizItem">) => {
   const text = activity(profile);
+  if (excludedBoth.test(text) || /뉴스제공업/.test(text)) return false;
+  if (logistics.test(text)) return true;
   return STARTUP.test(text) || !(NOT_STARTUP.test(text) || lesson(text));
 };
 /** 조특법 제7조①1의 특별세액감면 업종일 수 있는지. 음식점업·이미용업은 목록에 없다. */
 export const smallBusinessFits = (profile: Pick<Profile, "bizType" | "bizItem">) => {
   const text = activity(profile);
+  if (excludedBoth.test(text) || /독서실운영업/.test(text)) return false;
+  if (logistics.test(text)) return true;
   return SMALL.test(text) || !(NOT_SMALL.test(text) || lesson(text));
 };
 
@@ -66,11 +73,13 @@ export function startupOffer(profile: Profile, year: number, revenue: number): R
   return rate ? { kind: "startup", rate, young, tiny, sure } : null;
 }
 
-const TRADE = /도매|소매|통신판매|전자상거래|의료|의원|병원|치과|한의|약국/;
+const TRADE = /도매|소매|통신판매|전자상거래|의료(?!기기|용품|장비)|의원|병원|치과|한의|약국/;
 /** 중소기업 특별세액감면의 소기업 비율 (조특법 제7조①2). 2028년에 끝나는 과세연도까지. */
 export function smallOffer(profile: Profile, year: number): ReliefOffer | null {
   if (!profile.bizType || !profile.address || year > 2028 || !smallBusinessFits(profile)) return null;
-  const rate = TRADE.test(activity(profile)) ? 0.1 : regionOf(profile.address).region === "local" ? 0.3 : 0.2;
+  const text = activity(profile);
+  const regional = regionOf(profile.address).region === "local" ? 0.3 : 0.2;
+  const rate = TRADE.test(text) ? 0.1 : /통관대리/.test(text) ? regional / 2 : regional;
   return { kind: "small", rate, young: false, tiny: false, sure: true };
 }
 export const reliefOffer = (profile: Profile, kind: ReliefKind, year: number, revenue: number) =>

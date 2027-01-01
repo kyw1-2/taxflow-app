@@ -78,6 +78,22 @@ it("월급이 있으면 사업소득 몫의 세금만 감면한다", () => {
   expect(cut.finalTax).toBeLessThan(plain.finalTax);
 });
 
+it("창업과 특별감면의 명시적 제외 업종 및 물류 예외를 구분한다", () => {
+  const offers = (bizType: string, bizItem: string) => {
+    const p = shop({ bizType, bizItem }).profile;
+    return [startupOffer(p, 2026, 200_000_000)?.rate, smallOffer(p, 2026)?.rate];
+  };
+  for (const item of ["비디오물 감상실 운영업", "가상자산 매매 및 중개업"]) expect.soft(offers("정보통신업", item)).toEqual([undefined, undefined]);
+  expect.soft(offers("정보통신업", "뉴스 제공업")[0]).toBeUndefined();
+  expect.soft(offers("예술서비스업", "자영예술가")).toEqual([undefined, undefined]);
+  expect.soft(offers("서비스업", "독서실 운영업")[1]).toBeUndefined();
+  expect.soft(offers("운수업", "화물운송 중개업")).toEqual([0.5, 0.3]);
+  expect.soft(offers("임대업", "파렛트 임대업")).toEqual([0.5, 0.3]);
+  expect.soft(offers("도매 및 소매업", "커피 전문점용 기기 도매업")).toEqual([undefined, 0.1]);
+  expect.soft(offers("제조업", "의료기기 제조업")).toEqual([0.5, 0.3]);
+  expect.soft(offers("서비스업", "통관 대리 및 관련 서비스업")[1]).toBe(0.15);
+});
+
 it("특별세액감면은 도소매·의료 10%, 수도권 20%, 지방 30%다", () => {
   const rate = (bizType: string, bizItem: string, address = "서울특별시 중구") => smallOffer({ ...shop().profile, bizType, bizItem, address }, 2026)?.rate;
   expect([rate("소매업", "의류"), rate("보건업", "치과의원"), rate("제조업", "가구"), rate("제조업", "가구", "대구광역시 중구"), rate("음식점업", "한식")]).toEqual([0.1, 0.1, 0.2, 0.3, undefined]);
