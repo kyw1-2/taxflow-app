@@ -23,7 +23,9 @@ export function learnedKey(entry: Pick<Entry, "merchant" | "merchantNo" | "date"
   return key ? `${entry.date.slice(0, 4)}:${key}` : "";
 }
 
-interface Draft {
+type CardEntry = Entry & Pick<TableRow, "cardPurpose"> & { confirmedApprovalAmount?: number };
+
+interface Draft extends Pick<TableRow, "cardPurpose"> {
   sales?: Entry["sales"];
   date: string;
   merchant: string;
@@ -99,7 +101,7 @@ function toEntry(book: Book, draft: Draft, docId: string): Entry {
     grossSale(book, sale);
     return sale;
   }
-  const rule = !draft.check && book.learned[learnedKey(base)];
+  const rule = !draft.check && !draft.cardPurpose && book.learned[learnedKey(base)];
   const blocked = draft.vatBlocked ?? (draft.evidence !== "tax_invoice" && isVatExcludedMerchant(draft.merchant)
     ? "교통·미용·입장권처럼 부가세 공제가 안 되는 업종이에요." : undefined);
   if (rule) {
@@ -111,6 +113,10 @@ function toEntry(book: Book, draft: Draft, docId: string): Entry {
     supply: Math.abs(draft.supply),
     evidence: draft.evidence,
   });
+  if (draft.cardPurpose) {
+    picked.use = draft.cardPurpose;
+    picked.reason = draft.cardPurpose === "business" ? "카드 내역에 사업용으로 표시된 거래예요." : "카드 내역에 개인 지출로 표시되어 사업 비용에서 뺐어요.";
+  }
   return { ...base, ...picked, ...(blocked ? { vatBlocked: blocked } : {}) };
 }
 
@@ -161,7 +167,7 @@ const dayGap = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b))
  * 가맹점 번호는 보지 않는다. 간편결제는 한 자료에 대행사, 다른 자료에 가게 번호가 적혀 두 번 비용이 된다.
  */
 const matchableSource = (row: Entry) => !row.check || overlapping(row.check) || row.check === REFUND_CHECK ||
-  row.check === CONFLICT || row.check === EVIDENCE_CONFLICT || row.check === DATE_CONFLICT;
+  row.check === APPROVAL_AMOUNT || row.check === CONFLICT || row.check === EVIDENCE_CONFLICT || row.check === DATE_CONFLICT;
 
 const halfOf = (date: string) => date.slice(0, 4) + (date.slice(5, 7) < "07" ? "-1" : "-2");
 const sourceDates = (row: Entry) => {
@@ -315,11 +321,11 @@ function sourcesOf(entry: Entry): NonNullable<Entry["sources"]> {
     docId, evidence: entry.evidence, date: entry.dateMissing ? undefined : entry.date, supply, vat, vatMissing, merchantNo, approvalNo, originalApprovalNo, cardNo, registered, vatBlocked, electronic, ...(sentOn && { sentOn }), ...(issuedOn && { issuedOn }),
     // 결제액에서 나눈 값은 원본에 적혀 있던 세액이 아니다. 명시된 세액과 구별해 둔다.
     ...(entry.sales && entry.direction === "sale" ? { grossConfirmed: !!entry.grossConfirmed, vatMissing: entry.grossConfirmed || vatMissing } : {}),
-    classification: { account: entry.account, use: entry.use, reason: entry.reason },
+    classification: { account: entry.account, use: entry.use, reason: entry.reason, ...((entry as CardEntry).cardPurpose && {cardPurpose: entry.use}) },
   }));
 }
 
-function rebuild(entry: Entry) {
+function rebuild(entry: CardEntry) {
   const papers = entry.sources?.filter(s => s.docId);
   const sources = papers?.length ? papers : entry.sources;
   if (!sources?.length) return;
@@ -357,7 +363,11 @@ function rebuild(entry: Entry) {
   if (!entry.edited && entry.direction === "purchase" && !entry.gift) {
     const choices = [first, ...pool.filter(s => s !== first)].flatMap(s => s.classification ?? []);
     const picked = choices.find(c => c.use !== "ask") ?? choices[0];
+    const explicit = sources.map(s => s.classification as (typeof picked & Pick<TableRow,"cardPurpose">) | undefined)
+      .find(c => c?.cardPurpose || c?.reason.startsWith("카드 내역에 "));
+    delete entry.cardPurpose;
     if (picked) Object.assign(entry, picked);
+    if (explicit) Object.assign(entry, { cardPurpose: explicit.use, use: explicit.use, reason: explicit.reason });
   }
   if (!entry.merchantNoEdited) entry.merchantNo = sources.find(s => s.merchantNo)?.merchantNo;
   entry.approvalNo = sources.find(s => s.approvalNo)?.approvalNo;
@@ -374,8 +384,30 @@ function rebuild(entry: Entry) {
 
 const overflow = "거래 합계가 정확히 계산할 수 있는 범위를 넘었어요. 금액과 단위를 확인해 주세요.";
 
+const APPROVAL_AMOUNT = "같은 카드 승인에 서로 다른 결제 금액이 있어요. 원본에서 실제 결제 금액을 확인해 주세요.";
+
+function checkApprovalAmounts(entries: CardEntry[]) {
+  const approvals = new Map<string, Entry[]>();
+  for (const row of entries) {
+    if (row.check === APPROVAL_AMOUNT) delete row.check;
+    if (row.check || row.direction !== "purchase" || row.evidence !== "card" || row.total <= 0 ||
+        !row.cardNo || !row.approvalNo || digits(row.approvalNo).length < 6 || row.dateMissing || row.use === "personal") continue;
+    const key = row.date + "/" + approvalKey(row.approvalNo);
+    const earlier = approvals.get(key) ?? [];
+    // 한 명세에 나눠 낸 결제와 취소는 별개다. 다른 원본의 같은 승인만 대조한다.
+    if (row.confirmedApprovalAmount !== row.total && earlier.some(other => other.total !== row.total &&
+        sameCard(row.cardNo, other.cardNo) && !other.docIds.some(id => row.docIds.includes(id)))) {
+      row.check = APPROVAL_AMOUNT;
+    } else {
+      earlier.push(row);
+      approvals.set(key, earlier);
+    }
+  }
+}
+
 export function reconcileLedger(book: Book) {
   for (const row of book.entries) if (row.check === overflow || overlapping(row.check)) delete row.check;
+  checkApprovalAmounts(book.entries);
   // 같은 날의 부분 취소가 원승인 잔액을 넘을 때에도 파일 순서로 결과가 바뀌지 않게 한다.
   const refunds: Entry[] = [], cards: Entry[] = [];
   for (const e of book.entries) {
@@ -861,6 +893,7 @@ export function patchEntry(book: Book, id: string, patch: EntryPatch): { entry: 
   }
   if (patch.direction === "purchase" && entry.account === "sales") entry.account = "etc";
   if (confirm) {
+    if (entry.check === APPROVAL_AMOUNT) (entry as CardEntry).confirmedApprovalAmount = entry.total;
     delete entry.check;
     delete entry.dateMissing;
   }
@@ -875,7 +908,7 @@ export function patchEntry(book: Book, id: string, patch: EntryPatch): { entry: 
       book.learned[key] = { account: entry.account, use: entry.use };
       for (const other of book.entries) {
         if (other.id === id || other.edited || other.check || other.gift || other.direction !== "purchase") continue;
-        if (learnedKey(other) !== key) continue;
+        if ((other as CardEntry).cardPurpose || learnedKey(other) !== key) continue;
         Object.assign(other, book.learned[key], { reason: `${entry.merchant}에서 고른 대로 넣었어요.` });
         also += 1;
       }
