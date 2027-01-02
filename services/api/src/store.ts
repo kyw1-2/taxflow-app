@@ -152,6 +152,42 @@ function validWorkspace(value:unknown):value is Workspace {
   return value.before==null||record(value.before)&&validBookPair(value.before)
     &&(value.before.actionId===undefined||typeof value.before.actionId==="string");
 }
+// 신고 때의 금액은 그대로 두고, 금액이 같거나 없는 신고도 그 기간의 줄과 원본으로 대조한다.
+// 예전 장부는 처음 읽은 내용을 첫 변경 전 기준으로 삼는다. 복원 때 바뀌는 내부 ID는 제외한다.
+function refreshFiledLedger(book: Book) {
+  const keys = Object.keys(book.filed ?? {}).filter(k => /^\d{4}-(1|2|simplified|exempt|income)$/.test(k));
+  if (!keys.length) {
+    delete book.filedLedger;
+    return;
+  }
+  const groups = new Map(keys.map(k => [k, createHash("sha256")]));
+  const sources = new Map(book.docs.map(d => [d.id, d.sha256 || d.id]));
+  for (const e of book.entries) {
+    const g = e.gift;
+    const periods = new Set<string>();
+    for (const date of g ? [e.date, g.date] : [e.date]) {
+      const year = date.slice(0,4);
+      for (const suffix of [date.slice(5,7) <= "06" ? "1" : "2", "income", "simplified", "exempt"]) {
+        const key = year + "-" + suffix;
+        if (groups.has(key)) periods.add(key);
+      }
+    }
+    if (!periods.size) continue;
+    const row = JSON.stringify([e.date,e.dateMissing,e.direction,e.merchant,e.merchantNo,e.supply,e.vat,e.total,e.use,
+      e.account,e.evidence,e.electronic,e.sentOn,e.issuedOn,e.cardNo,e.registered,e.approvalNo,e.originalApprovalNo,
+      e.partialRefund,e.vatBlocked,e.vatMissing,e.grossConfirmed,e.serves,e.donation,e.check,e.separateSale,
+      g && [g.date,g.kind,g.market,g.incomeValue,g.basis,g.deducted,g.ordinary,g.ownRisk],
+      e.docIds.map(id => sources.get(id) ?? id).sort()]);
+    for (const key of periods) groups.get(key)!.update(row);
+  }
+  book.filedLedger = Object.fromEntries(keys.map(key => {
+    const current = groups.get(key)!.digest("hex");
+    const previous = book.filedLedger?.[key]?.digest;
+    const digest = typeof previous === "string" && /^[a-f0-9]{64}$/.test(previous) ? previous : current;
+    return [key, {digest, changed: digest !== current}];
+  }));
+}
+
 async function readWorkspace(visitor: string | null, touch = true): Promise<Workspace> {
   if (visitor && await expire(visitor, Date.now(), touch)) return fresh();
   const file = stateFile(visitor);
@@ -168,6 +204,7 @@ async function readWorkspace(visitor: string | null, touch = true): Promise<Work
     validateWorkflowBook(parsed.business);validateWorkflowBook(parsed.personal);
     if(parsed.before){validateWorkflowBook(parsed.before.business);validateWorkflowBook(parsed.before.personal);}
     refreshLearned(parsed.business);
+    refreshFiledLedger(parsed.business);
     refreshDocumentReview(parsed.business.docs, parsed.business.entries);
     // Previous release ledgers may have receipt/card source proofs but no
     // derived cross-source status. Re-evaluate before any read/calculation,
@@ -321,6 +358,7 @@ export function withWorkspace<T>(visitor: string | null, work: (workspace: Works
           ? snapshot.workspace : structuredClone(workspace);
       const frames=auditKind==="reset"?null:{business:auditFrame(workspace.business),personal:auditFrame(workspace.personal)};
       const result = await work(workspace, undo);
+      refreshFiledLedger(workspace.business);
       if(frames){for(const mode of ["business","personal"] as const)appendAudit(workspace[mode],frames[mode],mode,auditKind as ChangeEvent["kind"]);}
       if (action && previous) {
         if (isDeepStrictEqual(previous,workspace)) {

@@ -1,6 +1,6 @@
 import { filingRange, exemptStatus, simpleVat } from "./annual";
 import { inYear } from "./ledger";
-import { closedBefore, filingDay, isFiled, vatKey, vatPeriod, type Book } from "./model";
+import { closedBefore, filingDay, filedKey, isFiled, vatKey, vatPeriod, type Book } from "./model";
 import { certifiedDuty } from "./bookkeeping";
 import { parseDate } from "./parse";
 import { calculateIncome, calculateVat, incomeDue, isExemptSale, vatClosingConflict } from "./tax";
@@ -50,6 +50,13 @@ export function businessFilings(book: Book, today?: string): Filing[] {
   // 1월에 상반기를 골라 보는 사람에게는 고른 부가세를 그대로 보여 준다.
   const last = profile.taxpayer === "general" ? vatPeriod(book, { ...period, half: 2 }).due : list[0]!.due;
   if (today && Number(today.slice(0, 4)) > period.year && list[0]!.id !== "income" && (today > last || isFiled(book, list[0]!.id))) list.reverse();
+  // 상반기 신고 직후 하반기로 넘어갔어도 이전 기간의 변경을 알린다.
+  const labels: Record<string,string> = { "1":"상반기 부가세", "2":"하반기 부가세", simplified:"간이과세자 부가세", exempt:"사업장현황", income:"종합소득세" };
+  for (const [key, state] of Object.entries(book.filedLedger ?? {})) {
+    if (!state.changed || book.filed?.[key] === undefined) continue;
+    const target = list.find(f => filedKey(book, f.id) === key) ?? list[0]!;
+    target.review.push(`${key.slice(0,4)}년 ${labels[key.slice(5)]} 신고한 뒤 장부가 바뀌었어요. 신고한 내용과 다시 비교해 주세요.`);
+  }
   return list;
 }
 

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
-import { createBook, createPersonalBook, type Doc, type Entry } from "../index";
+import { businessFilings, createBook, createPersonalBook, type Doc, type Entry } from "../index";
 
 let app: FastifyInstance, dir: string;
 let store: typeof import("../../../../services/api/src/store");
@@ -45,4 +45,37 @@ it("요약 없는 단건 원본도 열기·확인·삭제·되돌리기에서 �
   expect(statuses(removed)).toEqual(["done","done","failed"]);
   expect(removed.business.docs[1].message).toContain("삭제");
   expect(statuses((await c("POST","undo")).json())).toEqual(["check","check","failed"]);
+});
+
+const changes = (r: {json():any}) => businessFilings(r.json().business).flatMap(f=>f.review).filter(s=>s.includes("신고한 뒤"));
+it("신고한 반기에서 거래처만 바뀌어도 알리고 다시 신고하거나 되돌리면 지운다", async () => {
+  const c = await seed("2".repeat(48), [sale], [doc("a")]);
+  const done = () => c("PATCH","filed",{id:"vat",done:true});
+  const filed = (await done()).json().business.filed;
+  expect(changes(await c("POST","entries",{...sale,date:"2026-02-01"}))).toEqual([]);
+  const edit = await c("PATCH","entries/sale",{merchant:"다른 합성"});
+  expect(edit.json().business.filed).toEqual(filed);
+  expect(changes(edit)).toEqual([expect.stringContaining("2026년 하반기")]);
+  expect(changes(await c("GET","state"))).toEqual(changes(edit));
+  expect(changes(await c("POST","undo"))).toEqual([]);
+  expect(changes(await c("DELETE","entries/sale"))).toHaveLength(1);
+  expect(changes(await done())).toEqual([]);
+  expect(changes(await c("POST","entries",sale))).toHaveLength(1);
+  expect(changes(await c("PATCH","filed",{id:"vat",done:false}))).toEqual([]);
+});
+
+it("상반기 신고 뒤 하반기로 넘어가도 이전 기간의 변경을 놓치지 않는다", async () => {
+  const c = await seed("3".repeat(48), [{...sale,date:"2026-03-03"}], [doc("a")]);
+  await c("PATCH","period",{year:2026,half:1});
+  const result = await c("PATCH","filed",{id:"vat",done:true});
+  expect(result.json().business.period.half).toBe(2);
+  expect(changes(await c("PATCH","entries/sale",{date:sale.date}))).toEqual([expect.stringContaining("상반기")]);
+});
+
+it("사업자 유형을 바꾸기 전의 신고 요청을 거절하고 세액 없는 현황신고의 변경도 알린다", async () => {
+  const c = await seed("4".repeat(48), [sale], [doc("a")]);
+  await c("PATCH","profile",{taxpayer:"exempt"});
+  expect((await c("PATCH","filed",{id:"vat",done:true})).statusCode).toBe(409);
+  expect((await c("PATCH","filed",{id:"exempt-status",done:true})).json().business.filed["2026-exempt"]).toBeNull();
+  expect(changes(await c("DELETE","entries/sale"))).toEqual([expect.stringContaining("사업장현황")]);
 });

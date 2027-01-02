@@ -706,7 +706,11 @@ export async function buildServer(): Promise<FastifyInstance> {
     const { id, done } = parse(z.object({ id: z.enum(["vat", "vat-simple", "exempt-status", "income", "personal", ...CHORES]), done: z.boolean() }), request.body);
     return scoped(id === "personal" ? "personal" : "business", ({ business, personal }) => {
       if (CHORES.some(chore => chore === id)) return finishChore(business, id, todayKst());
-      if (id !== "personal") return markFiled(business, id, done, businessFilings(business).find(filing => filing.id === id)?.amount ?? null);
+      if (id !== "personal") {
+        const filing = businessFilings(business).find(f => f.id === id);
+        if (!filing) throw new UserError("현재 사업자 유형이나 신고 기간과 맞지 않아요. 새로고침해 주세요.",409);
+        return markFiled(business, id, done, filing.amount);
+      }
       const { [personal.year]: _, ...rest } = personal.filed ?? {};
       personal.filed = done ? { ...rest, [personal.year]: -calculatePersonal(personal).refund } : rest;
     })(ws, before);

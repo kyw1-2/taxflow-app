@@ -317,6 +317,8 @@ export interface Book {
   vatFilingDates?: Record<string, string>;
   /** 사용자가 '신고했어요'를 누른 신고와 그때 낼 세금. 금액 계산에는 쓰지 않는다. */
   filed?: Record<string, number | null>;
+  /** 신고 당시 장부와의 대조용. 과거 장부에는 없을 수 있다. */
+  filedLedger?: Record<string, { digest: string; changed: boolean }>;
   /** 부동산 임대업자의 세입자. 보증금 이자와 부동산임대공급가액명세서에 쓴다. */
   tenants?: Tenant[];
   profile: Profile;
@@ -429,15 +431,17 @@ export function vatKey(type: Profile["taxpayer"], { year, half }: Period) {
   return year + "-" + (type === "general" ? half : type);
 }
 
-const filedKey = ({ profile, period }: Pick<Book, "profile" | "period">, id: string) => id === "income" ? `${period.year}-income` : vatKey(profile.taxpayer, period);
+export const filedKey = ({ profile, period }: Pick<Book, "profile" | "period">, id: string) => id === "income" ? `${period.year}-income` : vatKey(profile.taxpayer, period);
 /** 신고했다고 적은 때의 세금. 적지 않았으면 undefined, 금액이 없는 신고는 null */
 export const filedAmount = (book: Book, id: string) => book.filed?.[filedKey(book, id)];
 export const isFiled = (book: Book, id: string) => filedAmount(book, id) !== undefined;
 
 /** 신고를 마쳤다고 적는다. 상반기 부가세를 마치면 하반기 장부로 넘어간다. */
 export function markFiled(book: Book, id: string, done: boolean, amount: number | null = null) {
-  const { [filedKey(book, id)]: _, ...rest } = book.filed ?? {};
-  book.filed = done ? { ...rest, [filedKey(book, id)]: amount } : rest;
+  const key = filedKey(book, id);
+  if (book.filedLedger) delete book.filedLedger[key];
+  const { [key]: _, ...rest } = book.filed ?? {};
+  book.filed = done ? { ...rest, [key]: amount } : rest;
   if (done && id === "vat" && book.period.half === 1 && !book.profile.closeDate) selectPeriod(book, { year: book.period.year, half: 2 }, book.autoPeriod !== false);
 }
 
