@@ -115,11 +115,13 @@ describe("F01 증빙 대조",()=>{
   const id=await book("personal");
   const receipt:Extraction={type:"card_receipt",merchant:"합성문구",evidence:"card",date:day,supply:10000,vat:1000,total:11000,hint:"",cardNo:"1234-56**-****-7890",approvalNo:"84529123"};
   const row:TableRow={date:day,direction:"purchase",evidence:"card",merchant:"합성문구",hint:"",supply:10000,vat:1000,total:11000,cardNo:receipt.cardNo};
-  await store.withWorkspace(id,ws=>{ws.personal.docs.push(fixtureDoc("receipt"),fixtureDoc("table","합성 식별번호 없는 표"));
+  await store.withWorkspace(id,ws=>{ws.personal.docs.push(fixtureDoc("receipt"),fixtureDoc("receipt2","합성 둘째 영수증"),fixtureDoc("table","합성 식별번호 없는 표"));
    ingestPersonal(ws.personal,receipt,"receipt",day);
+   // 번호 없는 표 한 줄에 영수증 둘이 맞을 때만 묻는다. 하나뿐이면 같은 결제로 본다.
+   ingestPersonal(ws.personal,{...receipt,approvalNo:"84529124"},"receipt2",day);
    ingestPersonalTable(ws.personal,{rows:[row],skipped:0,unsure:false,title:"합성표"},"table");
   });
-  let view=(await get(id,"/api/reconcile")).json();let g=view.groups.find((x:{check:string})=>x.check===RECEIPT_CARD_CHECK);
+  let view=(await get(id,"/api/reconcile")).json();let g=view.groups.find((x:{check:string;sourceRefs:{docId:string}[]})=>x.check===RECEIPT_CARD_CHECK&&x.sourceRefs[0]?.docId==="receipt");
   expect(g).toBeDefined();expect(g.canSeparate).toBe(true);
   expect(g.sourceRefs.map((r:{docId:string})=>r.docId).sort()).toEqual(["receipt","table"]);
   const decision=(choice:string)=>post(id,"/api/reconcile/confirm",{revision:view.revision,key:g.key,rowId:g.rowId,choice});

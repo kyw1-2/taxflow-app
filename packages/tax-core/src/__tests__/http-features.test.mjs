@@ -20,6 +20,15 @@ async function json(route,body,method) {
 }
 const mode = mode=>json("mode",{mode});
 const undo = ()=>json("undo",undefined,"POST");
+/** 되돌려도 변경 이력은 쌓인다. 장부의 나머지는 하나도 달라지면 안 된다. */
+const bare = state=>{
+  const copy=structuredClone(state);
+  for(const book of [copy.business,copy.personal]) if(book?.workflow) {
+    delete book.workflow.audit;
+    if(Object.keys(book.workflow).length<2) delete book.workflow;
+  }
+  return copy;
+};
 const entry = {direction:"sale",total:11000,date:"2025-09-01",evidence:"etc"};
 const form=(name,data,password,late=false)=>{
   const f=new FormData();
@@ -41,7 +50,7 @@ it("HTTP 수기 두 건과 신고서 조회 뒤 직전 한 건만 되돌림",asy
     expect(pdf.headers.get("content-disposition")).toContain(query ? "attachment" : "inline");
     expect(Buffer.from(await pdf.arrayBuffer()).subarray(0,4).toString()).toBe("%PDF");
   }
-  expect(await undo()).toEqual(one);
+  expect(bare(await undo())).toEqual(bare(one));
   expect((await call("undo",undefined,"POST")).status).toBe(409);
 },15000);
 
@@ -53,7 +62,7 @@ it("HTTP 가족 묶음 중복 전송도 한 번에 되돌리고 잘못된 장부
   expect(answers).toMatchObject({spouse:false,parents:0});
   for(let i=0;i<2;i++) expect((await json("personal",{answers},"PATCH")).personal.answers).toMatchObject(answers);
   expect.soft((await call("entries",entry)).status).toBe(409);
-  expect(await undo()).toEqual(before);
+  expect(bare(await undo())).toEqual(bare(before));
   const b=await mode("business");
   expect((await call("personal",{answers},"PATCH")).status).toBe(409);
   expect(await json("state")).toEqual(b);
@@ -64,13 +73,13 @@ it("HTTP 자료 건너뛰기 두 번과 다른 장부 복원 뒤 원래 상태 �
   await json("materials/registration/skip",undefined,"POST");
   expect((await call("materials/registration/skip",undefined,"POST")).status).toBe(409);
   const zip=await (await call("backup.zip")).arrayBuffer();
-  expect(await undo()).toEqual(before);
+  expect(bare(await undo())).toEqual(bare(before));
   const personal=await mode("personal");
   const restored=await json("restore",form("backup.zip",zip));
   expect(restored.mode).toBe("business");
   expect(restored.personal).toEqual(personal.personal);
   expect((await call("restore",form("cut.zip",zip.slice(0,-15)))).status).toBe(400);
-  expect(await undo()).toEqual(personal);
+  expect(bare(await undo())).toEqual(bare(personal));
 });
 
 it("HTTP ZIP 재전송과 암호 재시도 뒤 한 요청 단위로 되돌림",async()=>{
@@ -89,11 +98,11 @@ it("HTTP ZIP 재전송과 암호 재시도 뒤 한 요청 단위로 되돌림",a
   const send=async (pw,late)=>json("documents",form("test.xlsx",file,pw,late));
   expect((await send("900131",true)).results[0].reason).toBe("password");
   expect((await send("wrong-sample")).results[0]).toMatchObject({reason:"password",message:"암호가 맞지 않아요"});
-  expect(await undo()).toEqual(before);
+  expect(bare(await undo())).toEqual(bare(before));
   const ok=await send("900131");
   expect(ok.state.business.docs).toHaveLength(1);
   expect((await send("900131")).results[0].status).toBe("same");
-  expect(await undo()).toEqual(before);
+  expect(bare(await undo())).toEqual(bare(before));
   expect((await call("documents/"+ok.results[0].docId+"/file")).status).toBe(404);
 },20000);
 
@@ -106,7 +115,7 @@ it("HTTP 암호 대기 중 예시가 사라지지 않고 성공한 뒤 되돌리
   expect.soft(reply.state).toEqual(demo);
   const imported=await json("documents",form("one.csv",csv(33000)));
   expect(imported.state.personal.demo).toBe(false);
-  expect(await undo()).toEqual(demo);
+  expect(bare(await undo())).toEqual(bare(demo));
 },10000);
 
 async function cut(route) {
@@ -141,7 +150,7 @@ it("HTTP 예시에서 암호를 다시 보내면 같은 엑셀을 연다",async(
   const ok=await send("900131");
   expect(ok.results[0].docId).toBeTruthy();
   expect(ok.state.personal.demo).toBe(false);
-  expect(await undo()).toEqual(demo);
+  expect(bare(await undo())).toEqual(bare(demo));
 },10000);
 
 it("HTTP 복원은 파일 하나의 전송이 모두 끝난 뒤에만 적용",async()=>{
@@ -164,7 +173,7 @@ it("HTTP 복원은 파일 하나의 전송이 모두 끝난 뒤에만 적용",as
   await delay(120);
   expect(await json("state")).toEqual(before);
   expect((await call("restore",form("backup.zip",data))).status).toBe(200);
-  expect(await undo()).toEqual(before);
+  expect(bare(await undo())).toEqual(bare(before));
 },10000);
 
 it("HTTP 장부 선택 전 사업자 보관함을 임의로 바꾸거나 내려받지 않는다", async()=>{
