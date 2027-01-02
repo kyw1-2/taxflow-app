@@ -2,8 +2,8 @@ import { bookkeepingDuty } from "./bookkeeping";
 import { calculateIncome, calculateVat, incomeDue, vatClosingConflict, vatStatus, type IncomeReturn, type VatReturn } from "./tax";
 import { inPeriod } from "./ledger";
 import { won } from "./parse";
-import { annualRange, simpleVat } from "./annual";
-import { type Book, isFiled, vatPeriod } from "./model";
+import { filingRange, simpleVat } from "./annual";
+import { type Book, isFiled, closedBefore } from "./model";
 import type { PersonalReturn } from "./personal";
 
 /** 기한이 지난 뒤 이만큼 안에 신고하면 무신고가산세를 깎는다 (국세기본법 제48조②2). 1주일은 2027년에 신고하는 것부터다 (제22143호 부칙 제6조). */
@@ -64,9 +64,11 @@ export function lateIncome(book: Book, income: IncomeReturn, today: string): Lat
 
 /** 사업자 장부에서 고른 기간의 신고가 늦었는지. 낼 세금이 없는 사업장현황신고에는 무신고가산세가 없다. */
 export function lateBusiness(book: Book, id: string, today: string): Late | null {
-  if (isFiled(book, id)) return null;
-  if (id === "vat") return vatClosingConflict(book) ? null : lateVat(calculateVat(book), vatPeriod(book).due, today);
-  if (id === "vat-simple") return lateSimpleVat(simpleVat(book), annualRange(book).due, today);
+  if (isFiled(book, id) || book.profile.openDate > `${book.period.year}-12-31`) return null;
+  const range = filingRange(book);
+  if (id !== "income" && (closedBefore(book, range.start) || range.start > range.end)) return null;
+  if (id === "vat" && book.profile.taxpayer === "general") return vatClosingConflict(book) ? null : lateVat(calculateVat(book), range.due, today);
+  if (id === "vat-simple" && book.profile.taxpayer === "simplified") return lateSimpleVat(simpleVat(book), range.due, today);
   return id === "income" ? lateIncome(book, calculateIncome(book), today) : null;
 }
 
@@ -86,7 +88,7 @@ export function filedNote(was: number | null | undefined, now: number | null, du
 
 /** 부가세 환급금이 들어오는 마지막 날. 신고 기한 뒤 30일이고, 장비 같은 설비를 샀으면 15일이다 (부가가치세법 제59조). */
 export function vatRefundBy(book: Book): string {
-  const general = book.profile.taxpayer === "general", due = general ? vatPeriod(book).due : annualRange(book).due;
+  const general = book.profile.taxpayer === "general", due = filingRange(book).due;
   const early = general && book.entries.some(e => e.direction === "purchase" && e.account === "asset" && e.vat > 0 && inPeriod(e, book.period) && vatStatus(e, book).ok);
   return after(due, { days: early ? 15 : 30 });
 }

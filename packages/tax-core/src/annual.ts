@@ -1,7 +1,7 @@
 import { depositInterest, letsProperty } from "./rent";
 import { inYear } from "./ledger";
 import { needsCheck, SALES_INCLUDED } from "./sales";
-import { afterClosing, appliedOf, closingDue, filingDay, type Book, type Entry } from "./model";
+import { afterClosing, appliedOf, vatPeriod, closingDue, filingDay, type Book, type Entry } from "./model";
 import { cardIssueRule, vatFilingCredit } from "./rates";
 import { calculateVat, consumerReview, consumerTrade, eInvoiceDuty, eligiblePurchase, lateInvoices, sentInTime, servesOf, supplyDay, VAT_CLOSING_REVIEW, vatClosingConflict } from "./tax";
 
@@ -56,6 +56,13 @@ export function annualRange(book: Book) {
   // 사업장현황신고는 폐업해도 다음 해 2월 10일까지다.
   return { start: open > start ? open : start, end: shut ? closed : year + "-12-31",
     due: shut && book.profile.taxpayer !== "exempt" ? closingDue(closed) : filingDay(String(year + 1) + (book.profile.taxpayer === "exempt" ? "-02-10" : "-01-25")) };
+}
+
+/** 신고서와 기한에 표시할 기간. 반기 중 개업했으면 그날부터 표시한다. */
+export function filingRange(book: Book) {
+  if (book.profile.taxpayer !== "general") return annualRange(book);
+  const range = vatPeriod(book);
+  return book.profile.openDate > range.start ? { ...range, start: book.profile.openDate } : range;
 }
 
 export const gross = (rows: Entry[]) => rows.reduce((n, e) => n + e.total, 0);

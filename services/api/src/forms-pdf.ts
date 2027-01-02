@@ -22,7 +22,7 @@ import {
   exemptInvoices,
   groupInvoices,
   ledgerLines,
-  vatPeriod,
+  filingRange,
   splitWageDeduction,
   POSTNATAL_CAP,
   otherCost,
@@ -170,13 +170,6 @@ interface Draft {
 }
 
 const split = (date: string) => date.split("-").map((part) => String(Number(part))) as [string, string, string];
-
-function filingRange(book: Book) {
-  if (book.profile.taxpayer !== "general") return annualRange(book);
-  const { start, end } = vatPeriod(book);
-  const opened = book.profile.openDate;
-  return { start: opened > start && opened <= end ? opened : start, end };
-}
 
 /** "2026년 제 2 기 ( 7월 1일 ~ 12월 31일)" */
 function periodHeader(sheet: Sheet, book: Book, y: number, xs: number[], size = 9): void {

@@ -443,6 +443,12 @@ export function markFiled(book: Book, id: string, done: boolean, amount: number 
 
 export function updateProfile(book: Book, patch: Partial<Profile>) {
   const previous = book.profile.taxpayer;
+  if (patch.closeDate !== undefined && patch.closeDate !== book.profile.closeDate && book.profile.closeDate) {
+    // 이전 폐업일 뒤의 거래에 한정해 받은 답이다. 다른 연도를 열고 수정할 수도 있다.
+    const year = Number(book.profile.closeDate.slice(0, 4));
+    const answers = year === book.period.year ? book.answers : book.pastAnswers?.[year];
+    if (answers) delete answers.afterClose;
+  }
   if (patch.taxpayer && previous !== patch.taxpayer) {
     book.pastVat ??= {};
     book.pastVat[vatKey(previous, book.period)] = book.answers.vatPrepaid;

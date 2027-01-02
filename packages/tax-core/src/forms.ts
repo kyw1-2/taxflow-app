@@ -2,15 +2,15 @@ import { bookkeepingDuty, simpleRateOffer, standardRateOffer } from "./bookkeepi
 import { RELIEF_LABEL } from "./relief";
 import { childCutoff } from "./rates";
 import { ACCOUNTS } from "./accounts";
-import { annualEvidence, annualRange, exemptStatus, simpleVat } from "./annual";
+import { annualEvidence, annualRange, filingRange, exemptStatus, simpleVat } from "./annual";
 import { inPeriod, inYear } from "./ledger";
 import { needsCheck } from "./sales";
 import type { Book, Entry } from "./model";
-import { afterClosing, filingDay, closedBefore, periodLabel, vatPeriod } from "./model";
+import { afterClosing, filingDay, closedBefore, periodLabel } from "./model";
 import { POSTNATAL_CAP } from "./rates";
 import { type PersonalBook, RATE_NOTICE, type SettledRefund, bundleIndex, calculatePersonal, itemStatus, personalQuestions, settledRefund } from "./personal";
 import { won } from "./parse";
-import { calculateIncome, calculateVat, incomeDue, vatClosingConflict, vatDue, vatStatus } from "./tax";
+import { calculateIncome, calculateVat, incomeDue, vatClosingConflict, vatStatus } from "./tax";
 
 export type FormId =
   | "vat"
@@ -80,7 +80,7 @@ export interface InvoiceSummary {
 export function exemptInvoices(book: Book) {
   const totals = { sale: 0, purchase: 0 };
   for (const entry of book.entries) {
-    if (entry.evidence !== "invoice" || !inPeriod(entry, book.period) || entry.use === "personal") continue;
+    if (entry.evidence !== "invoice" || !inScope(entry, book) || entry.use === "personal") continue;
     totals[entry.direction] += entry.supply;
   }
   return totals;
@@ -266,14 +266,14 @@ export function businessForms(book: Book): FormView[] {
   const forms: FormView[] = [];
 
   const annual = profile.taxpayer !== "general";
-  const range = annual ? annualRange(book) : vatPeriod(book);
-  const shut = closedBefore(book, annual ? `${year}-01-01` : range.start);
+  const range = filingRange(book);
+  const shut = closedBefore(book, range.start) || range.start > range.end;
   const closingConflict = vatClosingConflict(book);
-  if (annual && !shut && range.start <= range.end) {
+  if (annual && !shut) {
     const need = profile.taxpayer === "exempt" && !sales ? [{ key: "sales", label: "매출 자료(카드 매출, 계산서)", kind: "upload" as const }] : noSales;
     forms.push(annualForm(book, [...identity, ...need, ...review]));
   }
-  if (profile.taxpayer === "general" && !shut && (!profile.openDate || profile.openDate <= range.end)) {
+  if (profile.taxpayer === "general" && !shut) {
     const exempt = exemptInvoices(book);
     forms.push({
       id: "vat",
@@ -311,7 +311,7 @@ export function businessForms(book: Book): FormView[] {
         { no: "90", label: "면세 계산서 수취액", amount: exempt.purchase },
       ]),
       missing: [...identity, ...noSales, ...review, ...(book.answers.vatPrepaid === null ? [{ key: "vatPrepaid", label: `${year}년 ${book.period.half === 1 ? 4 : 10}월에 고지서로 낸 부가세`, kind: "answer" as const, optional: true }] : [])],
-      notes: [`${periodLabel(book.period)} (${book.period.half === 1 ? "1~6월" : "7~12월"}) 확정신고예요.${at("57").vat ? ` 신고일을 ${Number(vat.filingDate.slice(5, 7))}월 ${Number(vat.filingDate.slice(8))}일로 보고 전자신고 공제를 넣었어요.` : ""}`,
+      notes: [`${periodLabel(book.period)} (${range.start}~${range.end}) 확정신고예요.${at("57").vat ? ` 신고일을 ${Number(vat.filingDate.slice(5, 7))}월 ${Number(vat.filingDate.slice(8))}일로 보고 전자신고 공제를 넣었어요.` : ""}`,
         ...(vat.gifts.count ? [`(4)에는 직접 쓰거나 남에게 준 재고의 시가 ${won(vat.gifts.supply)}과 부가세 ${won(vat.gifts.vat)}이 들어 있어요. (부가가치세법 제10조·제29조)`] : []),
         ...(vat.deemed ? [`의제매입은 재료 ${won(vat.deemed.amount)}과 한도 ${won(vat.deemed.limit)}(과세표준의 ${vat.deemed.percent}%) 중 적은 금액에 ${vat.deemed.up}/${100 + vat.deemed.up}로 셈했어요. 의제매입세액 공제신고서도 함께 내야 하고, 신고 파일에는 들어 있어요.`] : []),
         ...(vat.shared ? ["'공제받지 못할 매입세액 명세서'의 공통매입세액 안분 계산(⑩~⑭)도 함께 내야 하고, 신고 파일에는 들어 있어요."] : []),
@@ -321,7 +321,7 @@ export function businessForms(book: Book): FormView[] {
     });
 
   }
-  if (!shut && !closingConflict && (!profile.openDate || profile.openDate <= range.end)) {
+  if (!shut && !closingConflict) {
     const slips = cardSlips(book);
     if (slips.total.count > 0) {
       forms.push({

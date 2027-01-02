@@ -1,4 +1,4 @@
-import { annualRange, exemptStatus, simpleVat } from "./annual";
+import { filingRange, exemptStatus, simpleVat } from "./annual";
 import { inYear } from "./ledger";
 import { closedBefore, filingDay, isFiled, vatKey, vatPeriod, type Book } from "./model";
 import { certifiedDuty } from "./bookkeeping";
@@ -30,22 +30,23 @@ export function businessFilings(book: Book, today?: string): Filing[] {
   const { period, profile } = book;
   const income = calculateIncome(book);
   const list: Filing[] = [];
-  const range = profile.taxpayer === "general" ? vatPeriod(book) : annualRange(book);
-  if (closedBefore(book, profile.taxpayer === "general" ? range.start : `${period.year}-01-01`)) {
-    // 문을 닫은 뒤에는 부가세 신고가 없다. 그해 소득세만 남는다.
+  const range = filingRange(book);
+  if (closedBefore(book, range.start) || range.start > range.end) {
+    // 개업 전·폐업 후 반기에는 부가세 신고가 없다. 그해 소득세만 남는다.
   } else if (profile.taxpayer === "general") {
     const vat = calculateVat(book);
     list.push({ id: "vat", title: `${period.half === 1 ? "상" : "하"}반기 부가세`, ...range, amount: vatClosingConflict(book) ? null : vat.payable, form: "vat", note: null, review: vat.review });
   } else if (profile.taxpayer === "simplified") {
     const vat = simpleVat(book);
-    list.push({ id: "vat-simple", title: "간이과세자 부가세", ...annualRange(book), amount: vat.payable, form: "vat-simple",
+    list.push({ id: "vat-simple", title: "간이과세자 부가세", ...range, amount: vat.payable, form: "vat-simple",
       note: vat.payable !== null && vat.exempt ? `납부의무 면제 · ${vat.late.vat ? "가산세만 내요." : "신고는 필요해요."}` : null, review: vat.review });
   } else {
-    list.push({ id: "exempt-status", title: "사업장현황신고", ...annualRange(book), amount: null, form: "exempt-status",
+    list.push({ id: "exempt-status", title: "사업장현황신고", ...range, amount: null, form: "exempt-status",
       note: "부가세 없이 수입금액을 신고해요.", review: exemptStatus(book).review });
   }
-  list.push({ id: "income", title: "종합소득세", start: `${income.year}-01-01`, end: `${income.year}-12-31`, due: income.due,
-    amount: book.entries.some(entry => inYear(entry, income.year)) ? income.payable : null, form: "income", note: null, review: income.review });
+  const beforeOpening = profile.openDate > `${income.year}-12-31`;
+  list.push({ id: "income", title: "종합소득세", start: beforeOpening ? profile.openDate : `${income.year}-01-01`, end: `${income.year}-12-31`, due: income.due,
+    amount: !beforeOpening && book.entries.some(entry => inYear(entry, income.year)) ? income.payable : null, form: beforeOpening ? null : "income", note: null, review: income.review });
   // 1월에 상반기를 골라 보는 사람에게는 고른 부가세를 그대로 보여 준다.
   const last = profile.taxpayer === "general" ? vatPeriod(book, { ...period, half: 2 }).due : list[0]!.due;
   if (today && Number(today.slice(0, 4)) > period.year && list[0]!.id !== "income" && (today > last || isFiled(book, list[0]!.id))) list.reverse();
@@ -64,7 +65,7 @@ export function noticeAhead(book: Book, key: string, today: string): boolean {
 export function lastYearIncomeDue(book: Book, today: string): string | null {
   const last = Number(today.slice(0, 4)) - 1, due = incomeDue(last, certifiedDuty(book, last)?.sure);
   const had = book.entries.length ? book.entries.some(entry => !entry.dateMissing && inYear(entry, last)) : book.profile.openDate <= `${last}-12-31`;
-  return book.period.year === last + 1 && today <= due && had ? due : null;
+  return book.filed?.[`${last}-income`] === undefined && book.period.year === last + 1 && today <= due && had ? due : null;
 }
 
 export interface PayReport { name: "간이지급명세서" | "지급명세서"; from: string; to: string; due: string; paid: number; /** 전액 미제출 가정의 가산세 */ penalty: number; closure?: true; afterClosure?: true }
