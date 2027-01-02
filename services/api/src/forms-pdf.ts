@@ -122,9 +122,11 @@ class Sheet {
     if (!value) return;
     const parts = Math.abs(value).toLocaleString("en-US").split(",");
     const cells = edges.length - 1;
+    if (parts.length > cells) parts.unshift(parts.splice(0, parts.length - cells + 1).join(""));
     parts.forEach((part, index) => {
       const cell = cells - parts.length + index;
-      this.text(edges[cell + 1]! - 4, y, index === 0 && value < 0 ? `-${part}` : part, { align: "right", size: 8 });
+      this.text(edges[cell + 1]! - 4, y, index === 0 && value < 0 ? `-${part}` : part,
+        { align: "right", size: 8, width: edges[cell + 1]! - edges[cell]! - 6 });
     });
   }
 

@@ -363,3 +363,15 @@ it.each(["vat","vat-simple"] as const)("%s 세입자가 바뀌면 각 보증금 
   const cells=(simple?[903,936,953]:[1227,1294,1314]).map(y=>Number(p!.at(y,simple?765:372,simple?912:449)));
   expect(cells).toEqual([rent,interest,rent+interest]);
 });
+
+it("매출처 합계표에 16자리 합계와 이어지는 쪽의 음수 부호를 금액 칸 안에 보존한다",async()=>{
+  const state=fresh();
+  const amounts:number[]=Array.from({length:22},(_,i)=>i===21?-123456789010:50000000000000);
+  amounts.forEach((supply,i)=>state.business.entries.push(entry(i,{direction:"sale",merchant:"㈜가&나(합성)☆"+i,
+    account:"sales",supply,vat:supply/10,total:supply+supply/10})));
+  const pages=await read("sales-invoices",state);
+  const rows=amounts.map((_,i)=>i<5?pages[0]!.at(1060+i*34.75,423,631):
+    pages[1+Math.floor((i-5)/15)]!.at(404+(i-5)%15*45.4,413,621));
+  expect(rows.map(Number).sort()).toEqual([...amounts].sort());
+  expect(pages[0]!.at(598,423,674)).toBe(String(amounts.reduce((a,b)=>a+b)));
+});
