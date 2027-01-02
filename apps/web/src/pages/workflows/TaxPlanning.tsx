@@ -193,7 +193,7 @@ export function TaxPlanning(){
     :selected==="payments"?<Payments view={view} save={save} archive={archive}/>
     :selected==="loss"?<Losses view={view} save={save} archive={archive} compare={compare}/>
     :<Trace view={view} compare={compare}/>}
-    {business&&<details><summary>보존된 기록 판본 수</summary><p>자산 {view.history.assets} / 상각 {view.history.depreciation} / 지급 {view.history.payments} / 기한 대조 {view.history.tasks} / 결손금 {view.history.losses} / 결손금 사용 {view.history.lossUses}. 정정은 이전 기록을 덮어쓰지 않아요.</p></details>}
+    {business&&<details><summary>보존된 기록 판본 수</summary><p>자산 {view.history.assets} / 상각 {view.history.depreciation} / 지급 {view.history.payments} / 기한 대조 {view.history.tasks} / 결손금 {view.history.losses} / 결손금 사용 {view.history.lossUses}. 정정은 이전 기록을 덮어쓰지 않아요.</p><ul>{view.revisions.items.map(r=><li key={r.id}><strong>{r.kind} · {r.at.slice(0,10)} {r.archived?" · 보관":r.replaces?" · 정정":""}</strong><br/>{r.summary}<br/>{r.evidence}</li>)}</ul>{view.revisions.count>view.revisions.items.length&&<p>최근 40개를 표시합니다. 이전 전체 기록은 업무대장 데이터에 보존됩니다.</p>}</details>}
   </main>;
 }
 export default TaxPlanning;

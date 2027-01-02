@@ -1,9 +1,9 @@
 import type { Book, Doc, Entry } from "../model";
 import { filingDay, periodRange, selectPeriod, updateProfile } from "../model";
-import { type PersonalBook, calculatePersonal, selectPersonalYear } from "../personal";
+import { type PersonalBook, selectPersonalYear } from "../personal";
 import { businessForms, personalForms, type FormView } from "../forms";
 import { assetCost } from "../assets";
-import { calculateIncome, calculateVat, vatCredits, vatStatus } from "../tax";
+import { sharedInput, vatCredits, vatStatus } from "../tax";
 import { inPeriod } from "../ledger";
 import { parseDate } from "../parse";
 
@@ -47,6 +47,7 @@ export const emptyTaxPlanning = (): TaxPlanningState => ({ version: 1, assets: [
 
 export const planningRules = {
   asset: { label: "소득세법 시행령 §62·67·71 및 상각률표", url: "https://www.law.go.kr/LSW/lsInfoP.do?ancYnChk=0&chrClsCd=010202&efYd=20260201&joNo=004002&lsiSeq=282973&urlMode=lsInfoP", effective: "2026년 적용 조문 및 2027년 검토", dateRule: "실제 사업 사용시점 및 연도", checked: "2027-01-02" },
+  asset2027: { label: "소득세법 시행령 §62 감가상각 (2027 시행)", url: "https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1033160535", effective: "2027 시행 조문", dateRule: "사업사용월과 과세기간", checked: "2027-01-02" },
   assetRate: { label: "법인세법 시행규칙 별표4 상각률표", url: "https://www.law.go.kr/LSW/flDownload.do?bylClsCd=110201&flSeq=157563017&gubun=#page=1", effective: "5년 정률 451/1000, 사용자가 근거를 확인한 경우", dateRule: "사업 사용월", checked: "2027-01-02" },
   vat: { label: "부가가치세법 §37~40", url: "https://www.law.go.kr/LSW/lsInfoP.do?efYd=20270101&lsiSeq=292755", effective: "2027-01-01 시행 본문", dateRule: "공급·신고기간", checked: "2027-01-02" },
   vat2026: { label: "부가가치세법 §37~40 (2026 시행)", url: "https://www.law.go.kr/LSW/lsPdfPrint.do?ancYnChk=0&efGubun=Y&efYd=20260102&joAllCheck=Y&joEfOutPutYn=on&lsiSeq=276117&mokChaChk=N", effective: "2026-01-02 시행 법령", dateRule: "공급·신고기간 및 경과", checked: "2027-01-02" },
@@ -108,14 +109,15 @@ export function assetViews(book: Book, state: TaxPlanningState, refs: PlanningSn
     if (remaining !== null && remaining < 0) reasons.push("기록한 누계상각액이 취득가액을 넘습니다.");
     // Narrow existing supported estimate: only acquisition/use commencement year, with all source facts.
     // Prior actual dep is shown separately; no historical rate/asset rules are inferred from it.
-    const canEstimate = linked && entry!.date===asset.acquiredOn && basisKnown && expectedBasis === asset.costBasis && (currentVat === null || asset.actualVatCredit === currentVat) &&
+    if (year<2026||year>2027) reasons.push("이 연도의 실제 상각률·적용례는 검증 범위 밖이라 상각 추정을 보류합니다.");
+    const canEstimate = year>=2026&&year<=2027&&linked && entry!.date===asset.acquiredOn && basisKnown && expectedBasis === asset.costBasis && (currentVat === null || asset.actualVatCredit === currentVat) &&
       asset.group === "equipment" && asset.method === "declining5" && proofPresent(book.docs,refs,asset.methodProof) &&
       startYear === year && !!asset.inServiceOn && asset.inServiceOn >= asset.acquiredOn && asset.costBasis! > 1_000_000 &&
       (asset.dispositionKind === "none" || !!asset.dispositionOn) && beforeEnd && (!end || asset.inServiceOn <= end);
     const candidate = canEstimate ? assetCost(asset.costBasis!,asset.inServiceOn!,year,true,end).used : null;
     if (startYear !== year && startYear !== null && !missingPrior) reasons.push("전기 실제 상각잔액을 표시했어요. 현재 연도 상각한도는 기존 지원범위 밖이라 확정하지 않습니다.");
     return { ...asset, linked, currentVat, expectedBasis, prior, thisYear: thisYear ?? null, remaining, candidate,
-      history: state.assets.filter(r => r.key===asset.key).length, reasons, ruleRefs: ["asset","assetRate","vat"] as const };
+      history: state.assets.filter(r => r.key===asset.key).length, reasons, ruleRefs: ["asset","asset2027","assetRate","vat","vat2026"] as const };
   });
 }
 
@@ -222,18 +224,18 @@ const formLines=(f:FormView)=>{ const used=new Map<string,number>(); return f.li
 function entryRefs(rows:Entry[],allocation?:(e:Entry)=>number) {
   return rows.map(e=>({id:e.id,docIds:e.docIds,date:e.date,supply:e.supply,vat:e.vat,allocatedVat:allocation?.(e)}));
 }
-function vatEvidence(book:Book){
-  const out=calculateVat(book),entries=book.entries.filter(e=>inPeriod(e,book.period)&&e.direction==="purchase"&&e.use!=="personal");
+function vatEvidence(book:Book,form:FormView){
+  const entries=book.entries.filter(e=>inPeriod(e,book.period)&&e.direction==="purchase"&&e.use!=="personal");
   const invoice=entries.filter(e=>e.evidence==="tax_invoice"),card=entries.filter(e=>(e.evidence==="card"||e.evidence==="cash_receipt")&&vatStatus(e,book).ok);
   const rows:Record<string,Entry[]>={"10":invoice.filter(e=>e.account!=="asset"),"12":invoice.filter(e=>e.account==="asset"),"45":card.filter(e=>e.account==="asset"),
-    "44":[...card.filter(e=>e.account!=="asset"),...(out.deemed?.slips??[])],"53":invoice.filter(e=>!vatStatus(e,book).ok&&e.vat!==0)};
-  const direct=Object.entries(rows).flatMap(([line,items])=>{const value=out.lines[line];
-    // Verify against the authoritative current engine before claiming exact contribution.
-    if(!value||items.reduce((n,e)=>n+e.supply,0)!==value.supply||items.reduce((n,e)=>n+e.vat,0)!==value.vat)return[];
-    return [{line,kind:"exact-amount-and-vat",count:items.length,rows:entryRefs(items).slice(0,100),amount:value.supply,vat:value.vat,description:"현재 계산식의 직접 매입 구성입니다."}];
+    "53":invoice.filter(e=>!vatStatus(e,book).ok&&e.vat!==0)};
+  const direct=Object.entries(rows).flatMap(([line,items])=>{const value=form.lines.find(l=>l.no===line);
+    // Verify against the actual exported form; only known direct input rows, never infer deemed inputs.
+    if(!value||items.reduce((n,e)=>n+e.supply,0)!==value.amount||items.reduce((n,e)=>n+e.vat,0)!==value.tax)return[];
+    return [{line,kind:"exact-amount-and-vat",count:items.length,rows:entryRefs(items).slice(0,100),amount:value.amount,vat:value.tax,description:"현재 계산식의 직접 매입 구성입니다."}];
   });
-  const shared=out.shared;
-  if(shared){const items=entries.filter(shared.has);if(items.reduce((n,e)=>n+shared.cutOf(e),0)===shared.cut.vat)direct.push({line:"54",kind:"exact-allocated-vat-only",count:items.length,rows:entryRefs(items,shared.cutOf).slice(0,100),amount:shared.cut.supply,vat:shared.cut.vat,description:"면세 몫 공통매입세액을 거래별로 배분한 결과입니다. 공급가액은 서식 합계이며 행별 원가 확정 아님."});}
+  const shared=sharedInput(book,book.period),form54=form.lines.find(l=>l.no==="54");
+  if(shared&&form54&&form54.tax===shared.cut.vat&&form54.amount===shared.cut.supply){const items=entries.filter(shared.has);if(items.reduce((n,e)=>n+shared.cutOf(e),0)===shared.cut.vat)direct.push({line:"54",kind:"exact-allocated-vat-only",count:items.length,rows:entryRefs(items,shared.cutOf).slice(0,100),amount:shared.cut.supply,vat:shared.cut.vat,description:"면세 몫 공통매입세액을 거래별로 배분한 결과입니다. 공급가액은 서식 합계이며 행별 원가 확정 아님."});}
   return direct;
 }
 export function planningTrace(book: Book|PersonalBook, today?:string) {
@@ -242,10 +244,12 @@ export function planningTrace(book: Book|PersonalBook, today?:string) {
   const range=business?periodRange(book.period):null;
   const sources=business?book.entries.filter(e=>e.date.startsWith(year+"-")||e.dateMissing).map(e=>({id:e.id,date:e.date,docIds:e.docIds,review:!!e.check||!!e.dateMissing,dateMissing:!!e.dateMissing}))
     : [...book.pays,...book.items].filter(e=>e.date.startsWith(year+"-")||e.dateMissing).map(e=>({id:e.id,date:e.date,docIds:e.docIds,review:!!e.check||!!e.dateMissing,dateMissing:!!e.dateMissing}));
-  const income=business?calculateIncome(book):calculatePersonal(book);
-  const components=[{label:"소득금액",amount:income.income},{label:"소득공제 합계",amount:income.deductions.total},{label:"과세표준",amount:income.base},{label:"산출세액",amount:income.tax},{label:"세액공제 합계",amount:income.credits.total},{label:"결정세액",amount:income.finalTax},{label:"가산세",amount:income.penalty},
-    {label:"이미 낸 세액",amount:"prepaid" in income?income.prepaid:income.withheld}];
-  const direct=business&&forms.some(f=>f.id==="vat"&&f.lines.length)?vatEvidence(book):[];
+  // Reuse actual form data for components rather than calculating the whole return again.
+  const incomeForm=forms.find(f=>f.id==="income"||f.id==="income-simple"||f.id==="deduction");
+  const numbers=business?new Set(["19","20","21","23","25","29","31","32","37"]):new Set(["13","14","31","33","36","48","60","63"]);
+  const components=incomeForm?.lines.filter(l=>l.amount!==undefined&&(numbers.has(l.no)||l.strong)).map(l=>({label:l.label,amount:l.amount!}))??[];
+  const vatForm=forms.find(f=>f.id==="vat"&&f.lines.length);
+  const direct=business&&vatForm?vatEvidence(book,vatForm):[];
   return {mode:business?"business" as const:"personal" as const,year,half:business?book.period.half:null,components,
     forms:forms.map(f=>{
       const half=business&&book.profile.taxpayer==="general"&&["vat","card-slips","sales-invoices","purchase-invoices"].includes(f.id);

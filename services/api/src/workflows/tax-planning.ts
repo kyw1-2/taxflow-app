@@ -91,6 +91,19 @@ const checked=<T>(schema:z.ZodType<T>,value:unknown,message:string):T=>{
   return parsed.data;
 };
 const readState=(state:unknown):TaxPlanningState=>state===undefined?emptyTaxPlanning():checked(taxPlanningSchema,state,"세무 업무대장 기록을 읽을 수 없어요. 백업을 확인해 주세요.");
+function recentHistory(state:TaxPlanningState,docs:Doc[]) {
+  const ref=(p?:PlanningSource)=>p?matchingDoc(docs,p)?.name??"원본 재확인 필요":"근거 미연결";
+  const evidence=(p?:Proof)=>[p?.source?ref(p.source):"",p?.snapshotId?"연결 판본: "+p.snapshotId:""].filter(Boolean).join(" · ")||"근거 미연결";
+  const rows=[
+    ...state.assets.map(r=>({...r,kind:"자산",summary:r.acquiredOn+" · "+r.entryId+" · 가액 "+(r.costBasis??"미확인")+" · 공제세액 "+(r.actualVatCredit??"미확인"),evidence:[ref(r.source),evidence(r.basisProof),evidence(r.methodProof)].join(" / ")})),
+    ...state.depreciation.map(r=>({...r,kind:"상각",summary:r.year+" · 실제 기록 "+r.amount,evidence:evidence(r.proof)})),
+    ...state.payments.map(r=>({...r,kind:"지급",summary:r.label+" · 귀속 "+r.attribution+" · 지급 "+(r.paidOn??"미확인")+" · "+r.gross,evidence:ref(r.source)})),
+    ...state.taskMarks.map(r=>({...r,kind:"기한 대조",summary:r.taskKey.split("/").slice(0,3).join(" · ")+" · "+r.state,evidence:evidence(r.proof)})),
+    ...state.losses.map(r=>({...r,kind:"결손금",summary:r.originYear+" · "+r.incomeClass+" · 발생 "+r.amount,evidence:evidence(r.proof)})),
+    ...state.lossUses.map(r=>({...r,kind:"결손금 사용",summary:r.claimYear+" · "+r.incomeClass+" · 사용 "+r.amount,evidence:evidence(r.proof)})),
+  ];
+  return {count:rows.length,items:rows.sort((a,b)=>b.at.localeCompare(a.at)).slice(0,40).map(r=>({id:r.id,key:r.key,at:r.at,kind:r.kind,summary:r.summary,evidence:r.evidence,archived:!!r.archived,replaces:r.replaces??null}))};
+}
 export function taxPlanningView(ws:Workspace,raw:unknown,refs:PlanningSnapshot[]=[],today?:string) {
   const book=currentBook(ws),state=readState(raw);
   const documents=book.docs.map(d=>({id:d.id,label:d.name,sha256:d.sha256,status:d.status}));
@@ -100,14 +113,14 @@ export function taxPlanningView(ws:Workspace,raw:unknown,refs:PlanningSnapshot[]
       assetCandidates:b.entries.filter(e=>e.account==="asset"&&e.direction==="purchase"&&e.use==="business"&&!e.check&&!e.dateMissing&&e.total>0).map(e=>({id:e.id,date:e.date,label:e.merchant,total:e.total,vat:e.vat,docIds:e.docIds,linked:linked.has(e.id)})),
       payrollCandidates:b.entries.filter(e=>e.account==="payroll"&&e.direction==="purchase"&&e.use==="business"&&!e.check&&!e.dateMissing&&e.total>0).map(e=>({id:e.id,date:e.date,label:e.merchant,total:e.total,docIds:e.docIds})),
       assets:assetViews(b,state,refs),calendar:payCalendar(b,state),losses:lossViews(b,state,refs),received:[],
-      trace:planningTrace(b,today),rules:planningRules,
+      trace:planningTrace(b,today),rules:planningRules,revisions:recentHistory(state,b.docs),
       history:{assets:state.assets.length,depreciation:state.depreciation.length,payments:state.payments.length,tasks:state.taskMarks.length,losses:state.losses.length,lossUses:state.lossUses.length}};
   }
   return {mode:"personal" as const,period:viewedPeriod(ws),year:ws.personal.year,documents,snapshots:refs,assetCandidates:[],payrollCandidates:[],
     assets:[],calendar:{payments:[],tasks:[],pending:[],historicalMarks:0},losses:[],
     received:ws.personal.pays.map(p=>({id:p.id,kind:p.kind,date:p.date,paidOn:p.paidOn??null,amount:p.gross,tax:p.tax,industry:p.industry??null,
       review:p.check??p.withholdingNote??(!p.paidOn?"실제 지급일 원본 확인 필요":null),docIds:p.docIds})),
-    trace:planningTrace(ws.personal,today),rules:planningRules,
+    trace:planningTrace(ws.personal,today),rules:planningRules,revisions:{count:0,items:[]},
     history:{assets:0,depreciation:0,payments:0,tasks:0,losses:0,lossUses:0}};
 }
 export function compareTaxPlanning(ws:Workspace,rawScenario:unknown,rawState?:unknown,refs:PlanningSnapshot[]=[],today?:string) {

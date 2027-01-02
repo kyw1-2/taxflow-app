@@ -45,6 +45,7 @@ describe("TF-F07 source-backed asset lifecycle",()=>{
     s=save(ws,s,"depreciation.save",{assetKey:key,year:2026,amount:2_900_000,proof:{snapshotId:"income-2026"},note:"정정"},first);
     expect(s.depreciation.map(d=>d.amount)).toEqual([3_000_000,2_900_000]);
     expect(view(ws,s).assets[0]).toMatchObject({remaining:7_100_000});
+    expect(view(ws,s).revisions.items.filter(r=>r.kind==="상각").map(r=>r.summary)).toEqual(expect.arrayContaining([expect.stringContaining("3000000"),expect.stringContaining("2900000")]));
     expect(()=>save(ws,s,"depreciation.save",{assetKey:key,year:2026,amount:3,proof:{snapshotId:"income-2026"},note:"중복"})).toThrow(/이미/);
     ws.business.period={year:2027,half:1};
     expect(view(ws,s).assets[0]).toMatchObject({candidate:null,remaining:7_100_000});
