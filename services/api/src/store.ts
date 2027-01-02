@@ -1,10 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { constants, lstat, mkdir, open, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { type Book, type PersonalBook, createBook, createPersonalBook, refreshLearned } from "@taxflow/tax-core";
 import { REPO_ROOT } from "./root";
 import { OriginalBudget } from "./original-budget";
+import {refreshPersonalReview} from "./review-state";
 
 export { REPO_ROOT };
 export const DATA_DIR = path.resolve(process.env.TAXFLOW_DATA_DIR ?? path.join(REPO_ROOT, ".data"));
@@ -163,6 +164,11 @@ async function readWorkspace(visitor: string | null, touch = true): Promise<Work
     if(parsed.mode==null)parsed.mode=null;
     if(parsed.before===null)delete parsed.before;
     refreshLearned(parsed.business);
+    // Previous release ledgers may have receipt/card source proofs but no
+    // derived cross-source status. Re-evaluate before any read/calculation,
+    // without writing the original workspace or clearing its undo snapshot.
+    if(parsed.personal.items.some(item=>item.receiptProofs!==undefined||item.receiptCardCovered||
+        item.receiptCardReviewKey!==undefined||item.receiptCardApprovedKey!==undefined))refreshPersonalReview(parsed.personal);
     return parsed;
   } catch {
     throw new WorkspaceError("장부 파일을 읽지 못해 저장을 멈췄어요. 파일은 그대로 두었어요.");
@@ -385,6 +391,22 @@ export async function originalFileSize(visitor:string|null,id:string) {
   const info=await lstat(originalPath(visitor,id));
   if(!info.isFile())throw new Error("일반 파일이 아니에요.");
   return info.size;
+}
+/** Verify an underlying original before displaying a derived copy, without
+ * allocating a second full-size document buffer. */
+export async function originalFingerprint(visitor:string|null,id:string) {
+  const name=originalPath(visitor,id);
+  if(!(await lstat(name)).isFile())throw new Error("일반 파일이 아니에요.");
+  const file=await open(name,constants.O_RDONLY|(constants.O_NOFOLLOW??0));
+  try {
+    if(!(await file.stat()).isFile())throw new Error("일반 파일이 아니에요.");
+    const hash=createHash("sha256");
+    let size=0;
+    for await(const chunk of file.createReadStream({autoClose:false})){
+      size+=(chunk as Buffer).length;hash.update(chunk as Buffer);
+    }
+    return {size,sha256:hash.digest("hex")};
+  }finally{await file.close();}
 }
 export async function readRegular(name: string) {
   if (!(await lstat(name)).isFile()) throw new Error("일반 파일이 아니에요.");

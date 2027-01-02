@@ -148,3 +148,32 @@ it("합성 API의 실제 별도 결제 확인은 수정한 금액과 현재 원�
   expect(receiptItem(state).receiptCardCovered).toBeUndefined();
   expect(total(state)).toBe(21500);
 });
+
+it("이전 버전 장부를 열면 새 교차 대조가 메모리에 적용되지만 저장 파일은 읽기 전용으로 보존된다",async()=>{
+ const book=newBook();const added=addReceipt(book);addTable(book);
+ const item=receiptItem(book);
+ delete item.receiptCardCovered;delete item.receiptCardReviewKey;delete item.receiptCardApprovedKey;
+ book.docs.push({id:"receipt",name:"합성원본",ext:"jpg",size:0,sha256:"",uploadedAt:today,...added.doc});
+ const store=await import("../../../../services/api/src/store");
+ const {readFile}=await import("node:fs/promises");
+ await store.withWorkspace(null,ws=>{ws.mode="personal";ws.personal=book;});
+ const file=path.join(dir,"workspace.json");
+ const before=await readFile(file);
+ expect(total(book)).toBe(22000);
+ const response=await app.inject({url:"/api/state"});
+ expect(response.statusCode).toBe(200);
+ const current=response.json().personal as PersonalBook;
+ expect(total(current)).toBe(11000);expect(receiptItem(current).receiptCardCovered).toBe(true);
+ expect(current.docs[0]?.message).toContain(RECEIPT_CARD_COVERED);
+ expect(await readFile(file)).toEqual(before);
+});
+
+it("후보 범위를 확정하지 못한 과다 교차 증빙은 직접 확인 API로도 보류를 해제하지 않는다",async()=>{
+ const book=newBook();addReceipt(book);addTable(book,"table",Array.from({length:150},()=>({...row})));
+ const item=receiptItem(book);expect(item.receiptCardReviewKey).toBeUndefined();
+ const store=await import("../../../../services/api/src/store");
+ await store.withWorkspace(null,ws=>{ws.mode="personal";ws.personal=book;});
+ const confirm=await app.inject({method:"PATCH",url:"/api/items/"+item.id,payload:{confirm:true,date,amount:11000}});
+ expect(confirm.statusCode).toBe(409);
+ expect(receiptItem((await app.inject({url:"/api/state"})).json().personal).check).toBe(RECEIPT_CARD_CHECK);
+});

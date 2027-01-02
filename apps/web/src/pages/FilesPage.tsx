@@ -39,9 +39,10 @@ function Original({ docs }: { docs: Doc[] }) {
   return <>{docs.filter(item => item.size > 0).map(doc => {
     const url = `/api/documents/${doc.id}/file`;
     return <div key={doc.id}>
-      <a className="text-link" href={url} target="_blank" rel="noreferrer">원본 · {doc.name}</a>
+      <a className="text-link" href={url+"?original=1"} target="_blank" rel="noreferrer">원본 · {doc.name}</a>
+      {doc.previewId&&<> · <a className="text-link" href={url} target="_blank" rel="noreferrer">미리보기</a></>}
       {PREVIEW.has(doc.ext) && <figure className="original">
-        {doc.ext === "pdf" ? <iframe src={url} title={doc.name} /> : <ZoomImage url={url} name={doc.name} />}
+        {doc.ext === "pdf" ? <iframe src={url} title={doc.previewId?doc.name+" 미리보기":doc.name} /> : <ZoomImage url={url} name={doc.previewId?doc.name+" 미리보기":doc.name} />}
       </figure>}
     </div>;
   })}</>;

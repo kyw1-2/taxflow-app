@@ -93,7 +93,16 @@ it("새 파생 미리보기의 내용이 변하면 원본을 열고 정상 백�
    previewId,previewSize:preview.length,previewSha256:createHash("sha256").update(preview).digest("hex"),
   });
  });
- expect((await app.inject({url:"/api/documents/"+doc.id+"/file",headers:{cookie}})).rawPayload).toEqual(preview);
+ const shown=await app.inject({url:"/api/documents/"+doc.id+"/file",headers:{cookie}});
+ expect(shown.rawPayload).toEqual(preview);expect(shown.headers["x-taxflow-document-view"]).toBe("preview");
+ const raw=await app.inject({url:"/api/documents/"+doc.id+"/file?original=1",headers:{cookie}});
+ expect(raw.body).toBe(csv);expect(raw.headers["x-taxflow-document-view"]).toBe("original");
+ // A valid derivative must not disguise a changed original.
+ const actual=path.join(store.uploadsDir(id),doc.id), good=await readFile(actual);
+ const changed=Buffer.from(good);changed[0]^=1;await writeFile(actual,changed);
+ expect((await app.inject({url:"/api/documents/"+doc.id+"/file",headers:{cookie}})).statusCode).toBe(409);
+ expect((await app.inject({url:"/api/documents/"+doc.id+"/file?original=1",headers:{cookie}})).statusCode).toBe(409);
+ await writeFile(actual,good);
  const damaged=Buffer.from(preview);damaged[0]^=1;await writeFile(path.join(store.uploadsDir(id),previewId),damaged);
  expect((await app.inject({url:"/api/documents/"+doc.id+"/file",headers:{cookie}})).body).toBe(csv);
  const packed=await app.inject({url:"/api/backup.zip",headers:{cookie}});

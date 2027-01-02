@@ -39,7 +39,7 @@ import { isIncluded,
   patchEntry,
   removeDoc,
   reconcileLedger,
-  removePersonalDoc, reconcileReceiptCards,
+  removePersonalDoc, reconcileReceiptCards, RECEIPT_CARD_CHECK,
   suggestedTenants,
 } from "@taxflow/tax-core";
 import { version } from "../package.json";
@@ -68,7 +68,7 @@ import {
   withWorkspace,
 } from "./store";
 import { ArchiveError, FILE_BYTES } from "./archive";
-import { backup, backupLimit, bundle, hasBookData, inheritLedger, readBackup, tenantSchema, readVerifiedOriginal, optionalPreview, preflightOriginals, OriginalIntegrityError } from "./transfer";
+import { backup, backupLimit, bundle, hasBookData, inheritLedger, readBackup, tenantSchema, readVerifiedOriginal, optionalPreview, verifyOriginalForPreview, preflightOriginals, OriginalIntegrityError } from "./transfer";
 import { type UploadResult, ingestUpload, markRemoved, refreshTables } from "./upload";
 
 const WEB_DIST = process.env.TAXFLOW_WEB_DIST
@@ -533,8 +533,10 @@ export async function buildServer(): Promise<FastifyInstance> {
     });
     const found = doc!;
     try {
-      const preview=await optionalPreview(visitor,found);
+      const raw=(request.query as {original?:string}|undefined)?.original==="1";
+      const preview=raw ? null : await optionalPreview(visitor,found);
       let buffer=preview;
+      if(preview)await verifyOriginalForPreview(visitor,found);
       if(!buffer){
         try {buffer=await readVerifiedOriginal(visitor,found);}
         catch(error){
@@ -545,6 +547,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       const inline: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", bmp: "image/bmp", heic: "image/heic", pdf: "application/pdf" };
       const type = inline[found.ext];
       return reply
+        .header("X-TaxFlow-Document-View",preview?"preview":"original")
         .header("Content-Type", type ?? "application/octet-stream")
         .header("Content-Disposition", `${type ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(found.name)}`)
         .header("X-Frame-Options", "SAMEORIGIN")
@@ -716,6 +719,8 @@ export async function buildServer(): Promise<FastifyInstance> {
       const item = personal.items.find((other) => other.id === idOf(request));
       if (!item) throw new UserError("이미 지워진 항목이에요.", 404);
       const { confirm, ...values } = parse(itemSchema, request.body);
+      if(confirm&&item.check===RECEIPT_CARD_CHECK&&!item.receiptCardReviewKey)
+        throw new UserError("겹치는 원본이 너무 많아 확정할 수 없어요. 해당 거래와 원본을 좁혀 다시 확인해 주세요.",409);
       if (values.amount !== undefined && values.amount < 0 && (item.cardBaseAmount === undefined || item.cardBaseAmount >= 0))
         throw new UserError("환불인 카드표 항목만 음수 금액을 입력할 수 있어요.");
       if (confirm && item.check && (!values.date || (item.cardBaseAmount === undefined ? !values.amount : values.amount === undefined)))

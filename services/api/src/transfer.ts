@@ -10,7 +10,7 @@ import {
 import { z } from "zod";
 import { ArchiveError, type Member, members } from "./archive";
 import { recoveryPositions } from "./row-recovery";
-import { type Mode, type Workspace, DATA_DIR, REPO_ROOT, syncDirectory, readRegular, readOriginal, originalFileSize, saveOriginal, todayKst } from "./store";
+import { type Mode, type Workspace, DATA_DIR, REPO_ROOT, syncDirectory, readRegular, readOriginal, originalFileSize, originalFingerprint, saveOriginal, todayKst } from "./store";
 import { type CardItem, MAX_DOCS, MAX_SHARED_DOCS, refreshTables } from "./upload";
 
 /** 받은 원본 크기 합계의 한도. 백업 하나를 메모리에 올려 읽을 수 있는 크기로 둔다. */
@@ -39,6 +39,17 @@ export async function preflightOriginals(visitor:string|null,book:Book|PersonalB
     try {size=await originalFileSize(visitor,doc.id);}catch{throw originalProblem(doc);}
     if(size!==doc.size||requireDigest&&!goodDigest(doc))throw originalProblem(doc);
   }));
+}
+/** A displayable derivative must not conceal a broken required original. */
+export async function verifyOriginalForPreview(visitor:string|null,doc:Doc) {
+  try {
+    if(!goodDigest(doc)){
+      if(await originalFileSize(visitor,doc.id)!==doc.size)throw originalProblem(doc);
+      return;
+    }
+    const fingerprint=await originalFingerprint(visitor,doc.id);
+    if(fingerprint.size!==doc.size||fingerprint.sha256!==doc.sha256.toLowerCase())throw originalProblem(doc);
+  }catch{throw originalProblem(doc);}
 }
 /** A preview is derived from an original, not a replacement for it. */
 function validPreview(doc:Pick<Doc,"previewSize"|"previewSha256">,data:Buffer) {
@@ -252,6 +263,9 @@ const personalSchema = z.looseObject({
   pays: z.array(z.looseObject({ ...line, kind:z.enum(["yearly","freelance","payslip","other"]), payer:z.string(), payerNo:z.string().optional(), paidOn:z.iso.date().optional(), withholdingNote:z.string().max(250).optional(), gross: amount, cost: amount.optional(), tax: amount, settledTax:amount.optional(), pension:amount, health:amount, employment:amount })).max(20_000),
   items: z.array(z.looseObject({ ...line, ...cardSourceFields, name: z.string(), category: z.enum(DEDUCT_CATEGORIES), amount,
     receiptProofs:z.array(receiptProof).min(1).max(200).optional(),
+    receiptCardCovered:z.literal(true).optional(),
+    receiptCardReviewKey:z.string().regex(/^sha256:[0-9a-f]{64}$/).optional(),
+    receiptCardApprovedKey:z.string().regex(/^sha256:[0-9a-f]{64}$/).optional(),
   })).max(200_000),
 });
 const fileSchema = z.looseObject({
@@ -293,6 +307,8 @@ export async function readBackup(data: Buffer, limit: number) {
     throw new ArchiveError("카드 원본의 거래·합계가 맞지 않아요. 기존 장부는 그대로 두었어요.");
   }
 
+  if(renamed.personal?.items.some(item=>!item.receiptProofs?.length&&
+    (item.receiptCardCovered!==undefined||item.receiptCardReviewKey!==undefined||item.receiptCardApprovedKey!==undefined)))throw new ArchiveError(notBackup);
   const expected = new Map<string,Doc>();
   for (const b of [renamed.business,renamed.personal]) {
     if (!b) continue;
