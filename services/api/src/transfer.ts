@@ -9,6 +9,7 @@ import {
 } from "@taxflow/tax-core";
 import { z } from "zod";
 import { ArchiveError, type Member, members } from "./archive";
+import { recoveryPositions } from "./row-recovery";
 import { type Mode, type Workspace, DATA_DIR, REPO_ROOT, syncDirectory, readRegular, readOriginal, saveOriginal, todayKst } from "./store";
 import { type CardItem, MAX_DOCS, MAX_SHARED_DOCS, refreshTables } from "./upload";
 
@@ -161,6 +162,7 @@ const docs = z.array(z.looseObject({
   id: key, previewId: key.optional(), name: z.string().max(400).regex(/^[^\\/\x00-\x1f]+$/), ext: z.string().max(20), size: z.number().int().nonnegative(), sha256: z.string(), type: z.string(),
   status: z.enum(["done", "check", "failed"]), message: z.string(), entryCount: z.number(), duplicateCount: z.number(),
   fields: z.array(z.object({ label: z.string(), value: z.string() })),
+  rowIds:z.array(key).optional(),removed:z.array(z.number().int().nonnegative()).optional(),
   family: z.object({ year: z.number().int(), born: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).max(50) }).optional(),
 })).max(MAX_DOCS);
 const year = z.number().int().min(2000).max(2100);
@@ -270,7 +272,8 @@ export async function readBackup(data: Buffer, limit: number) {
       return id;
     };
     const rowIds = new Set<string>();
-    for (const row of "entries" in b ? b.entries : [...b.pays,...b.items]) {
+    const rows = "entries" in b ? b.entries : [...b.pays,...b.items];
+    for (const row of rows) {
       if (rowIds.has(row.id)) throw brokenLink();
       rowIds.add(row.id);
       const linked = new Set(row.docIds);
@@ -285,6 +288,12 @@ export async function readBackup(data: Buffer, limit: number) {
         if (!linked.has(s.docId)) throw brokenLink();
         s.docId = reference(s.docId);
       }
+    }
+    const rowsById=new Map(rows.map(row=>[row.id,row]));
+    for (const doc of b.docs as (Doc & {rowIds?:string[];removed?:number[]})[]) {
+      const removed=recoveryPositions(doc,rowsById);
+      if (!removed) throw brokenLink();
+      if (removed.length) doc.removed=removed;
     }
   }
   const today = todayKst();

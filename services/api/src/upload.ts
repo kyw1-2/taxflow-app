@@ -22,6 +22,7 @@ import {
   needsCheck,
   SALES_INCLUDED,
 } from "@taxflow/tax-core";
+import { recoveryPositions } from "./row-recovery";
 import { ArchiveError, FILE_BYTES, members } from "./archive";
 import { type ReadResult, ReadError, BusyError, PasswordError, readDocument, sniff } from "./read";
 import { CapacityError, type Mode, type Workspace, type UndoAction, loadWorkspace, saveOriginal, todayKst, withWorkspace } from "./store";
@@ -57,8 +58,9 @@ export function markRemoved(docs: IndexedDoc[], rows: Linked[], id: string) {
     const doc = docs.find(d => d.id === source);
     if (!doc) continue;
     doc.rowIds ??= rows.filter(r => r.docIds.includes(source)).map(r => r.id);
-    const index = doc.rowIds.indexOf(id);
-    if (index >= 0) (doc.removed ??= []).push(index);
+    const removed=new Set(doc.removed ?? []);
+    doc.rowIds.forEach((rowId,index)=>{if (rowId===id) removed.add(index);});
+    if (removed.size) doc.removed=[...removed].sort((a,b)=>a-b);
   }
 }
 
@@ -305,7 +307,11 @@ async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode, 
     const book = workspace[mode];
     const prior = findPrior(book.docs);
     if (prior) {
-      if (!prior.removed?.length || !prior.rowIds) return null;
+      if (!prior.removed?.length) return null;
+      const active = mode === "business" ? workspace.business.entries : [...workspace.personal.items,...workspace.personal.pays];
+      const positions=recoveryPositions(prior,new Map(active.map(row=>[row.id,row])));
+      if (!positions?.length || !prior.rowIds)
+        return { id: prior.id, ...failure("원본의 삭제 위치가 맞지 않아 복원하지 않았어요. 장부와 원본을 확인해 주세요.") };
       if (!read) return { id: prior.id, ...failure(problem) };
       // 원본만 다시 읽고 삭제한 위치의 거래만 복원한다. 다른 행의 수동 수정은 유지한다.
       const isolated = {
@@ -319,7 +325,7 @@ async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode, 
       if (outcome.status === "failed" || rows.length !== prior.rowIds.length) {
         return { id: prior.id, ...failure("원본의 줄 수가 달라 복원하지 않았어요. 원본을 확인해 주세요.") };
       }
-      const removed = new Set(prior.removed);
+      const removed = new Set(positions);
       const selected = (_: Linked, i: number) => removed.has(i);
       if (mode === "business") {
         const restored = addEntries(workspace.business, isolated.business.entries.filter(selected));
