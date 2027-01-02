@@ -12,6 +12,8 @@ import { ArchiveError, type Member, members } from "./archive";
 import { recoveryPositions } from "./row-recovery";
 import {backupManifest} from "./workflows/restore-plan";
 import {validateWorkflowBook} from "./workflows/validation";
+import {columnMappingSchema} from "./workflows/import-mapping";
+import {remapEvidenceState} from "./workflows/evidence";
 import { type Mode, type Workspace, DATA_DIR, REPO_ROOT, syncDirectory, readRegular, readOriginal, originalFileSize, originalFingerprint, saveOriginal, todayKst } from "./store";
 import { type CardItem, MAX_DOCS, MAX_SHARED_DOCS, refreshTables } from "./upload";
 
@@ -208,7 +210,7 @@ const personalAnswers = z.looseObject({
 }).partial();
 const line = { id: key, docIds: z.array(key).max(200), date: z.string().max(10), reason: z.string().optional(), check: z.string().optional() };
 const docs = z.array(z.looseObject({
-  id: key, previewId: key.optional(),previewSize:z.number().int().nonnegative().optional(),previewSha256:z.string().regex(/^[a-f0-9]{64}$/i).optional(), name: z.string().max(400).regex(/^[^\\/\x00-\x1f]+$/), ext: z.string().max(20), size: z.number().int().nonnegative(), sha256: z.string(), type: z.string(),
+  id: key,importMapping:columnMappingSchema.optional(),importMappingHash:z.string().regex(/^[a-f0-9]{64}$/).optional(),importFormatFingerprint:z.string().regex(/^[a-f0-9]{64}$/).optional(),previewId: key.optional(),previewSize:z.number().int().nonnegative().optional(),previewSha256:z.string().regex(/^[a-f0-9]{64}$/i).optional(), name: z.string().max(400).regex(/^[^\\/\x00-\x1f]+$/), ext: z.string().max(20), size: z.number().int().nonnegative(), sha256: z.string(), type: z.string(),
   status: z.enum(["done", "check", "failed"]), message: z.string(), entryCount: z.number(), duplicateCount: z.number(),
   fields: z.array(z.object({ label: z.string(), value: z.string() })),
   rowIds:z.array(key).optional(),removed:z.array(z.number().int().nonnegative()).optional(),
@@ -372,6 +374,17 @@ export async function readBackup(data: Buffer, limit: number) {
           source.docId = reference(source.docId);
         }
       }
+    }
+    if(b.workflow?.evidence!==undefined){
+      const history=remapEvidenceState(b.workflow.evidence,old=>local.get(old));
+      const docs=new Map(b.docs.map(doc=>[doc.id,doc]));
+      // A historical removed or altered source remains a missing reference,
+      // never remapped to a different document or another visitor.
+      for(const decision of history.decisions)for(const source of decision.sourceRefs){
+        const doc=source.docId?docs.get(source.docId):undefined;
+        if(!doc||doc.sha256!==source.sha256)source.docId=null;
+      }
+      b.workflow.evidence=history;
     }
     const rowsById=new Map(rows.map(row=>[row.id,row]));
     for (const doc of b.docs as (Doc & {rowIds?:string[];removed?:number[]})[]) {

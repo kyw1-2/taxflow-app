@@ -177,3 +177,39 @@ it("통합 세무대장 route: 원본 연결 자산·지급 기록, 조건부 �
  const copy=await get(second.cookie,planning);
  expect(copy.assets[0].linked).toBe(true);expect(copy.calendar.payments).toHaveLength(1);
 });
+it("실제 증빙·가져오기·OCR routes: 미리보기 비저장, 확정 시 원본 보존, 매핑 복원·교차 방문자 방어",async()=>{
+ const a=await book(),b=await book(),name="custom-synthetic.csv";
+ const content=Buffer.from("원본안내\n거래처,KRW금액,처리일,승인\n합성문구,11000,2026-10-05,84529123\n합성책방,22000,2026-10-06,84529124\n");
+ const mapping={version:1,kind:"purchase",sheet:0,headerRow:1,date:2,merchant:0,total:1,approval:3,unit:"KRW"};
+ const form=(cookie:string,kind:string,token?:string,bytes=content)=>app.inject({method:"POST",url:"/api/imports/"+kind,
+  headers:{cookie,"content-type":"multipart/form-data; boundary=import"},payload:Buffer.concat([
+  Buffer.from('--import\r\nContent-Disposition: form-data; name="mapping"\r\n\r\n'+JSON.stringify(mapping)+'\r\n'),
+  ...(token?[Buffer.from('--import\r\nContent-Disposition: form-data; name="token"\r\n\r\n'+token+'\r\n')]:[]),
+  Buffer.from('--import\r\nContent-Disposition: form-data; name="file"; filename="'+name+'"\r\nContent-Type: text/csv\r\n\r\n'),
+  bytes,Buffer.from("\r\n--import--\r\n")
+ ])});
+ const before=await readFile(a.file,"utf8");
+ const preview=await form(a.cookie,"preview");
+ expect(preview.statusCode).toBe(200);expect(preview.json().canApply).toBe(true);
+ expect(await readFile(a.file,"utf8")).toBe(before);
+ expect((await form(b.cookie,"apply",preview.json().token)).statusCode).toBe(409);
+ expect((await form(a.cookie,"apply",preview.json().token,Buffer.concat([content,Buffer.from("x")]))).statusCode).toBe(409);
+ const imported=await form(a.cookie,"apply",preview.json().token);expect(imported.statusCode).toBe(200);
+ const doc=imported.json().business.docs[0];
+ expect(doc.importMapping).toEqual(mapping);
+ expect(await store.readOriginal(a.id,doc.id)).toEqual(content);
+ expect((await form(a.cookie,"apply",preview.json().token)).statusCode).toBe(200);
+ expect((await get(a.cookie,"/api/state")).business.entries).toHaveLength(2);
+ expect((await get(a.cookie,"/api/reconcile")).scope).toBe("business");
+ expect((await get(a.cookie,"/api/ocr/"+doc.id)).coverage.sheets.length).toBe(1);
+ expect((await req(b.cookie,"GET","/api/ocr/"+doc.id)).statusCode).toBe(404);
+ const archive=(await req(a.cookie,"GET","/api/backup.zip")).rawPayload;
+ const inspect=await archiveRequest(b.cookie,"/api/workflows/restore-preview",archive);expect(inspect.statusCode).toBe(200);
+ expect((await archiveRequest(b.cookie,"/api/restore",archive,inspect.json().token)).statusCode).toBe(200);
+ const copied=(await get(b.cookie,"/api/state")).business.docs[0];
+ expect(copied.id).not.toBe(doc.id);expect(copied.importMapping).toEqual(mapping);expect(copied.importMappingHash).toBe(doc.importMappingHash);
+ const broken=await JSZip.loadAsync(archive),ws=JSON.parse(await broken.file("workspace.json")!.async("string"));
+ ws.business.docs[0].importMapping.date=0;
+ broken.file("workspace.json",JSON.stringify(ws));
+ expect((await archiveRequest(b.cookie,"/api/workflows/restore-preview",await broken.generateAsync({type:"nodebuffer"}))).statusCode).toBe(400);
+});

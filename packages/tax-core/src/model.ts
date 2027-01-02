@@ -142,7 +142,16 @@ export interface DocField {
   value: string;
 }
 
+export interface ImportColumnMapping {
+  version:1;kind:"purchase"|"sale"|"bank";sheet:number;headerRow:number;date:number;merchant:number;unit:"KRW";
+  total?:number;deposit?:number;withdrawal?:number;supply?:number;vat?:number;approval?:number;originalApproval?:number;
+  card?:number;merchantNo?:number;status?:number;currency?:number;
+}
 export interface Doc {
+  /** Server-validated interpretation of retained spreadsheet columns. */
+  importMapping?: ImportColumnMapping;
+  importMappingHash?: string;
+  importFormatFingerprint?: string;
   previewId?: string;
   /** Optional derived copy has its own integrity metadata; old copies may lack it. */
   previewSize?: number;

@@ -78,6 +78,9 @@ import { registerSettlementRoutes } from "./workflows/settlement";
 import { auditData } from "./workflows/audit";
 import { restorePlanToken,validRestorePlan,restoreImpact } from "./workflows/restore-plan";
 import {taxPlanningView,applyTaxPlanningAction,compareTaxPlanning,TaxPlanningError} from "./workflows/tax-planning";
+import {registerEvidenceRoutes} from "./workflows/evidence";
+import {registerImportRoutes} from "./workflows/imports";
+import {registerOcrRoutes} from "./workflows/ocr";
 
 const WEB_DIST = process.env.TAXFLOW_WEB_DIST
   ? path.resolve(process.env.TAXFLOW_WEB_DIST)
@@ -313,6 +316,9 @@ export async function buildServer(): Promise<FastifyInstance> {
   };
   registerFilingRoutes(app,workflowContext);
   registerSettlementRoutes(app,workflowContext);
+  registerEvidenceRoutes(app,workflowContext);
+  registerImportRoutes(app,workflowContext);
+  registerOcrRoutes(app,workflowContext);
   app.get("/api/workflows/tax-planning",async(request,reply)=>{
     const ws=await workflowContext.read(request,reply),book=ws[selectedMode(ws)];
     return {...taxPlanningView(ws,book.workflow?.planning,filingData(book).snapshots,todayKst()),revision:workflowRevision(ws)};
