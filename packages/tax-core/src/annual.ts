@@ -213,6 +213,14 @@ export function annualEvidence(e: Entry, book: Book) {
   return invoice?.evidence ?? e.evidence;
 }
 
+/** 과세기간이 끝난 다음 달 11일까지 전송해야 합계표의 전자분이다 (부가가치세법 제54조②). 면세 계산서 합계표도 같은 날로 나눈다. */
+export function sentLate(entry: Entry, book: Book): boolean {
+  if (!entry.electronic || !entry.sentOn) return false;
+  const first = book.profile.taxpayer === "general" && entry.date.slice(5, 7) <= "06";
+  const year = Number(entry.date.slice(0, 4));
+  return entry.sentOn > filingDay(first ? `${year}-07-11` : `${year + 1}-01-11`);
+}
+
 export function exemptStatus(book: Book, trace?: Map<string,Entry[]>) {
   const rows = book.entries.filter(e => inYear(e, book.period.year));
   const sales = rows.filter(e => e.direction === "sale");
@@ -228,7 +236,7 @@ export function exemptStatus(book: Book, trace?: Map<string,Entry[]>) {
   const total = gross(sales);
   const eligible = buys.filter(e => ["invoice", "tax_invoice", "card", "cash_receipt", "cash_receipt_personal"].includes(annualEvidence(e, book)));
   const received = (kind: Entry["evidence"], electronic: boolean) => {
-    const group = eligible.filter(e => annualEvidence(e, book) === kind && e.electronic === electronic);
+    const group = eligible.filter(e => annualEvidence(e, book) === kind && (sentLate(e, book) ? false : e.electronic) === electronic);
     trace?.set(kind + "/" + electronic,group);
     return gross(group);
   };

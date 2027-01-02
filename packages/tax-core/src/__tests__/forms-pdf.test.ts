@@ -335,3 +335,19 @@ it("내려받는 신고서 이름은 연간·반기를 구분한다", async () =
   state.business.profile.taxpayer = "exempt";
   expect(await show("exempt-status")).toMatch(/^2026년 사업장/);
 });
+
+// 소득세법 시행규칙 별지 제19호(2023.3.20. 개정) 작성방법 4.나
+// https://www.law.go.kr/LSW/flDownload.do?flSeq=164462337
+it("사업장현황신고서 수취액은 1월 11일과 12일 전송분을 구분한다",async()=>{
+  const state=fresh();
+  state.business.profile.taxpayer="exempt";
+  for(const evidence of ["invoice","tax_invoice"] as const){
+    for(const [i,sentOn] of ["2027-01-11","2027-01-12"].entries()){
+      const supply=(i+1)*10000,vat=evidence==="invoice"?0:supply/10;
+      state.business.entries.push(entry(state.business.entries.length,{evidence,electronic:true,sentOn,supply,vat,total:supply+vat}));
+    }
+  }
+  const [page]=await read("exempt-status",state);
+  expect([page!.at(799,260,340),page!.at(799,341,420),page!.at(799,505,578),page!.at(799,580,670)])
+    .toEqual(["10000","20000","11000","22000"]);
+});

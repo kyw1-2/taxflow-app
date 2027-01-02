@@ -2,12 +2,12 @@ import { bookkeepingDuty, simpleRateOffer, standardRateOffer } from "./bookkeepi
 import { RELIEF_LABEL } from "./relief";
 import { childCutoff } from "./rates";
 import { ACCOUNTS } from "./accounts";
-import { annualEvidence, annualRange, filingRange, exemptStatus, simpleOther, simpleVat } from "./annual";
+import { annualEvidence, sentLate, annualRange, filingRange, exemptStatus, simpleOther, simpleVat } from "./annual";
 import { inPeriod, inYear } from "./ledger";
 import { needsCheck } from "./sales";
 import type { Book, Entry } from "./model";
 import { giftDecision } from "./gift";
-import { appliedOf, afterClosing, filingDay, closedBefore, periodLabel, periodRange } from "./model";
+import { appliedOf, afterClosing, closedBefore, periodLabel, periodRange } from "./model";
 import { POSTNATAL_CAP } from "./rates";
 import { type PersonalBook, RATE_NOTICE, type SettledRefund, bundleIndex, calculatePersonal, itemStatus, personalQuestions, settledRefund } from "./personal";
 import { won } from "./parse";
@@ -96,14 +96,6 @@ export function exemptInvoices(book: Book, trace?: Map<string,Entry[]>) {
 }
 
 export const inScope = (e: Entry, b: Book) => !afterClosing(e, b) && (b.profile.taxpayer === "general" ? inPeriod(e, b.period) : inYear(e, b.period.year));
-
-/** 과세기간이 끝난 다음 달 11일까지 전송해야 합계표의 전자분이다 (부가가치세법 제54조②). 면세 계산서 합계표도 같은 날로 나눈다. */
-export function sentLate(entry: Entry, book: Book): boolean {
-  if (!entry.electronic || !entry.sentOn) return false;
-  const first = book.profile.taxpayer === "general" && entry.date.slice(5, 7) <= "06";
-  const year = Number(entry.date.slice(0, 4));
-  return entry.sentOn > filingDay(first ? `${year}-07-11` : `${year + 1}-01-11`);
-}
 
 /** 거래처별 세금계산서 합계 (별지 제38·39호) */
 export function groupInvoices(book: Book, direction: Entry["direction"], kind: "invoice" | "tax_invoice" = "tax_invoice", trace?: Map<InvoiceParty,Entry[]>): InvoiceSummary {
