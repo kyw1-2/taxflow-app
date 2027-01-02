@@ -56,7 +56,10 @@ export function bankTable(rows: Cell[][], fileName: string): TableResult | null 
     });
     // 카드 명세서에도 "결제 후 잔액" 칸이 있다.
     if (row.some(cell => /가맹점|승인번호|이용카드|카드번호|할부/.test(key(cell)))) continue;
-    if (found.has("date") && (found.has("out") && found.has("in") || found.has("amount") && found.has("balance"))) {
+    if (!found.has("date")) continue;
+    const single = found.has("amount") && (found.has("balance") || row.some(c => /^입출금/.test(key(c))) ||
+      found.get("kind")?.some(i => rows.slice(index + 1, index + 21).some(r => /^(입금|출금|보냄|받음)$/.test(key(r[i])))));
+    if (found.has("out") && found.has("in") || single) {
       [columns, start] = [found, index + 1];
       break;
     }
@@ -73,7 +76,9 @@ export function bankTable(rows: Cell[][], fileName: string): TableResult | null 
   const explicitWon = (split ? ["out", "in"] as const : ["amount"] as const)
     .every(k => /\((원|원화|KRW|₩)\)$/i.test(String(at(header, k)).replace(/\s/g, "")));
   const foreign = (row: Cell[]) => !explicitWon && currency >= 0 && nonWon(key(row[currency]));
-  const signed = !split && body.some(row => !foreign(row) && (money(row, "amount") ?? 0) < 0 && parseDate(at(row, "date")));
+  const incoming = /입금|받음/;
+  const signed = !split && body.some(row => !foreign(row) && (money(row, "amount") ?? 0) < 0 &&
+    !incoming.test(texts(row, "kind").join(" ")) && parseDate(at(row, "date")));
 
   /**
    * 부호도 입출금 구분도 없는 표는 바로 앞 거래의 잔액으로 방향을 정한다. 뒤 거래의 잔액은 그 거래의 방향일 뿐이다.
@@ -95,22 +100,25 @@ export function bankTable(rows: Cell[][], fileName: string): TableResult | null 
   let issue: string | undefined;
   const result: TableRow[] = [];
   const deposits: BankFlow = { count: 0, total: 0 };
-  let skipped = 0, excluded = 0;
+  let skipped = 0, excluded = 0, conflicts = 0;
   for (const [index, row] of body.entries()) {
     const date = parseDate(at(row, "date"));
     if (date && foreign(row)) { skipped++; excluded++; continue; }
     let change: number | null;
     if (split) {
       const [out, income] = [money(row, "out"), money(row, "in")];
+      if (date && (out && income || (out ?? 0) < 0 || (income ?? 0) < 0)) { skipped++; conflicts++; continue; }
       const broken = [["out", out], ["in", income]].some(([name, value]) => value === null && !/^-?$/.test(key(at(row, name as Column))));
       change = broken || out === null && income === null ? null : (income ?? 0) - (out ?? 0);
     } else {
       const amount = money(row, "amount");
       const kind = texts(row, "kind").join(" ");
-      const out = /출금|지급|인출|보냄/.test(kind), incoming = /입금|받음/.test(kind);
-      change = amount === null ? null
-        : signed && amount > 0 && out && !incoming ? byBalance(index, amount)
-        : signed ? amount : out ? -amount : incoming ? amount : byBalance(index, amount);
+      const out = /출금|지급|인출|보냄/.test(kind), into = incoming.test(kind);
+      if (date && amount && (into && (out || amount < 0) || /입출금/.test(kind) ||
+          signed && amount > 0 && out && byBalance(index, amount) !== -amount)) {
+        skipped++; conflicts++; continue;
+      }
+      change = amount === null ? null : out ? -Math.abs(amount) : signed || into ? amount : byBalance(index, amount);
     }
     if (!date) {
       if (change && !/합계|소계|총계|이월|누계/.test(row.map(key).join(""))) skipped += 1;
@@ -134,11 +142,12 @@ export function bankTable(rows: Cell[][], fileName: string): TableResult | null 
       hint: INTEREST.test(`${name} ${hint}`) && use === "cost" ? `대출이자 ${hint}`.trim() : hint,
     });
   }
-  if (!result.length && !deposits.count && !excluded) {
+  if (!result.length && !deposits.count && !excluded && !conflicts) {
     if (!skipped) return null;
     issue ??= "통장에서 입금과 출금을 구분하지 못했어요. 날짜와 입출금 구분이 있는 내역을 올려 주세요.";
   }
-  const explained = excluded + (issue ? 1 : 0);
+  const explained = excluded + conflicts + (issue ? 1 : 0);
+  if (conflicts) issue = [issue, `입금·출금 표시와 금액이 맞지 않는 ${conflicts}건을 뺐어요. 원본을 확인해 주세요.`].filter(Boolean).join(" ");
   if (excluded) issue = [issue, unitWarning].filter(Boolean).join(" ");
   return { title: `통장 출금 ${result.length}건`, rows: result, skipped, explained, issue, unsure: false, deposits };
 }
