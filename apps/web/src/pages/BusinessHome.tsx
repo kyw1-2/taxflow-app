@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import clsx from "clsx";
-import { closedBefore, filedAmount, filedNote, isFiled, periodRange, buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, depositsToAsk, lastYearIncomeDue, type IncomeReturn, isChore, type Saving, lateBusiness, lateSales, paymentNotice, rateGain, needsCheck, vatRefundBy } from "@taxflow/tax-core";
+import { closedBefore, filedAmount, filedNote, isFiled, periodRange, buildQuestions, buildSavings, businessFilings, calculateIncome, calculateVat, depositsToAsk, lastYearIncomeDue, type IncomeReturn, isChore, type Saving, lateBusiness, lateSales, paymentNotice, rateGain, needsCheck, VAT_CLOSING_REVIEW, vatClosingConflict, vatRefundBy } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { about, comma, day, exact, won } from "../lib/format";
 import { PeriodPicker } from "../ui/period";
@@ -42,7 +42,7 @@ function Home({ onWrite }: { onWrite: () => void }) {
   const { hash } = useLocation();
   const { business: book, today } = box;
   const view = useMemo(() => ({
-    filings: businessFilings(book, today), vat: book.profile.taxpayer === "general" && !closedBefore(book, periodRange(book.period).start) ? calculateVat(book) : null,
+    filings: businessFilings(book, today), vat: book.profile.taxpayer === "general" && !closedBefore(book, periodRange(book.period).start) && !vatClosingConflict(book) ? calculateVat(book) : null,
     income: calculateIncome(book), gain: rateGain(book, calculateIncome(book)), questions: buildQuestions(book),
     savings: buildSavings(book, today).filter((saving) => saving.state !== "done" && saving.id !== "review"),
   }), [book, today]);
@@ -146,6 +146,8 @@ function Home({ onWrite }: { onWrite: () => void }) {
         {first.id === "income" && amount !== null && exact(amount) && <p>신고서에는 {exact(Math.abs(amount))}으로 적혀요.</p>}
         {first.note && first.id !== "exempt-status" && <p>{first.note}</p>}
         {unsold && <p className="hero-note">판 돈 자료가 아직 없어요. 매출이 있으면 금액이 달라져요.</p>}
+        {filings.some(f => f.review.includes(VAT_CLOSING_REVIEW)) && <p className="hero-note">{VAT_CLOSING_REVIEW}{" "}
+          <Link className="text-link" to="/files">거래 확인</Link>{" · "}<Link className="text-link" to="/settings#closeDate">폐업일 확인</Link></p>}
         {amount === null && <ReviewLinks reasons={first.review} />}
         <ReviewNotice />
         {filed ? <><p>신고했어요 {unfile(first.id)}</p>{news && <p className="hero-note">{news}</p>}</> : <p className="hero-due"><Left date={due} today={today} /><Deadline date={due} kind={first.id} /></p>}

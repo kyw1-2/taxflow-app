@@ -3,7 +3,7 @@ import { inYear } from "./ledger";
 import { needsCheck, SALES_INCLUDED } from "./sales";
 import { appliedOf, closingDue, filingDay, type Book, type Entry } from "./model";
 import { cardIssueRule, vatFilingCredit } from "./rates";
-import { calculateVat, consumerReview, consumerTrade, eInvoiceDuty, eligiblePurchase, lateInvoices, sentInTime, servesOf, supplyDay } from "./tax";
+import { calculateVat, consumerReview, consumerTrade, eInvoiceDuty, eligiblePurchase, lateInvoices, sentInTime, servesOf, supplyDay, VAT_CLOSING_REVIEW, vatClosingConflict } from "./tax";
 
 export const industries = {
   "15": "소매·재생재료 수집 판매·음식점",
@@ -91,6 +91,7 @@ export function needsConsumerAnswer(book: Book) {
 export function annualReview(book: Book) {
   const { start, end } = annualRange(book);
   const review: string[] = [];
+  if (vatClosingConflict(book)) review.push(VAT_CLOSING_REVIEW);
   const types = new Set(book.docs.filter(d => d.type === "business_registration" && d.status === "done")
     .flatMap(d => d.fields.filter(f => f.label === "과세 유형").map(f => f.value)));
   if (types.size > 1 || book.answers.taxpayerChanged) review.push("과세 유형이 바뀌었거나 등록증마다 달라요. 바뀐 해에는 앞뒤 기간을 나눠 신고해야 해서 여기서는 셈하지 않아요.");

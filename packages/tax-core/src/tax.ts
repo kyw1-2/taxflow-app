@@ -338,6 +338,17 @@ export function vatCredits(book: Book): (entry: Entry) => number | null {
   };
 }
 
+/** 신고기간 밖 거래를 임의 재귀속하거나 삭제하지 않는다. 폐업 전 공급의 정정일·공급시기가 서로 다를 수 있다. */
+export const VAT_CLOSING_REVIEW = "폐업일 이후 날짜의 거래가 있어요. 실제 공급일·폐업일과 최초 증빙·수정 사유를 확인해 주세요. 날짜가 틀렸다면 원본대로 고치고, 실제 폐업 후 정정 거래라면 별도 신고 여부를 확인해 주세요. 확인 전 부가세 확정 표는 보류했어요.";
+export function vatClosingConflict(book: Book, period: Period = book.period): boolean {
+  const { closeDate, taxpayer } = book.profile;
+  if (!closeDate || taxpayer === "exempt") return false;
+  const { start, end } = taxpayer === "general" ? periodRange(period) : { start: `${period.year}-01-01`, end: `${period.year}-12-31` };
+  if (closeDate >= end) return false;
+  return book.entries.some(e => !e.check && !e.dateMissing && e.date > closeDate && e.date >= start && e.date <= end
+    && (e.direction === "sale" || e.use !== "personal"));
+}
+
 export function calculateVat(book: Book, period: Period = book.period): VatReturn {
   if (period.year !== book.period.year || period.half !== book.period.half) {
     book = { ...book, answers: { ...book.answers }, pastVat: { ...book.pastVat }, pastAnswers: { ...book.pastAnswers } };
@@ -353,6 +364,8 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   const isAsset = (entry: Entry) => entry.account === "asset";
 
   const { review, ...gifts } = giftAdjustment(book, period);
+  const closingConflict = vatClosingConflict(book, period);
+  if (closingConflict) review.push(VAT_CLOSING_REVIEW);
   const notes: string[] = [];
   const range = periodRange(period);
   const paid = book.entries.filter(e => e.check === PAID_INVOICE && e.date >= range.start && e.date <= range.end).length;
@@ -445,7 +458,7 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
     filingDate,
     review,
     notes,
-    held: held || review.some(reason => reason.startsWith(creditHeld) || reason.startsWith(invoiceHeld)),
+    held: held || closingConflict || review.some(reason => reason.startsWith(creditHeld) || reason.startsWith(invoiceHeld)),
     gifts,
     eInvoiceUsed,
     depositInterest: interest.supply,

@@ -1,5 +1,5 @@
 import { bookkeepingDuty } from "./bookkeeping";
-import { calculateIncome, calculateVat, incomeDue, vatStatus, type IncomeReturn, type VatReturn } from "./tax";
+import { calculateIncome, calculateVat, incomeDue, vatClosingConflict, vatStatus, type IncomeReturn, type VatReturn } from "./tax";
 import { inPeriod } from "./ledger";
 import { won } from "./parse";
 import { annualRange, simpleVat } from "./annual";
@@ -65,7 +65,7 @@ export function lateIncome(book: Book, income: IncomeReturn, today: string): Lat
 /** 사업자 장부에서 고른 기간의 신고가 늦었는지. 낼 세금이 없는 사업장현황신고에는 무신고가산세가 없다. */
 export function lateBusiness(book: Book, id: string, today: string): Late | null {
   if (isFiled(book, id)) return null;
-  if (id === "vat") return lateVat(calculateVat(book), vatPeriod(book).due, today);
+  if (id === "vat") return vatClosingConflict(book) ? null : lateVat(calculateVat(book), vatPeriod(book).due, today);
   if (id === "vat-simple") return lateSimpleVat(simpleVat(book), annualRange(book).due, today);
   return id === "income" ? lateIncome(book, calculateIncome(book), today) : null;
 }

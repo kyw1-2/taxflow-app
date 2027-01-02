@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
-import { annualRange, businessFilings, businessForms, businessMaterialScope, calculateVat, createDemoBook, lateBusiness, paymentNotice, simpleVat, vatPeriod } from "../index";
+import { annualRange, businessFilings, businessForms, businessMaterialScope, calculateVat, createDemoBook, createPersonalBook, lateBusiness, paymentNotice, simpleVat, vatPeriod } from "../index";
 import { efileBlock } from "../../../../services/api/src/efile";
+import { renderForm } from "../../../../services/api/src/forms-pdf";
 
 const shop = (closeDate: string, taxpayer: "general" | "simplified" | "exempt" = "general") => {
   const book = createDemoBook("2026-12-31");
@@ -22,6 +23,45 @@ it("폐업하면 부가세는 폐업일까지 세고 다음 달 25일까지 신�
   expect(lateBusiness(book, "vat", "2026-11-26")).toMatchObject({ cut: 50 });
   expect(businessMaterialScope(book, "2026-11-01")!.end).toBe("2026-10-15");
   expect(efileBlock(book, "2026-11-01")).toContain("폐업");
+});
+
+it.each(["general", "simplified"] as const)("폐업 후 날짜의 정정·신규 거래가 섞인 %s 부가세는 확정 표시를 보류한다", async taxpayer => {
+  const book = shop("2026-10-15", taxpayer);
+  const sample = book.entries.find(e => e.direction === "sale")!;
+  // 폐업일 당일은 마지막 과세기간에 포함한다. 원본 날짜를 고치지 않는다.
+  book.entries = [{ ...sample, id: "last", date: "2026-10-15", evidence: "card", supply: 60_000_000, vat: 6_000_000, total: 66_000_000 }];
+  book.answers.selfFiling = false;
+  book.answers.consumerFacing = true;
+  book.answers.vatPrepaid = 0;
+  const id = taxpayer === "general" ? "vat" : "vat-simple";
+  const form = () => businessForms(book).find(f => f.id === id)!;
+  const filing = () => businessFilings(book).find(f => f.id === id)!;
+  expect(form().estimateOnly).not.toBe(true);
+  expect(form().result).not.toBeNull();
+  // 보류되지 않은 매입과 무관한 폐업 후 개인 지출은 VAT 검토를 일으키지 않는다.
+  const buy = { ...sample, id: "buy", direction: "purchase" as const, use: "business" as const, account: "goods" as const,
+    date: "2026-10-15", evidence: "tax_invoice" as const, supply: 100_000, vat: 10_000, total: 110_000 };
+  const personal = { ...buy, id: "personal", use: "personal" as const, date: "2026-10-16" };
+  book.entries.push(buy, personal);
+  expect(form().estimateOnly).not.toBe(true);
+  expect(businessForms(book).some(f => f.id === "purchase-invoices")).toBe(true);
+  const later = { ...sample, id: "later", date: "2026-10-16", evidence: "card" as const, supply: -1_000_000, vat: -100_000, total: -1_100_000 };
+  book.entries.push(later);
+  const before = structuredClone(book.entries);
+  expect(form()).toMatchObject({ estimateOnly: true, result: null, lines: [] });
+  expect(form().notes.join()).toContain("폐업일 이후");
+  expect(filing().amount).toBeNull();
+  expect(lateBusiness(book, id, "2026-12-05")).toBeNull();
+  expect(businessForms(book).some(f => f.id === "purchase-invoices")).toBe(false);
+  await expect(renderForm(id, { version: 2, mode: "business", business: book, personal: createPersonalBook("2026-12-31") }))
+    .rejects.toMatchObject({ statusCode: 400 });
+  expect(taxpayer === "general" ? calculateVat(book).held : simpleVat(book).payable === null).toBe(true);
+  expect(book.entries).toEqual(before);
+  // 날짜 착오로 확인하여 실제 공급일을 바로잡은 경우에만 확정 표시가 되살아난다.
+  later.date = "2026-10-14";
+  expect(form().estimateOnly).not.toBe(true);
+  expect(form().result).not.toBeNull();
+  expect(businessForms(book).some(f => f.id === "purchase-invoices")).toBe(true);
 });
 
 it("닫은 뒤의 반기에는 부가세 신고가 없고 소득세만 남는다", () => {
