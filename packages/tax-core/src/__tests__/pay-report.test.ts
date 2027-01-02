@@ -49,3 +49,47 @@ test("마쳤다고 적은 일은 그 기한만 사라진다", () => {
   expect(ids("2027-01-05")).toContain("pay-report");
   expect(ids("2027-02-05")).toContain("withholding");
 });
+
+test("2026년 폐업한 상용근로 급여는 폐업월 다음 달과 다다음 달의 말일에 명세서를 안내한다", () => {
+  const paid = book(pay("a", "2026-03-25"), pay("b", "2026-08-25"), pay("c", "2026-10-10"), pay("d", "2026-10-25"));
+  paid.profile.closeDate = "2026-10-15";
+  // 먼저 일반 상반기의 제출기한은 보존한다.
+  expect(payReport(paid, "2026-07-15")).toMatchObject({ due: "2026-07-31", paid: 2_000_000 });
+  expect(payReport(paid, "2026-10-15")).toMatchObject({ name: "간이지급명세서", from: "2026-07-01", to: "2026-10-15", due: "2026-11-30", paid: 4_000_000, closure: true });
+  expect(buildSavings(paid, "2026-11-15").find(saving => saving.id === "pay-report")?.why).toContain("실제 지급일");
+  // 마친 간이지급명세서 때문에 아직 남은 지급명세서가 가려지지 않는가?
+  finishChore(paid, "pay-report", "2026-11-15");
+  expect(payReport(paid, "2026-11-15")).toMatchObject({ name: "지급명세서", from: "2026-01-01", to: "2026-10-15", due: "2026-12-31", paid: 6_000_000, closure: true });
+  expect(buildSavings(paid, "2026-12-01").find(saving => saving.id === "pay-report")?.why).toContain("2026-01-01~2026-10-15");
+  finishChore(paid, "pay-report", "2026-12-01");
+  expect(buildSavings(paid, "2026-12-01").find(saving => saving.id === "pay-report")).toBeUndefined();
+  // 정기 신고기한에 같은 폐업기간 명세서를 재안내하면 안 된다.
+  expect(payReport(paid, "2027-01-15")).toBeNull();
+  expect(payReport(paid, "2027-03-01")).toBeNull();
+  expect(paid.entries).toHaveLength(4);
+});
+
+test("2026년 12월 폐업 지급명세서 기한은 2027년 휴일을 순연한다", () => {
+  const paid = book(pay("a", "2026-11-25"));
+  paid.profile.closeDate = "2026-12-15";
+  expect(payReport(paid, "2027-02-01")).toMatchObject({ name: "간이지급명세서", due: "2027-02-01", paid: 2_000_000, closure: true });
+  expect(payReport(paid, "2027-02-02")).toMatchObject({ name: "지급명세서", due: "2027-03-02", paid: 2_000_000, closure: true });
+});
+
+test("폐업 뒤 날짜만 확인된 급여도 삭제나 지급일 추정 없이 확인하도록 남긴다", () => {
+  const paid = book(pay("after", "2026-10-25"));
+  paid.profile.closeDate = "2026-10-15";
+  expect(payReport(paid, "2026-11-01")).toMatchObject({ closure: true, afterClosure: true, paid: 0, due: "2026-11-30" });
+  const tip = buildSavings(paid, "2026-11-01").find(saving => saving.id === "pay-report")!;
+  expect(tip.why).toContain("폐업일 이후 날짜의 급여도 별도 확인");
+  expect(tip.why).not.toContain("가산세 0원");
+  expect(paid.entries[0]?.date).toBe("2026-10-25");
+});
+
+test("폐업일 이후에도 이미 독립된 상반기 급여 명세서의 기한을 보존한다", () => {
+  const paid = book(pay("a", "2026-06-25"), pay("b", "2026-07-01"));
+  paid.profile.closeDate = "2026-07-05";
+  expect(payReport(paid, "2026-07-15")).toMatchObject({ name: "간이지급명세서", due: "2026-07-31", paid: 2_000_000 });
+  finishChore(paid, "pay-report", "2026-07-15");
+  expect(payReport(paid, "2026-07-15")).toMatchObject({ name: "간이지급명세서", due: "2026-08-31", paid: 2_000_000, closure: true });
+});

@@ -273,11 +273,14 @@ export function buildSavings(book: Book, today: string): Saving[] {
     list.push({
       id: "pay-report",
       title: `${month}월 ${day}일까지 급여 ${report.name} 내기`,
-      why: `${yearly ? "지난해" : `${Number(report.from.slice(5, 7))}~${Number(report.to.slice(5, 7))}월`}에 급여 ${short(report.paid)}을 줬어요. 내지 않으면 가산세 ${won(report.penalty)}이 붙어요.`,
+      why: report.closure
+        ? `폐업으로 제출기한이 달라졌어요. ${report.from}~${report.to}의 장부 급여는 ${short(report.paid)}이에요. 상용근로소득 여부와 실제 지급일을 확인하세요.${report.afterClosure ? " 폐업일 이후 날짜의 급여도 별도 확인이 필요해요." : ""}`
+        : `${yearly ? "지난해" : `${Number(report.from.slice(5, 7))}~${Number(report.to.slice(5, 7))}월`}에 급여 ${short(report.paid)}을 줬어요. 내지 않으면 가산세 ${won(report.penalty)}이 붙어요.`,
       amount: null,
       state: "todo",
       action: { type: "guide" },
       steps: [`홈택스에서 '${report.name}'를 찾아 근로소득으로 내세요.`,
+        ...(report.closure ? ["실제 지급일·지급 의제, 일용직 여부, 정정 거래 및 이전 제출 내역을 확인하세요. 폐업을 이유로 간이 제출기한까지 지급명세서를 제출했다면 간이지급명세서 제출의무가 면제될 수 있어요."] : []),
         "원천징수 대상 사업소득과 일용직 급여의 명세서는 준 달의 다음 달 말일까지 매달 따로 내요."],
       basis: [basis(INCOME, yearly ? "제164조" : "제164조의3"), basis(INCOME, "제81조의11")],
       deadline: report.due,
