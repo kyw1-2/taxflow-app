@@ -50,7 +50,7 @@ const missingSaleVat = "매출 세액이 비어 있어요. 과세 여부와 부�
 
 const overlapping = (check?: string) => check === SALES_OVERLAP || isIncluded({ check });
 
-function grossSale(book: Book, e: Entry) {
+function grossSale(book: Book, e: Entry, previous?: Profile["taxpayer"]) {
   // 결제 합계만 적힌 자료는 부가가치세법 제29조⑦에 따라 부가세가 포함된 금액으로 보고 직접 적은 판 돈과 똑같이 나눈다.
   if (e.direction === "sale" && e.sales && !e.sales.tax && e.sales.source !== "매출표" && e.grossConfirmed && !e.amountEdited) {
     e.vat = book.profile.taxpayer === "exempt" ? 0 : Math.round(e.total / 11);
@@ -60,7 +60,11 @@ function grossSale(book: Book, e: Entry) {
     return;
   }
   const mismatch = "자료의 과세·면세 구분과 사업자 유형을 확인해 주세요.";
-  if (e.sales?.tax && !e.edited) {
+  // 상호·날짜만 고친 줄도 유형을 바꿀 때 자동으로 나눴던 금액은 다시 나눈다.
+  // 금액 수정 표시가 없는 구버전 장부도 이전 자동값과 다르면 보존한다.
+  const automatic = previous && e.direction === "sale" && e.sales?.allExempt && !e.amountEdited && !e.evidenceEdited &&
+    e.vat === (previous === "simplified" ? Math.round(e.total / 11) : 0) && e.supply + e.vat === e.total;
+  if (e.sales?.tax && (!e.edited || automatic)) {
     const small = !!e.sales.allExempt && book.profile.taxpayer === "simplified";
     if (e.sales.allExempt) {
       e.vat = small ? Math.round(e.total / 11) : 0;
@@ -82,7 +86,7 @@ export function changeProfile(book: Book, patch: Partial<Profile>) {
   if (type === book.profile.taxpayer) return;
   for (const e of book.entries) {
     if (overlapping(e.check) || e.check === REFUND_CHECK) delete e.check;
-    grossSale(book, e);
+    grossSale(book, e, type);
   }
   reconcileLedger(book);
 }

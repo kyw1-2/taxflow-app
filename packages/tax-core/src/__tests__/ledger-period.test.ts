@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { addManual, businessFilings, businessForms, changeProfile, createBook, exemptInvoices, lastYearIncomeDue,
+import { addManual, patchEntry, businessFilings, businessForms, changeProfile, createBook, exemptInvoices, lastYearIncomeDue,
   lateBusiness, markFiled, selectPeriod, vatClosingConflict } from "../index";
 
 it("폐업 뒤로 분류한 계산서는 본표·그림의 89·90에서도 빠지고 소득 장부에는 남는다", () => {
@@ -47,4 +47,22 @@ it("이미 신고한 작년 소득세는 올해 기한 안내에 다시 나오�
   markFiled(b, "income", true, 0);
   selectPeriod(b, {year:2027,half:1});
   expect(lastYearIncomeDue(b, "2027-05-03")).toBeNull();
+});
+
+it("상호만 고친 매출도 유형 전환을 따르고 직접 고친 금액은 유지한다", () => {
+  const b=createBook("2026-12-31");
+  changeProfile(b,{taxpayer:"simplified"});
+  for (const id of ["name","amount"]) b.entries.push({id,docIds:[id],date:id==="name"?"2026-11-01":"2026-12-01",merchant:"합성",direction:"sale",
+    sales:{source:"스마트스토어",tax:"exempt",allExempt:true},evidence:"card",use:"business",account:"sales",reason:"",
+    supply:10000,vat:1000,total:11000});
+  patchEntry(b,"name",{merchant:"수정한 합성"});
+  patchEntry(b,"amount",{supply:10500,vat:500});
+  changeProfile(b,{taxpayer:"exempt"});
+  expect(b.entries[0]).toMatchObject({supply:11000,vat:0,merchant:"수정한 합성"});
+  expect(b.entries[1]).toMatchObject({supply:10500,vat:500});
+  changeProfile(b,{taxpayer:"general"});
+  expect(b.entries[0]?.check).toContain("과세·면세");
+  changeProfile(b,{taxpayer:"simplified"});
+  expect(b.entries[0]?.check).toBeUndefined();
+  expect(b.entries[0]).toMatchObject({supply:10000,vat:1000});
 });
