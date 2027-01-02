@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -849,7 +850,9 @@ export async function reviews({ page, base, state, today, seed, saveOriginal, ap
   }, today);
   const personal = [state.personal.pays[0], state.personal.items[0]];
   for (const row of personal) Object.assign(row, { check: "거래일 확인", dateMissing: true, date: `${state.personal.year}-01-01` });
-  await saveOriginal(null, "receipt", Buffer.from(image, "base64"));
+  const bytes = Buffer.from(image, "base64");
+  Object.assign(state.business.docs[0], { size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") });
+  await saveOriginal(null, "receipt", bytes);
   await seed();
   const saved = [];
   page.on("request", req => {
