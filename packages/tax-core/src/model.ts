@@ -283,7 +283,19 @@ export interface Tenant {
   to?: string;
 }
 
+/** Mode-local workflow metadata; existing version-2 backups remain readable.
+ * Each namespace is validated independently at the server and on restore. */
+export interface WorkflowState {
+  version: 1;
+  evidence?: unknown;
+  planning?: unknown;
+  filing?: unknown;
+  settlement?: unknown;
+  audit?: unknown;
+}
+
 export interface Book {
+  workflow?: WorkflowState;
   materialSkips?: Record<string, string[]>;
   version: 2;
   demo: boolean;
