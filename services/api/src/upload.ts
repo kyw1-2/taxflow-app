@@ -132,9 +132,10 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
   if (statement) read = { kind: "table", sheets: [statement], names: [""] };
   if (read.kind === "pages") {
     const found = extractDocument(read.pages);
-    return workspace.mode === "personal"
-      ? ingestPersonal(personal, found, docId, today).doc
-      : ingestExtraction(business, found, docId, today).doc;
+    if (workspace.mode !== "personal") return ingestExtraction(business, found, docId, today).doc;
+    const {doc,itemIds} = ingestPersonal(personal, found, docId, today);
+    // 이미 있던 간소화 항목에 원본만 연결하면 장부 순서와 이번 파일의 순서가 다르다.
+    return found.bundle && itemIds.length ? {...doc,rowIds:itemIds} : doc;
   }
   const tables = checked ?? transactionTables(read, name, workspace.mode === "personal" ? "" : business.profile.bizNo);
   if (tables.length === 0) {
@@ -302,6 +303,35 @@ async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode, 
       if (!positions?.length || !prior.rowIds)
         return { id: prior.id, ...failure("원본의 삭제 위치가 맞지 않아 복원하지 않았어요. 장부와 원본을 확인해 주세요.") };
       if (!read) return { id: prior.id, ...failure(problem) };
+      if (mode === "personal" && prior.type !== "table") {
+        const mismatch = {id:prior.id,...failure("원본의 항목과 삭제 위치가 맞지 않아 복원하지 않았어요.")};
+        if (read.kind !== "pages" || prior.type === "lease") return mismatch;
+        const found = extractDocument(read.pages);
+        const personal = workspace.personal, today = todayKst();
+        if (found.type !== prior.type || (found.bundle?.length ?? 1) !== prior.rowIds.length) return mismatch;
+        if (found.bundle) {
+          // 예전 장부에는 원본 대신 장부 순서가 남기도 한다. 남은 항목을 덮어쓰지 않는다.
+          const probe = createPersonalBook(today);
+          ingestPersonal(probe,found,prior.id,today);
+          const remaining = new Map(personal.items.filter(i=>i.docIds.includes(prior.id)).map(i=>[i.id,i]));
+          if (probe.items.length !== prior.rowIds.length || prior.rowIds.some((id,index)=>{
+            const saved=remaining.get(id), original=probe.items[index]!;
+            return saved && (saved.category!==original.category || saved.pay!==original.pay);
+          })) return mismatch;
+          found.bundle = positions.map(i=>found.bundle![i]!);
+        }
+        // 삭제 뒤 다른 원본이 같은 거래를 먼저 되살렸을 수 있어 최초 입력과 똑같이 대조한다.
+        const restored = ingestPersonal(personal,found,prior.id,today);
+        if (restored.doc.status === "failed") return {id:prior.id,...restored.doc};
+        const linked = found.bundle ? restored.itemIds :
+          (found.pay ? personal.pays : personal.items).filter(row=>row.docIds.includes(prior.id)).map(row=>row.id);
+        const ids = prior.rowIds;
+        if (linked.length !== positions.length) throw new ReadError(mismatch.message);
+        positions.forEach((position,i)=>{ids[position]=linked[i]!;});
+        delete prior.removed;
+        refreshTables(workspace);
+        return {...prior,message:`삭제한 ${positions.length}건을 다시 넣었어요.`};
+      }
       // 원본만 다시 읽고 삭제한 위치의 거래만 복원한다. 다른 행의 수동 수정은 유지한다.
       const isolated = {
         ...workspace,

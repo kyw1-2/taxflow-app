@@ -5,6 +5,7 @@ import {tmpdir} from "node:os";
 import type {FastifyInstance} from "fastify";
 import JSZip from "jszip";
 import {recoveryPositions} from "../../../../services/api/src/row-recovery";
+import type {PersonalBook} from "../index";
 
 it("이전 중복 거래의 여러 위치는 삭제 표시를 복원하되 살아 있는 다른 원본의 행은 가져오지 않는다",()=>{
  const rows = new Map([["kept",{id:"kept",docIds:["file","other"]}],["foreign",{id:"foreign",docIds:["other"]}]]);
@@ -28,6 +29,44 @@ beforeAll(async()=>{
 afterAll(async()=>{await app?.close();await rm(dir,{recursive:true,force:true});vi.unstubAllEnvs();});
 const csv="카드이용내역\n이용일,가맹점,이용금액,승인번호\n2026-10-01,합성 A,11000,123001\n2026-10-02,합성 B,22000,123002\n";
 const up=(c:string,route:string,name:string,data:Buffer|string)=> app.inject({method:"POST",url:"/api/"+route,headers:{cookie:c,"content-type":"multipart/form-data; boundary=r"},payload:Buffer.concat([Buffer.from('--r\r\nContent-Disposition: form-data; name="file"; filename="'+name+'"\r\n\r\n'),Buffer.from(data),Buffer.from('\r\n--r--\r\n')])});
+it("합쳐진 영수증 줄을 삭제한 뒤 두 원본을 다시 올려도 한 줄로 복원한다",async()=>{
+ const cookie="tf_box="+store.newVisitorId(),headers={cookie};
+ await app.inject({method:"POST",url:"/api/mode",headers,payload:{mode:"personal"}});
+ const read=vi.spyOn(await import("../../../../services/api/src/read"),"readDocument").mockResolvedValue({kind:"pages",
+   pages:[["신용카드 매출전표","합성문구","거래일시 2025-10-05","승인번호 84529123","합계 11,000"]]});
+ try {
+   const upload=async(id:string)=>(await up(cookie,"documents",id+".jpg","synthetic-"+id)).json().state.personal as PersonalBook;
+   await upload("a"); const first=await upload("b");
+   expect(first.items).toHaveLength(1);expect(first.items[0]!.docIds).toHaveLength(2);
+   await app.inject({method:"DELETE",url:"/api/items/"+first.items[0]!.id,headers});
+   const one=await upload("b");
+   await app.inject({method:"PATCH",url:"/api/items/"+one.items[0]!.id,headers,payload:{amount:10500}});
+   const restored=await upload("a");
+   expect(restored.items).toHaveLength(1);expect(restored.items[0]!.amount).toBe(10500);
+   expect(restored.items[0]!.receiptProofs?.map(p=>p.docId).sort()).toEqual(restored.docs.map(d=>d.id).sort());
+ } finally {read.mockRestore();}
+});
+it("간소화의 일부 항목이 선행 원본과 합쳐져도 백업 이동 후 지운 항목만 되살린다",async()=>{
+ const cookie="tf_box="+store.newVisitorId(),headers={cookie};
+ await app.inject({method:"POST",url:"/api/mode",headers,payload:{mode:"personal"}});
+ const title="2025년 귀속 소득·세액공제증명서류",insurance=[title,"[보장성 보험, 장애인전용보장성보험]","인별합계금액 110,000"];
+ const pages=[[title,"[신용카드]","일반 220,000","인별합계금액 220,000"],insurance];
+ const read=vi.spyOn(await import("../../../../services/api/src/read"),"readDocument")
+   .mockResolvedValueOnce({kind:"pages",pages:[insurance]}).mockResolvedValue({kind:"pages",pages});
+ try {
+   await up(cookie,"documents","first.pdf","synthetic insurance");
+   const upload=async(c:string)=>(await up(c,"documents","second.pdf","synthetic bundle")).json().state.personal as PersonalBook;
+   const b=await upload(cookie);
+   expect(b.items.map(i=>i.category)).toEqual(["insurance","usage"]);
+   await app.inject({method:"PATCH",url:"/api/items/"+b.items[0]!.id,headers,payload:{amount:99000}});
+   await app.inject({method:"DELETE",url:"/api/items/"+b.items[1]!.id,headers});
+   const backup=await app.inject({url:"/api/backup.zip",headers});
+   const other="tf_box="+store.newVisitorId();
+   expect((await up(other,"restore","backup.zip",backup.rawPayload)).statusCode).toBe(200);
+   const restored=await upload(other);
+   expect(restored.items.map(i=>[i.category,i.amount,i.docIds.length])).toEqual([["insurance",99000,2],["usage",220000,1]]);
+ } finally {read.mockRestore();}
+});
 it("삭제한 줄의 백업 위치가 훼손돼도 장부는 복원하고 줄은 되살리지 않는다. 정상 백업은 삭제 줄만 복구한다",async()=>{
  const c="tf_box="+store.newVisitorId();
  await app.inject({method:"POST",url:"/api/mode",headers:{cookie:c},payload:{mode:"business"}});
