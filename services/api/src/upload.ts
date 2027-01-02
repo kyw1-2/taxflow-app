@@ -92,7 +92,8 @@ export function refreshTables(workspace: Workspace) {
 type Sheet = Extract<ReadResult, { kind: "table" }>;
 function transactionTables(read: Sheet, name: string, own: string, { source, byName }: Pick<UploadFile, "source" | "byName"> = {}) {
   const unread: string[] = [];
-  const tables = read.sheets.flatMap((sheet, i) => {
+  const from = new Map<ReturnType<typeof parseTable>, number>();
+  let tables = read.sheets.flatMap((sheet, i) => {
     const table = parseTable(sheet, name + " " + read.names[i], own);
     if (!table) {
       if (read.sheets.length < 2) return [];
@@ -115,8 +116,17 @@ function transactionTables(read: Sheet, name: string, own: string, { source, byN
           return cells.includes("공급가액") && (cells.includes("부가세") || cells.includes("세액")) ||
             cells.some(s => /^(이용|승인|사용)(일자?|일시)$/.test(s)) && cells.some(s => /^(이용|승인|사용)금액/.test(s));
         })) return [];
+    from.set(table, i);
     return [table];
   });
+  // 숨긴 시트는 보이는 시트의 옛 사본이거나 계산용일 때가 많다. 보이는 표가 있으면 말하고 뺀다.
+  const hidden = tables.filter(table => read.hidden?.includes(from.get(table)!) && (table.rows.length || table.deposits?.count));
+  const shown = tables.filter(table => !read.hidden?.includes(from.get(table)!));
+  if (hidden.length && shown.some(table => table.rows.length || table.deposits?.count)) {
+    tables = shown;
+    const message = hidden.map(table => read.names[from.get(table)!]).join(", ") + " 시트는 숨겨져 있어 넣지 않았어요. 넣으려면 시트를 보이게 한 뒤 다시 올려 주세요.";
+    tables[0]!.issue = [tables[0]!.issue, message].filter(Boolean).join(" ");
+  }
   if (unread.length && tables.length) {
     const message = unread.join(", ") + " 시트는 읽지 못했어요. 날짜와 금액을 확인해 주세요.";
     tables[0]!.issue = [tables[0]!.issue, message].filter(Boolean).join(" ");

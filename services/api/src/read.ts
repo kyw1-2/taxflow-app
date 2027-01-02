@@ -22,7 +22,7 @@ export interface LineLocation {
   bounds?:{x:number;y:number;width:number;height:number;space:"normalized"|"pixels"};
 }
 export type ReadResult = { kind: "pages"; pages: string[][]; preview?: Buffer;lineLocations?:LineLocation[][] } |
-  { kind: "table"; sheets: Cell[][][]; names: string[];sheetOrigins?:{row:number;column:number}[] };
+  { kind: "table"; sheets: Cell[][][]; names: string[];/** 엑셀에서 숨긴 시트의 번호 */hidden?: number[];sheetOrigins?:{row:number;column:number}[] };
 
 export const IMAGE_EXT = ["jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "bmp", "tif", "tiff"];
 const TABLE_EXT = ["xls", "xlsx", "xlsm", "csv", "tsv", "txt"];
@@ -447,9 +447,12 @@ function readTable(buffer: Buffer, ext: string, passwords: string[]): Extract<Re
     let book: XLSX.WorkBook;
     if (["csv", "tsv", "txt"].includes(ext)) {
       let text: string;
+      // 엑셀의 "유니코드 텍스트"는 UTF-16이다.
+      const wide = startsWith(buffer, 0xff, 0xfe) ? "utf-16le" : startsWith(buffer, 0xfe, 0xff) ? "utf-16be" : undefined;
       try {
-        text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+        text = new TextDecoder(wide ?? "utf-8", { fatal: true }).decode(buffer);
       } catch {
+        if (wide) throw new ReadError("글자가 깨진 파일이에요. 엑셀에서 다시 저장해 올려 주세요.");
         text = new TextDecoder("euc-kr").decode(buffer); // 카드사 CSV는 아직 CP949가 많다.
       }
       text = text.replace(/^\uFEFF/, "");
@@ -521,7 +524,8 @@ function readTable(buffer: Buffer, ext: string, passwords: string[]): Extract<Re
       }));
       return XLSX.utils.sheet_to_json<Cell[]>(sheet, { header: 1, raw: false, defval: "" });
     });
-    return {kind:"table",sheets,names:book.SheetNames,sheetOrigins};
+    const hidden=book.SheetNames.flatMap((_,i)=>book.Workbook?.Sheets?.[i]?.Hidden?[i]:[]);
+    return {kind:"table",sheets,names:book.SheetNames,sheetOrigins,...(hidden.length>0&&{hidden})};
   } catch (error) {
     if (error instanceof ReadError) throw error;
     throw new ReadError(

@@ -1,5 +1,5 @@
 import { cardUse, isSalesReport, salesTable, settlementWarning, type SalesInfo } from "./sales";
-import { bankTable, type BankFlow, type BankUse } from "./bank";
+import { bankColumn, bankTable, type BankFlow, type BankUse } from "./bank";
 import type { Direction, Evidence } from "./model";
 import { currencyHeader, nonWon, bareDate, formatBizNo, isBizNo, parseDate, parseWon, monthDay, tableDateReader, yearWarning } from "./parse";
 
@@ -176,10 +176,99 @@ function findHeader(rows: Cell[][]): Header | null {
   return best;
 }
 
+const DATE_TITLE = /^(작성|공급|승인|거래|이용|사용|매입|결제|취급|기재|기장|처리)?(일시|일자|일|날짜|연월일)$/;
+const MONEY_TITLE = /(금액|액)$|^(출금|입금|합계|공급가)$/;
+const title = (cell: Cell) => key(cell).replace(/\((원|원화|KRW|₩)\)$/i, "");
+const worded = (row: Cell[]) => row.every(cell => !/^[-+−△▲(₩]*\d/.test(key(cell)) && !parseDate(cell));
+const isHeading = (row: Cell[]) => row.filter(cell => key(cell)).length > 2 && worded(row) &&
+  row.some(cell => DATE_TITLE.test(title(cell))) && row.some(cell => MONEY_TITLE.test(title(cell)));
+
+/** "승인" 아래에 "일자·번호·금액"을 둔 두 줄 제목을 한 줄로 잇는다. 이었을 때 알아보는 열이 늘어날 때만 쓴다. */
+function joinHeading(rows: Cell[][]): Cell[][] {
+  const size = (labels: string[]) => {
+    const card = new Set(labels.flatMap(text => columnOf(text)?.[0] ?? []));
+    const bank = new Set(labels.flatMap(text => bankColumn(text) ?? []));
+    return Math.max(card.has("date") && (["foreign", "won", "total", "supply"] as const).some(c => card.has(c)) ? card.size : 0,
+      bank.has("date") && (bank.has("out") && bank.has("in") || bank.has("amount") && bank.has("balance")) ? bank.size : 0);
+  };
+  for (let i = 0; i < Math.min(rows.length - 1, 20); i++) {
+    const [upper, lower] = [rows[i]!.map(key), rows[i + 1]!.map(key)];
+    if (upper.filter(Boolean).length < 2 || lower.filter(Boolean).length < 2 || !worded(rows[i]!) || !worded(rows[i + 1]!)) continue;
+    let group = "";
+    const both = Array.from({ length: Math.max(upper.length, lower.length) }, (_, at) => {
+      const [top, low] = [upper[at] ?? "", lower[at] ?? ""];
+      if (top) group = top;
+      return low ? [group + low, low, top].find(text => columnOf(text) || bankColumn(text)) ?? low : top;
+    });
+    if (size(both) > Math.max(2, size(upper), size(lower))) return [...rows.slice(0, i), both, ...rows.slice(i + 2)];
+  }
+  return rows;
+}
+
 /** 홈택스·카드사에서 내려받은 표를 알아서 해석한다. 파일 종류를 고를 필요가 없다. */
 export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): TableResult | null {
   const units = unitProblem(rows);
   if (units) return units;
+  const joined = joinHeading(rows);
+  if (joined !== rows && !salesTable(rows, fileName)) rows = joined;
+  const headings = rows.flatMap((row, index) => isHeading(row) ? [index] : []);
+  return (headings.length > 1 ? severalTables(rows, headings, fileName, ownBizNo) : undefined) ?? oneTable(rows, fileName, ownBizNo);
+}
+
+/** 한 시트에 표가 이어지면 제목이 나올 때마다 열을 다시 찾는다. 매출 신고표는 기존 방식대로 읽는다. */
+function severalTables(rows: Cell[][], headings: number[], fileName: string, ownBizNo: string): TableResult | undefined {
+  const bank = bankTable(rows, fileName);
+  if (!bank && salesTable(rows, fileName)) return;
+  const first = bank ? headings.find(at => bankTable(rows.slice(at), fileName)) : findHeader(rows)?.index;
+  const from = headings.indexOf(first ?? -1);
+  if (from < 0 || from === headings.length - 1) return;
+  const names = (at: number) => rows[at]!.map(title).filter(Boolean).sort().join("\n");
+  // 제목 바로 위에 붙은 글은 그 표의 것이다.
+  const starts = headings.slice(from).map((at, i) => {
+    let start = at;
+    while (i && start - 1 > headings[from + i - 1]! && rows[start - 1]!.some(cell => key(cell)) && worded(rows[start - 1]!) &&
+      !rows[start - 1]!.some(cell => /^(소계|합계|총계|총합계)$/.test(key(cell)))) start--;
+    return { at, start };
+  });
+  const before = rows.slice(0, first);
+  const parts: TableResult[] = [];
+  let other = false, repeated = 0;
+  for (const [i, { at, start }] of starts.entries()) {
+    const body = rows.slice(at, starts[i + 1]?.start);
+    const own = i ? rows.slice(start, at) : [];
+    const context = own.length ? [...before.filter(row => /기간|20\d\d년/.test(row.map(key).join(""))), ...own] : before;
+    const part = oneTable([...context, ...body], fileName, ownBizNo);
+    if (!part) { other ||= body.slice(1).some(row => row.some(cell => parseDate(cell))); continue; }
+    if (i && names(at) !== names(first!)) {
+      // 열이 다른 표는 거래처가 있고 같은 종류일 때만 잇는다. 기간별 요약을 거래로 더하지 않는다.
+      const main = parts[0];
+      const alike = !!main && !!main.deposits === !!part.deposits && part.rows.every(row => row.evidence === main.rows[0]?.evidence &&
+        row.direction === main.rows[0]?.direction && row.merchant !== "이름 없음");
+      if (!alike) { other ||= part.rows.length > 0 || !!part.deposits?.count; continue; }
+      const known = new Set(parts.flatMap(table => table.rows).map(rowKey));
+      const fresh = part.rows.filter(row => !known.has(rowKey(row)));
+      repeated += part.rows.length - fresh.length;
+      part.rows = fresh;
+    }
+    parts.push(part);
+  }
+  if (!parts.length) return;
+  const all = parts.flatMap(table => table.rows);
+  if (!bank) reconcileCards(all);
+  const add = (pick: (table: TableResult) => number | undefined) => parts.reduce((sum, table) => sum + (pick(table) ?? 0), 0);
+  const issue = [...new Set([...parts.map(table => table.issue),
+    other && "한 시트에 모양이 다른 표가 함께 있어 그 표는 넣지 않았어요. 따로 저장해 올려 주세요.",
+    repeated && `한 시트의 다른 표에도 있는 ${repeated}건은 한 번만 넣었어요. 따로 쓴 돈이면 직접 적어 주세요.`].filter(Boolean))].join(" ");
+  return {
+    ...parts[0]!, title: parts[0]!.title.replace(/\d+(?=건$)/, String(all.length)), rows: all,
+    skipped: add(table => table.skipped), explained: add(table => table.explained), voided: add(table => table.voided) || undefined,
+    issue: issue || undefined, unsure: parts.some(table => table.unsure),
+    ...(bank && { deposits: { count: add(table => table.deposits?.count), total: add(table => table.deposits?.total) } }),
+  };
+}
+const rowKey = (row: TableRow) => JSON.stringify([row.date, row.merchant, row.total, row.approvalNo]);
+
+function oneTable(rows: Cell[][], fileName: string, ownBizNo: string): TableResult | null {
   // 카카오뱅크처럼 "거래금액" 한 칸만 있는 통장 내역을 카드 내역으로 읽지 않게 먼저 본다.
   const bank = bankTable(rows, fileName);
   if (bank) return bank;

@@ -47,6 +47,44 @@ it("표 중간 빈 줄은 유지하고 다음 머리글에서만 금액 열을 �
   }
 });
 
+it("UTF-16으로 저장한 표도 읽는다",async()=>{
+  const text="이용일\t가맹점\t이용금액\r\n2025-10-05\t합성문구\t11,000\r\n";
+  const le=Buffer.concat([Buffer.from([0xff,0xfe]),Buffer.from(text,"utf16le")]);
+  for(const bytes of [le,Buffer.from(le).swap16()]){
+    const read=await readDocument(bytes,"카드이용내역.csv");
+    if(read.kind!=="table")throw Error();
+    expect(parseTable(read.sheets[0]!,"카드이용내역.csv")?.rows.map(r=>[r.merchant,r.total])).toEqual([["합성문구",11000]]);
+  }
+});
+
+it("숨긴 시트는 보이는 표가 있으면 말하고 빼고, 숨긴 표뿐이면 그대로 읽는다",async()=>{
+  const sheet=(merchant:string)=>XLSX.utils.aoa_to_sheet([["이용일","가맹점","이용금액"],[day,merchant,22000]]);
+  const load=async(shown:boolean)=>{
+    const wb=XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb,shown?sheet("합성문구"):XLSX.utils.aoa_to_sheet([["안내"]]),"내역");
+    XLSX.utils.book_append_sheet(wb,sheet("옛사본"),"작업용");
+    wb.Workbook={Sheets:[{Hidden:0},{Hidden:1}]};
+    const read=await readDocument(XLSX.write(wb,{type:"buffer",bookType:"xlsx"}),"카드이용내역.xlsx");
+    if(read.kind!=="table")throw Error();
+    const ws=workspace("business");
+    return [stageTableImport(ws,{name:"카드이용내역.xlsx",size:1,sha256:"h"+shown,ext:"xlsx"},read,"h"),ws.business.entries.map(e=>e.merchant)] as const;
+  };
+  const [doc,names]=await load(true);
+  expect(names).toEqual(["합성문구"]);
+  expect(doc.issue).toContain("작업용 시트는 숨겨져 있어");
+  expect((await load(false))[1]).toEqual(["옛사본"]);
+});
+
+it("열이 다른 둘째 표는 거래처가 있을 때만 잇고 요약표와 다시 적힌 거래는 더하지 않는다",()=>{
+  const main=[["이용일자","가맹점명","이용금액"],[day,"합성문구",3000],[]];
+  const abroad=parseTable([...main,["할부 이용내역"],["이용일자","할부","가맹점명","수수료","이용금액"],[day,3,"합성철물",100,22000],[day,1,"합성문구",0,3000]],"카드이용내역.csv")!;
+  expect(abroad.rows.map(r=>[r.merchant,r.total])).toEqual([["합성문구",3000],["합성철물",22000]]);
+  expect(abroad.issue).toContain("1건은 한 번만");
+  const summary=parseTable([...main,["이용일","이용건수","이용금액"],[day,1,3000]],"카드이용내역.csv")!;
+  expect(summary.rows.map(r=>r.total)).toEqual([3000]);
+  expect(summary.issue).toContain("모양이 다른 표");
+});
+
 it("카드 명의가 아닌 거래별 용도로 사업 비용과 개인 사용액을 나눈다",()=>{
   const mixed=[head,[day,"합성상점",22000,"84529123","사업용"],[day,"합성문구",11000,"84529124","개인 지출"]];
   const ws=workspace("business");
