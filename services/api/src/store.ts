@@ -5,7 +5,7 @@ import path from "node:path";
 import { type Book, type PersonalBook, createBook, createPersonalBook, refreshLearned } from "@taxflow/tax-core";
 import { REPO_ROOT } from "./root";
 import { OriginalBudget } from "./original-budget";
-import {refreshPersonalReview} from "./review-state";
+import {refreshDocumentReview,refreshPersonalReview} from "./review-state";
 import {auditFrame,appendAudit,type ChangeEvent} from "./workflows/audit";
 import {validateWorkflowBook} from "./workflows/validation";
 
@@ -168,6 +168,7 @@ async function readWorkspace(visitor: string | null, touch = true): Promise<Work
     validateWorkflowBook(parsed.business);validateWorkflowBook(parsed.personal);
     if(parsed.before){validateWorkflowBook(parsed.before.business);validateWorkflowBook(parsed.before.personal);}
     refreshLearned(parsed.business);
+    refreshDocumentReview(parsed.business.docs, parsed.business.entries);
     // Previous release ledgers may have receipt/card source proofs but no
     // derived cross-source status. Re-evaluate before any read/calculation,
     // without writing the original workspace or clearing its undo snapshot.
