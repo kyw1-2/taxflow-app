@@ -47,6 +47,9 @@ export const newVisitorId = () => randomBytes(24).toString("hex");
 export const isVisitorId = (id: string | undefined): id is string => Boolean(id && /^[0-9a-f]{48}$/.test(id));
 
 const dirOf = (visitor: string | null) => (visitor ? path.join(VISITORS, visitor) : DATA_DIR);
+// ZIP responses read one immutable original at a time. Keep that snapshot's originals
+// alive until its final byte or cancellation, without holding the visitor's write queue.
+const readPins = new Map<string | null, Set<Set<string>>>();
 const stateFile = (visitor: string | null) => path.join(dirOf(visitor), "workspace.json");
 export const uploadsDir = (visitor: string | null) => path.join(dirOf(visitor), "originals");
 
@@ -72,8 +75,9 @@ async function reclaimEmpty(names: string[]) {
   for (const name of names) {
     const dir = dirOf(name);
     const info = await stat(dir).catch(() => null);
-    if (!info || queues.has(name) || Date.now() - info.mtimeMs < EMPTY_TTL) continue;
+    if (!info || queues.has(name) || readPins.has(name) || Date.now() - info.mtimeMs < EMPTY_TTL) continue;
     const empty = await queued(name, async () => {
+      if (readPins.has(name)) return false;
       const files = await readdir(dir);
       if (files.some(file => file !== "workspace.json" && file !== "originals")) return false;
       if (files.includes("originals") && (await readdir(uploadsDir(name))).length) return false;
@@ -117,7 +121,7 @@ async function expire(visitor: string, now: number, touch = false) {
     return null;
   });
   if (!info) return false;
-  if (now - info.mtimeMs >= VISITOR_TTL) {
+  if (now - info.mtimeMs >= VISITOR_TTL && !readPins.has(visitor)) {
     await rm(dir, { recursive: true, force: true });
     revisions.delete(visitor);
     return true;
@@ -126,8 +130,8 @@ async function expire(visitor: string, now: number, touch = false) {
   return false;
 }
 
-async function readWorkspace(visitor: string | null): Promise<Workspace> {
-  if (visitor && await expire(visitor, Date.now(), true)) return fresh();
+async function readWorkspace(visitor: string | null, touch = true): Promise<Workspace> {
+  if (visitor && await expire(visitor, Date.now(), touch)) return fresh();
   const file = stateFile(visitor);
   const raw = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return null;
@@ -178,6 +182,7 @@ async function cleanup(visitor: string | null, keep: Set<string>) {
     if (/^workspace\.json\.\d+\.tmp$/.test(name)) await rm(path.join(dir,name), { force: true });
   }
   if (names.some(name => name.startsWith("workspace.json.broken-"))) return;
+  for (const pins of readPins.get(visitor) ?? []) for (const id of pins) keep.add(id);
   const files = await readdir(uploadsDir(visitor)).catch(() => [] as string[]);
   for (const id of files) {
     if (/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id) && !keep.has(id)) await deleteOriginal(visitor,id);
@@ -239,6 +244,28 @@ export function loadWorkspace(visitor: string | null, request?: UndoAction) {
   });
 }
 
+/** Register the read snapshot under the same queue as writes and cleanup. */
+export function pinWorkspace(visitor: string | null, select: (workspace: Workspace) => Iterable<string>) {
+  return queued(visitor, async () => {
+    const workspace = await readWorkspace(visitor);
+    const ids = new Set(select(workspace));
+    const pinnedRevision=revision(visitor);
+    const pins = readPins.get(visitor) ?? new Set<Set<string>>();
+    pins.add(ids); readPins.set(visitor,pins);
+    let release: Promise<void> | undefined;
+    return {workspace, release: () => release ??= queued(visitor, async () => {
+      pins.delete(ids);
+      if (pins.size === 0) readPins.delete(visitor);
+      // Never extend the life of a shared workspace only because its download finished.
+      // Without a save/removal there is nothing new to collect. Avoid scanning
+      // the entire original directory when the user only views a document.
+      if (pinnedRevision === revision(visitor)) return;
+      const current = await readWorkspace(visitor,false);
+      await cleanup(visitor, originalIds(current));
+    })};
+  });
+}
+
 export interface UndoAction { id: string; cancelled?: boolean; saved(): void }
 
 /** 같은 장부를 동시에 고치지 않도록 한 줄로 세운다. 되돌릴 장부는 이번 변경에만 넘기고 비운다. */
@@ -280,6 +307,17 @@ export function withWorkspace<T>(visitor: string | null, work: (workspace: Works
       }
       throw error;
     }
+  });
+}
+
+/** A delayed timer must neither revive an expired box nor touch a newer undo generation. */
+export function expireUndo(visitor: string | null, id: string) {
+  return queued(visitor, async () => {
+    const workspace = await readWorkspace(visitor,false);
+    if (workspace.before?.actionId !== id) return;
+    delete workspace.before;
+    await saveWorkspace(visitor,workspace);
+    await cleanup(visitor,originalIds(workspace));
   });
 }
 

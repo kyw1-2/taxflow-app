@@ -75,3 +75,32 @@ it("세무사 묶음은 같은 장부의 전체 PDF만 재사용하고 모드·�
   expect((await get("forms.pdf")).body).toBe("%PDF-all-4");
   now.mockRestore();
 });
+
+it("같은 장부의 동시에 요청한 PDF 두 개는 렌더를 한 번만 실행한다",async()=>{
+ ledger.mode="business"; ledger.business.profile.name="동시 생성 합성"; save();
+ const pdf=await import("../../../../services/api/src/forms-pdf");
+ const real=pdf.renderForm;
+ let started!:()=>void, resume!:()=>void;
+ const first=new Promise<void>(r=>{started=r;});
+ const waiting=new Promise<void>(r=>{resume=r;});
+ const render=vi.spyOn(pdf,"renderForm").mockImplementation(async(...args)=>{started();await waiting;return real(...args);});
+ try {
+   const a=get("forms/vat.pdf");
+   await first;
+   const store=await import("../../../../services/api/src/store");
+   const read=store.loadWorkspace;
+   let loaded!:()=>void;const secondLoaded=new Promise<void>(resolve=>{loaded=resolve;});
+   const spy=vi.spyOn(store,"loadWorkspace").mockImplementationOnce(async(...args)=>{const state=await read(...args);loaded();return state;});
+   try {
+     const b=get("forms/vat.pdf?download=1");
+     await secondLoaded;
+     // Let the request continue past the disk read and reach the render cache.
+     await new Promise<void>(r=>setImmediate(r));
+     resume();
+     const [x,y]=await Promise.all([a,b]);
+     expect([x.statusCode,y.statusCode]).toEqual([200,200]);
+     expect(x.rawPayload).toEqual(y.rawPayload);
+     expect(render).toHaveBeenCalledTimes(1);
+   } finally {spy.mockRestore();}
+ } finally {resume();render.mockRestore();}
+});
