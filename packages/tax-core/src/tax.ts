@@ -308,6 +308,49 @@ export interface SharedInput {
   /** 공제하지 못하는 몫 */
   cut: Money2;
   has: (entry: Entry) => boolean;
+  /** 신고서에 적힌 합계 불공제액을 거래별로 원 단위 배분한 값 */
+  cutOf: (entry: Entry) => number;
+}
+
+/** 음수 취소도 수학적인 내림을 적용해 양수 거래와 같은 방식으로 잔여 원을 나눈다. */
+function divided(amount: bigint, denominator: bigint) {
+  const remainder = amount % denominator;
+  return { whole: amount / denominator - (remainder < 0n ? 1n : 0n),
+    remainder: remainder < 0n ? remainder + denominator : remainder };
+}
+
+/** 원 단위 합계가 일치하도록 가장 큰 나머지부터 배분한다. 법정 안분액은 합계에 한 번만 적용한다.
+ * 같은 나머지는 거래일·고유 ID 순서로 정하므로 목록 순서가 바뀌어도 비용이 달라지지 않는다.
+ * 경비·거래 상세에만 필요하여 신고서 합계만 계산할 때에는 이 배분을 만들지 않는다. */
+function sharedAllocation(rows: Entry[], exempt: number, total: number, target: number) {
+  let allocations: Map<Entry, number> | undefined;
+  let byId: Map<string, number> | undefined;
+  let legacyIds: Set<string> | undefined;
+  const exact = [exempt, total, target].every(Number.isSafeInteger) && rows.every(e => Number.isSafeInteger(e.vat));
+  return (entry: Entry): number => {
+    // 원 단위 정수로 읽히지 않은 이전 자료의 어림은 유지하고 임의 정수화하지 않는다.
+    if (!exact) {
+      legacyIds ??= new Set(rows.map(e => e.id));
+      return legacyIds.has(entry.id) ? Math.round(entry.vat * exempt / total) : 0;
+    }
+    if (!allocations) {
+      const numerator = BigInt(exempt), denominator = BigInt(total);
+      const parts = rows.map(e => ({ entry: e, ...divided(BigInt(e.vat) * numerator, denominator) }));
+      let left = Number(BigInt(target) - parts.reduce((n, item) => n + item.whole, 0n));
+      if (left > 0) parts.sort((a, b) => a.remainder !== b.remainder ? (a.remainder > b.remainder ? -1 : 1)
+        : a.entry.date !== b.entry.date ? (a.entry.date < b.entry.date ? -1 : 1)
+          : a.entry.id === b.entry.id ? 0 : a.entry.id < b.entry.id ? -1 : 1);
+      allocations = new Map();
+      byId = new Map();
+      for (const item of parts) {
+        const amount = Number(item.whole + (left > 0 ? 1n : 0n));
+        if (left > 0) left--;
+        allocations.set(item.entry, amount);
+        byId.set(item.entry.id, amount);
+      }
+    }
+    return allocations.get(entry) ?? byId!.get(entry.id) ?? 0;
+  };
 }
 
 /**
@@ -321,21 +364,52 @@ export function sharedInput(book: Book, period: Period): SharedInput | null {
   if (exempt <= 0) return null;
   const taxed = sum(sales.filter(e => !isExemptSale(e))).supply + giftAdjustment(book, period).supply + depositInterest(book, period).supply;
   const has = (e: Entry) => e.direction === "purchase" && e.use !== "personal" && servesOf(e, book) === "shared" && e.vat !== 0 && vatStatus(e, book).ok;
-  const { supply, vat } = sum(entries.filter(has)), total = exempt + taxed;
+  const common = entries.filter(has), { supply, vat } = sum(common), total = exempt + taxed;
   // 면세가 5% 미만이면서 함께 쓴 부가세가 500만원 미만이거나, 그 부가세가 5만원 미만이면 모두 공제한다.
   if (taxed <= 0 || vat < 50_000 || (exempt < total * 0.05 && vat < 5_000_000)) return null;
-  return { supply, vat, total, exempt, has, cut: only(Math.floor(vat * exempt / total), Math.floor(supply * exempt / total)) };
+  const part = (amount: number) => [amount, exempt, total].every(Number.isSafeInteger)
+    ? Number(divided(BigInt(amount) * BigInt(exempt), BigInt(total)).whole)
+    : Math.floor(amount * exempt / total);
+  const cut = only(part(vat), part(supply));
+  return { supply, vat, total, exempt, has, cut, cutOf: sharedAllocation(common, exempt, total, cut.vat) };
 }
 
-/** 거래마다 실제로 공제하는 부가세. 함께 쓴 비용은 면세 몫을 뺀 어림이고(신고서는 합계로 나눈다), 공제되지 않으면 null이다. */
+/** 과거 거래를 표시할 때 그 귀속연도에 입력한 답변을 사용한다. 실제 선택 기간과 원장은 바꾸지 않는다. */
+function vatEntryBooks(book: Book) {
+  const years = new Map<number, Book>([[book.period.year, book]]);
+  return (entry: Entry): Book => {
+    const year = Number(entry.date.slice(0, 4));
+    if (!/^\d{4}-/.test(entry.date) || entry.dateMissing) return book;
+    const known = years.get(year);
+    if (known) return known;
+    const scoped = { ...book, answers: { ...book.answers }, pastVat: { ...book.pastVat }, pastAnswers: { ...book.pastAnswers } };
+    selectPeriod(scoped, { year, half: book.period.half });
+    years.set(year, scoped);
+    return scoped;
+  };
+}
+
+/** 거래 목록 필터도 거래별 공제액과 같은 귀속연도의 답변으로 상태를 분류한다. */
+export function vatEntryStatuses(book: Book): (entry: Entry) => VatStatus & { serves: NonNullable<Entry["serves"]> } {
+  const scoped = vatEntryBooks(book);
+  return entry => {
+    const at = scoped(entry);
+    return { ...vatStatus(entry, at), serves: servesOf(entry, at) };
+  };
+}
+
+/** 거래마다 실제로 공제하는 부가세. 함께 쓴 비용은 신고서의 합계 불공제액을 거래별로 나누고, 공제되지 않으면 null이다. */
 export function vatCredits(book: Book): (entry: Entry) => number | null {
   const halves = new Map<string, SharedInput | null>();
+  const view = vatEntryBooks(book);
   return entry => {
-    if (!vatStatus(entry, book).ok) return null;
-    const year = Number(entry.date.slice(0, 4)), half = entry.date.slice(5, 7) < "07" ? 1 : 2, key = `${year}-${half}`;
-    if (!halves.has(key)) halves.set(key, sharedInput(book, { year, half }));
+    const scoped = view(entry);
+    if (!vatStatus(entry, scoped).ok) return null;
+    // 날짜 누락 자료는 현재 답변을 그대로 사용하므로 확인된 과거 귀속 거래의 캐시와 섞지 않는다.
+    const year = Number(entry.date.slice(0, 4)), half = entry.date.slice(5, 7) < "07" ? 1 : 2, key = `${year}-${half}:${scoped.period.year}`;
+    if (!halves.has(key)) halves.set(key, sharedInput(scoped, { year, half }));
     const shared = halves.get(key);
-    return shared?.has(entry) ? entry.vat - Math.round(entry.vat * shared.exempt / shared.total) : entry.vat;
+    return shared?.has(entry) ? entry.vat - shared.cutOf(entry) : entry.vat;
   };
 }
 
@@ -636,7 +710,7 @@ function computeIncome(book: Book, year: number, insured: boolean, withOther: bo
   const shares = ([1, 2] as const).map(half => ({ half, shared: sharedInput(book, { year, half }) }));
   const costWithVat = (entry: Entry) => {
     const shared = shares.find(({ half }) => inPeriod(entry, { year, half }))?.shared;
-    return costOf(entry, book) + (shared?.has(entry) ? Math.round(entry.vat * shared.exempt / shared.total) : 0);
+    return costOf(entry, book) + (shared?.has(entry) ? shared.cutOf(entry) : 0);
   };
   const given = { political: 0, hometown: 0 }, major = { goods: 0, rent: 0, payroll: 0 };
   for (const entry of entries.filter(isDirectCost)) {

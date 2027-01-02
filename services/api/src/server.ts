@@ -50,8 +50,8 @@ import { downloadTask, HometaxError, hometaxView, keepLocked, loadHometax, recei
 import { buildIncomeEfile, forgetIncomeEfile, incomeView, isLate, readIncomeEfile, saveIncomeSettings } from "./efile-income";
 import { buildOwnerEfile, ownerView } from "./efile-owner";
 import { BridgeError, HOMETAX_INCOME, cancelPendingEfile, closeHometax, forgetHometaxWindow, uploadStep, uploadStuck, uploadToHometax } from "./hometax-bridge";
-import { getArticle, getCorpusMetadata, legalWords, searchLawCorpus } from "./law-corpus";
-import { getNtsQaMetadata, searchNtsQa } from "./nts-qa";
+import { getArticle, getCorpusMetadata, legalWords, loadLawCorpus, searchLawCorpus } from "./law-corpus";
+import { getNtsQaMetadata, loadNtsQa, searchNtsQa } from "./nts-qa";
 import { closeOcr, ocrName } from "./read";
 import {
   REPO_ROOT,
@@ -178,6 +178,9 @@ export async function buildServer(): Promise<FastifyInstance> {
       "Content-Security-Policy":
         "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
     });
+    // Ledger values, errors, document titles and even search queries may
+    // describe private financial matters; no API response belongs in a shared cache.
+    if (request.url.startsWith("/api/")) reply.header("Cache-Control","no-store");
     const host = request.headers.host ?? "";
     // 내 컴퓨터에서만 쓰는 서버를 다른 웹페이지가 몰래 부르지 못하게 한다.
     if (!SHARED && !LOOPBACK.test(host) && LOOPBACK.test(process.env.HOST ?? "127.0.0.1")) {
@@ -233,15 +236,20 @@ export async function buildServer(): Promise<FastifyInstance> {
   const uploading = new Map<UndoAction, string | null>();
   const actionFor = (visitor: string | null, reply: FastifyReply): UndoAction => {
     const id = randomUUID();
-    return { id, saved() {
-      // 실제로 저장한 작업에만 번호를 주고, 이후 다른 탭이 저장하면 이 번호의 되돌리기를 거절한다.
-      reply.header("X-TaxFlow-Undo", id);
+    return { id, saved(undoAvailable) {
       if (!SHARED) cancelPendingEfile();
       clearTimeout(undoing.get(visitor));
-      undoing.set(visitor,setTimeout(() => {
+      undoing.delete(visitor);
+      // 다른 탭의 저장이 중간에 끼면 일부 파일만 취소하는 번호를 내보내지 않는다.
+      if (!undoAvailable) {reply.removeHeader("X-TaxFlow-Undo");return;}
+      reply.header("X-TaxFlow-Undo", id);
+      const expire = () => {
+        // 파일을 여러 개 읽는 동안에는 지우지 않는다. 먼저 저장한 파일까지 한 번에 되돌려야 한다.
+        if ([...uploading.keys()].some(action => action.id === id)) { undoing.set(visitor,setTimeout(expire,UNDO_MS).unref()); return; }
         undoing.delete(visitor);
         void expireUndo(visitor,id).catch(() => app.log.error("되돌리기 정리 실패"));
-      },UNDO_MS).unref());
+      };
+      undoing.set(visitor,setTimeout(expire,UNDO_MS).unref());
     }};
   };
   // 탭마다 보던 장부가 다를 수 있다. 이전 클라이언트는 기존 요청 모양도 그대로 허용한다.
@@ -283,7 +291,7 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   app.get("/api/health", async () => {
     const [law, qa] = await Promise.all([getCorpusMetadata(), getNtsQaMetadata()]);
-    return { ok: true, version: VERSION, ocr: ocrName, lawDocuments: law?.documentCount ?? 0, qaDocuments: qa?.documentCount ?? 0 };
+    return { ok: true, version: VERSION, ocr: ocrName, lawDocuments: law?.documentCount ?? 0, qaDocuments: qa?.documentCount ?? 0, lawAvailable:!!law,qaAvailable:!!qa };
   });
   app.get("/api/state", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
@@ -333,7 +341,9 @@ export async function buildServer(): Promise<FastifyInstance> {
         message: (error as FastifyError).code === "FST_FILES_LIMIT" ? "한 번에 50개까지 올릴 수 있어요." : "나머지 파일을 받지 못했어요. 빠진 파일만 다시 올려 주세요." });
     } finally { uploading.delete(action); }
     if (results.length === 0) throw new UserError("올린 파일이 없어요.");
-    return { results, state: view(await loadWorkspace(visitor, action)) };
+    const state=await loadWorkspace(visitor,action);
+    if (!action.currentUndo) reply.removeHeader("X-TaxFlow-Undo");
+    return { results, state: view(state) };
   });
 
   /** 홈택스·카드사에서 받기. 이 컴퓨터의 다운로드 폴더를 보므로 여러 사람이 쓰는 서버에서는 열지 않는다. */
@@ -360,7 +370,9 @@ export async function buildServer(): Promise<FastifyInstance> {
           keepLocked(file, mode, rows);
           results.push(...rows);
         }
-        return { results, state: results.length ? view(await loadWorkspace(visitor, action)) : null };
+        const state=results.length ? view(await loadWorkspace(visitor,action)) : null;
+        if (!action.currentUndo) reply.removeHeader("X-TaxFlow-Undo");
+        return { results, state };
       } finally {uploading.delete(action);}
     });
   });
@@ -942,11 +954,17 @@ export async function buildServer(): Promise<FastifyInstance> {
     const query = q.trim().slice(0, 100);
     if (!query) return { law: [], qa: [] };
     const legal = legalWords(query);
-    const [law, qa] = await Promise.all([searchLawCorpus(legal, { limit: 12 }), searchNtsQa(legal, { limit: 8 })]);
-    return { law: law.results, qa: qa.results, ...(legal !== query && { legal }) };
+    const [lawCorpus,qaCorpus] = await Promise.all([loadLawCorpus(),loadNtsQa()]);
+    const [law,qa] = await Promise.all([
+      lawCorpus ? searchLawCorpus(legal,{limit:12}) : null,
+      qaCorpus ? searchNtsQa(legal,{limit:8}) : null,
+    ]);
+    const unavailable=[...(!lawCorpus?["law"]:[]),...(!qaCorpus?["qa"]:[])];
+    return { law:law?.results??[], qa:qa?.results??[], ...(unavailable.length?{unavailable}:{}), ...(legal!==query&&{legal}) };
   });
   app.get("/api/article", async (request) => {
     const { law = "", article = "" } = request.query as { law?: string; article?: string };
+    if (!await loadLawCorpus()) throw new UserError("법령 자료를 읽지 못했어요. 잠시 뒤 다시 시도해 주세요.",503);
     const found = await getArticle(law, article);
     if (!found) throw new UserError("조문을 찾지 못했어요.", 404);
     return found;

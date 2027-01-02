@@ -54,7 +54,7 @@ export interface Entry {
   docIds: string[];
   /** 둘 이상의 자료가 합쳐질 때만, 삭제 시 복구할 원본별 값을 보관한다. */
   sources?: Array<{ docId: string; classification?: Pick<Entry, "account" | "use" | "reason"> } & Pick<Entry, "supply" | "vat" | "vatMissing" | "merchantNo" |
-    "approvalNo" | "originalApprovalNo" | "cardNo" | "registered" | "vatBlocked" | "electronic" | "sentOn" | "issuedOn"> & Partial<Pick<Entry, "evidence">>>;
+    "approvalNo" | "originalApprovalNo" | "cardNo" | "registered" | "vatBlocked" | "electronic" | "sentOn" | "issuedOn"> & Partial<Pick<Entry, "evidence" | "date">>>;
   /** 원본 없이 사용자가 직접 적은 거래 */
   manual?: true;
   separateSale?: boolean;
@@ -62,6 +62,8 @@ export interface Entry {
   electronicEdited?: true;
   /** 원본 선호순위보다 사용자가 확인한 증빙 종류를 우선한다. */
   evidenceEdited?: true;
+  /** 원본의 승인일/매입일을 대조하여 사용자가 확정한 거래 귀속 날짜. */
+  dateEdited?: true;
   /** 거래처 사업자등록번호를 직접 적었다. 원본을 다시 맞춰도 지우지 않는다. */
   merchantNoEdited?: true;
   date: string;

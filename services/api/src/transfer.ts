@@ -186,6 +186,8 @@ const businessSchema = z.looseObject({
     ...line, merchant: z.string(), direction: z.enum(["sale", "purchase"]), evidence: z.enum(Object.keys(EVIDENCE_LABEL)),
     supply: amount, vat: amount, total: amount, account: z.enum(["sales", ...EXPENSE_ACCOUNTS]), use: z.enum(["business", "personal", "ask"]),
     serves: z.enum(["shared", "taxed", "exempt"]).optional(),
+    dateEdited:z.literal(true).optional(),
+    sources:z.array(z.looseObject({docId:z.union([key,z.literal("")]),date:z.iso.date().optional()})).optional(),
   }).refine(e => !!e.check || (e.supply + e.vat === e.total && entryDate.safeParse(e.date).success))).max(200_000),
 });
 // Legacy purchases already existed; retain them while validating typed source rows.
@@ -201,12 +203,21 @@ const cardSourceFields = {
   cardDuplicates:z.number().int().nonnegative().optional(),
   cardReviewed:z.literal(true).optional(),cardClassEdited:z.literal(true).optional(),
 };
+const receiptProof=z.looseObject({
+  docId:key,date:z.iso.date().nullable(),amount:amount.refine(value=>value>0),category:z.enum(DEDUCT_CATEGORIES),
+  name:z.string(),pay:z.enum(["card","debit","cash"]).nullable(),evidence:z.enum(Object.keys(EVIDENCE_LABEL)),
+  merchantNo:z.string().optional(),approvalNo:z.string().optional(),
+  // New receipt metadata retains only the short or masked card identity, never a full number.
+  cardNo:z.string().regex(/^[0-9*]+$/).refine(value=>value.length<=4||value.includes("*")).optional(),
+});
 const personalSchema = z.looseObject({
   version:z.literal(2).optional(), demo:z.boolean().optional(), materialSkips,
   year, docs, person: z.record(z.string(),z.string()), answers:personalAnswers,
   pastAnswers:z.record(z.string(),personalAnswers).optional(), filed,
   pays: z.array(z.looseObject({ ...line, kind:z.enum(["yearly","freelance","payslip","other"]), payer:z.string(), payerNo:z.string().optional(), paidOn:z.iso.date().optional(), withholdingNote:z.string().max(250).optional(), gross: amount, cost: amount.optional(), tax: amount, settledTax:amount.optional(), pension:amount, health:amount, employment:amount })).max(20_000),
-  items: z.array(z.looseObject({ ...line, ...cardSourceFields, name: z.string(), category: z.enum(DEDUCT_CATEGORIES), amount })).max(200_000),
+  items: z.array(z.looseObject({ ...line, ...cardSourceFields, name: z.string(), category: z.enum(DEDUCT_CATEGORIES), amount,
+    receiptProofs:z.array(receiptProof).min(1).max(200).optional(),
+  })).max(200_000),
 });
 const fileSchema = z.looseObject({
   version: z.literal(2), mode: z.enum(["business", "personal"]).nullish(), business: businessSchema.optional(), personal: personalSchema.optional(),
@@ -285,13 +296,18 @@ export async function readBackup(data: Buffer, limit: number) {
     };
     const rows = "entries" in b ? b.entries : [...b.pays,...b.items];
     for (const row of rows) {
+      const receipt = "category" in row ? row.receiptProofs : undefined;
+      if ("category" in row && receipt && (row.source !== "receipt" || row.cardBaseAmount !== undefined || row.bundleAmounts
+        || new Set(receipt.map(s => s.docId)).size !== receipt.length || receipt.some(s => !row.docIds.includes(s.docId)))) throw new ArchiveError(notBackup);
       row.docIds = row.docIds.map(reference);
-      const group = "direction" in row ? row.sources : "kind" in row ? row.details : row.bundleAmounts;
-      if (group === undefined) continue;
-      if (!Array.isArray(group)) throw new ArchiveError(notBackup);
-      for (const s of group) {
-        if (typeof s?.docId !== "string") throw new ArchiveError(notBackup);
-        s.docId = reference(s.docId);
+      const groups = "direction" in row ? [row.sources] : "kind" in row ? [row.details] : [row.bundleAmounts,row.receiptProofs];
+      for (const group of groups) {
+        if (group === undefined) continue;
+        if (!Array.isArray(group)) throw new ArchiveError(notBackup);
+        for (const s of group) {
+          if (typeof s?.docId !== "string") throw new ArchiveError(notBackup);
+          s.docId = reference(s.docId);
+        }
       }
     }
     // 삭제 위치가 어긋난 옛 백업도 장부는 살린다. 어느 줄을 지웠는지 모르니 같은 파일을 다시 올려도 줄을 되살리지 않는다.

@@ -6,9 +6,10 @@ import { nextId } from "./ledger";
 import { DOC_LABEL, type Doc, type DocField } from "./model";
 import { REFUND_CHECK, type CardRecord } from "./table";
 import { CARD_OVERLAP_CHECK, CARD_SOURCE_CHECK, reconcilePersonalCards } from "./personal-card";
+import { RECEIPT_OVERLAP_CHECK, receiptMatch, receiptCardIdentity, reconcileReceiptReviews, type ReceiptProof } from "./personal-receipt";
 import { namesAnotherShop } from "./accounts";
 import { josa } from "./josa";
-import { isBizNo, merchantKey, short, won } from "./parse";
+import { isBizNo, isRealDate, merchantKey, short, won } from "./parse";
 import {
   BASIC_DEDUCTION,
   childCutoff,
@@ -172,6 +173,8 @@ export type DeductCategory =
 export type PayMethod = "card" | "debit" | "cash";
 
 export interface DeductItem {
+  /** 개별 영수증의 확인된 번호·결제수단. 구버전 원본은 없는 정보 그대로 남긴다. */
+  receiptProofs?: ReceiptProof[];
   /** 개인 카드표 한 그룹의 원본 거래. docIds의 단일 파일에 속한다. */
   purchases?: CardRecord[];
   /** 미리보기/수동 수정의 반영액과 별도로 항상 원본 금액을 보존한다. */
@@ -531,7 +534,7 @@ const BUNDLE_MAP: Record<BundleCategory, Pick<DeductItem, "category" | "pay">> =
 };
 
 export interface PersonalIngest {
-  doc: Pick<Doc, "type" | "status" | "message" | "fields" | "entryCount" | "duplicateCount" | "family">;
+  doc: Pick<Doc, "type" | "status" | "message" | "fields" | "entryCount" | "duplicateCount" | "family"> & { summary?: string };
   itemIds: string[];
 }
 
@@ -542,9 +545,6 @@ const failDoc = (type: Doc["type"], message: string): PersonalIngest => ({
   doc: { type, status: "failed", message, fields: [], entryCount: 0, duplicateCount: 0 },
   itemIds: [],
 });
-
-const sameItem = (a: DeductItem, b: DeductItem) =>
-  a.amount === b.amount && a.date === b.date && a.category === b.category && merchantKey(a.name) === merchantKey(b.name);
 
 const bundleConflict = "같은 연도 간소화 자료끼리 금액이 달라요. 예전 파일을 지우거나 맞는 금액을 적어 주세요.";
 
@@ -750,7 +750,7 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
   }
 
   const amount = found.amount ?? found.total;
-  if (amount <= 0) return failDoc(found.type, found.check ?? "금액을 읽지 못했어요. 합계가 보이게 다시 찍어 주세요.");
+  if (!Number.isSafeInteger(amount) || amount <= 0) return failDoc(found.type, found.check ?? "금액을 읽지 못했어요. 합계가 보이게 다시 찍어 주세요.");
   const fixed: Partial<Record<Doc["type"], DeductCategory>> = {
     yellow_umbrella: "yellowUmbrella",
     pension_savings: /IRP|퇴직연금/i.test(found.hint) ? "retirementPension" : "pensionSavings",
@@ -763,30 +763,41 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
   };
   const category = fixed[found.type];
   if (found.type === "income_notice" || found.type === "invoice") return failDoc(found.type, `${label}${josa(label, "은는")} 개인 공제에 쓰이지 않아요.`);
+  const candidateDate=found.date && /^\d{4}-\d{2}-\d{2}$/.test(found.date) ? found.date : null;
+  const parts=candidateDate?.split("-").map(Number);
+  const date=parts && isRealDate(parts[0]!,parts[1]!,parts[2]!) ? candidateDate : null;
   const picked = category
     ? { category, pay: methodOf(found.evidence, found.debit), reason: label }
-    : classifyPersonal(found.merchant.trim(), found.evidence, found.debit, found.date);
+    : classifyPersonal(found.merchant.trim(), found.evidence, found.debit, date);
+  const { merchantNo, approvalNo, cardNo, evidence } = found;
+  const proof: ReceiptProof={docId,date,amount,category:picked.category,name:found.merchant,pay:picked.pay,evidence,merchantNo,approvalNo,cardNo:receiptCardIdentity(cardNo)};
   const item: DeductItem = {
-    id: nextId("i"), docIds: [docId], ...picked,
-    date: found.date ?? today, name: found.merchant || label, amount, source: "receipt",
-    dateMissing: !found.date || undefined,
-    check: found.check ?? (found.date ? undefined : "거래일을 읽지 못했어요. 원본에서 확인해 주세요."),
+    id: nextId("i"), docIds: [docId], ...picked, receiptProofs:[proof],
+    date: date ?? today, name: found.merchant || label, amount, source: "receipt",
+    dateMissing: !date || undefined,
+    check: found.check ?? (!date ? "거래일을 읽지 못했어요. 원본에서 확인해 주세요." : !category && date > today ? "앞날의 거래일이에요. 원본에서 확인해 주세요." : undefined),
   };
-  const twin = book.items.find((other) => other.source === "receipt" && other.cardBaseAmount === undefined && !other.check && !item.check && sameItem(other, item));
+  const match = item.check ? { ambiguous:false } : receiptMatch(book.items,proof);
+  const twin = match.twin;
   if (twin) {
-    twin.docIds.push(docId);
-    return { doc: { ...okDoc(found.type, "이미 있는 영수증이라 원본만 연결했어요.", [], 0), duplicateCount: 1 }, itemIds: [] };
+    if (!twin.docIds.includes(docId)) twin.docIds.push(docId);
+    twin.receiptProofs=(twin.receiptProofs ?? []).filter(source=>source.docId!==docId);
+    twin.receiptProofs.push(proof);
+    const summary="이미 있는 영수증이라 원본만 연결했어요.";
+    return { doc: { ...okDoc(found.type, twin.check ?? summary, [], 0), status:twin.check?"check":"done",summary,duplicateCount: 1 }, itemIds: [] };
   }
+  if (match.ambiguous) item.check = RECEIPT_OVERLAP_CHECK;
   book.items.push(item);
   return {
     doc: {
       ...okDoc(found.type, item.check ?? `${item.name} ${won(amount)}`, [
         { label: "어디서", value: item.name },
-        { label: "날짜", value: found.date ?? "미확인" },
+        { label: "날짜", value: date ?? "미확인" },
         { label: "금액", value: won(amount) },
         { label: "공제", value: itemLabel(item) },
       ], 1),
       status: item.check ? "check" : "done",
+      summary: `${item.name} ${won(amount)}`,
     },
     itemIds: [item.id],
   };
@@ -1118,7 +1129,7 @@ function compute(book: PersonalBook, itemized: boolean, joined: boolean): Person
   for (const item of book.items) {
     const status = itemStatus(item, book, bundles);
     if (!status.ok) {
-      if (item.date.startsWith(String(year)) && (sportsTooEarly(item) || item.check === CARD_OVERLAP_CHECK || item.check === CARD_SOURCE_CHECK)) reviewReasons.add(status.why);
+      if (item.date.startsWith(String(year)) && (sportsTooEarly(item) || item.check === CARD_OVERLAP_CHECK || item.check === CARD_SOURCE_CHECK || item.check === RECEIPT_OVERLAP_CHECK)) reviewReasons.add(status.why);
       continue;
     }
     if (item.sportsCandidate && item.date >= SPORTS_START && item.category === "usage" && cultureRate(gross, year)) reviewReasons.add(sportsReview);
@@ -1633,10 +1644,17 @@ export function removePersonalDoc(book: PersonalBook, docId: string): void {
   const hadDoc = new Set([...book.items, ...book.pays].filter((item) => item.docIds.includes(docId)).map((item) => item.id));
   book.items = drop(book.items).filter((item) => !hadDoc.has(item.id) || item.docIds.length > 0);
   for (const item of book.items) {
-    if (!item.bundleAmounts || !hadDoc.has(item.id)) continue;
-    item.bundleAmounts = item.bundleAmounts.filter(row => row.docId !== docId);
-    reconcileBundle(item);
+    if (!hadDoc.has(item.id)) continue;
+    if (item.receiptProofs) {
+      item.receiptProofs=item.receiptProofs.filter(row=>row.docId!==docId);
+      if (!item.receiptProofs.length) delete item.receiptProofs;
+    }
+    if (item.bundleAmounts) {
+      item.bundleAmounts = item.bundleAmounts.filter(row => row.docId !== docId);
+      reconcileBundle(item);
+    }
   }
+  reconcileReceiptReviews(book.items);
   const prior = book.pays.find(p => p.employerSource && hadDoc.has(p.id));
   book.pays = drop(book.pays).filter((pay) => !hadDoc.has(pay.id) || pay.docIds.length > 0);
   for (const pay of book.pays) {

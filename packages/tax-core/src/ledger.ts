@@ -116,7 +116,7 @@ export function isSame(a: Entry, b: Entry): boolean {
   // 이체와 증빙은 자료가 달라도 거래가 하나다. 합치지 않고 증빙을 남긴다(reconcileBank).
   if (!a.bank !== !b.bank) return false;
   // 월 합계가 먼저 올라와 보류된 승인도 다른 파일의 같은 승인과 연결해야 한다.
-  if ([a,b].some(row => row.check && !overlapping(row.check) && row.check !== REFUND_CHECK && row.check !== CONFLICT && row.check !== EVIDENCE_CONFLICT)) return false;
+  if ([a,b].some(row => !matchableSource(row))) return false;
   // 수기 매출은 월 합계일 수 있어 원본에 합치지 않고 별도로 대조한다.
   if (a.direction === "sale" && (a.manual || b.manual)) return false;
   if (a.direction === "sale" && (!a.sales || !b.sales)) {
@@ -156,9 +156,29 @@ const dayGap = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b))
  * 승인일과 매입일처럼 자료마다 날짜가 며칠 달라도 승인번호와 금액이 같으면 같은 결제다.
  * 가맹점 번호는 보지 않는다. 간편결제는 한 자료에 대행사, 다른 자료에 가게 번호가 적혀 두 번 비용이 된다.
  */
+const matchableSource = (row: Entry) => !row.check || overlapping(row.check) || row.check === REFUND_CHECK ||
+  row.check === CONFLICT || row.check === EVIDENCE_CONFLICT || row.check === DATE_CONFLICT;
+
+const halfOf = (date: string) => date.slice(0, 4) + (date.slice(5, 7) < "07" ? "-1" : "-2");
+const sourceDates = (row: Entry) => {
+  const values = row.sources?.flatMap(s => s.date ? [s.date] : []) ?? [];
+  if (!values.length || row.sources?.some(s=>!s.date)) values.push(row.date);
+  return values;
+};
+function sameApprovalDates(a:Entry,b:Entry) {
+  let earliest="",latest="";
+  for (const date of [...sourceDates(a),...sourceDates(b)]) {
+    if (!earliest || date<earliest) earliest=date;
+    if (!latest || date>latest) latest=date;
+  }
+  return dayGap(earliest,latest)<=7;
+}
+
 const sameApproval = (a: Entry, b: Entry) => a.direction === "purchase" && b.direction === "purchase" && a.evidence === "card" && b.evidence === "card" &&
   !!a.approvalNo && !!b.approvalNo && digits(a.approvalNo).length >= 6 && approvalKey(a.approvalNo) === approvalKey(b.approvalNo) &&
-  a.total === b.total && !differentOriginal(a,b) && sameCard(a.cardNo, b.cardNo) && dayGap(a.date, b.date) <= 7 && !a.dateMissing && !b.dateMissing;
+  a.total === b.total && !differentOriginal(a,b) && sameCard(a.cardNo, b.cardNo) &&
+  // 이미 병합된 다른 날짜를 잃지 않되, 여러 파일로 날짜 차이가 7일 이상 이어지는 연쇄 병합은 허용하지 않는다.
+  sameApprovalDates(a,b) && !a.dateMissing && !b.dateMissing;
 
 /** 세금계산서를 받고 카드로 낸 거래는 자료가 두 장이다. 비용과 매입세액을 두 번 넣지 않게 카드 쪽을 뺀다. */
 function reconcilePurchases(entries: Entry[], reversed: Set<CardRecord>) {
@@ -281,12 +301,14 @@ export function refreshLearned(book: Book) {
 
 const CONFLICT = "같은 거래의 원본마다 공급가액이나 부가세가 달라요. 연결된 원본을 모두 봐 주세요.";
 const EVIDENCE_CONFLICT = "같은 거래의 증빙 종류를 확정할 수 없어요. 연결된 원본을 모두 확인해 주세요.";
+export const DATE_CONFLICT = "같은 승인 자료의 거래일이 서로 달라요. 실제 거래 귀속 날짜를 원본에서 확인해 주세요.";
+const APPROVAL_DATE_AMBIGUOUS = "같은 승인번호가 여러 거래일에 있어 어느 원본과 같은 결제인지 확인해야 해요.";
 
 function sourcesOf(entry: Entry): NonNullable<Entry["sources"]> {
   const { supply, vat, vatMissing, merchantNo, approvalNo, originalApprovalNo, cardNo, registered, vatBlocked, electronic, sentOn, issuedOn } = entry;
   // 직접 적은 거래도 빈 docId로 남겨, 나중에 겹친 원본을 지우면 적었던 값으로 돌아온다.
   return entry.sources ?? (entry.manual ? [""] : entry.docIds).map(docId => ({
-    docId, evidence: entry.evidence, supply, vat, vatMissing, merchantNo, approvalNo, originalApprovalNo, cardNo, registered, vatBlocked, electronic, ...(sentOn && { sentOn }), ...(issuedOn && { issuedOn }),
+    docId, evidence: entry.evidence, date: entry.dateMissing ? undefined : entry.date, supply, vat, vatMissing, merchantNo, approvalNo, originalApprovalNo, cardNo, registered, vatBlocked, electronic, ...(sentOn && { sentOn }), ...(issuedOn && { issuedOn }),
     // 결제액에서 나눈 값은 원본에 적혀 있던 세액이 아니다. 명시된 세액과 구별해 둔다.
     ...(entry.sales && entry.direction === "sale" ? { grossConfirmed: !!entry.grossConfirmed, vatMissing: entry.grossConfirmed || vatMissing } : {}),
     classification: { account: entry.account, use: entry.use, reason: entry.reason },
@@ -302,7 +324,17 @@ function rebuild(entry: Entry) {
   // 명시된 금액을 우선한다. 같은 금액이면 실제 계산서를 결제수단보다 우선(별개 날짜 대조와 동일).
   const rank: Record<Evidence, number> = { tax_invoice: 0, invoice: 1, card: 2, cash_receipt: 3, cash_receipt_personal: 4, simple_receipt: 5, etc: 6 };
   const first = pool.reduce((best, s) => (s.evidence ? rank[s.evidence] : 7) < (best.evidence ? rank[best.evidence] : 7) ? s : best);
-  if (entry.check === CONFLICT || entry.check === EVIDENCE_CONFLICT) delete entry.check;
+  if (entry.check === CONFLICT || entry.check === EVIDENCE_CONFLICT || entry.check === DATE_CONFLICT) delete entry.check;
+  if (!entry.dateEdited) {
+    // 오래된 원본 기록에는 날짜가 없을 수 있다. 옛 파일의 날짜는 새로 만들어내지 않는다.
+    // 전부 기록된 경우에는 첫 번째 파일의 삭제에도 나머지 원본 날짜가 복원된다.
+    const dates = new Set(sources.flatMap(source => source.date ? [source.date] : []));
+    const incomplete = sources.some(source => !source.date);
+    if (incomplete && dates.size) dates.add(entry.date);
+    if (!incomplete && dates.size) entry.date = [...dates].sort()[0]!;
+    // 승인일과 매입일은 며칠 다른 것이 보통이라 이른 날(승인일)로 적는다. 신고할 반기가 갈릴 때만 묻는다.
+    if (new Set([...dates].map(halfOf)).size > 1) entry.check ??= DATE_CONFLICT;
+  }
   if (!entry.evidenceEdited) {
     const types = new Set(sources.map(s => s.evidence));
     if (!first.evidence || (types.has("tax_invoice") && types.has("invoice")) ||
@@ -333,7 +365,7 @@ function rebuild(entry: Entry) {
   entry.sentOn = form.find(s => s.sentOn)?.sentOn;
   entry.issuedOn = form.find(s => s.issuedOn)?.issuedOn;
   entry.vatBlocked = form.find(s => s.vatBlocked)?.vatBlocked;
-  if (entry.sources!.length === 1 && first.evidence) delete entry.sources;
+  if (entry.sources!.length === 1 && first.evidence && first.date && !entry.dateEdited) delete entry.sources;
 }
 
 const overflow = "거래 합계가 정확히 계산할 수 있는 범위를 넘었어요. 금액과 단위를 확인해 주세요.";
@@ -407,8 +439,15 @@ export function addEntries(book: Book, entries: Entry[]): AddResult {
   for (const entry of entries) {
     if (!entry.approvalNo) continue;
     const candidates = approved.get(approvalKey(entry.approvalNo));
-    const exact = candidates?.find(other => fresh(other, entry) && isSame(other, entry))
-      ?? candidates?.find(other => fresh(other, entry) && sameApproval(other, entry));
+    let exact = candidates?.find(other => fresh(other, entry) && isSame(other, entry));
+    if (!exact) {
+      let possible:Entry|undefined;
+      for (const other of candidates ?? []) if (fresh(other,entry) && sameApproval(other,entry)) {
+        if (possible) { entry.check ??= APPROVAL_DATE_AMBIGUOUS;possible=undefined;break; }
+        possible=other;
+      }
+      exact=possible;
+    }
     if (exact) {
       reserved.set(entry, exact);
       matched.add(exact.id);
@@ -773,6 +812,10 @@ export function patchEntry(book: Book, id: string, patch: EntryPatch): { entry: 
   const entry = book.entries.find((item) => item.id === id);
   if (!entry) return null;
   const { confirm, electronic, merchantNo, ...fields } = patch;
+  if (patch.date !== undefined && (patch.date !== entry.date || (confirm && entry.check === DATE_CONFLICT))) {
+    if (!entry.manual && entry.docIds.length) entry.sources ??= sourcesOf(entry);
+    entry.dateEdited = true;
+  }
   if (patch.evidence && (patch.evidence !== entry.evidence || (confirm && entry.check === EVIDENCE_CONFLICT))) entry.evidenceEdited = true;
   if (merchantNo !== undefined) {
     entry.merchantNo = merchantNo || undefined;

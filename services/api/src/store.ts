@@ -230,15 +230,23 @@ let sequence = 0;
 const revisions = new Map<string | null, number>();
 const revision = (visitor: string | null) => revisions.get(visitor) ?? 0;
 const changed = (visitor: string | null) => revisions.set(visitor, ++sequence);
-const snapshots = new WeakMap<UndoAction, { visitor: string | null; revision: number; workspace: Workspace }>();
+const snapshots = new WeakMap<UndoAction, { visitor: string | null; revision: number; workspace: Workspace; undoId?:string }>();
+// A multipart upload can have several committed segments. Once a different
+// request interrupts that group, a later segment must not recreate its undo.
+const actionCommits = new WeakMap<UndoAction,{visitor:string|null;intact:boolean}>();
 export function loadWorkspace(visitor: string | null, request?: UndoAction) {
   return queued(visitor, async () => {
     const saved = request && snapshots.get(request);
-    if (saved && saved.visitor === visitor && saved.revision === revision(visitor)) return saved.workspace;
+    if (saved && saved.visitor === visitor && saved.revision === revision(visitor)) {
+      request!.currentUndo=saved.undoId===request!.id;
+      return saved.workspace;
+    }
     const workspace = await readWorkspace(visitor);
     if (request) {
+      const undoId=workspace.before?.actionId;
       delete workspace.before;
-      snapshots.set(request, { visitor, revision: revision(visitor), workspace });
+      request.currentUndo=undoId===request.id;
+      snapshots.set(request, { visitor, revision: revision(visitor), workspace, undoId });
     }
     return workspace;
   });
@@ -266,7 +274,7 @@ export function pinWorkspace(visitor: string | null, select: (workspace: Workspa
   });
 }
 
-export interface UndoAction { id: string; cancelled?: boolean; saved(): void }
+export interface UndoAction { id: string; cancelled?: boolean; currentUndo?:boolean; saved(undoAvailable:boolean): void }
 
 /** 같은 장부를 동시에 고치지 않도록 한 줄로 세운다. 되돌릴 장부는 이번 변경에만 넘기고 비운다. */
 export function withWorkspace<T>(visitor: string | null, work: (workspace: Workspace, before: Workspace["before"]) => Promise<T> | T, action?: UndoAction, committed?: () => void): Promise<T> {
@@ -279,23 +287,32 @@ export function withWorkspace<T>(visitor: string | null, work: (workspace: Works
     delete workspace.before;
     try {
       // 업로드 앞에서 따로 읽은 장부를 재사용한다. 다른 프로세스가 쓴 변경도 저장 직전의 값과 대조한다.
-      const previous = !action || undo?.actionId === action.id ? undefined
+      const previous = !action ? undefined
         : snapshot && snapshot.visitor === visitor && snapshot.revision === revision(visitor) && isDeepStrictEqual(snapshot.workspace, workspace)
           ? snapshot.workspace : structuredClone(workspace);
       const result = await work(workspace, undo);
-      if (action) {
-        if (previous && isDeepStrictEqual(previous,workspace)) return result;
-        workspace.before = previous
-          ? {business:previous.business,personal:previous.personal,mode:previous.mode,actionId:action.id}
-          : undo;
+      if (action && previous) {
+        if (isDeepStrictEqual(previous,workspace)) {
+          action.currentUndo=undo?.actionId===action.id;
+          snapshots.set(action,{visitor,revision:revision(visitor),workspace:previous,undoId:undo?.actionId});
+          return result;
+        }
+        const history=actionCommits.get(action);
+        // Keep the first before-image only while all writes belong to this
+        // request. An intervening save (or expiry) makes a whole-group undo unsafe.
+        const intact=!history || history.visitor===visitor && history.intact && undo?.actionId===action.id;
+        workspace.before=intact ? (history ? undo : {business:previous.business,personal:previous.personal,mode:previous.mode,actionId:action.id}) : undefined;
       }
       await saveWorkspace(visitor, workspace);
-      if (snapshot && action) {
-        const {before: _undo, ...active} = workspace;
-        snapshots.set(action, { visitor, revision: revision(visitor), workspace:active });
+      if (action) {
+        const {before: savedUndo, ...active} = workspace;
+        const undoId=savedUndo?.actionId;
+        action.currentUndo=undoId===action.id;
+        actionCommits.set(action,{visitor,intact:action.currentUndo});
+        if (snapshot) snapshots.set(action,{visitor,revision:revision(visitor),workspace:active,undoId});
       }
       committed?.();
-      action?.saved();
+      if (action) action.saved(!!action.currentUndo);
       await cleanup(visitor, originalIds(workspace)).catch(() => undefined);
       return result;
     } catch (error) {
