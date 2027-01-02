@@ -398,3 +398,33 @@ it("세입자 목록을 저장하고 백업에서 되살린다", async () => {
   expect((await sendFile("/api/restore", "backup.zip", saved)).statusCode).toBe(200);
   expect(await listed()).toEqual([{ id: "t1", ...row }]);
 });
+
+it("카드 지출 원본의 보존 합계와 행이 어긋난 백업은 기존 장부를 변경하지 않는다",async()=>{
+ await send("POST","/api/mode",{mode:"personal"});
+ await send("POST","/api/clear",{mode:"personal"});
+ const csv="카드이용내역\n이용일,가맹점,이용금액,승인번호,카드번호\n2025-10-02,합성문구,33000,84011234,1234-56**-****-7890\n";
+ const loaded=(await sendFile("/api/documents","card.csv",csv)).json().state.personal;
+ expect(loaded.items.some((item:{cardBaseAmount?:number})=>item.cardBaseAmount===33000)).toBe(true);
+ const reply=await send("GET","/api/backup.zip");
+ expect(reply.statusCode).toBe(200);
+ const zip=await JSZip.loadAsync(reply.rawPayload);
+ const state=JSON.parse(await zip.file("workspace.json")!.async("string"));
+ const source=state.personal.items.find((item:{cardBaseAmount?:number})=>item.cardBaseAmount===33000);
+ expect(source.purchases[0].total).toBe(33000);
+ const changed=(await send("PATCH","/api/personal",{person:{name:"합성 최신 사용자"}})).json().personal;
+ for (const mutate of [(item:typeof source)=>{item.cardBaseAmount=33001;},
+  (item:typeof source)=>{item.purchases[0].total="33000";},
+  (item:typeof source)=>{item.docIds=[];},
+  (item:typeof source)=>{item.cardReviewed="true";}]) {
+  const broken=structuredClone(state);
+  mutate(broken.personal.items.find((item:{id:string})=>item.id===source.id));
+  zip.file("workspace.json",JSON.stringify(broken));
+  expect((await sendFile("/api/restore","broken-card.zip",await zip.generateAsync({type:"nodebuffer"}))).statusCode).toBe(400);
+  expect((await send("GET","/api/state")).json().personal).toEqual(changed);
+ }
+ zip.file("workspace.json",JSON.stringify(state));
+ expect((await sendFile("/api/restore","valid-card.zip",await zip.generateAsync({type:"nodebuffer"}))).statusCode).toBe(200);
+ const restored=(await send("GET","/api/state")).json().personal;
+ expect(restored.items.find((item:{id:string})=>item.id===source.id)).toMatchObject({cardBaseAmount:33000,amount:33000});
+ expect(restored.items.find((item:{id:string})=>item.id===source.id).docIds).toEqual([restored.docs[0].id]);
+});

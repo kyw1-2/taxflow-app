@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { crc32, deflateRaw } from "node:zlib";
 import {
   type Book, type Doc, type PersonalBook, DEDUCT_CATEGORIES, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, appliedOf, businessForms, businessMaterials, createBook, createPersonalBook,
-  personalForms, personalMaterials, personalQuestions,
+  personalForms, personalMaterials, personalQuestions, validCardSource,
 } from "@taxflow/tax-core";
 import { z } from "zod";
 import { ArchiveError, type Member, members } from "./archive";
@@ -186,12 +186,25 @@ const businessSchema = z.looseObject({
     serves: z.enum(["shared", "taxed", "exempt"]).optional(),
   }).refine(e => !!e.check || (e.supply + e.vat === e.total && entryDate.safeParse(e.date).success))).max(200_000),
 });
+// Legacy purchases already existed; retain them while validating typed source rows.
+const cardSourceRow = z.looseObject({
+  date:z.string().max(10),direction:z.enum(["sale","purchase"]),evidence:z.enum(["tax_invoice","invoice","card","cash_receipt","cash_receipt_personal","simple_receipt","etc"]),
+  merchant:z.string(),total:amount,merchantNo:z.string().optional(),approvalNo:z.string().optional(),
+  originalApprovalNo:z.string().optional(),cardNo:z.string().optional(),partialRefund:z.boolean().optional(),
+});
+const cardSourceFields = {
+  purchases:z.array(cardSourceRow).max(200_000).optional(),cardBaseAmount:amount.optional(),
+  cardComputedAmount:amount.optional(),cardApprovedBase:amount.optional(),
+  cardUncertain:z.boolean().optional(),cardApprovedUncertain:z.boolean().optional(),
+  cardDuplicates:z.number().int().nonnegative().optional(),
+  cardReviewed:z.literal(true).optional(),cardClassEdited:z.literal(true).optional(),
+};
 const personalSchema = z.looseObject({
   version:z.literal(2).optional(), demo:z.boolean().optional(), materialSkips,
   year, docs, person: z.record(z.string(),z.string()), answers:personalAnswers,
   pastAnswers:z.record(z.string(),personalAnswers).optional(), filed,
   pays: z.array(z.looseObject({ ...line, kind:z.enum(["yearly","freelance","payslip","other"]), payer:z.string(), payerNo:z.string().optional(), paidOn:z.iso.date().optional(), withholdingNote:z.string().max(250).optional(), gross: amount, cost: amount.optional(), tax: amount, settledTax:amount.optional(), pension:amount, health:amount, employment:amount })).max(20_000),
-  items: z.array(z.looseObject({ ...line, name: z.string(), category: z.enum(DEDUCT_CATEGORIES), amount })).max(200_000),
+  items: z.array(z.looseObject({ ...line, ...cardSourceFields, name: z.string(), category: z.enum(DEDUCT_CATEGORIES), amount })).max(200_000),
 });
 const fileSchema = z.looseObject({
   version: z.literal(2), mode: z.enum(["business", "personal"]).nullish(), business: businessSchema.optional(), personal: personalSchema.optional(),
@@ -224,6 +237,14 @@ export async function readBackup(data: Buffer, limit: number) {
   // 아이디는 파일 이름이 되므로 받은 값을 쓰지 않고 새로 매긴다.
   const ids = new Map<string, string>();
   const renamed = parsed as unknown as { business?: Book; personal?: PersonalBook };
+  if (renamed.personal?.items.some(item => item.cardBaseAmount !== undefined
+    ? item.source !== "receipt" || !validCardSource(item)
+    : item.cardReviewed !== undefined || item.cardComputedAmount !== undefined || item.cardApprovedBase !== undefined
+      || item.cardUncertain !== undefined || item.cardApprovedUncertain !== undefined || item.cardDuplicates !== undefined
+      || item.cardClassEdited !== undefined)) {
+    throw new ArchiveError("카드 원본의 거래·합계가 맞지 않아요. 기존 장부는 그대로 두었어요.");
+  }
+
   const expected = new Map<string,Doc>();
   for (const b of [renamed.business,renamed.personal]) {
     if (!b) continue;
