@@ -23,14 +23,16 @@ function refreshReviews(docs: ReviewDoc[], rows: (ReviewRow | Entry)[], business
     for (const doc of docs) {
       if (doc.status === "failed") continue;
       const pending = checks.get(doc.id) ?? [];
+      if (business && doc.type !== "table" && doc.removed?.length && !singles.has(doc.id) && !doc.issue) {
+        doc.status = "done"; doc.message = "연결된 거래를 삭제했어요."; continue;
+      }
       if (!doc.summary) {
         // 단건 영수증에는 표의 summary가 없다. 원본에서 읽은 fields는 보존한다.
         if (!business || doc.type === "table") continue;
         const entry = singles.get(doc.id);
-        if (!entry && !doc.removed?.length) continue;
+        if (!entry) continue;
         doc.status = pending.length || doc.issue ? "check" : "done";
-        doc.message = doc.issue || pending[0] || entry?.check || (!entry ? "연결된 거래를 삭제했어요." :
-          doc.duplicateCount ? "이미 있는 거래라 원본만 연결했어요." : `${entry.merchant} ${won(entry.total)}`);
+        doc.message = doc.issue || pending[0] || entry.check || (doc.duplicateCount ? "이미 있는 거래라 원본만 연결했어요." : `${entry.merchant} ${won(entry.total)}`);
         continue;
       }
       doc.status = pending.length || doc.issue ? "check" : "done";
