@@ -221,6 +221,11 @@ export async function readBackup(data: Buffer, limit: number) {
     }));
   } catch { throw new ArchiveError(notBackup); }
 
+  // 각 목록의 수정·삭제는 행 번호로 대상을 고른다.
+  for (const rows of [parsed.business?.entries, parsed.business?.tenants, parsed.personal?.pays, parsed.personal?.items]) {
+    if (rows && new Set(rows.map(row => row.id)).size !== rows.length) throw new ArchiveError(notBackup);
+  }
+
   // 아이디는 파일 이름이 되므로 받은 값을 쓰지 않고 새로 매긴다.
   const ids = new Map<string, string>();
   const renamed = parsed as unknown as { business?: Book; personal?: PersonalBook };
