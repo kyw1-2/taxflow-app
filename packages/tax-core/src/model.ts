@@ -59,6 +59,8 @@ export interface Entry {
   separateSale?: boolean;
   amountEdited?: boolean;
   electronicEdited?: true;
+  /** 원본 선호순위보다 사용자가 확인한 증빙 종류를 우선한다. */
+  evidenceEdited?: true;
   /** 거래처 사업자등록번호를 직접 적었다. 원본을 다시 맞춰도 지우지 않는다. */
   merchantNoEdited?: true;
   date: string;

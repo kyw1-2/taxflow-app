@@ -6,7 +6,7 @@ import { DOC_LABEL, type Doc, type DocField } from "./model";
 import { REFUND_CHECK } from "./table";
 import { namesAnotherShop } from "./accounts";
 import { josa } from "./josa";
-import { merchantKey, short, won } from "./parse";
+import { isBizNo, merchantKey, short, won } from "./parse";
 import {
   BASIC_DEDUCTION,
   childCutoff,
@@ -114,8 +114,9 @@ export const MORTGAGE_CAP = { both: 20_000_000, either: 18_000_000, plain: 8_000
 const MORTGAGE_CAP_2023 = { both: 18_000_000, either: 15_000_000, plain: 5_000_000, short: 3_000_000, old: 5_000_000 };
 
 const payFields = ["settledTax", "pension", "health", "employment"] as const;
-type PayField = typeof payFields[number];
-type PayDetail = Pick<Pay, PayField> & { docId: string };
+type PayField = typeof payFields[number] | "cost" | "payer" | "payerNo" | "industry" | "until";
+type PayDetail = Pick<Pay, typeof payFields[number]> &
+  Partial<Pick<Pay, "cost" | "payer" | "payerNo" | "industry" | "until">> & { docId: string; sourceV?: 1 };
 export interface Pay {
   details?: PayDetail[];
   manualFields?: PayField[];
@@ -544,13 +545,34 @@ function reconcileBundle(item: DeductItem) {
 
 const payConflict = "같은 급여 자료의 결정세액이나 보험료가 달라요. 원본을 봐 주세요.";
 
-function payDetail(docId: string, { settledTax, pension, health, employment }: Pick<Pay, PayField>): PayDetail {
-  return { docId, settledTax, pension, health, employment };
+const paySourceConflict = "같은 지급자료의 필요경비·업종·근무기간이 달라요. 원본을 확인해 주세요.";
+const checkPaySources = (check?: string) => check === payConflict || check === paySourceConflict;
+function payDetail(docId: string, source: Pick<Pay, PayField>): PayDetail {
+  const { settledTax, pension, health, employment, cost, payer, payerNo, industry, until } = source;
+  return { docId, sourceV: 1, settledTax, pension, health, employment, cost, payer, payerNo, industry, until };
+}
+const payerDigits = (value?: string) => (value ?? "").trim().replace(/[\s-]/g, "");
+const payerName = (value: string) => value.normalize("NFC").trim().replace(/\s+/g, " ");
+/** 번호가 다르면 동명이인이다. 번호가 빠진 자료를 여러 후보 중 첫 줄에 임의 연결하지 않는다. */
+function payCandidates(rows: Pay[], kind: Pay["kind"], date: string, incoming: NonNullable<Extraction["pay"]>): Pay[] {
+  const id = payerDigits(incoming.payerNo), name = payerName(incoming.payer);
+  const numbered: Pay[] = [], named: Pay[] = [];
+  for (const row of rows) {
+    if ((row.check && !checkPaySources(row.check)) || row.kind !== kind || row.gross !== incoming.gross ||
+        row.tax !== incoming.tax || (kind === "yearly" ? row.date.slice(0,4) !== date.slice(0,4) : row.date !== date)) continue;
+    const other = payerDigits(row.payerNo);
+    if (other && id) {
+      if (other !== id) continue;
+      if (isBizNo(id)) { numbered.push(row); continue; }
+    }
+    if (name && payerName(row.payer) === name) named.push(row);
+  }
+  return numbered.length ? numbered : named;
 }
 
 function reconcilePay(pay: Pay) {
   if (!pay.details?.length) return;
-  if (pay.check === payConflict) delete pay.check;
+  if (checkPaySources(pay.check)) delete pay.check;
   for (const key of payFields) {
     if (pay.manualFields?.includes(key)) continue;
     // 보험료는 미인식 시 0으로 들어온다. 결정세액은 명시적인 0과 미인식을 구분한다.
@@ -563,12 +585,30 @@ function reconcilePay(pay: Pay) {
     if (key === "settledTax") pay.settledTax = value;
     else pay[key] = value ?? 0;
   }
+  // 새 원본은 비용 0원도 값이다. 옛 details가 저장하지 않은 필드는 현재 값을 함부로 지우지 않는다.
+  const full = pay.details.every(d => d.sourceV === 1);
+  for (const key of ["cost", "industry", "until"] as const) {
+    if (pay.manualFields?.includes(key)) continue;
+    const values = new Set(pay.details.map(d => d[key]).filter(v => v !== undefined && v !== ""));
+    if (!full && pay[key] !== undefined) values.add(pay[key]!);
+    if (values.size > 1) { if (full) delete pay[key]; pay.check ??= paySourceConflict; continue; }
+    if (full || values.size) Object.assign(pay, { [key]: [...values][0] });
+  }
+  if (full) {
+    const ids = pay.details.map(d => d.payerNo).filter((v): v is string => !!v);
+    if (!pay.manualFields?.includes("payerNo")) pay.payerNo = ids.sort()[0];
+    // 같은 번호의 표기 다른 이름은 하나로 셈하되, 원본 삭제 시 남은 이름으로 되돌린다.
+    if (!pay.manualFields?.includes("payer")) {
+      const names = pay.details.map(d => d.payer).filter((v): v is string => !!v);
+      pay.payer = names.sort()[0] ?? "";
+    }
+  }
   if (pay.tax + pay.health + pay.employment + pay.pension > pay.gross) pay.check ??= payConflict;
   if (pay.details.length === 1) delete pay.details;
 }
 
 export function markPayEdits(pay: Pay, patch: Partial<Pay>) {
-  const changed = payFields.filter(key => patch[key] !== undefined);
+  const changed = ([...payFields, "cost", "payer", "payerNo", "industry", "until"] as const).filter(key => patch[key] !== undefined);
   if (changed.length) pay.manualFields = [...new Set([...(pay.manualFields ?? []), ...changed])];
 }
 
@@ -580,6 +620,8 @@ export function updateEmployer(book: PersonalBook, year: number, prior?: Pay) {
   const previous = prior ?? book.pays.find(p => inYear(p) && p.employerSource);
   if (previous) {
     delete previous.employerSource;
+    const kept = book.pays.find(p => p.id === previous.id);
+    if (kept) delete kept.employerSource;
     if (target.company !== previous.payer || target.companyNo !== (previous.payerNo ?? "")) return;
   } else if (target.company || target.companyNo) return;
   const end = (p: Pay) => p.kind === "yearly" ? p.until : p.date;
@@ -612,14 +654,17 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
       : "급여를 읽지 못했어요. 연간 총급여와 소득세를 확인해 주세요.");
     const kind = found.type === "freelance_statement" ? "freelance" : found.type === "other_statement" ? "other" : found.type === "wage_statement" ? "yearly" : "payslip";
     const date = found.date ?? `${book.year}-12-31`;
-    const check = found.check ?? (found.date ? undefined : "귀속일을 읽지 못했어요. 날짜와 금액을 확인해 주세요.");
-    const twin = book.pays.find((pay) => !check && (!pay.check || pay.check === payConflict) && pay.kind === kind && pay.gross === found.pay!.gross && pay.tax === found.pay!.tax && pay.payer === found.pay!.payer &&
-      (kind === "yearly" ? pay.date.slice(0, 4) === date.slice(0, 4) : pay.date === date));
+    let check = found.check ?? (found.date ? undefined : "귀속일을 읽지 못했어요. 날짜와 금액을 확인해 주세요.");
+    const candidates = check ? [] : payCandidates(book.pays, kind, date, found.pay);
+    if (candidates.length > 1) check = "같은 이름·금액인 지급자료가 여러 건이에요. 지급처 사업자번호와 원본을 확인해 주세요.";
+    const twin = candidates.length === 1 ? candidates[0] : undefined;
     if (twin) {
+      const prior = twin.employerSource ? { ...twin } : undefined;
       twin.details ??= twin.docIds.map(id => payDetail(id, twin));
       twin.details.push(payDetail(docId, found.pay));
       twin.docIds.push(docId);
       reconcilePay(twin);
+      if (isWage(twin)) updateEmployer(book, Number(date.slice(0,4)), prior);
       const doc = okDoc(found.type, twin.check ?? "이미 있는 자료라 원본만 연결했어요.", [], 0);
       if (twin.check) doc.status = "check";
       return { doc: { ...doc, duplicateCount: 1 }, itemIds: [] };
