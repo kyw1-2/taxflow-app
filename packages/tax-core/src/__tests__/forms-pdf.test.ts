@@ -351,3 +351,15 @@ it("사업장현황신고서 수취액은 1월 11일과 12일 전송분을 구�
   expect([page!.at(799,260,340),page!.at(799,341,420),page!.at(799,505,578),page!.at(799,580,670)])
     .toEqual(["10000","20000","11000","22000"]);
 });
+
+it.each(["vat","vat-simple"] as const)("%s 세입자가 바뀌면 각 보증금 이자를 수입금액 제외 칸에 모은다",async id=>{
+  const state=fresh(),b=state.business,simple=id==="vat-simple";
+  Object.assign(b.profile,{taxpayer:simple?"simplified":"general",industryCode:"701201",bizType:"부동산업",bizItem:"상가 임대"});
+  b.tenants=["2026-07-01","2026-10-01"].map((from,i)=>({id:String(i),name:"합성",no:"",unit:"101",floor:"1",area:"30",
+    deposit:3650000*(1+i),rent:0,from,to:i?"2026-12-31":"2026-09-30"}));
+  b.entries.push(entry(1,{direction:"sale",account:"sales",supply:1000000,vat:100000,total:1100000}));
+  const [p]=await read(id,state);
+  const rent=simple?1100000:1000000,interest=310*92*3;
+  const cells=(simple?[903,936,953]:[1227,1294,1314]).map(y=>Number(p!.at(y,simple?765:372,simple?912:449)));
+  expect(cells).toEqual([rent,interest,rent+interest]);
+});

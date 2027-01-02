@@ -14,6 +14,7 @@ import {
   calculateIncome,
   calculatePersonal,
   calculateVat,
+  simpleVat,
   cardSlips,
   countedItems,
   yearPays,
@@ -198,6 +199,7 @@ async function simplified(book: Book, { add }: Draft, lines: FormLine[], today: 
   const rows: Record<string, number> = { 5: 379, 6: 396, 7: 413, 8: 436, 9: 481, 13: 569, 15: 603, 19: 669, 20: 686, 22: 719, 24: 752, 26: 786, 28: 819, 29: 836 };
   const detail = await add(2);
   detail.digits([235, 258, 278, 314, 334, 370, 390, 410, 430, 450], 171, p.bizNo);
+  const interest = simpleVat(book).depositInterest;
   for (const line of lines) {
     const y = rows[line.no];
     if (y) {
@@ -206,7 +208,11 @@ async function simplified(book: Book, { add }: Draft, lines: FormLine[], today: 
     } else if (Number(line.no) >= 38) {
       detail.money(909, 244 + (Number(line.no) - 38) * 26.45, line.amount, { width: 147 });
     }
-    if (line.no === "13") for (const pos of [903, 953]) sheet.money(908, pos, line.amount, { width: 140 });
+    if (line.no === "13") {
+      sheet.money(908, 903, (line.amount ?? 0) - interest, { width: 140 });
+      sheet.money(908, 936, interest, { width: 140 });
+      sheet.money(908, 953, line.amount, { width: 140 });
+    }
   }
   sheet.text(138, 903, p.bizType, { width: 170 });
   sheet.text(316, 903, p.bizItem, { width: 225 });
@@ -306,7 +312,7 @@ async function statements(book: Book, sale: boolean, { add }: Draft, today: stri
 
 async function vat(book: Book, { add }: Draft): Promise<void> {
   const { profile } = book;
-  const { lines, payable, exemptSales } = calculateVat(book);
+  const { lines, payable, exemptSales, depositInterest } = calculateVat(book);
   const one = await add(0);
   one.tick(537, 63);
   periodHeader(one, book, 181, [194, 246, 298, 333, 381, 415]);
@@ -335,7 +341,8 @@ async function vat(book: Book, { add }: Draft): Promise<void> {
   one.text(138, 1227, profile.bizType, { width: 54, size: 7, wrap: true });
   one.text(198, 1227, profile.bizItem, { width: 32, size: 7, wrap: true });
   one.digits([296, 309, 323, 337, 351, 364], 1227, profile.industryCode);
-  one.money(446, 1227, lines["9"]!.supply, { size: 7.5, width: 72 });
+  one.money(446, 1227, lines["9"]!.supply - depositInterest, { size: 7.5, width: 72 });
+  one.money(446, 1294, depositInterest, { size: 7.5, width: 72 });
   one.money(446, 1314, lines["9"]!.supply, { size: 7.5, width: 72 });
   one.text(716, 1218, profile.owner, { width: 96, wrap: true });
 
