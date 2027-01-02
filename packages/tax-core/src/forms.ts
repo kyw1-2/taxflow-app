@@ -2,7 +2,7 @@ import { bookkeepingDuty, simpleRateOffer, standardRateOffer } from "./bookkeepi
 import { RELIEF_LABEL } from "./relief";
 import { childCutoff } from "./rates";
 import { ACCOUNTS } from "./accounts";
-import { annualEvidence, annualRange, filingRange, exemptStatus, simpleVat } from "./annual";
+import { annualEvidence, annualRange, filingRange, exemptStatus, simpleOther, simpleVat } from "./annual";
 import { inPeriod, inYear } from "./ledger";
 import { needsCheck } from "./sales";
 import type { Book, Entry } from "./model";
@@ -10,7 +10,7 @@ import { afterClosing, filingDay, closedBefore, periodLabel } from "./model";
 import { POSTNATAL_CAP } from "./rates";
 import { type PersonalBook, RATE_NOTICE, type SettledRefund, bundleIndex, calculatePersonal, itemStatus, personalQuestions, settledRefund } from "./personal";
 import { won } from "./parse";
-import { calculateIncome, calculateVat, incomeDue, vatClosingConflict, vatStatus } from "./tax";
+import { calculateIncome, calculateVat, sumEntries as sum, sumAmounts, incomeDue, vatClosingConflict, vatStatus } from "./tax";
 
 export type FormId =
   | "vat"
@@ -63,6 +63,9 @@ export interface FormView {
 const keep = (lines: FormLine[]) =>
   lines.filter((line) => line.strong || line.text || (line.amount ?? 0) !== 0 || (line.tax ?? 0) !== 0);
 
+const partyKey = (entry: Entry) => entry.merchantNo?.replace(/[\s-]/g, "") || entry.merchant;
+export const sumParties = (parties: InvoiceParty[]) => ({ places: parties.length, ...sumAmounts(parties) });
+
 export interface InvoiceParty {
   no: string;
   name: string;
@@ -107,7 +110,7 @@ export function groupInvoices(book: Book, direction: Entry["direction"], kind: "
       if (!general && entry.use === "ask") continue;
       const online = sentLate(entry, book) ? false : general ? entry.electronic !== false : entry.electronic;
       if (online !== electronic) continue;
-      const key = entry.merchantNo || entry.merchant;
+      const key = partyKey(entry);
       const party = map.get(key) ?? { no: entry.merchantNo ?? "", name: entry.merchant, count: 0, supply: 0, vat: 0 };
       party.count += 1;
       party.supply += entry.supply;
@@ -145,16 +148,11 @@ export function cardSlips(book: Book): CardSlips {
   const rows = book.entries.filter(
     (entry) => (entry.evidence === "card" || entry.evidence === "cash_receipt") && inScope(entry, book) && (materials.has(entry) || vatStatus(entry, book).ok),
   );
-  const sum = (entries: Entry[]): SlipSum => ({
-    count: entries.length,
-    supply: entries.reduce((acc, entry) => acc + entry.supply, 0),
-    vat: entries.reduce((acc, entry) => acc + entry.vat, 0),
-  });
   const other = rows.filter((entry) => entry.evidence === "card" && !entry.registered);
   const groups = new Map<string, SlipDetail>();
   for (const entry of other) {
     const cardNo = entry.cardNo ?? "";
-    const key = `${cardNo}|${entry.merchantNo ?? entry.merchant}`;
+    const key = [cardNo.replace(/[\s-]/g, ""), partyKey(entry)].join("|");
     const detail = groups.get(key) ?? { cardNo, no: entry.merchantNo ?? "", name: entry.merchant, count: 0, supply: 0, vat: 0 };
     detail.count += 1;
     detail.supply += entry.supply;
@@ -171,8 +169,7 @@ export function cardSlips(book: Book): CardSlips {
 }
 
 /** 총수입금액 및 필요경비명세서의 줄 이름 → 금액 */
-export function ledgerLines(book: Book): { revenue: number; rows: { label: string; amount: number }[]; total: number; goods: number } {
-  const income = calculateIncome(book);
+export function ledgerLines(book: Book, income = calculateIncome(book)): { revenue: number; rows: { label: string; amount: number }[]; total: number; goods: number } {
   const sums = new Map<string, number>();
   for (const [code, amount] of Object.entries(income.expenses)) {
     const { line } = ACCOUNTS[code as keyof typeof ACCOUNTS];
@@ -243,7 +240,7 @@ function annualForm(book: Book, missing: Missing[]): FormView {
       { no: "37", label: "면세 수입금액", amount: v.exemptSales },
       { no: String(base), label: "세금계산서 발급", amount: v.invoice },
       { no: String(base + 2), label: "카드·현금영수증 발행", amount: v.slips },
-      { no: String(base + 3), label: "기타 매출", amount: v.total - v.invoice - v.slips },
+      { no: String(base + 3), label: "기타 매출", amount: simpleOther(v) },
       { no: String(base + 4), label: "업종별 합계", amount: v.total },
     ]),
     notes: [...v.review, ...v.notes, "개업·휴폐업·과세 유형 전환이 있다면 신고기간을 확인하세요. 음식·숙박·서비스업 등은 별도 명세서가 필요할 수 있어요."],
@@ -352,17 +349,18 @@ export function businessForms(book: Book): FormView[] {
       const { electronic, paper, unknown = [] } = groupInvoices(book, direction, plain ? "invoice" : "tax_invoice");
       const total = [...electronic, ...paper, ...unknown];
       if (!total.length) continue;
+      const totals = sumParties(total);
       const tardy = book.entries.filter(e => e.direction === direction && e.use !== "personal" && inScope(e, book) && annualEvidence(e, book) === (plain ? "invoice" : "tax_invoice") && sentLate(e, book)).length;
       forms.push({
         id, title, official,
         where: profile.taxpayer === "exempt" ? "사업장현황신고서와 함께 제출" : "부가가치세 신고서와 함께 제출",
         due: range.due,
-        result: { label: "공급가액 합계", amount: total.reduce((acc, party) => acc + party.supply, 0) },
+        result: { label: "공급가액 합계", amount: totals.supply },
         lines: [
           ...unknown.map(party => ({ no: "미확인", label: party.name + " " + party.count + "장", amount: party.supply, tax: party.vat })),
           ...electronic.map(party => ({ no: "전자", label: `${party.name} ${party.count}장`, amount: party.supply, tax: party.vat })),
           ...paper.map((party, index) => ({ no: String(index + 1), label: `${party.name} ${party.count}장`, amount: party.supply, tax: party.vat })),
-          { no: "계", label: `거래처 ${total.length}곳`, amount: total.reduce((acc, party) => acc + party.supply, 0), tax: total.reduce((acc, party) => acc + party.vat, 0), strong: true },
+          { no: "계", label: `거래처 ${total.length}곳`, amount: totals.supply, tax: totals.vat, strong: true },
         ],
         missing: identity,
         notes: tardy ? [`국세청에 늦게 전송된 ${tardy}장은 종이 계산서처럼 거래처별로 적어요.`] : unknown.length ? ["전자·종이 구분을 확인해 주세요. 미확인분은 합계에만 넣었어요."] : electronic.length ? [annual ? "전자분은 다음 해 1월 11일까지 국세청에 전송됐는지 확인하세요." : "전자세금계산서는 합계만 적으면 돼요."] : [],
@@ -371,7 +369,7 @@ export function businessForms(book: Book): FormView[] {
   }
 
   if (profile.openDate > `${year}-12-31`) return forms;
-  const ledger = ledgerLines(book);
+  const ledger = ledgerLines(book, income);
   const balance = income.revenue - income.expenseTotal;
   const yearAsks = book.entries.filter((entry) => !entry.check && entry.use === "ask" && entry.date.startsWith(`${year}-`)).length;
   const yearReview: Missing[] = yearAsks ? [{ key: "review", label: `${year}년에 업무용인지 고를 지출 ${yearAsks}건`, kind: "review" }] : [];

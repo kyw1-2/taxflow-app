@@ -5,7 +5,7 @@ import { type PDFFont, type PDFPage, PDFDocument, rgb, scale, pushGraphicsState,
 import {
   type Book,
   type FormId, type FormLine, type FormView, annualRange, exemptStatus,
-  type InvoiceParty,
+  type InvoiceParty, sumParties,
   type PersonalBook, type Pay, simpleExpense,
   type SlipSum,
   FREELANCE_CODES,
@@ -399,12 +399,6 @@ async function slips(book: Book, { add }: Draft): Promise<void> {
   }
 }
 
-const sumParties = (parties: InvoiceParty[]) => ({
-  places: parties.length,
-  count: parties.reduce((acc, party) => acc + party.count, 0),
-  supply: parties.reduce((acc, party) => acc + party.supply, 0),
-  vat: parties.reduce((acc, party) => acc + party.vat, 0),
-});
 
 const INVOICE_LAYOUT = {
   sale: {
@@ -484,7 +478,7 @@ const yearRange = (book: Book) => {
 async function ledger(book: Book, { add }: Draft): Promise<void> {
   const { profile } = book;
   const income = calculateIncome(book);
-  const data = ledgerLines(book);
+  const data = ledgerLines(book, income);
   const { start, end } = yearRange(book);
   const head = (sheet: Sheet, xs: { owner: number; phone: number; birth: number; left: number; width: number }, ys: number[]) => {
     sheet.text(xs.owner, ys[1]!, profile.owner, { size: 9, width: 360, wrap: true });

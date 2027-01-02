@@ -6,7 +6,7 @@ import path from "node:path";
 import {
   type Book, type Entry, annualRange, businessForms, calculateVat, cardSlips, eligiblePurchase, exemptInvoices, groupInvoices, inScope,
   type InvoiceParty, isBizNo as checkedBizNo, isIncluded, offTenPercent, periodRange, sentLate, simpleVat, vatPeriod, vatRefundBy, vatStatus,
-  lettings, letsProperty,
+  lettings, letsProperty, type Money2, sumEntries, sumParties, gross as grossTotal, simpleOther,
 } from "@taxflow/tax-core";
 import { DATA_DIR, REPO_ROOT, todayKst } from "./store";
 
@@ -176,26 +176,24 @@ function reasonOf(entry: Entry, vehicle: Book["answers"]["vehicle"]) {
   return null;
 }
 
-type Sum = { count: number; supply: number; vat: number };
-const total = <T extends Sum>(rows: T[]) => ({ count: rows.reduce((n, row) => n + row.count, 0), supply: rows.reduce((n, row) => n + row.supply, 0), tax: rows.reduce((n, row) => n + row.vat, 0) });
-const sumOf = (entries: Entry[]) => ({ count: entries.length, supply: entries.reduce((n, entry) => n + entry.supply, 0), tax: entries.reduce((n, entry) => n + entry.vat, 0) });
+const sum = ({ count, supply, vat }: Money2) => ({ count, supply, tax: vat });
 const some = <T,>(key: string, list: unknown[], value: () => T) => (list.length ? { [key]: value() } : {});
+const sumOf = (entries: Entry[]) => sum(sumEntries(entries));
 
 /** 세금계산서 합계표. 주민등록번호로 주고받은 것은 따로 합친다. */
 function taxInvoices({ electronic, paper }: { electronic: InvoiceParty[]; paper: InvoiceParty[] }) {
   const person = (party: InvoiceParty) => digits(party.no).length === 13;
-  const sums = (parties: InvoiceParty[]) => ({ partners: parties.length, ...total(parties) });
+  const sums = (parties: InvoiceParty[]) => ({ partners: parties.length, ...sum(sumParties(parties)) });
   const [ep, eb] = [electronic.filter(person), electronic.filter(party => !person(party))];
   const [pp, pb] = [paper.filter(person), paper.filter(party => !person(party))];
   return {
     ...some("electronic", eb, () => sums(eb)), ...some("electronic_individuals", ep, () => sums(ep)), ...some("paper_individuals", pp, () => sums(pp)),
-    ...some("paper", pb, () => pb.map(party => ({ business_no: digits(party.no), name: fit(party.name, 30) || "거래처", ...total([party]) }))),
+    ...some("paper", pb, () => pb.map(party => ({ business_no: digits(party.no), name: fit(party.name, 30) || "거래처", ...sum(party) }))),
   };
 }
 
 function cardPurchases(book: Book) {
   const { cash, registered, details } = cardSlips(book);
-  const sum = ({ count, supply, vat }: Sum) => ({ count, supply, tax: vat });
   return {
     ...(registered.count ? { business_card: sum(registered) } : {}),
     ...(cash.count ? { cash_receipt: sum(cash) } : {}),
@@ -219,16 +217,12 @@ export function efileInput(book: Book, settings: Settings, today: string) {
   };
   const rows = book.entries.filter(entry => inScope(entry, book) && entry.use !== "personal");
   const sales = rows.filter(entry => entry.direction === "sale"), buys = rows.filter(entry => entry.direction === "purchase");
-  const gross = (evidence: Entry["evidence"][]) => sales.filter(entry => evidence.includes(entry.evidence) && (!general || entry.vat !== 0)).reduce((n, entry) => n + entry.total, 0);
+  const gross = (evidence: Entry["evidence"][]) => grossTotal(sales.filter(entry => evidence.includes(entry.evidence) && (!general || entry.vat !== 0)));
   const slips = { card: gross(["card"]), cash_receipt: gross(["cash_receipt", "cash_receipt_personal"]) };
-  const free = (evidence: Entry["evidence"][]) => sales.filter(entry => general && evidence.includes(entry.evidence) && entry.vat === 0).reduce((n, entry) => n + entry.total, 0);
+  const free = (evidence: Entry["evidence"][]) => grossTotal(sales.filter(entry => general && evidence.includes(entry.evidence) && entry.vat === 0));
   const freeSlips = { card: free(["card"]), cash_receipt: free(["cash_receipt", "cash_receipt_personal"]) };
-  // 합계표는 인쇄할 때와 같은 번호로 먼저 묶어야 거래처 수와 명세 건수가 일치한다.
-  const grouped = { ...book, entries: rows.map(row => ({ ...row,
-    merchantNo: row.merchantNo?.replace(/[\s-]/g, ""), cardNo: row.cardNo?.replace(/[\s-]/g, ""),
-  })) };
-  const saleInvoices = taxInvoices(groupInvoices(grouped, "sale")), buyInvoices = taxInvoices(groupInvoices(grouped, "purchase"));
-  const cards = cardPurchases(grouped);
+  const saleInvoices = taxInvoices(groupInvoices(book, "sale")), buyInvoices = taxInvoices(groupInvoices(book, "purchase"));
+  const cards = cardPurchases(book);
   // 부가가치세법 제5조②. 간이의 annualRange는 이미 개업일부터 시작한다.
   const opened = profile.openDate >= start && profile.openDate <= end ? { start: profile.openDate } : {};
   const base = { taxpayer, written_on: today, ...(needsPremises(code) && settings.premises && hasSales(book) ? { premises: settings.premises } : {}) };
@@ -247,7 +241,7 @@ export function efileInput(book: Book, settings: Settings, today: string) {
         ...base, taxpayer_type: "simplified", period: { year: period.year, ...opened, preliminary_filed: false },
         sales: {
           by_industry: [{ business_type: fit(profile.bizType, 30), business_item: fit(profile.bizItem, 50), industry_code: code, value_added_rate: Number(vat.rate),
-            tax_invoices_gross: vat.invoice, card_cash_gross: vat.slips, other_gross: vat.total - vat.invoice - vat.slips,
+            tax_invoices_gross: vat.invoice, card_cash_gross: vat.slips, other_gross: simpleOther(vat),
             ...(vat.depositInterest ? { excluded_from_income: vat.depositInterest } : {}) }],
           ...some("tax_invoices", Object.keys(saleInvoices), () => saleInvoices),
           ...(vat.slips ? { card_cash: { gross: slips } } : {}),
@@ -277,16 +271,20 @@ export function efileInput(book: Book, settings: Settings, today: string) {
     const reason = reasonOf(entry, book.answers.vehicle)!;
     refused.set(reason, [...refused.get(reason) ?? [], entry]);
   }
-  const exempt = groupInvoices(grouped, "purchase", "invoice");
-  const exemptSold = groupInvoices(grouped, "sale", "invoice"), { shared } = vat;
-  const exemptSum = (parties: InvoiceParty[]) => ({ partners: parties.length, count: total(parties).count, amount: total(parties).supply });
+  const exempt = groupInvoices(book, "purchase", "invoice");
+  const exemptSold = groupInvoices(book, "sale", "invoice"), { shared } = vat;
+  const exemptSum = (parties: InvoiceParty[]) => {
+    const { places, count, supply } = sumParties(parties);
+    return { partners: places, count, amount: supply };
+  };
+  const invoiceAmounts = exemptInvoices(book);
   const invoiceSide = (side: typeof exempt) => ({
     ...some("electronic", side.electronic, () => exemptSum(side.electronic)),
     ...some("paper", side.paper, () => side.paper.map(party => ({ business_no: digits(party.no), name: fit(party.name, 40) || "거래처", count: party.count, amount: party.supply }))),
   });
   const { deemed } = vat;
   const material = (entries: Entry[]) => ({ partners: new Set(entries.map(entry => digits(entry.merchantNo) || entry.merchant)).size,
-    count: entries.length, amount: entries.reduce((n, entry) => n + entry.supply, 0) });
+    count: entries.length, amount: sumEntries(entries).supply });
   return {
     input: {
       ...base, taxpayer_type: "general", period: { year: period.year, half: period.half, stage: "final", ...opened },
@@ -325,9 +323,9 @@ export function efileInput(book: Book, settings: Settings, today: string) {
       매입세금계산서수취일반금액: lines["10"]!.supply, 매입세금계산서수취일반세액: lines["10"]!.vat, 매입세금계산서수취고정자산금액: lines["12"]!.supply, 매입세금계산서수취고정자산세액: lines["12"]!.vat,
       매입기타공제매입금액: lines["15"]!.supply, 매입기타공제매입세액: lines["15"]!.vat, 공제받지못할매입합계금액: lines["17"]!.supply, 공제받지못할매입합계세액: lines["17"]!.vat,
       공제받지못할매입금액: lines["53"]!.supply, 공제받지못할매입세액: lines["53"]!.vat, 공제받지못할공통매입면세사업금액: lines["54"]!.supply, 공제받지못할공통매입면세사업세액: lines["54"]!.vat,
-      면세사업합계수입금액: vat.exemptSales, 계산서교부금액: exemptInvoices(book).sale,
+      면세사업합계수입금액: vat.exemptSales, 계산서교부금액: invoiceAmounts.sale,
       차감합계금액: lines["18"]!.supply, 차감합계세액: lines["18"]!.vat, "납부(환급)세액": lines["net"]!.vat, 그밖의경감공제세액: lines["19"]!.vat, 그밖의경감공제명세합계세액: lines["63"]!.vat,
-      경감공제합계세액: lines["21"]!.vat, 예정고지세액: lines["24"]!.vat, 가산세액계: lines["29"]!.vat, 차감납부할세액: vat.payable, 계산서수취금액: exemptInvoices(book).purchase,
+      경감공제합계세액: lines["21"]!.vat, 예정고지세액: lines["24"]!.vat, 가산세액계: lines["29"]!.vat, 차감납부할세액: vat.payable, 계산서수취금액: invoiceAmounts.purchase,
     } },
     payable: vat.payable,
   };

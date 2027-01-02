@@ -65,6 +65,7 @@ export function filingRange(book: Book) {
   return book.profile.openDate > range.start ? { ...range, start: book.profile.openDate } : range;
 }
 
+export const simpleOther = (v: Pick<ReturnType<typeof simpleVat>, "total" | "invoice" | "slips">) => v.total - v.invoice - v.slips;
 export const gross = (rows: Entry[]) => rows.reduce((n, e) => n + e.total, 0);
 /** 그해 장사한 달수. 새로 열었거나 닫은 해의 매출은 열두 달로 환산한다 (제69조③). */
 const months = ({ profile: { openDate, closeDate } }: Book, year: number) =>

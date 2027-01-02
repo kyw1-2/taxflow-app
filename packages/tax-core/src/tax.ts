@@ -109,8 +109,10 @@ const sum = (entries: Entry[]): Money2 => ({
   vat: entries.reduce((acc, entry) => acc + entry.vat, 0),
   count: entries.length,
 });
+export { sum as sumEntries };
 const only = (vat: number, supply = 0): Money2 => ({ supply, vat, count: 0 });
-const plus = (...items: Money2[]): Money2 => ({
+const plus = (...items: Money2[]) => sumAmounts(items);
+export const sumAmounts = (items: Money2[]): Money2 => ({
   supply: items.reduce((acc, item) => acc + item.supply, 0),
   vat: items.reduce((acc, item) => acc + item.vat, 0),
   count: items.reduce((acc, item) => acc + item.count, 0),
