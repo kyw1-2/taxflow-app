@@ -14,6 +14,7 @@ import {
   ingestPersonal,
   ingestPersonalTable,
   reconcilePersonalCards,
+  reconcileReceiptReviews,
   parseTable,
   REFUND_CHECK,
   settleManual,
@@ -74,6 +75,7 @@ function reconcilePersonal(personal: Workspace["personal"]) {
   // 원래 결제가 없는 취소도 쓴 돈에서 그대로 뺀다. 공제가 줄어드는 쪽이라 원본을 더 받지 않아도 된다.
   for (const item of items) if (item.check === REFUND_CHECK) delete item.check;
   reconcilePersonalCards(items);
+  reconcileReceiptReviews(items);
 }
 
 /** 승인이나 원본이 추가·삭제되면 파일 목록에도 지금 보류된 이유만 보여 준다. */
