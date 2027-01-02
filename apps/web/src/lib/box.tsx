@@ -122,7 +122,9 @@ export function BoxProvider({ children }: { children: ReactNode }) {
         const payload = url === "/api/period" ? { ...period, ...body as Partial<typeof period> } : body;
         const undo = url === "/api/undo" ? undoOf.get(shown) : undefined;
         if (url === "/api/undo" && !undo) throw new Error("되돌릴 변경을 확인하지 못했어요. 장부를 다시 확인해 주세요.");
-        const next = await call<Box>(method, url, payload, url === "/api/mode" ? null : current.mode, undo, url === "/api/mode" ? undefined : viewedPeriod(current));
+        // 장부를 통째로 바꾸거나 기간을 고르는 일은 다른 탭이 고른 기간과 상관없다.
+        const anyPeriod = ["/api/mode", "/api/period", "/api/clear", "/api/demo", "/api/restore", "/api/undo"].includes(url) || (url === "/api/personal" && !!body && typeof body === "object" && "year" in body);
+        const next = await call<Box>(method, url, payload, url === "/api/mode" ? null : current.mode, undo, anyPeriod ? undefined : viewedPeriod(current));
         also = alsoOf.get(next) ?? 0;
         canUndo = undoOf.has(next);
         update(next);
