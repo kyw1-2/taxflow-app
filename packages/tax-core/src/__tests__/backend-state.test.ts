@@ -77,7 +77,7 @@ it("표시한 장부와 다른 지우기 요청은 저장된 쪽을 보존한다
   const c=cookie(); await mode(c);
   await app.inject({method:"PATCH",url:"/api/profile",headers:{cookie:c},payload:{name:"남길 상호"}});
   await app.inject({method:"POST",url:"/api/mode",headers:{cookie:c},payload:{mode:"personal"}});
-  const res=await app.inject({method:"POST",url:"/api/clear",headers:{cookie:c},payload:{mode:"business"}});
+  const res=await app.inject({method:"POST",url:"/api/clear",headers:{cookie:c,"x-taxflow-mode":"business"},payload:{mode:"business"}});
   expect(res.statusCode).toBe(409);
   expect((await app.inject({url:"/api/state",headers:{cookie:c}})).json().business.profile.name).toBe("남길 상호");
 });

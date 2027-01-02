@@ -767,7 +767,6 @@ export async function buildServer(): Promise<FastifyInstance> {
   app.post("/api/clear", (request, reply) =>
     change(request, reply, async (workspace) => {
       const { mode } = parse(modeSchema, request.body);
-      if (workspace.mode !== mode) throw new UserError("보이는 장부와 비울 장부가 달라요. 새로고침해 주세요.", 409);
       // 장부를 지우면 신고 파일에 쓰려고 적은 주민등록번호도 남기지 않는다.
       if (!SHARED) { await forgetHometaxWindow(); await (mode === "business" ? forgetEfile() : forgetIncomeEfile()); }
 
