@@ -43,7 +43,7 @@ function numericCells(form:FormView){
   });
 }
 function sourceRefs(book:WorkflowBook){
-  return book.docs.filter(d=>/^[a-f0-9]{64}$/i.test(d.sha256)).map(d=>({sha256:d.sha256.toLowerCase(),name:d.name,size:d.size}));
+  return book.docs.filter(d=>typeof d.sha256==="string"&&/^[a-f0-9]{64}$/i.test(d.sha256)).map(d=>({sha256:d.sha256.toLowerCase(),name:d.name,size:d.size}));
 }
 export function createSnapshot(ws:Workspace,input:z.infer<typeof makeInput>,fail:WorkflowContext["fail"]){
   const book=activeBook(ws);if(!book||!ws.mode)return fail("먼저 장부를 골라 주세요.",409);
@@ -59,7 +59,8 @@ export function createSnapshot(ws:Workspace,input:z.infer<typeof makeInput>,fail
     id:input.id,mode:ws.mode,taxKind:form.id,period:bookPeriod(book),workspaceRevision:input.revision,
     engineVersion:version,ruleVersion:`embedded-${version}`,formId:form.id,title:form.title,
     formCells:numericCells(form),sourceRefs:sourceRefs(book),
-    heldReasonIDs:[...(form.estimateOnly?["estimateOnly"]:[]),...form.missing.map(m=>`${m.kind}:${m.key}`)],
+    heldReasonIDs:[...(form.estimateOnly?["estimateOnly"]:[]),...form.missing.map(m=>`${m.kind}:${m.key}`),
+      ...(book.docs.some(d=>typeof d.sha256!=="string"||!(/^[a-f0-9]{64}$/i.test(d.sha256)))?["unverified-source-digest"]:[])],
     status:input.status,createdAt:new Date().toISOString(),...(input.receiptHash?{receiptHash:input.receiptHash}:{}),result:form.result,
   };
   const snapshot=snapshotShape.parse({...payload,digest:digest(payload)});

@@ -305,6 +305,7 @@ export async function readBackup(data: Buffer, limit: number) {
     const manifests=files.filter(file=>file.name===base+"manifest.json");
     if(manifests.length>1)throw new Error(notBackup);
     if(manifests.length){
+      if(manifests[0]!.size>2*1024*1024)throw new Error(notBackup);
       const m=JSON.parse((await manifests[0]!.read()).toString("utf8"));
       const b=parsed.mode?parsed[parsed.mode]:undefined;
       if(!b||typeof m.generatedAt!=="string"||JSON.stringify(m)!==JSON.stringify(backupManifest(b as unknown as Book|PersonalBook,m.generatedAt)))throw new Error(notBackup);

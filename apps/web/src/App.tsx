@@ -1,5 +1,5 @@
 import { FileText, FolderOpen, House, PiggyBank, Settings, Layers } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect,lazy,Suspense } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { toast } from "sonner";
 import { Segmented } from "./ui/base";
@@ -12,7 +12,7 @@ import { LawPage } from "./pages/LawPage";
 import { PersonalHome } from "./pages/PersonalHome";
 import { SavingsPage } from "./pages/SavingsPage";
 import { SettingsPage } from "./pages/SettingsPage";
-import { WorkflowHub } from "./pages/workflows/WorkflowHub";
+const WorkflowHub=lazy(()=>import("./pages/workflows/WorkflowHub").then(m=>({default:m.WorkflowHub})));
 import { StartPage } from "./pages/StartPage";
 
 const HOME = { to: "/", label: "홈", icon: House };
@@ -78,7 +78,7 @@ export function App() {
           <Route path="/files" element={<FilesPage />} />
           <Route path="/savings" element={mode === "personal" ? <Navigate to="/" replace /> : <SavingsPage />} />
           <Route path="/forms/:id?" element={<FormsPage />} />
-          <Route path="/workflow/:part?" element={<WorkflowHub />} />
+          <Route path="/workflow/:part?" element={<Suspense fallback={<div className="page"><p role="status">작업대를 여는 중…</p></div>}><WorkflowHub /></Suspense>} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/law" element={<LawPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />

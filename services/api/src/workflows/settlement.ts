@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import type { Book } from "@taxflow/tax-core";
-import type { Workspace } from "../store";
+import {needsCheck,type Book} from "@taxflow/tax-core";
+import {todayKst,type Workspace} from "../store";
 import type { WorkflowContext } from "./context";
 import { hashShape,revisionShape,workflowDate,workflowId,workflowMoney,workflowState,workflowText,sourceHash } from "./state";
 
@@ -41,7 +41,7 @@ export function settlementView(book:Book){
       (remainingEntries.get(e.id)??0)>=l.cash+l.fee;
     remainingFacts.set(f.id,(remainingFacts.get(f.id)??0)-l.cash);
     if(valid)remainingEntries.set(e!.id,remainingEntries.get(e!.id)!-l.cash-l.fee);
-    return {...l,entryDate:e?.date??null,entryName:e?.merchant??null,status:valid?"linked" as const:"review" as const};
+    return {...l,entryDate:e?.date??null,entryName:e?.merchant??null,status:valid&&!needsCheck(e!)?"linked" as const:"review" as const};
   });
   const month=(date:string)=>/^20\d{2}-\d{2}/.test(date)?date.slice(0,7):"미확인";
   const totals=new Map<string,{month:string,in:number,out:number,sales:number,purchases:number}>();
@@ -52,13 +52,14 @@ export function settlementView(book:Book){
     facts:data.facts.map(f=>({...f,remaining:remainingFacts.get(f.id)!,sourcePresent:f.sourceHash?!!sourceHash(book,f.sourceHash):null})),
     links,months:[...totals.values()].sort((a,b)=>a.month.localeCompare(b.month)),
     entries:book.entries.filter(e=>e.use!=="personal"&&e.total>0).map(e=>({id:e.id,date:e.date,merchant:e.merchant,direction:e.direction,total:e.total,remaining:remainingEntries.get(e.id)!})),
-    sources:book.docs.filter(d=>/^[a-f0-9]{64}$/i.test(d.sha256)).map(d=>({hash:d.sha256.toLowerCase(),name:d.name})),
+    sources:book.docs.filter(d=>typeof d.sha256==="string"&&/^[a-f0-9]{64}$/i.test(d.sha256)).map(d=>({hash:d.sha256.toLowerCase(),name:d.name})),
   };
 }
 export function applySettlement(book:Book,input:Action,fail:WorkflowContext["fail"]){
   const data=settlementData(book);
   if(input.kind==="add-facts"){
     for(const f of input.facts){
+      if(f.date>todayKst())return fail("입출금 확인 날짜는 오늘까지 골라 주세요.");
       if(f.sourceHash&&!sourceHash(book,f.sourceHash))return fail("선택한 원본을 다시 확인해 주세요.",409);
       const same=data.facts.find(old=>old.id===f.id||!!f.sourceHash&&old.sourceHash===f.sourceHash&&old.rowLocator===f.rowLocator);
       if(same){if(JSON.stringify(same)===JSON.stringify(f))continue;return fail("이미 있는 은행 행이에요. 원본·금액을 확인해 주세요.",409);}

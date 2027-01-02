@@ -31,7 +31,7 @@ export function FilingSnapshots(){
   return <div className="workflow-stack">
     <section className="card">
       <h2>신고 판본 보관과 차액</h2>
-      <p className="note">당시 준비한 신고서의 숫자와 원본 해시를 별도로 보관해요. 실제 신고하거나 접수 여부를 확인하지 않아요. 현재 원장과 신고판본은 서로 덮어쓰지 않아요.</p>
+      <p className="note">당시 준비한 신고서의 숫자와 장부에 기록된 원본 해시를 별도로 보관해요. 실제 파일 검증은 백업 검사에서 확인하세요. 실제 신고하거나 접수 여부를 확인하지 않아요. 현재 원장과 신고판본은 서로 덮어쓰지 않아요.</p>
       {error?<p role="alert">{error} <button className="button quiet" onClick={reload}>다시 읽기</button></p>:!data?<p role="status">판본을 읽는 중…</p>:<>
         <p>현재 신고기간 <strong>{data.period}</strong></p>
         <label className="field"><span>보관할 신고서</span><select value={form} onChange={e=>setForm(e.target.value)}><option value="">서식 선택</option>{data.forms.map(f=><option key={f.id} value={f.id}>{f.title}</option>)}</select></label>
