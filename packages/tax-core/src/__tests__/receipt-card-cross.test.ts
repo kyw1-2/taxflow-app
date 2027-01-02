@@ -7,6 +7,7 @@ import { evidenceFingerprint } from "../evidence-fingerprint";
 import {
   RECEIPT_CARD_CHECK, RECEIPT_CARD_COVERED, calculatePersonal, createPersonalBook, ingestPersonal,
   ingestPersonalTable, itemStatus, reconcilePersonalCards, reconcileReceiptCards, removePersonalDoc,
+  addEntries, createBook, entriesFromTable, extractDocument, ingestExtraction,
   type PersonalBook,type Extraction,type TableRow,
 } from "../index";
 const today="2026-12-31", date="2026-10-05";
@@ -20,6 +21,19 @@ const total=(book:PersonalBook)=>calculatePersonal(book).card.total;
 const receiptItem=(book:PersonalBook)=>book.items.find(item=>item.receiptProofs?.length)!;
 
 describe("개인 개별 영수증과 카드 사용표의 교차 대조",()=>{
+  it("전표의 긴 주문번호와 승인 다음 줄의 상품코드를 카드 식별값으로 쓰지 않는다",()=>{
+    const lines=["신용카드 매출전표","합성문구","거래일시 "+date,"주문번호 20261005000123",
+      "카드번호 "+cardNo,"승인번호 "+approvalNo,"000123 복사용지","합계 11,000"];
+    const found=extractDocument([lines]);
+    expect(found).toMatchObject({cardNo,approvalNo,merchant:row.merchant,total:row.total,date});
+    expect(extractDocument([lines.filter(line=>!line.startsWith("카드번호"))]).cardNo).toBeUndefined();
+    const personal=newBook();ingestPersonal(personal,found,"photo",today);addTable(personal);
+    expect(total(personal)).toBe(row.total);
+    const business=createBook(today);ingestExtraction(business,found,"photo",today);
+    addEntries(business,entriesFromTable(business,[row],"statement"));
+    expect(business.entries.map(e=>e.docIds)).toEqual([["photo","statement"]]);
+  });
+
   it.each([true,false])("입력 순서와 무관하게 같은 결제 한 번, 각각 원본 삭제 시 남은 금액 회복 (%s)",receiptFirst=>{
     const book=newBook();
     if (receiptFirst) {addReceipt(book);addTable(book);}
