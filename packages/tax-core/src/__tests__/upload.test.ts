@@ -396,3 +396,21 @@ it("수식이 남긴 소수점 찌꺼기는 화면에 보이는 금액으로 읽
   const {state} = (await formFile("formula.xlsx",X.write(wb,{type:"buffer"}))).json();
   expect(state.business.entries.map((e:{supply:number,vat:number,check?:string})=>[e.supply,e.vat,e.check])).toEqual([[10000,1000,undefined]]);
 });
+
+it("원본 받기에서 따옴표와 길이 경계의 이모지가 파일 이름 머리글을 깨지 않는다", async () => {
+  await mode("business");
+  const { default: JSZip } = await import("jszip");
+  const zip = new JSZip();
+  zip.file(`가게'"(1).csv`, header + "2025-09-10,합성상점,11000,910001");
+  zip.file("a".repeat(159) + "📄.csv", header + "2025-09-10,합성상점,22000,910002");
+  const { results } = (await formFile("names.zip", await zip.generateAsync({ type: "nodebuffer" }))).json();
+  expect(results).toHaveLength(2);
+  for (const { docId, name, status } of results) {
+    expect.soft(status).toBe("done");
+    const res = await app.inject("/api/documents/" + docId + "/file");
+    expect.soft(res.statusCode).toBe(200);
+    const filename = String(res.headers["content-disposition"]).split("UTF-8''")[1] ?? "";
+    expect.soft(filename).toMatch(/^[^'"()\r\n]+$/);
+    expect.soft(decodeURIComponent(filename)).toBe(name);
+  }
+}, 15000);

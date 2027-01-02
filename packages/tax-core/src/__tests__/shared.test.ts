@@ -76,3 +76,15 @@ it("보관함 용량과 동시 개설 상한", async () => {
   expect((await store.loadWorkspace(manual)).business.answers.vatPrepaid).toBe(123);
   expect((await readdir(visitors)).length).toBeLessThan(10);
 });
+
+it("만료되어 지운 장부를 진행 중이던 요청의 조회 사본에서 다시 보여 주지 않는다", async () => {
+  const owner = store.newVisitorId();
+  await store.withWorkspace(owner, ws => { ws.mode = "business"; ws.business.profile.name = "지난 가게"; });
+  const request = { id: "in-flight", saved() {} };
+  expect((await store.loadWorkspace(owner, request)).mode).toBe("business");
+  const old = new Date(Date.now() - 25 * 3600000);
+  await utimes(path.join(visitors, owner), old, old);
+  await store.sweepVisitors();
+  expect((await store.loadWorkspace(owner)).mode).toBeNull();
+  expect((await store.loadWorkspace(owner, request)).business.profile.name).toBe("");
+});

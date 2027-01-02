@@ -244,9 +244,15 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
   };
 }
 
+function shortName(name: string) {
+  if (name.length <= 160) return name;
+  const ext = name.match(/\.[a-z0-9]{1,10}$/i)?.[0] ?? "";
+  return name.slice(0, 160 - ext.length).replace(/[\ud800-\udbff]$/, "") + ext;
+}
+
 /** 파일을 읽는 일(느림)은 동시에, 장부에 넣는 일(빠름)은 한 줄로 한다. */
 async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode, action: UndoAction): Promise<UploadResult | null> {
-  const name = file.name.normalize("NFC").replace(/[\\/\u0000-\u001f]/g, " ").slice(0, 160) || "이름 없는 파일";
+  const name = shortName(file.name.normalize("NFC").replace(/[\\/\u0000-\u001f]/g, " ")) || "이름 없는 파일";
   const sha256 = createHash("sha256").update(file.buffer).digest("hex");
   const current = await loadWorkspace(visitor, action);
   const changed = {docId:null,name,status:"failed" as const,message:"장부가 바뀌어 저장하지 않았어요. 원래 장부에 다시 올려 주세요."};
@@ -367,7 +373,7 @@ export async function ingestUpload(visitor: string | null, file: UploadFile, mod
     }
     for (const [index, member] of members(buffer).entries()) {
       if (file.retryMembers && !file.retryMembers.includes(index)) continue;
-      const inner = member.name.split("/").at(-1)!.slice(0,160);
+      const inner = shortName(member.name.split("/").at(-1)!);
       try {
         if (/\.zip$/i.test(inner)) throw new ArchiveError("안쪽 ZIP은 따로 올려 주세요.");
         const row = await ingestFile(visitor, { name: inner, buffer: await member.read(), password, source: file.source, byName: file.byName }, mode, action);

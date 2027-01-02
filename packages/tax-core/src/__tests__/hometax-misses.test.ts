@@ -23,6 +23,7 @@ createReadStream(null, { fd: 3 }).on("data", chunk => {
     if (method === "Target.attachToTarget") {
       const left = Number(readFileSync(${JSON.stringify(fails)}, "utf8"));
       writeFileSync(${JSON.stringify(fails)}, String(Math.max(0, left - 1)));
+      if (left > 100) { said({ id, error: { code: -32000, message: "File /sample/합성가게/fixture-987654.101: sample-password" } }); continue; }
       if (left > 0) { said({ id, error: { message: "No target with given id found" } }); continue; }
       said({ id, result: { sessionId: "s" } }); continue;
     }
@@ -76,6 +77,10 @@ it.skipIf(process.platform === "win32")("홈택스 화면을 잇달아 못 읽�
     expect([bridge.uploadStep(), bridge.uploadStuck(), warn.mock.calls.length]).toEqual(["login", false, 1]);
     writeFileSync(fails, "1000");
     await until(() => bridge.uploadStuck());
+    const last = String(warn.mock.calls.at(-1)?.[0]);
+    expect.soft(last).not.toMatch(/합성가게|987654|sample-password|\/sample\//);
+    expect.soft(last).toContain("Target.attachToTarget");
+    expect.soft(last).toContain("-32000");
     await bridge.closeHometax();
     expect([bridge.uploadStep(), bridge.uploadStuck()]).toEqual(["idle", false]);
   } finally { warn.mockRestore(); }

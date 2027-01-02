@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
-import { promisify } from "node:util";
+import { promisify, toUSVString } from "node:util";
 import { gzip } from "node:zlib";
 import fastifyMultipart from "@fastify/multipart";
 import fastifyStatic from "@fastify/static";
@@ -503,9 +503,10 @@ export async function buildServer(): Promise<FastifyInstance> {
     if (!buffer) throw new UserError("예시 자료에는 원본이 없어요.", 404);
     const inline: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", bmp: "image/bmp", heic: "image/heic", pdf: "application/pdf" };
     const type = inline[doc.ext];
+    const filename = encodeURIComponent(toUSVString(doc.name)).replace(/['()*]/g, c => "%" + c.charCodeAt(0).toString(16).toUpperCase());
     return reply
       .header("Content-Type", type ?? "application/octet-stream")
-      .header("Content-Disposition", `${type ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(doc.name)}`)
+      .header("Content-Disposition", `${type ? "inline" : "attachment"}; filename*=UTF-8''${filename}`)
       .header("X-Frame-Options", "SAMEORIGIN")
       .header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'")
       .header("Cache-Control", "no-store")

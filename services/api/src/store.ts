@@ -81,6 +81,7 @@ async function reclaimEmpty(names: string[]) {
         if (!isDeepStrictEqual(ws, { ...fresh(), mode: ws.mode })) return false;
       }
       await rm(dir, { recursive: true, force: true });
+      revision++;
       return true;
     }).catch(() => false);
     if (empty) removed += 1;
@@ -90,7 +91,14 @@ async function reclaimEmpty(names: string[]) {
 
 async function bytesIn(dir: string) {
   let bytes = 0;
-  for (const name of await readdir(dir).catch(() => [] as string[])) bytes += (await stat(path.join(dir, name)).catch(() => null))?.size ?? 0;
+  // 다른 보관함의 정리와 겹쳐 사라진 파일만 제외한다.
+  const missing = (error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+    return null;
+  };
+  for (const name of await readdir(dir).catch(missing) ?? []) {
+    bytes += (await stat(path.join(dir, name)).catch(missing))?.size ?? 0;
+  }
   return bytes;
 }
 
@@ -103,6 +111,7 @@ async function expire(visitor: string, now: number, touch = false) {
   if (!info) return false;
   if (now - info.mtimeMs >= VISITOR_TTL) {
     await rm(dir, { recursive: true, force: true });
+    revision++;
     return true;
   }
   if (touch) await utimes(dir, new Date(now), new Date(now));
@@ -270,21 +279,29 @@ function originalPath(visitor: string | null, id: string) {
   return path.join(uploadsDir(visitor),id);
 }
 
+// 전체 한도는 방문자별 장부 대기열을 넘어 공유된다. 용량 확인부터 파일 쓰기까지 한 줄로 세운다.
+let originalWrites = Promise.resolve();
 export async function saveOriginal(visitor: string | null, id: string, buffer: Buffer): Promise<void> {
   const file = originalPath(visitor,id);
   const dir = uploadsDir(visitor);
-  if (visitor) {
-    await reserve(visitor);
+  const write = async () => {
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await writeFile(file, buffer, { mode: 0o600, flag: "wx", flush: true });
+    await syncDirectory(dir);
+    await syncDirectory(dirOf(visitor));
+  };
+  if (!visitor) return write();
+  await reserve(visitor);
+  const next = originalWrites.then(async () => {
     let total = 0;
     for (const name of (await readdir(VISITORS)).filter(isVisitorId)) if (name !== visitor) total += await bytesIn(uploadsDir(name));
     const bytes = buffer.length + await bytesIn(dir);
     if (total + bytes > MAX_TOTAL_BYTES) throw new CapacityError("지금은 보관함이 가득 찼어요. 잠시 뒤 다시 이용해 주세요.");
     if (bytes > MAX_ORIGINALS_BYTES) throw new CapacityError("보관함 용량(128MB)을 넘었어요. 필요 없는 파일을 지워 주세요.");
-  }
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  await writeFile(file, buffer, { mode: 0o600, flag: "wx", flush: true });
-  await syncDirectory(dir);
-  await syncDirectory(dirOf(visitor));
+    await write();
+  });
+  originalWrites = next.catch(() => undefined);
+  return next;
 }
 export const readOriginal = async (visitor: string | null, id: string) => readRegular(originalPath(visitor,id));
 export async function readRegular(name: string) {

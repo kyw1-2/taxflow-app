@@ -94,8 +94,14 @@ class Chrome {
     const waiting = this.waiting.get(message.id);
     if (!waiting) return;
     this.waiting.delete(message.id);
-    if (message.error) waiting.reject(new BridgeError("홈택스 창이 응답하지 않아요.", `${waiting.method}: ${String(message.error.message).slice(0, 200)}`));
-    else waiting.resolve(message.result);
+    if (message.error) {
+      // 브라우저의 오류 원문에는 사용자의 파일 경로나 입력값이 들어갈 수 있다.
+      const { code, message: reason } = message.error;
+      // 영어 낱말뿐인 문구("Cannot find context with specified id")는 까닭을 찾는 데 쓰이므로 남긴다.
+      const detail = /^[A-Za-z][A-Za-z ,.'()-]{0,160}$/.test(String(reason)) ? reason
+        : Number.isSafeInteger(code) ? `오류 코드 ${code}` : "브라우저 오류";
+      waiting.reject(new BridgeError("홈택스 창이 응답하지 않아요.", `${waiting.method}: ${detail}`));
+    } else waiting.resolve(message.result);
   }
 
   send(method: string, params: Json = {}, sessionId?: string): Promise<Json> {
