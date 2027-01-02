@@ -685,8 +685,9 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
     book.pays.push(pay);
     if (!check && isWage({ kind }) && date.startsWith(String(book.year))) updateEmployer(book, book.year);
     settleIncome(book, pay);
-    const doc = okDoc(found.type, `${kind === "freelance" ? "3.3% 소득" : kind === "other" ? "강연료·원고료" : kind === "yearly" ? "총급여" : "급여"} ${won(pay.gross)}, 뗀 소득세 ${won(pay.tax)}`, [
+    const doc = okDoc(found.type, `${kind === "freelance" ? "사업소득" : kind === "other" ? "강연료·원고료" : kind === "yearly" ? "총급여" : "급여"} ${won(pay.gross)}, 뗀 소득세 ${won(pay.tax)}`, [
         { label: "귀속일", value: found.date ?? "미확인" },
+        ...(kind === "freelance" ? [{ label: "실제 지급일", value: pay.paidOn ?? "미확인" }] : []),
         { label: "받은 돈", value: won(pay.gross) },
         { label: "뗀 소득세", value: won(pay.tax) },
         ...(pay.pension ? [{ label: "국민연금", value: won(pay.pension) }] : []),

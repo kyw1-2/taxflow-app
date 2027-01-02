@@ -342,7 +342,7 @@ export function incomeFile(book: PersonalBook, settings: IncomeSettings, today =
     if (row.unsettled.length) throw new EfileError(`${row.name}에서 연말정산한 결정세액을 적어 주세요.`);
   }
   const jobTax = sum(jobs, row => row.tax), workTax = sum(works, row => row.tax), extraTax = sum(extra, row => row.tax);
-  if (jobTax > Math.floor(r.freelance * 6 / 100)) throw new EfileError("3.3% 소득에서 뗀 소득세가 수입의 6%를 넘어요. 지방소득세를 뺀 금액인지 확인해 주세요.");
+  if (jobTax > Math.floor(r.freelance * 6 / 100)) throw new EfileError("사업소득에서 뗀 소득세가 수입의 6%를 넘어요. 지방소득세를 뺀 금액인지 확인해 주세요.");
   const notes: string[] = [];
   const detail = late ? "03" : "01";
   const onlyFreelance = r.freelance > 0 && !r.gross;

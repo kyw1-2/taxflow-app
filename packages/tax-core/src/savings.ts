@@ -278,7 +278,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
       state: "todo",
       action: { type: "guide" },
       steps: [`홈택스에서 '${report.name}'를 찾아 근로소득으로 내세요.`,
-        "3.3%를 떼고 준 돈과 일용직 급여의 명세서는 준 달의 다음 달 말일까지 매달 따로 내요."],
+        "원천징수 대상 사업소득과 일용직 급여의 명세서는 준 달의 다음 달 말일까지 매달 따로 내요."],
       basis: [basis(INCOME, yearly ? "제164조" : "제164조의3"), basis(INCOME, "제81조의11")],
       deadline: report.due,
     });

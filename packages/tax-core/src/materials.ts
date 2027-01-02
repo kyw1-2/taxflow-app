@@ -169,7 +169,7 @@ export function personalMaterials(book: PersonalBook, today: string): Material[]
   }
   const free = pays.some(p=>p.kind==="freelance");
   if (free || ((job === "freelancer" || job === "both") && !pending.some(p=>p.kind==="freelance"))) {
-    list.push(item("freelance","3.3% 사업소득 원천징수영수증","일한 곳별로 수입과 미리 낸 세금이 필요해요.",
+    list.push(item("freelance","사업소득 원천징수영수증","일한 곳별로 수입과 미리 낸 세금이 필요해요.",
       "지급처에서 받은 사업소득 원천징수영수증을 올리세요.",free ? "done" : "missing"));
   }
   const other = pays.some(p=>p.kind==="other");

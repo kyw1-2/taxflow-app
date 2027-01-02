@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculatePersonal, createPersonalBook, extractDocument, ingestPersonal, personalForms, personalQuestions } from "../index";
+import { calculatePersonal, createPersonalBook, extractDocument, ingestPersonal, personalForms, personalMaterials, personalQuestions } from "../index";
 import { incomeBlock } from "../../../../services/api/src/efile-income";
 const slip = (...lines:string[]) => extractDocument([["거주자의 사업소득 원천징수영수증","징수의무자 법인명 합성사",...lines]]);
 const labelled = (paid:string, code:string, tax:number, other:string[] = []) => slip("귀속연도 2026년", "업종구분 " + code, "지급일 " + paid,
@@ -42,6 +42,14 @@ describe("실지급 증빙과 귀속을 분리한다", () => {
     expect(multi.check).toBeTruthy();
     const zero = labelled("2027-01-01","940926",0,["기타 20,000"]);
     expect(zero.pay?.tax).toBe(0);expect(zero.check).toBeTruthy();
+  });
+  it("2027년 일반 지급증빙을 3.3%로 잘못 표시하지 않는다", () => {
+    const b = createPersonalBook("2027-01-03"); b.year=2026;
+    const result=ingestPersonal(b,labelled("2027-01-01","940926",20_000),"general","2027-01-03");
+    expect(result.doc.message).toContain("사업소득");
+    expect(result.doc.message).not.toContain("3.3%");
+    expect(result.doc.fields).toContainEqual({label:"실제 지급일", value:"2027-01-01"});
+    expect(personalMaterials(b,"2027-01-03").find(m=>m.id==="freelance")?.title).toBe("사업소득 원천징수영수증");
   });
   it("다른 숫자 10,000개를 지급총액-원천세 쌍과 대조하지 않는다", () => {
     const r = labelled("2027-01-01","940926",20000,Array.from({length:1000},()=> "참고 101 202 303 404 505 606 707 808 909 1010"));

@@ -580,7 +580,7 @@ function PaySheet({ pay, onClose }: { pay: Pay; onClose: () => void }) {
         onSave={(value) => act("PATCH", `/api/pays/${pay.id}`, { cost: toNumber(value) })} />}
       {money("tax", "이미 낸 소득세 · 지방소득세 제외")}
       {pay.kind === "yearly" && <Field label="연말정산 결정세액 · 소득세" money value={pay.settledTax === undefined ? "" : comma(pay.settledTax)}
-        hint="3.3% 소득과 합산할 때 써요. 비어 있으면 급여에서 뗀 소득세로 어림해요."
+        hint="사업소득과 합산할 때 써요. 비어 있으면 급여에서 뗀 소득세로 어림해요."
         onSave={(value) => act("PATCH", `/api/pays/${pay.id}`, { settledTax: toNumber(value) })} />}
       {isWage(pay) && <>{money("pension", "국민연금")}{money("health", "건강보험(장기요양 포함)")}{money("employment", "고용보험")}</>}
       <Original docs={box.personal.docs.filter((doc) => pay.docIds.includes(doc.id))} />
@@ -607,7 +607,7 @@ function WriteSheet({ onClose }: { onClose: () => void }) {
   );
 }
 
-const PAY_KIND = { payslip: "급여명세서", yearly: "원천징수영수증", freelance: "3.3% 소득", other: "강연료·원고료" };
+const PAY_KIND = { payslip: "급여명세서", yearly: "원천징수영수증", freelance: "사업소득", other: "강연료·원고료" };
 function PersonalItems() {
   const { box } = useBox();
   const { personal: book } = box;

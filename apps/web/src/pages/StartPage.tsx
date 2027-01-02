@@ -14,7 +14,7 @@ export function StartPage() {
       <div className="start-choices">
         <button type="button" className="start-card" onClick={() => start("personal")}>
           <Tile look={[UserRound, "blue"]} />
-          <span><strong>개인이에요</strong>연말정산, 3.3% 소득</span>
+          <span><strong>개인이에요</strong>연말정산, 인적용역 사업소득</span>
           <ChevronRight size={22} aria-hidden />
         </button>
         <button type="button" className="start-card" onClick={() => start("business")}>
