@@ -4,6 +4,7 @@ import { constants, lstat, mkdir, open, readFile, readdir, rename, rm, stat, uti
 import path from "node:path";
 import { type Book, type PersonalBook, createBook, createPersonalBook, refreshLearned } from "@taxflow/tax-core";
 import { REPO_ROOT } from "./root";
+import { OriginalBudget } from "./original-budget";
 
 export { REPO_ROOT };
 export const DATA_DIR = path.resolve(process.env.TAXFLOW_DATA_DIR ?? path.join(REPO_ROOT, ".data"));
@@ -81,6 +82,7 @@ async function reclaimEmpty(names: string[]) {
         if (!isDeepStrictEqual(ws, { ...fresh(), mode: ws.mode })) return false;
       }
       await rm(dir, { recursive: true, force: true });
+      revisions.delete(name);
       return true;
     }).catch(() => false);
     if (empty) removed += 1;
@@ -88,11 +90,25 @@ async function reclaimEmpty(names: string[]) {
   return removed;
 }
 
+// Directory removal races are normal. Permission or I/O errors must not look like zero bytes.
 async function bytesIn(dir: string) {
-  let bytes = 0;
-  for (const name of await readdir(dir).catch(() => [] as string[])) bytes += (await stat(path.join(dir, name)).catch(() => null))?.size ?? 0;
-  return bytes;
+  const names = await readdir(dir).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  let total = 0;
+  // Bound simultaneous filesystem operations even for very old, busy workspaces.
+  for (let i = 0; i < names.length; i += 16) {
+    const batch = await Promise.all(names.slice(i, i + 16).map(async name => {
+      try { return (await stat(path.join(dir, name))).size; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0; throw error; }
+    }));
+    for (const size of batch) total += size;
+  }
+  return total;
 }
+const originalsBudget = new OriginalBudget(MAX_ORIGINALS_BYTES, MAX_TOTAL_BYTES,
+  visitor => bytesIn(uploadsDir(visitor)), async () => (await readdir(VISITORS)).filter(isVisitorId));
 
 async function expire(visitor: string, now: number, touch = false) {
   const dir = dirOf(visitor);
@@ -103,6 +119,7 @@ async function expire(visitor: string, now: number, touch = false) {
   if (!info) return false;
   if (now - info.mtimeMs >= VISITOR_TTL) {
     await rm(dir, { recursive: true, force: true });
+    revisions.delete(visitor);
     return true;
   }
   if (touch) await utimes(dir, new Date(now), new Date(now));
@@ -140,7 +157,7 @@ export function setAside(visitor: string | null) {
       if (!(error instanceof WorkspaceError)) throw error;
       const file = stateFile(visitor);
       await rename(file, `${file}.broken-${Date.now()}`);
-      revision++;
+      changed(visitor);
     }
   });
 }
@@ -182,7 +199,7 @@ export async function saveWorkspace(visitor: string | null, workspace: Workspace
   try {
     await writeFile(temp, data, { encoding: "utf8", mode: 0o600, flush: true });
     await rename(temp, file);
-    revision++;
+    changed(visitor);
   } finally {
     await rm(temp, { force: true }).catch(() => undefined);
   }
@@ -203,16 +220,20 @@ function queued<T>(visitor: string | null, action: () => Promise<T>): Promise<T>
 }
 
 // 한 요청 안의 읽기 전용 조회만 재사용한다. 저장 전에는 항상 디스크에서 다시 읽는다.
-let revision = 0;
+// 방문자 A의 저장으로 B의 업로드 캐시까지 무효화하지 않는다. 번호는 재개설 때도 재사용하지 않는다.
+let sequence = 0;
+const revisions = new Map<string | null, number>();
+const revision = (visitor: string | null) => revisions.get(visitor) ?? 0;
+const changed = (visitor: string | null) => revisions.set(visitor, ++sequence);
 const snapshots = new WeakMap<UndoAction, { visitor: string | null; revision: number; workspace: Workspace }>();
 export function loadWorkspace(visitor: string | null, request?: UndoAction) {
   return queued(visitor, async () => {
     const saved = request && snapshots.get(request);
-    if (saved && saved.visitor === visitor && saved.revision === revision) return saved.workspace;
+    if (saved && saved.visitor === visitor && saved.revision === revision(visitor)) return saved.workspace;
     const workspace = await readWorkspace(visitor);
     if (request) {
       delete workspace.before;
-      snapshots.set(request, { visitor, revision, workspace });
+      snapshots.set(request, { visitor, revision: revision(visitor), workspace });
     }
     return workspace;
   });
@@ -232,7 +253,7 @@ export function withWorkspace<T>(visitor: string | null, work: (workspace: Works
     try {
       // 업로드 앞에서 따로 읽은 장부를 재사용한다. 다른 프로세스가 쓴 변경도 저장 직전의 값과 대조한다.
       const previous = !action || undo?.actionId === action.id ? undefined
-        : snapshot && snapshot.visitor === visitor && snapshot.revision === revision && isDeepStrictEqual(snapshot.workspace, workspace)
+        : snapshot && snapshot.visitor === visitor && snapshot.revision === revision(visitor) && isDeepStrictEqual(snapshot.workspace, workspace)
           ? snapshot.workspace : structuredClone(workspace);
       const result = await work(workspace, undo);
       if (action) {
@@ -244,7 +265,7 @@ export function withWorkspace<T>(visitor: string | null, work: (workspace: Works
       await saveWorkspace(visitor, workspace);
       if (snapshot && action) {
         const {before: _undo, ...active} = workspace;
-        snapshots.set(action, { visitor, revision, workspace:active });
+        snapshots.set(action, { visitor, revision: revision(visitor), workspace:active });
       }
       committed?.();
       action?.saved();
@@ -273,16 +294,16 @@ function originalPath(visitor: string | null, id: string) {
 export async function saveOriginal(visitor: string | null, id: string, buffer: Buffer): Promise<void> {
   const file = originalPath(visitor,id);
   const dir = uploadsDir(visitor);
+  const write = async () => {
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await writeFile(file, buffer, { mode: 0o600, flag: "wx", flush: true });
+  };
   if (visitor) {
     await reserve(visitor);
-    let total = 0;
-    for (const name of (await readdir(VISITORS)).filter(isVisitorId)) if (name !== visitor) total += await bytesIn(uploadsDir(name));
-    const bytes = buffer.length + await bytesIn(dir);
-    if (total + bytes > MAX_TOTAL_BYTES) throw new CapacityError("지금은 보관함이 가득 찼어요. 잠시 뒤 다시 이용해 주세요.");
-    if (bytes > MAX_ORIGINALS_BYTES) throw new CapacityError("보관함 용량(128MB)을 넘었어요. 필요 없는 파일을 지워 주세요.");
-  }
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  await writeFile(file, buffer, { mode: 0o600, flag: "wx", flush: true });
+    const saved = await originalsBudget.write(visitor, buffer.length, write);
+    if (saved === "visitor-full") throw new CapacityError("보관함 용량(128MB)을 넘었어요. 필요 없는 파일을 지워 주세요.");
+    if (saved === "all-full") throw new CapacityError("지금은 보관함이 가득 찼어요. 잠시 뒤 다시 이용해 주세요.");
+  } else await write();
   await syncDirectory(dir);
   await syncDirectory(dirOf(visitor));
 }

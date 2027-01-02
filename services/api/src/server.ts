@@ -147,6 +147,20 @@ function selectedMode({mode}: Workspace) {
 const clean = <T extends object>(value: T) =>
   Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as Partial<T>;
 
+// RFC 9110 §12.5.3: an explicitly named coding takes precedence over '*', including q=0.
+function acceptsGzip(header: string | undefined): boolean {
+  let gzip: number | undefined, wildcard: number | undefined;
+  for (const item of (header ?? "").split(",")) {
+    const [coding, ...parameters] = item.trim().toLowerCase().split(/\s*;\s*/);
+    if (coding !== "gzip" && coding !== "*") continue;
+    const q = parameters.length === 0 ? 1 : parameters.length === 1 && /^q=(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.test(parameters[0]!)
+      ? Number(parameters[0]!.slice(2)) : 0;
+    if (coding === "gzip") gzip = q;
+    else wildcard = q;
+  }
+  return (gzip ?? wildcard ?? 0) > 0;
+}
+
 export async function buildServer(): Promise<FastifyInstance> {
   const app = Fastify({ logController: new LogController({ disableRequestLogging: true }), logger: { level: process.env.LOG_LEVEL ?? "warn" }, bodyLimit: 1024 * 1024, requestTimeout: SHARED ? 180_000 : 0, trustProxy: SHARED ? "127.0.0.1" : false });
   await app.register(fastifyMultipart, { throwFileSizeLimit: false, limits: { fileSize: FILE_BYTES + 1, files: 50, fieldSize: 1024, fields: 4 } });
@@ -189,10 +203,11 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   // 인터넷으로 쓰는 서버에서는 장부 전체가 버튼마다 오간다. 압축해서 보낸다.
   if (SHARED) app.addHook("onSend", async (request, reply, payload) => {
-    if (typeof payload !== "string" || payload.length < 2048 || !/\bgzip\b/.test(request.headers["accept-encoding"] ?? "")
-      || !String(reply.getHeader("content-type")).startsWith("application/json")) return payload;
+    if (typeof payload !== "string" || payload.length < 2048 || !String(reply.getHeader("content-type")).startsWith("application/json")) return payload;
+    reply.header("Vary","Accept-Encoding");
+    if (!acceptsGzip(request.headers["accept-encoding"])) return payload;
     const body = await gzipAsync(payload);
-    reply.headers({ "Content-Encoding": "gzip", "Content-Length": body.length, Vary: "Accept-Encoding" });
+    reply.headers({ "Content-Encoding": "gzip", "Content-Length": body.length });
     return body;
   });
 
@@ -215,9 +230,11 @@ export async function buildServer(): Promise<FastifyInstance> {
   const undoing = new Map<string | null, NodeJS.Timeout>();
   app.addHook("onClose", () => undoing.forEach(timer => clearTimeout(timer)));
   const uploading = new Map<UndoAction, string | null>();
-  const actionFor = (visitor: string | null): UndoAction => {
+  const actionFor = (visitor: string | null, reply: FastifyReply): UndoAction => {
     const id = randomUUID();
     return { id, saved() {
+      // 실제로 저장한 작업에만 번호를 주고, 이후 다른 탭이 저장하면 이 번호의 되돌리기를 거절한다.
+      reply.header("X-TaxFlow-Undo", id);
       if (!SHARED) cancelPendingEfile();
       clearTimeout(undoing.get(visitor));
       undoing.set(visitor,setTimeout(() => {
@@ -242,8 +259,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   type Work = (workspace: Workspace, before: Workspace["before"]) => Promise<void> | void;
   const change = (request: FastifyRequest, reply: FastifyReply, work: Work, remember = false) => {
     const visitor = visitorOf(request, reply);
-    const action = remember ? actionFor(visitor) : undefined;
-    if (action) reply.header("X-TaxFlow-Undo", action.id);
+    const action = remember ? actionFor(visitor, reply) : undefined;
     let replaced = false;
     const save = () => withWorkspace(visitor, async (workspace, before) => {
       checkMode(request, workspace);
@@ -282,7 +298,7 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   app.post("/api/documents", async (request, reply) => {
     const visitor = visitorOf(request, reply);
-    const action = actionFor(visitor);
+    const action = actionFor(visitor, reply);
     const mode = selectedMode(checkMode(request, await loadWorkspace(visitor, action)));
     const results: UploadResult[] = [];
     uploading.set(action, visitor);
@@ -331,7 +347,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     const visitor = visitorOf(request, reply);
     const { password } = parse(z.object({ password: z.string().max(100).optional() }), request.body ?? {});
     return downloadTask(async () => {
-      const action = actionFor(visitor);
+      const action = actionFor(visitor, reply);
       const { mode } = checkMode(request, await loadWorkspace(visitor, action));
       if (!mode) return { results: [], state: null };
       const results: UploadResult[] = [];
@@ -340,7 +356,6 @@ export async function buildServer(): Promise<FastifyInstance> {
         keepLocked(file, mode, rows);
         results.push(...rows);
       }
-      if (results.length) reply.header("X-TaxFlow-Undo", action.id);
       return { results, state: results.length ? view(await loadWorkspace(visitor, action)) : null };
     });
   });

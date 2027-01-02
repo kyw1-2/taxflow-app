@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { REPO_ROOT } from "./store";
+import { corpusLoader } from "./corpus-loader";
 
 export interface NtsQaDocument {
   id: string;
@@ -50,16 +51,8 @@ export interface NtsQaSearchResult {
 }
 
 const QA_PATH = path.join(REPO_ROOT, "data", "nts-qa.json");
-let qaPromise: Promise<NtsQaCorpus | null> | null = null;
-
-export function loadNtsQa(): Promise<NtsQaCorpus | null> {
-  if (!qaPromise) {
-    qaPromise = readFile(QA_PATH, "utf8")
-      .then((raw) => JSON.parse(raw) as NtsQaCorpus)
-      .catch(() => null);
-  }
-  return qaPromise;
-}
+export const loadNtsQa = corpusLoader<NtsQaCorpus>(async () =>
+  JSON.parse(await readFile(QA_PATH, "utf8")) as NtsQaCorpus);
 
 export async function getNtsQaMetadata(): Promise<NtsQaMetadata | null> {
   const qa = await loadNtsQa();
@@ -144,10 +137,10 @@ export async function searchNtsQa(
     const answer = item.answer.toLowerCase();
     const laws = item.relatedLaws.join(" ").toLowerCase();
     const haystack = `${title} ${summary} ${answer} ${laws} ${item.docNo} ${item.taxType}`;
-    const allMatch = tokens.every((token) => haystack.includes(token));
     // 한 낱말만 같은 답변은 묻는 것과 상관없는 때가 많다. 셋 이상을 적었을 때 하나까지만 빠져도 된다.
     const missing = tokens.filter((token) => !haystack.includes(token)).length;
     if (missing > (tokens.length >= 3 ? 1 : 0)) continue;
+    const allMatch = missing === 0;
     let score = 0;
     for (const token of tokens) {
       if (title.includes(token)) score += 8;

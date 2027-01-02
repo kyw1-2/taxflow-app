@@ -104,7 +104,7 @@ export function BoxProvider({ children }: { children: ReactNode }) {
   const act = useCallback<BoxContext["act"]>(async (method, url, body, done) => {
     try {
       const shown = latest.current!;
-      let also = 0;
+      let also = 0, canUndo = false;
       if (["/api/mode", "/api/clear", "/api/demo", "/api/restore", "/api/undo"].includes(url)) await reading.current;
       await enqueue(async (current, update) => {
         // 이전 토스트를 누른 뒤 새 파일이 먼저 저장되면 서버의 되돌리기 대상도 바뀐다.
@@ -120,13 +120,16 @@ export function BoxProvider({ children }: { children: ReactNode }) {
         }
         const payload = url === "/api/period" ? { ...period, ...body as Partial<typeof period> } : body;
         const undo = url === "/api/undo" ? undoOf.get(shown) : undefined;
+        if (url === "/api/undo" && !undo) throw new Error("되돌릴 변경을 확인하지 못했어요. 장부를 다시 확인해 주세요.");
         const next = await call<Box>(method, url, payload, url === "/api/mode" ? null : current.mode, undo);
         also = alsoOf.get(next) ?? 0;
+        canUndo = undoOf.has(next);
         update(next);
       });
       const same = also ? `같은 거래처 ${also}건도 똑같이 바꿨어요` : "";
-      if (typeof done === "object") showUndo(undoToast, self.current!, same ? `${done.undo} · ${same}` : done.undo);
-      else if (done || same) toast.success(done || same);
+      if (typeof done === "object" && canUndo) showUndo(undoToast, self.current!, same ? `${done.undo} · ${same}` : done.undo);
+      else if (typeof done === "string" && done) toast.success(done);
+      else if (same) toast.success(same);
       return true;
     } catch (error) {
       toast.error((error as Error).message);
