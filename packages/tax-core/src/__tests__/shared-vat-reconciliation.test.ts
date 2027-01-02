@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateIncome, calculateVat, createBook, vatCredits, type Entry } from "../index";
+import { calculateIncome, calculateVat, createBook, vatCredits, vatEntryStatuses, type Entry } from "../index";
 
 function mixed(year: number, taxes: number[]) {
   const book = createBook(`${year}-12-31`);
@@ -79,4 +79,66 @@ it("같은 해 취득한 공통 사용 비품은 같은 불공제 배분액을 �
   const income = calculateIncome(book);
   expect(income.expenses.utility).toBe(500_010 + 25_001);
   expect(income.expenses.asset).toBe(expectedDepreciation);
+});
+
+
+it("1/3 비율·음수 취소·반기별 다른 비율에서 독립 원 단위 합계와 입력 순서 불변을 재검증한다", () => {
+  const taxesA = [500_003, -50_005, 10_001, 75_003, -10_004, 40_002];
+  const taxesB = [60_003, 70_005, -40_002, 88_881, -20_001, 12_003];
+  const first = mixed(2026, taxesA), second = mixed(2026, taxesB);
+  for (const [side, exempt, taxed, half] of [[first, 100_000_000, 200_000_000, 1], [second, 240_000_000, 60_000_000, 2]] as const) {
+    for (const entry of side.book.entries) {
+      entry.date = half === 1 ? "2026-03-01" : "2026-09-01";
+      entry.id = half + ":" + entry.id;
+    }
+    Object.assign(side.book.entries[0]!, { supply: taxed, vat: taxed / 10, total: taxed * 11 / 10 });
+    Object.assign(side.book.entries[1]!, { supply: exempt, total: exempt });
+  }
+  const book = first.book;
+  book.entries = [...first.book.entries, ...second.book.entries];
+  const all = [...first.purchases, ...second.purchases];
+  const credit = vatCredits(book), reverse = vatCredits({ ...book, entries: [...book.entries].reverse() });
+  expect(all.map(credit)).toEqual(all.map(reverse));
+  let expense = 0;
+  for (const [rows, exempt, total, half] of [[first.purchases, 100_000_000, 300_000_000, 1], [second.purchases, 240_000_000, 300_000_000, 2]] as const) {
+    const sum = rows.reduce((n, e) => n + e.vat, 0);
+    const expected = Number(BigInt(sum) * BigInt(exempt) / BigInt(total));
+    expect(calculateVat(book, { year: 2026, half }).lines["54"]!.vat).toBe(expected);
+    expect(rows.reduce((n, e) => n + e.vat - (credit(e) ?? 0), 0)).toBe(expected);
+    for (const e of rows) {
+      const allocated = e.vat - (credit(e) ?? 0), exact = e.vat * exempt / total;
+      expect(allocated >= Math.floor(exact) && allocated <= Math.ceil(exact)).toBe(true);
+    }
+    expense += sum * 10 + expected;
+  }
+  expect(calculateIncome(book).expenses.utility).toBe(expense);
+});
+
+it("이전 연도 거래 상세의 공제액은 같은 과거 신고서와 동일한 저장 답변을 사용한다", () => {
+  const old = mixed(2026, [1_000_001, 1_000_000]);
+  old.purchases[1]!.account = "vehicle";
+  const book = old.book;
+  // 2026년에는 공통사용이고 차량은 일반 승용차. 2027년에는 두 조건이 모두 달라졌다.
+  book.pastAnswers = { 2026: { ...book.answers, sharedCosts: true, vehicle: "passenger" } };
+  book.period = { year: 2027, half: 2 };
+  book.answers = { ...book.answers, sharedCosts: false, vehicle: "deductible" };
+  const current = mixed(2027, [1_000_001, 1_000_000]);
+  current.purchases[1]!.account = "vehicle";
+  for (const e of current.book.entries) e.id = "now:" + e.id;
+  book.entries.push(...current.book.entries);
+  const before = structuredClone({ answers: book.answers, pastAnswers: book.pastAnswers, period: book.period });
+  const oldVat = calculateVat(book, { year: 2026, half: 2 });
+  expect(oldVat.lines["54"]!.vat).toBe(500_000);
+  expect(oldVat.inputVat).toBe(500_001);
+  const credits = vatCredits(book);
+  // 아직 연도를 모르는 임시 날짜 자료를 먼저 표시해도 실제 2026년 답변 캐시를 가리지 않는다.
+  credits({ ...old.purchases[0]!, id: "unknown", dateMissing: true });
+  expect(old.purchases.map(credits)).toEqual([500_001, null]);
+  expect(current.purchases.map(credits)).toEqual([1_000_001, 1_000_000]);
+  const statuses = vatEntryStatuses(book);
+  expect(old.purchases.map(statuses).map(status => status.ok)).toEqual([true, false]);
+  expect(current.purchases.map(statuses).map(status => status.ok)).toEqual([true, true]);
+  expect(statuses(old.purchases[0]!).serves).toBe("shared");
+  expect(statuses(current.purchases[0]!).serves).toBe("taxed");
+  expect({ answers: book.answers, pastAnswers: book.pastAnswers, period: book.period }).toEqual(before);
 });

@@ -373,13 +373,40 @@ export function sharedInput(book: Book, period: Period): SharedInput | null {
   return { supply, vat, total, exempt, has, cut, cutOf: sharedAllocation(common, exempt, total, cut.vat) };
 }
 
+/** 과거 거래를 표시할 때 그 귀속연도에 입력한 답변을 사용한다. 실제 선택 기간과 원장은 바꾸지 않는다. */
+function vatEntryBooks(book: Book) {
+  const years = new Map<number, Book>([[book.period.year, book]]);
+  return (entry: Entry): Book => {
+    const year = Number(entry.date.slice(0, 4));
+    if (!/^\d{4}-/.test(entry.date) || entry.dateMissing) return book;
+    const known = years.get(year);
+    if (known) return known;
+    const scoped = { ...book, answers: { ...book.answers }, pastVat: { ...book.pastVat }, pastAnswers: { ...book.pastAnswers } };
+    selectPeriod(scoped, { year, half: book.period.half });
+    years.set(year, scoped);
+    return scoped;
+  };
+}
+
+/** 거래 목록 필터도 거래별 공제액과 같은 귀속연도의 답변으로 상태를 분류한다. */
+export function vatEntryStatuses(book: Book): (entry: Entry) => VatStatus & { serves: NonNullable<Entry["serves"]> } {
+  const scoped = vatEntryBooks(book);
+  return entry => {
+    const at = scoped(entry);
+    return { ...vatStatus(entry, at), serves: servesOf(entry, at) };
+  };
+}
+
 /** 거래마다 실제로 공제하는 부가세. 함께 쓴 비용은 신고서의 합계 불공제액을 거래별로 나누고, 공제되지 않으면 null이다. */
 export function vatCredits(book: Book): (entry: Entry) => number | null {
   const halves = new Map<string, SharedInput | null>();
+  const view = vatEntryBooks(book);
   return entry => {
-    if (!vatStatus(entry, book).ok) return null;
-    const year = Number(entry.date.slice(0, 4)), half = entry.date.slice(5, 7) < "07" ? 1 : 2, key = `${year}-${half}`;
-    if (!halves.has(key)) halves.set(key, sharedInput(book, { year, half }));
+    const scoped = view(entry);
+    if (!vatStatus(entry, scoped).ok) return null;
+    // 날짜 누락 자료는 현재 답변을 그대로 사용하므로 확인된 과거 귀속 거래의 캐시와 섞지 않는다.
+    const year = Number(entry.date.slice(0, 4)), half = entry.date.slice(5, 7) < "07" ? 1 : 2, key = `${year}-${half}:${scoped.period.year}`;
+    if (!halves.has(key)) halves.set(key, sharedInput(scoped, { year, half }));
     const shared = halves.get(key);
     return shared?.has(entry) ? entry.vat - shared.cutOf(entry) : entry.vat;
   };

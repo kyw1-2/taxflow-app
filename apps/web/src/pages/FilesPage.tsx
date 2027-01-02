@@ -4,7 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import clsx from "clsx";
 import { toast } from "sonner";
 import { vatPeriod, type DeductCategory, type DeductItem, type Doc, type Entry, type Pay,
-  ACCOUNTS, DEDUCT_CATEGORIES, DEDUCT_LABEL, DOC_LABEL, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, asksPay, isWage, itemLabel, itemStatus, otherCost, sellsExempt, servesOf, unconfirmedCulture, vatCredits, vatStatus,
+  ACCOUNTS, DEDUCT_CATEGORIES, DEDUCT_LABEL, DOC_LABEL, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, asksPay, isWage, itemLabel, itemStatus, otherCost, sellsExempt, servesOf, unconfirmedCulture, vatCredits, vatEntryStatuses,
   giftDecision, GIFT_SOURCE, RENTAL_CASE, CARD_OVERLAP_CHECK, RECEIPT_OVERLAP_CHECK,
   isIncluded, isSaleOverlap, needsCheck, SALES_INCLUDED, isDeliveryApp, annualRange, josa, periodOf,
 } from "@taxflow/tax-core";
@@ -235,8 +235,8 @@ function EntrySheet({ entry, onClose, remaining }: { entry: Entry; onClose: () =
   const { box, act } = useBox();
   const remove = useDelete(onClose);
   const { business: book } = box;
-  const status = book.profile.taxpayer === "general" ? vatStatus(entry, book) : null;
-  const credit = status?.ok ? vatCredits(book)(entry) ?? entry.vat : 0;
+  const status = book.profile.taxpayer === "general" ? vatEntryStatuses(book)(entry) : null;
+  const credit = status?.ok ? vatCredits(book)(entry) ?? 0 : 0;
   const otherYear = !entry.date.startsWith(`${book.period.year}-`);
   const patch = (body: object) => act("PATCH", `/api/entries/${entry.id}`, body);
   const sale = entry.direction === "sale";
@@ -262,7 +262,7 @@ function EntrySheet({ entry, onClose, remaining }: { entry: Entry; onClose: () =
             </select>
           </label>
           {entry.vat !== 0 && entry.use === "business" && entry.account !== "entertain" && !entry.vatBlocked && !isIncluded(entry) && (entry.serves || sellsExempt(book)) &&
-            <Segmented label="무엇을 파는 데 쓴 돈인가요" value={servesOf(entry, book)} onChange={(serves) => void patch({ serves })}
+            <Segmented label="무엇을 파는 데 쓴 돈인가요" value={status?.serves ?? servesOf(entry, book)} onChange={(serves) => void patch({ serves })}
               options={[{ value: "shared", label: "과세·면세 함께" }, { value: "taxed", label: "과세 상품만" }, { value: "exempt", label: "면세 상품만" }]} />}
           {status && !isIncluded(entry) && <p className={clsx("vat-line", status.ok && "ok")}>
             {otherYear ? <Link className="text-link" to="/settings#period">다른 연도예요. 신고 연도 변경</Link> : status.ok ? credit === entry.vat ? `매입세액 ${won(entry.vat)} 공제 추정` : `매입세액 ${won(entry.vat)} 중 ${won(credit)} 공제 추정` : status.why}
@@ -424,14 +424,15 @@ function Entries() {
   // 이전 유형에서 열어 둔 링크로 돌아와도 숨긴 필터를 적용하지 않는다.
   const show = filters.some(item => item.value === requested) || requested === "simple_receipt" || requested === "asset" ? requested : "all";
   const ordered = useMemo(() => {
+    const status = vatEntryStatuses(book);
     return book.entries
       .filter((entry) => {
         if (source) return entry.docIds.includes(source);
         if (show === "review") return needsReview(entry);
         if (show !== "all" && !entry.date.startsWith(`${book.period.year}-`)) return false;
         if (show === "sale" || show === "purchase") return entry.direction === show;
-        if (show === "deduct") return vatStatus(entry, book).ok;
-        if (show === "blocked") return entry.direction === "purchase" && !vatStatus(entry, book).ok;
+        if (show === "deduct") return status(entry).ok;
+        if (show === "blocked") return entry.direction === "purchase" && !status(entry).ok;
         if (show === "simple_receipt") return entry.evidence === "simple_receipt";
         if (show === "asset") return entry.account === "asset";
         return true;
