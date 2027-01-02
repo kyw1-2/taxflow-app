@@ -4,6 +4,7 @@ import {
   type Entry,
   type DeductItem,
   type TableRow,
+  DOC_LABEL,
   createBook, createPersonalBook,
   bankPages,
   classifyPersonal,
@@ -13,6 +14,7 @@ import {
   ingestExtraction,
   ingestPersonal,
   ingestPersonalTable,
+  personalTableEvidence,
   parseTable,
   REFUND_CHECK,
   settleManual,
@@ -70,6 +72,18 @@ export type CardItem = DeductItem;
 
 /** Recompute document review after a committed change. */
 export function refreshTables(workspace: Workspace) {
+  // 표와 마찬가지로 낱장 증빙도 원본 설명과 현재의 확인 사유를 분리한다. 옛 장부도 포함한다.
+  for (const doc of workspace.business.docs as IndexedDoc[]) {
+    if (!doc.summary && doc.status !== "failed" && (doc.entryCount || doc.duplicateCount) &&
+        ["card_receipt","cash_receipt","simple_receipt","tax_invoice","invoice"].includes(doc.type)) {
+      doc.summary = doc.status === "check" ? DOC_LABEL[doc.type] : doc.message;
+    }
+  }
+  for (const doc of workspace.personal.docs as IndexedDoc[]) {
+    if (!doc.summary && doc.type === "year_end_bundle" && doc.status !== "failed" && doc.entryCount) {
+      doc.summary = doc.status === "check" ? DOC_LABEL[doc.type] : doc.message;
+    }
+  }
   refreshPersonalReview(workspace.personal);
   settleManual(workspace.business);
   refreshDocumentReview(workspace.business.docs,workspace.business.entries);
@@ -132,9 +146,10 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
   if (statement) read = { kind: "table", sheets: [statement], names: [""] };
   if (read.kind === "pages") {
     const found = extractDocument(read.pages);
-    return workspace.mode === "personal"
-      ? ingestPersonal(personal, found, docId, today).doc
-      : ingestExtraction(business, found, docId, today).doc;
+    if (workspace.mode !== "personal") return ingestExtraction(business, found, docId, today).doc;
+    const {doc,itemIds} = ingestPersonal(personal, found, docId, today);
+    // 이미 있던 간소화 항목에 원본만 연결하면 장부 순서와 이번 파일의 순서가 다르다.
+    return found.bundle && itemIds.length ? {...doc,rowIds:itemIds} : doc;
   }
   const tables = checked ?? transactionTables(read, name, workspace.mode === "personal" ? "" : business.profile.bizNo);
   if (tables.length === 0) {
@@ -144,7 +159,10 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
   if (issue && !tables.some(t => t.rows.length)) return failure(issue);
   if (workspace.mode === "personal") {
     // 한 시트의 실패를 다른 시트의 성공으로 가리지 않는다. 같은 파일의 여러 연도를 한 번에 분리한다.
-    const rows = tables.flatMap(table => table.rows);
+    const all = tables.flatMap(table => table.rows);
+    const rows = all.filter(personalTableEvidence);
+    const invoices = all.length - rows.length;
+    if (invoices && !rows.length) return failure("계산서 목록은 사업자용 자료예요. 사업자 장부에서 올려 주세요.");
     const pending = rows.find(r => r.check && r.check !== REFUND_CHECK);
     const skipped = tables.reduce((n,t) => n + t.skipped - (t.explained ?? 0), 0);
     if (pending || skipped) return failure((pending?.check ?? `읽지 못한 행이 ${skipped}건 있어요.`) + " 표 전체를 반영하지 않았어요.");
@@ -156,7 +174,7 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
       if (row.direction !== "purchase" || !deductible(row)) continue;
       const year = Number(row.date.slice(0,4));
       purchasesCount++;
-      const picked = classifyPersonal(`${row.merchant} ${row.hint}`, row.evidence, row.debit, row.date);
+      const picked = classifyPersonal(`${row.merchant} ${row.hint}`, row.evidence, row.debit, row.date, row.cardPurpose);
       const key = picked.sportsCandidate || (row.evidence === "card" && row.total < 0)
         ? "single" + groups.size : [year, picked.category, picked.pay].join("/");
       if (!groups.has(key)) groups.set(key, []);
@@ -175,7 +193,7 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
     personal.items.push(...staged);
     return {
       ...parts[0]!, status: issue ? "check" : "done",
-      summary: `개인 지출 ${purchasesCount}건을 공제 종류별로 나눴어요.${unused ? ` 공제와 상관없는 이체 ${unused}건은 뺐어요.` : ""}`, issue,
+      summary: `개인 지출 ${purchasesCount}건을 공제 종류별로 나눴어요.${unused ? ` 공제와 상관없는 이체 ${unused}건은 뺐어요.` : ""}${invoices ? ` 사업자용 계산서 ${invoices}건은 뺐어요.` : ""}`, issue,
       fields: parts.flatMap(part => part.fields.map(field => ({ ...field, label: `${part.year}년 ${field.label}` }))),
       entryCount: parts.reduce((n, part) => n + part.entryCount, 0),
       rowIds: staged.map(item=>item.id),
@@ -183,13 +201,21 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
   }
   const ownerTransfer = (row: TableRow) => row.bank === "cost" && row.merchant === business.profile.owner;
   const bankCost = (row: TableRow) => row.bank === "cost" && !ownerTransfer(row);
-  const entries: Entry[] = tables.flatMap((table, sheet) => entriesFromTable(business, table.rows.filter(row => !row.bank || bankCost(row)), docId).map(entry => {
-    if (entry.sales) entry.sales.sheet = sheet;
-    if (entry.check === REFUND_CHECK) delete entry.check;
-    if (table.unsure) entry.check ??= "매출·매입 방향이 불분명해요. 원본의 거래처와 거래 구분을 확인해 주세요.";
-    if (entry.date > today) entry.check ??= "앞날의 날짜로 읽혔어요. 원본의 거래일을 확인해 주세요.";
-    return entry;
-  }));
+  const entries: Entry[] = tables.flatMap((table, sheet) => {
+    const rows = table.rows.filter(row => !row.bank || bankCost(row));
+    return entriesFromTable(business, rows, docId).map((entry,index) => {
+      const purpose = rows[index]!.cardPurpose;
+      if (purpose) {
+        entry.use = purpose;
+        entry.reason = purpose === "business" ? "카드 내역에 사업용으로 표시된 거래예요." : "카드 내역에 개인 지출로 표시되어 사업 비용에서 뺐어요.";
+      }
+      if (entry.sales) entry.sales.sheet = sheet;
+      if (entry.check === REFUND_CHECK) delete entry.check;
+      if (table.unsure) entry.check ??= "매출·매입 방향이 불분명해요. 원본의 거래처와 거래 구분을 확인해 주세요.";
+      if (entry.date > today) entry.check ??= "앞날의 날짜로 읽혔어요. 원본의 거래일을 확인해 주세요.";
+      return entry;
+    });
+  });
   const { added, duplicates, rowIds } = addEntries(business, entries);
   const skipped = tables.reduce((acc, table) => acc + table.skipped - (table.explained ?? 0), 0);
   const voided = tables.reduce((acc, table) => acc + (table.voided ?? 0), 0);
@@ -302,6 +328,35 @@ async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode, 
       if (!positions?.length || !prior.rowIds)
         return { id: prior.id, ...failure("원본의 삭제 위치가 맞지 않아 복원하지 않았어요. 장부와 원본을 확인해 주세요.") };
       if (!read) return { id: prior.id, ...failure(problem) };
+      if (mode === "personal" && prior.type !== "table") {
+        const mismatch = {id:prior.id,...failure("원본의 항목과 삭제 위치가 맞지 않아 복원하지 않았어요.")};
+        if (read.kind !== "pages" || prior.type === "lease") return mismatch;
+        const found = extractDocument(read.pages);
+        const personal = workspace.personal, today = todayKst();
+        if (found.type !== prior.type || (found.bundle?.length ?? 1) !== prior.rowIds.length) return mismatch;
+        if (found.bundle) {
+          // 예전 장부에는 원본 대신 장부 순서가 남기도 한다. 남은 항목을 덮어쓰지 않는다.
+          const probe = createPersonalBook(today);
+          ingestPersonal(probe,found,prior.id,today);
+          const remaining = new Map(personal.items.filter(i=>i.docIds.includes(prior.id)).map(i=>[i.id,i]));
+          if (probe.items.length !== prior.rowIds.length || prior.rowIds.some((id,index)=>{
+            const saved=remaining.get(id), original=probe.items[index]!;
+            return saved && (saved.category!==original.category || saved.pay!==original.pay);
+          })) return mismatch;
+          found.bundle = positions.map(i=>found.bundle![i]!);
+        }
+        // 삭제 뒤 다른 원본이 같은 거래를 먼저 되살렸을 수 있어 최초 입력과 똑같이 대조한다.
+        const restored = ingestPersonal(personal,found,prior.id,today);
+        if (restored.doc.status === "failed") return {id:prior.id,...restored.doc};
+        const linked = found.bundle ? restored.itemIds :
+          (found.pay ? personal.pays : personal.items).filter(row=>row.docIds.includes(prior.id)).map(row=>row.id);
+        const ids = prior.rowIds;
+        if (linked.length !== positions.length) throw new ReadError(mismatch.message);
+        positions.forEach((position,i)=>{ids[position]=linked[i]!;});
+        delete prior.removed;
+        refreshTables(workspace);
+        return {...prior,message:`삭제한 ${positions.length}건을 다시 넣었어요.`};
+      }
       // 원본만 다시 읽고 삭제한 위치의 거래만 복원한다. 다른 행의 수동 수정은 유지한다.
       const isolated = {
         ...workspace,

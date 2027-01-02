@@ -6,7 +6,7 @@ import { nextId } from "./ledger";
 import { DOC_LABEL, type Doc, type DocField } from "./model";
 import { REFUND_CHECK, type CardRecord } from "./table";
 import { CARD_OVERLAP_CHECK, CARD_SOURCE_CHECK, reconcilePersonalCards } from "./personal-card";
-import { RECEIPT_OVERLAP_CHECK, RECEIPT_CARD_CHECK, RECEIPT_CARD_COVERED, receiptMatch, receiptCardIdentity, reconcileReceiptReviews, reconcileReceiptCards, type ReceiptProof } from "./personal-receipt";
+import { BUSINESS_CARD_REASON, RECEIPT_OVERLAP_CHECK, RECEIPT_CARD_CHECK, RECEIPT_CARD_COVERED, receiptMatch, receiptCardIdentity, reconcileReceiptReviews, reconcileReceiptCards, type ReceiptProof } from "./personal-receipt";
 import { namesAnotherShop } from "./accounts";
 import { josa } from "./josa";
 import { isBizNo, isRealDate, merchantKey, short, won } from "./parse";
@@ -35,7 +35,7 @@ import {
   wageDeduction,
 } from "./rates";
 import type { Saving } from "./savings";
-import type { TableResult } from "./table";
+import type { TableResult, TableRow } from "./table";
 import { daysUntil, incomeDue, OTHER_LIMIT } from "./tax";
 
 /** 개인(직장인·프리랜서) 장부. 사업자 장부와 저장 파일부터 다르다. */
@@ -483,8 +483,9 @@ const isAcademy = (name: string) => ACADEMY.test(name) && !GROWN_UP.test(name);
 const methodOf = (evidence: string, debit?: boolean): PayMethod | null =>
   evidence === "card" ? (debit ? "debit" : "card") : evidence.startsWith("cash_receipt") ? "cash" : null;
 
-export function classifyPersonal(name: string, evidence: string, debit?: boolean, date?: string | null): Pick<DeductItem, "category" | "pay" | "reason" | "sportsCandidate"> {
+export function classifyPersonal(name: string, evidence: string, debit?: boolean, date?: string | null, purpose?: TableRow["cardPurpose"]): Pick<DeductItem, "category" | "pay" | "reason" | "sportsCandidate"> {
   const pay = methodOf(evidence, debit);
+  if (evidence === "card" && purpose === "business") return { category: "none", pay, reason: BUSINESS_CARD_REASON };
   if (evidence === "etc" && /월세|임대료|임차료/.test(name)) return { category: "rent", pay: null, reason: "통장에서 보낸 월세예요." };
   const blocked = name.match(NOT_COUNTED)?.[0];
   if (blocked && !namesAnotherShop(name, blocked)) return { category: "none", pay: null, reason: `'${blocked}'은 공제에서 빠지는 지출이에요.` };
@@ -748,6 +749,7 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
     });
     const doc = okDoc(found.type, `${year}년 공제 항목 ${items.length}개를 읽었어요.${year !== book.year ? " 선택한 연도와 달라 계산에서 제외했어요." : ""}${found.bundleGaps?.length ? ` ${found.bundleGaps.join(", ")} 항목은 여기서 계산하지 않으니 회사에 낼 때 빠지지 않았는지 확인해 주세요.` : ""}`,
       items.map(item => ({ label: itemLabel(item), value: won(item.amount) })), items.length);
+    doc.summary = doc.message;
     if (linked.some(item => item.check === bundleConflict)) {
       doc.status = "check";
       doc.message = bundleConflict;
@@ -817,6 +819,9 @@ export const itemLabel = (item: Pick<DeductItem, "category" | "pay">) =>
     ? { card: "신용카드", debit: "체크카드", cash: "현금영수증" }[item.pay ?? "card"]
     : DEDUCT_LABEL[item.category];
 
+/** 낱장으로 올린 계산서와 마찬가지로 상호만 보고 개인 영수증으로 분류하지 않는다. */
+export const personalTableEvidence = (row: TableRow) => row.evidence !== "invoice" && row.evidence !== "tax_invoice";
+
 /** 카드 내역 파일은 줄마다 넣지 않고 공제 종류별 합계로 묶는다. */
 export function ingestPersonalTable(book: PersonalBook, table: TableResult, docId: string, deferCardReconcile = false): PersonalIngest {
   // 원래 결제가 다른 파일에 있는 취소도 쓴 돈에서 뺀다. 한 줄 때문에 파일 전체를 돌려보내지 않는다.
@@ -826,9 +831,9 @@ export function ingestPersonalTable(book: PersonalBook, table: TableResult, docI
   const groups = new Map<string, DeductItem & { count: number }>();
   let count = 0;
   for (const row of table.rows) {
-    if (row.direction === "sale" || !row.date.startsWith(String(book.year))) continue;
+    if (row.direction === "sale" || !personalTableEvidence(row) || !row.date.startsWith(String(book.year))) continue;
     count += 1;
-    const picked = classifyPersonal(`${row.merchant} ${row.hint}`, row.evidence, row.debit, row.date);
+    const picked = classifyPersonal(`${row.merchant} ${row.hint}`, row.evidence, row.debit, row.date, row.cardPurpose);
     // 상호별 자격과 지급일이 다르므로 체육시설 후보는 한 행씩 원본과 대조한다.
     const academy = picked.category === "usage" && isAcademy(row.merchant);
     // 카드와 다른 증빙을 한 묶음에 섞지 않아 원본 행 합계를 정확히 재계산한다.

@@ -823,6 +823,10 @@ export function extractDocument(pages: string[][]): Extraction {
           : /카드번호|신용카드|체크카드/.test(packed)
             ? "card"
             : "etc";
+  // 번호 표제와 값은 두 줄일 수 있지만, 숫자가 시작된 뒤에는 다음 줄을 이어 붙이지 않는다.
+  const slips = lines.map(compact).join("\n");
+  const cardNo = slips.match(/카드(?:번호|No\.?)[:：]?\n?\[?(\d{4}-?[\dX*●•＊]{2,4}-?[\dX*●•＊]{4}-?[\dX*●•＊]{3,4})(?!\d)/i)?.[1]
+    ?? slips.match(/(?<!\d)\d{4}-?[\dX*●•＊]{2,4}-?[X*●•＊]{4}-?[\dX*●•＊]{3,4}(?!\d)|(?<!\d)\d{4}(?:-\d{4}){3}(?!\d)|^\d{16}$/im)?.[0];
   const base: Extraction = {
     type,
     evidence,
@@ -831,8 +835,8 @@ export function extractDocument(pages: string[][]): Extraction {
     merchantNo: findBizNos(text)[0],
     date: findOnlyDate(lines),
     ...money,
-    approvalNo: packed.match(/승인번호:?\[?(\d{6,12})/)?.[1],
-    cardNo: packed.match(/(\d{4})[-*]?[\dX*]{2,4}[-*]*[\dX*]{4}[-*]*([\dX*]{3,4})/i)?.[0],
+    approvalNo: slips.match(/승인번호[:：]?\n?\[?(\d{6,12})(?!\d)/)?.[1],
+    cardNo,
     debit: /체크카드|직불|체크승인/.test(packed) || undefined,
     hint: lines.slice(0, 40).join(" ").slice(0, 600),
   };
