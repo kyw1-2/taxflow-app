@@ -358,8 +358,10 @@ async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode, 
     }
     await saveOriginal(visitor, docId, file.buffer);
     if (read?.kind === "pages" && read.preview) {
-      doc.previewId = randomUUID();
-      await saveOriginal(visitor, doc.previewId, read.preview);
+      doc.previewId=randomUUID();
+      doc.previewSize=read.preview.length;
+      doc.previewSha256=createHash("sha256").update(read.preview).digest("hex");
+      await saveOriginal(visitor,doc.previewId,read.preview);
     }
     return doc;
   }, action);

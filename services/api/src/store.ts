@@ -130,6 +130,25 @@ async function expire(visitor: string, now: number, touch = false) {
   return false;
 }
 
+type StateRecord=Record<string,unknown>;
+const record=(value:unknown):value is StateRecord=>!!value&&typeof value==="object"&&!Array.isArray(value);
+const yearNumber=(value:unknown)=>typeof value==="number"&&Number.isSafeInteger(value)&&value>=2000&&value<=2100;
+const validMode=(mode:unknown)=>mode==null||mode==="business"||mode==="personal";
+const records=(value:unknown)=>Array.isArray(value)&&value.every(row=>record(row)&&typeof row.id==="string");
+/** Check only the structural envelope needed by every reader and writer.
+ * Old optional tax answers and per-source metadata remain untouched. */
+function validBookPair(value:unknown):boolean {
+  if(!record(value)||!validMode(value.mode)||!record(value.business)||!record(value.personal))return false;
+  const b=value.business,p=value.personal;
+  return record(b.period)&&yearNumber(b.period.year)&&(b.period.half===1||b.period.half===2)
+    &&record(b.profile)&&record(b.answers)&&record(b.learned)&&records(b.docs)&&records(b.entries)
+    &&yearNumber(p.year)&&record(p.person)&&record(p.answers)&&records(p.docs)&&records(p.pays)&&records(p.items);
+}
+function validWorkspace(value:unknown):value is Workspace {
+  if(!record(value)||value.version!==2||!validBookPair(value))return false;
+  return value.before==null||record(value.before)&&validBookPair(value.before)
+    &&(value.before.actionId===undefined||typeof value.before.actionId==="string");
+}
 async function readWorkspace(visitor: string | null, touch = true): Promise<Workspace> {
   if (visitor && await expire(visitor, Date.now(), touch)) return fresh();
   const file = stateFile(visitor);
@@ -139,12 +158,10 @@ async function readWorkspace(visitor: string | null, touch = true): Promise<Work
   });
   if (raw === null) return fresh();
   try {
-    const parsed = JSON.parse(raw) as Workspace;
-    if (parsed.version !== 2 || (parsed.mode != null && parsed.mode !== "personal" && parsed.mode !== "business") ||
-        !Array.isArray(parsed.business?.docs) || !Array.isArray(parsed.business?.entries) ||
-        !Array.isArray(parsed.personal?.docs) || !Array.isArray(parsed.personal?.pays) || !Array.isArray(parsed.personal?.items)) {
-      throw new Error("unknown workspace");
-    }
+    const parsed:unknown=JSON.parse(raw);
+    if(!validWorkspace(parsed))throw new Error("unknown workspace");
+    if(parsed.mode==null)parsed.mode=null;
+    if(parsed.before===null)delete parsed.before;
     refreshLearned(parsed.business);
     return parsed;
   } catch {
@@ -160,8 +177,9 @@ export function setAside(visitor: string | null) {
     } catch (error) {
       if (!(error instanceof WorkspaceError)) throw error;
       const file = stateFile(visitor);
-      await rename(file, `${file}.broken-${Date.now()}`);
+      await rename(file, `${file}.broken-${Date.now()}-${randomBytes(6).toString("hex")}`);
       changed(visitor);
+      await syncDirectory(dirOf(visitor));
     }
   });
 }
@@ -363,6 +381,11 @@ export async function saveOriginal(visitor: string | null, id: string, buffer: B
   await syncDirectory(dirOf(visitor));
 }
 export const readOriginal = async (visitor: string | null, id: string) => readRegular(originalPath(visitor,id));
+export async function originalFileSize(visitor:string|null,id:string) {
+  const info=await lstat(originalPath(visitor,id));
+  if(!info.isFile())throw new Error("일반 파일이 아니에요.");
+  return info.size;
+}
 export async function readRegular(name: string) {
   if (!(await lstat(name)).isFile()) throw new Error("일반 파일이 아니에요.");
   const file = await open(name,constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));

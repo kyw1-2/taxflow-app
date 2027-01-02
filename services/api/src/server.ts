@@ -63,13 +63,12 @@ import {
   loadWorkspace, pinWorkspace, expireUndo,
   setAside,
   newVisitorId,
-  readOriginal,
   sweepVisitors,
   todayKst,
   withWorkspace,
 } from "./store";
 import { ArchiveError, FILE_BYTES } from "./archive";
-import { backup, backupLimit, bundle, hasBookData, inheritLedger, readBackup, tenantSchema } from "./transfer";
+import { backup, backupLimit, bundle, hasBookData, inheritLedger, readBackup, tenantSchema, readVerifiedOriginal, optionalPreview, preflightOriginals, OriginalIntegrityError } from "./transfer";
 import { type UploadResult, ingestUpload, markRemoved, refreshTables } from "./upload";
 
 const WEB_DIST = process.env.TAXFLOW_WEB_DIST
@@ -530,12 +529,19 @@ export async function buildServer(): Promise<FastifyInstance> {
       checkMode(request,workspace);
       doc = workspace[selectedMode(workspace)].docs.find(item => item.id === idOf(request));
       if (!doc) throw new UserError("원본을 찾지 못했어요.",404);
-      return [doc.previewId ?? doc.id];
+      return doc.previewId ? [doc.id,doc.previewId] : [doc.id];
     });
     const found = doc!;
     try {
-      const buffer = await readOriginal(visitor, found.previewId ?? found.id).catch(() => null);
-      if (!buffer) throw new UserError("원본을 읽지 못했어요. 예시 자료이거나 파일이 없어요.",404);
+      const preview=await optionalPreview(visitor,found);
+      let buffer=preview;
+      if(!buffer){
+        try {buffer=await readVerifiedOriginal(visitor,found);}
+        catch(error){
+          if(error instanceof OriginalIntegrityError)throw error;
+          throw new UserError("원본을 읽지 못했어요. 예시 자료이거나 파일이 없어요.",404);
+        }
+      }
       const inline: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", bmp: "image/bmp", heic: "image/heic", pdf: "application/pdf" };
       const type = inline[found.ext];
       return reply
@@ -809,6 +815,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       const book = workspace[mode];
       // 기존 ZIP 스트림의 32비트 오프셋 범위를 지킨다.
       if (book.docs.reduce((n, d) => n + d.size, 0) > 3 * 1024 ** 3) throw new UserError("원본이 너무 많아 한 파일로 묶지 못했어요.", 413);
+      await preflightOriginals(visitor,book,false);
       const { renderExcel } = await import("./excel");
       const { renderAllForms } = await import("./forms-pdf");
       const excel = await renderExcel(workspace);
@@ -832,6 +839,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       if (workspace[mode].docs.reduce((sum, doc) => sum + doc.size, 0) > backupLimit(visitor) * 0.9) {
         throw new UserError("원본이 너무 커서 한 파일로 묶지 못했어요. .data 폴더를 통째로 복사해 주세요.", 413);
       }
+      await preflightOriginals(visitor,workspace[mode],true);
       const name = `TaxFlow ${mode === "personal" ? "개인" : "사업자"} 장부 ${todayKst()}.zip`;
       reply.header("Content-Type", "application/zip")
         .header("Content-Disposition", `attachment; filename="taxflow-backup.zip"; filename*=UTF-8''${encodeURIComponent(name)}`)
@@ -970,6 +978,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   app.setErrorHandler((error: FastifyError | UserError, request, reply) => {
     if (error instanceof WorkspaceError) return reply.code(409).send({ message: error.message, unreadable: true });
     if (error instanceof CapacityError) return reply.code(507).send({ message: error.message });
+    if (error instanceof OriginalIntegrityError) return reply.code(409).send({ message: error.message });
     if (error instanceof HometaxError) return reply.code(409).send({ message: error.message });
     if (error instanceof UserError) return reply.code(error.status).send({ message: error.message });
     const code = (error as FastifyError).code;
