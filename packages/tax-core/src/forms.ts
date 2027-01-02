@@ -7,7 +7,7 @@ import { inPeriod, inYear } from "./ledger";
 import { needsCheck } from "./sales";
 import type { Book, Entry } from "./model";
 import { giftDecision } from "./gift";
-import { appliedOf, afterClosing, filingDay, closedBefore, periodLabel } from "./model";
+import { appliedOf, afterClosing, filingDay, closedBefore, periodLabel, periodRange } from "./model";
 import { POSTNATAL_CAP } from "./rates";
 import { type PersonalBook, RATE_NOTICE, type SettledRefund, bundleIndex, calculatePersonal, itemStatus, personalQuestions, settledRefund } from "./personal";
 import { won } from "./parse";
@@ -284,6 +284,9 @@ export function businessForms(book: Book): FormView[] {
     forms.push(annualForm(book, [...identity, ...need, ...review]));
   }
   if (profile.taxpayer === "general" && !shut) {
+    const half = periodRange(book.period);
+    const span = range.start === half.start && range.end === half.end
+      ? (book.period.half === 1 ? "1~6월" : "7~12월") : `${range.start}~${range.end}`;
     const exempt = exemptInvoices(book);
     forms.push({
       id: "vat",
@@ -321,7 +324,7 @@ export function businessForms(book: Book): FormView[] {
         { no: "90", label: "면세 계산서 수취액", amount: exempt.purchase },
       ]),
       missing: [...identity, ...noSales, ...review, ...(book.answers.vatPrepaid === null ? [{ key: "vatPrepaid", label: `${year}년 ${book.period.half === 1 ? 4 : 10}월에 고지서로 낸 부가세`, kind: "answer" as const, optional: true }] : [])],
-      notes: [`${periodLabel(book.period)} (${range.start}~${range.end}) 확정신고예요.${at("57").vat ? ` 신고일을 ${Number(vat.filingDate.slice(5, 7))}월 ${Number(vat.filingDate.slice(8))}일로 보고 전자신고 공제를 넣었어요.` : ""}`,
+      notes: [`${periodLabel(book.period)} (${span}) 확정신고예요.${at("57").vat ? ` 신고일을 ${Number(vat.filingDate.slice(5, 7))}월 ${Number(vat.filingDate.slice(8))}일로 보고 전자신고 공제를 넣었어요.` : ""}`,
         ...(vat.gifts.count ? [`(4)에는 직접 쓰거나 남에게 준 재고의 시가 ${won(vat.gifts.supply)}과 부가세 ${won(vat.gifts.vat)}이 들어 있어요. (부가가치세법 제10조·제29조)`] : []),
         ...(vat.deemed ? [`의제매입은 재료 ${won(vat.deemed.amount)}과 한도 ${won(vat.deemed.limit)}(과세표준의 ${vat.deemed.percent}%) 중 적은 금액에 ${vat.deemed.up}/${100 + vat.deemed.up}로 셈했어요. 의제매입세액 공제신고서도 함께 내야 하고, 신고 파일에는 들어 있어요.`] : []),
         ...(vat.shared ? ["'공제받지 못할 매입세액 명세서'의 공통매입세액 안분 계산(⑩~⑭)도 함께 내야 하고, 신고 파일에는 들어 있어요."] : []),
