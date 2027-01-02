@@ -52,6 +52,29 @@ export function parseDate(raw: unknown): string | null {
   return findDates(date)[0] ?? null;
 }
 
+export const monthDay = /^(\d{1,2})[./-](\d{1,2})$/;
+export const yearWarning = "연도를 정할 수 없어요. 거래일에 연도까지 적어 주세요.";
+
+/** 연도가 없는 셀은 조회기간 안에서 후보가 하나일 때만 채운다. 파일명의 저장일은 거래일이 아니다. */
+export function tableDateReader(headings: string[], fileName: string) {
+  const periods = headings.filter(line => /(?:조회|사용|이용|거래|대상|승인)\s*기간/.test(line));
+  const titles = headings.filter(line => !/(출력|발급|인쇄|작성|조회|발행|결제|다운로드)(일|시)|카드번호|계좌번호/.test(line));
+  const stamp = /(?<!\d)20\d\d(?:\d{4}|[./-]\d{1,2}[./-]\d{1,2})(?!\d)/g;
+  const text = periods.length ? periods.join(" ") : [fileName.replace(stamp, ""), ...titles].join(" ");
+  const years = [...new Set(text.match(/(?<!\d)20\d{2}(?=\d{4}(?!\d)|\D|$)/g))];
+  const bounds = periods.length === 1 && /[~〜～]/.test(text) ? text.match(stamp) : null;
+  const from = bounds && parseDate(bounds[0]), to = bounds && parseDate(bounds[1]);
+  return (cell: unknown) => {
+    const md = monthDay.exec(bareDate(cell));
+    if (!md) return parseDate(cell);
+    const candidate = (year: string) => parseDate(`${year}.${md[1]}.${md[2]}`);
+    if (!bounds) return years.length === 1 ? candidate(years[0]!) : null;
+    if (!from || !to || bounds.length !== 2 || +to.slice(0, 4) - +from.slice(0, 4) > 1) return null;
+    const dates = years.map(candidate).filter(d => d && from <= d && d <= to);
+    return dates.length === 1 ? dates[0]! : null;
+  };
+}
+
 /** 글 속의 날짜를 나온 순서대로 모두 찾는다. */
 export function findDates(text: string): string[] {
   const found: string[] = [];

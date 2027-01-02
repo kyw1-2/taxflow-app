@@ -1,7 +1,7 @@
 import { cardUse, isSalesReport, salesTable, settlementWarning, type SalesInfo } from "./sales";
 import { bankTable, type BankFlow, type BankUse } from "./bank";
 import type { Direction, Evidence } from "./model";
-import { currencyHeader, nonWon, bareDate, formatBizNo, isBizNo, parseDate, parseWon } from "./parse";
+import { currencyHeader, nonWon, bareDate, formatBizNo, isBizNo, parseDate, parseWon, monthDay, tableDateReader, yearWarning } from "./parse";
 
 export type Cell = string | number | Date | boolean | null | undefined;
 
@@ -104,6 +104,26 @@ const COLUMNS: [Column, RegExp][] = [
 
 const key = (cell: Cell) => String(cell ?? "").replace(/[\s\r\n]+/g, "").replace(/^[①-⑳]/, "");
 
+// 열 매핑과 같이 단위가 원이 아닌 표를 임의로 확대하거나 환산하지 않는다.
+function unitProblem(rows: Cell[][]): TableResult | null {
+  const warning = (unit: string): TableResult => ({
+    title: "금액 단위 확인", rows: [], skipped: 0, unsure: false,
+    issue: `금액 단위가 ${unit}으로 표시되어 있어요. 원화 금액을 원 단위로 표시한 내역을 올려 주세요.`,
+  });
+  for (const row of rows) {
+    const labels = row.map(key);
+    const notice = labels.join("").match(/(?:단위|통화)[:：]?(백만원|만원|천원|포인트|외화|달러|미화|유로|엔화|USD|EUR|JPY|CNY|GBP|HKD|TWD|CAD|AUD|[$€¥])/i);
+    if (notice) return warning(notice[1]!);
+    if (!labels.some(l => /(?:일시|일자|일|날짜|년월|월|매출구분|결제수단|신고기간)$/.test(l))) continue;
+    for (const label of labels) {
+      const scaled = label.match(/^(?:공급가액|공급가|부가세액?|세액|합계|총액|이용액|승인액|출금액?|입금액?|취소금액)\((백만원|만원|천원|포인트|P)\)$/i);
+      if (scaled) return warning(scaled[1]!);
+    }
+    if (labels.some(l => /금액|출금|입금|공급가|매출|합계/.test(l))) break;
+  }
+  return null;
+}
+
 /** "이용일자/시간", "가맹점명(이용처)"처럼 덧붙인 설명을 뗀 제목. 괄호 안이 다른 나라 돈이면 떼지 않는다. */
 const plainTitle = (text: string) => text.replace(/\/(?:시간|시각)$/, "").replace(/\((?!(?:US)?[$€¥]|[A-Z]{3}\)|외화|현지|달러)[^)]*\)$/, "");
 const columnOf = (text: string) => COLUMNS.find(([, pattern]) => pattern.test(text)) ??
@@ -129,11 +149,11 @@ function findHeader(rows: Cell[][]): Header | null {
     if (dates?.some(i => /^(이용|승인|거래|사용)일/.test(key(row[i])))) {
       columns.set("date", dates.filter(i => !/^결제일/.test(key(row[i]))));
     }
-    // 할부 명세서의 결제금액은 당월 청구분이다. 다른 거래금액끼리의 충돌은 계속 검사한다.
+    // 할부 명세서의 결제·청구금액은 당월 청구분이다. 다른 거래금액끼리의 충돌은 계속 검사한다.
     for (const kind of ["total", "won"] as const) {
       const indices = columns.get(kind);
       if (indices?.some(i => /^(이용|승인)금액(?:\(|$)/.test(key(row[i])))) {
-        columns.set(kind, indices.filter(i => !/^결제금액/.test(key(row[i]))));
+        columns.set(kind, indices.filter(i => !/^(결제|청구|원화청구)금액/.test(key(row[i]))));
       }
     }
     // 적립 포인트나 천원 단위 열은 원화 금액 열이 따로 있으면 참고일 뿐이다.
@@ -155,6 +175,8 @@ function findHeader(rows: Cell[][]): Header | null {
 
 /** 홈택스·카드사에서 내려받은 표를 알아서 해석한다. 파일 종류를 고를 필요가 없다. */
 export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): TableResult | null {
+  const units = unitProblem(rows);
+  if (units) return units;
   // 카카오뱅크처럼 "거래금액" 한 칸만 있는 통장 내역을 카드 내역으로 읽지 않게 먼저 본다.
   const bank = bankTable(rows, fileName);
   if (bank) return bank;
@@ -192,21 +214,9 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
   if (cashSales || merchantSales) fileDirection = "sale";
   const result: TableRow[] = [];
   const headingLines = rows.slice(0, header.index).map(row => row.map(key).join(" "));
-  const periods = headingLines.filter(line => /(?:조회|사용|이용|거래|대상|승인)\s*기간/.test(line));
-  const titles = headingLines.filter(line => !/(출력|발급|인쇄|작성|조회|발행|결제|다운로드)(일|시)|카드번호|계좌번호/.test(line));
-  const yearText = periods.length ? periods.join(" ") : [fileName, ...titles].join(" ");
-  const years = new Set(yearText.match(/(?<!\d)20\d{2}(?=\d{4}(?!\d)|\D|$)/g));
-  const shortDate = /^(\d{1,2})([./-])(\d{1,2})(\s+[\d:]+)?$/;
+  const dateOf = tableDateReader(headingLines, fileName);
   const issues = new Set<string>();
   let explained = 0;
-  function dateOf(cell: Cell) {
-    const text = bareDate(cell);
-    const md = text.match(shortDate);
-    if (!md) return parseDate(cell);
-    if (years.size === 1) return parseDate([...years][0] + "." + md[1] + "." + md[3] + (md[4] ?? ""));
-    issues.add("연도를 정할 수 없어요. 거래일에 연도까지 적어 주세요.");
-    return null;
-  }
   let skipped = 0;
   const flipped = new Set<TableRow>();
   const voids: { row: TableRow; amount: number; date: string; cancelled: boolean }[] = [];
@@ -218,7 +228,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
     if (!date) {
       if (!/합계|소계|총계/.test(row.map(key).join(""))) {
         skipped++;
-        if (shortDate.test(bareDate(at(row, "date"))) && years.size !== 1) explained++;
+        if (monthDay.test(bareDate(at(row, "date")))) { issues.add(yearWarning); explained++; }
       }
       continue;
     }
@@ -226,7 +236,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
     const foreign = currency ? nonWon(currency)
       : !/^[-0.,]*$/.test(key(at(row, "foreign"))) || /해외(이용|사용|승인|거래)|외화내역/.test(label);
     const headerRow = rows[header.index]!;
-    const billedWon = (columns.get("won") ?? []).every(i => /^결제금액/.test(key(headerRow[i])));
+    const billedWon = (columns.get("won") ?? []).every(i => /^(결제|청구|원화청구)금액/.test(key(headerRow[i])));
     const purchaseTotal = (columns.get("total") ?? []).some(i => /^(이용|승인)금액$/.test(key(headerRow[i])));
     const useWon = !!key(at(row, "won")) && (foreign || !billedWon || !purchaseTotal);
     if (foreign && (!useWon || parseWon(at(row, "won")) === null)) {
@@ -267,12 +277,13 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
     }).join(" ");
     if (/거절|실패|한도초과/.test(status)) continue;
     // 원래 결제 줄에 취소금액이나 취소일만 덧붙이는 카드사가 있다. 결제와 취소를 두 줄로 나눠 적는다.
-    const voidDate = parseDate(at(row, "voidDate"));
+    const voidDate = dateOf(at(row, "voidDate"));
+    const badVoidDate = !/^-?$/.test(key(at(row, "voidDate"))) && (!voidDate || voidDate < date);
     const refund = parseWon(at(row, "voidAmount"));
     const badRefund = total > 0 && (refund === null ? !/^-?$/.test(key(at(row, "voidAmount"))) : Math.abs(refund) > total);
-    const voided = total > 0 && !badRefund ? Math.abs(refund ?? 0) || (voidDate ? total : 0) : 0;
+    const voided = total > 0 && !badRefund && !badVoidDate ? Math.abs(refund ?? 0) || (voidDate ? total : 0) : 0;
     const cancelled = /취소|반품|환불/.test(status);
-    if (cancelled && total > 0 && !voided && !badRefund) {
+    if (cancelled && total > 0 && !voided && !badRefund && !badVoidDate) {
       supply = -supply;
       vat = -vat;
       total = -total;
@@ -327,6 +338,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
         : competing ? "같은 종류의 날짜·금액 열이 서로 달라요. 원본에서 거래일과 금액을 확인해 주세요."
         : !grossConfirmed && columns.get("tip")?.some(i => !/^-?$/.test(key(row[i])) && parseWon(row[i]) !== 0)
         ? "봉사료가 따로 있고 결제 총액이 없어요. 원본에서 금액을 확인해 주세요."
+        : badVoidDate ? "취소일을 읽지 못했거나 승인일보다 빨라요. 원본에서 확인해 주세요."
         : badRefund ? "취소금액을 읽지 못했거나 승인금액보다 커요. 원본에서 확인해 주세요."
         : malformed ? "금액 칸에 읽을 수 없는 값이 있어요. 원본에서 확인해 주세요."
         : total !== supply + vat || (vat !== 0 && (Math.sign(vat) !== Math.sign(total) || Math.abs(vat) > Math.abs(total) / 11 + 1))

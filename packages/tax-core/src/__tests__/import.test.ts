@@ -59,3 +59,30 @@ it("발급일을 거래연도로 쓰지 않고 조회기간을 우선", () => {
   expect(read("")?.rows.length).toBe(0);
   expect(read("조회기간 2025.12.01~2025.12.31")?.rows[0]?.date).toBe("2025-12-23");
 });
+
+it("연말 조회기간 안에 한 번만 나오는 월일을 승인·취소·통장에 같이 적용한다", () => {
+  const period = ["조회 기간", "2025.12.20 ~ 2026.01.10"];
+  const table = parseTable([period, ["승인일", "가맹점", "승인금액", "취소일", "취소금액"],
+    ["12.31", "합성문구", 33000, "1/5", 11000]], "카드이용내역_20260112.csv");
+  expect.soft(table?.rows.map(r => [r.date, r.total, r.check])).toEqual([
+    ["2025-12-31", 33000, undefined], ["2026-01-05", -11000, undefined]]);
+  expect.soft(parseTable([period, ["거래일", "출금", "입금", "내용"],
+    ["12/31", 33000, 0, "합성문구"]], "통장.xlsx")?.rows[0]?.date).toBe("2025-12-31");
+});
+
+it("파일 저장일이나 범위 밖 날짜로 연도를 추정하지 않는다", () => {
+  for (const note of ["출력일 2026-01-12", "조회기간 2026.01.01~2026.01.10", "조회기간 2024.12.01~2026.01.10"]) {
+    const table = parseTable([[note], ["승인일", "가맹점", "승인금액"],
+      ["12.31", "합성문구", 33000]], "카드이용내역_20260112.csv");
+    expect.soft(table).toMatchObject({rows: [], issue: expect.stringContaining("연도")});
+  }
+});
+
+it("취소일이 잘못됐으면 승인일로 당겨 반영하지 않는다", () => {
+  for (const date of ["2025-12-30", "2026-02-30", "01/05"]) {
+    const t = parseTable([["승인일", "가맹점", "승인금액", "취소일", "취소금액"],
+      ["25.12.31", "합성문구", 33000, date, 11000]], "카드이용내역.csv")!;
+    expect(t.rows.filter(r => !r.check)).toEqual([]);
+    expect(t.rows[0]?.check).toContain("취소일");
+  }
+});

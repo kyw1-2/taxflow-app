@@ -8,6 +8,27 @@ const read = (rows: Cell[][], name = "거래내역조회.xlsx") => parseTable(ro
 const brief = (rows: TableRow[]) => rows.map(row => [row.merchant, row.total, row.bank]);
 const two = ["거래일시", "적요", "기재내용", "찾으신금액", "맡기신금액", "잔액", "거래점"];
 
+it("잔액 없는 입출금 한 칸 통장도 입금은 카드 사용액에 넣지 않는다", () => {
+  for (const kind of ["입출금 구분", "거래구분"]) {
+    const t = read([["거래일자", "내용", kind, "거래금액"],
+      ["25.12.01", "합성손님", "입금", "55,000"], ["25.12.02", "합성문구", "출금", "12,000"]], "사용내역.csv");
+    expect(brief(t.rows)).toEqual([["합성문구", 12000, "cost"]]);
+    expect(t.deposits).toEqual({count: 1, total: 55000});
+  }
+});
+
+it("입금 표시와 음수가 충돌하거나 입출금이 동시에 있으면 차액을 비용으로 만들지 않는다", () => {
+  const single = read([["거래일", "내용", "입출금", "거래금액", "잔액"],
+    ["20251201", "합성상사", "입금", "△5000", 20000], ["20251202", "합성택배", "출금", "(2000)", 18000]]);
+  const split = read([["거래일", "내용", "출금", "입금"],
+    ["20251201", "합성상사", 8000, 3000], ["20251202", "합성택배", 2000, 0]]);
+  for (const table of [single, split]) {
+    expect(table.rows.map(r => r.total)).toEqual([2000]);
+    expect(table.skipped).toBe(1);
+    expect(table.issue).toMatch(/입금.*출금/);
+  }
+});
+
 it("은행마다 다른 칸에서 나간 돈만 쓰임별로 읽는다", () => {
   const kb = read([["계좌번호 000-00"], two,
     ["2026.07.01 10:00", "체크카드", "합성커피", "5,000", "0", "1", "가"],
