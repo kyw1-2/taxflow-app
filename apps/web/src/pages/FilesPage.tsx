@@ -5,7 +5,7 @@ import clsx from "clsx";
 import { toast } from "sonner";
 import { vatPeriod, type DeductCategory, type DeductItem, type Doc, type Entry, type Pay,
   ACCOUNTS, DEDUCT_CATEGORIES, DEDUCT_LABEL, DOC_LABEL, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, asksPay, isWage, itemLabel, itemStatus, otherCost, sellsExempt, servesOf, unconfirmedCulture, vatCredits, vatStatus,
-  giftDecision, GIFT_SOURCE, RENTAL_CASE,
+  giftDecision, GIFT_SOURCE, RENTAL_CASE, CARD_OVERLAP_CHECK,
   isIncluded, isSaleOverlap, needsCheck, SALES_INCLUDED, isDeliveryApp, annualRange, josa, periodOf,
 } from "@taxflow/tax-core";
 import { useUpload } from "../lib/upload";
@@ -549,6 +549,11 @@ function ItemSheet({ item, onClose }: { item: DeductItem; onClose: () => void })
     <Sheet title={item.source === "hometax" ? itemLabel(item) : item.name || itemLabel(item)} onClose={onClose}>
       <p className="sheet-amount">{won(item.amount)}</p>
       <p className={clsx("vat-line", status.ok && "ok")}>{status.why}</p>
+      {item.cardBaseAmount !== undefined && item.cardDuplicates ? <p>원본 {won(item.cardBaseAmount)} · 다른 원본과 겹친 거래 {item.cardDuplicates}건</p> : null}
+      {item.check === CARD_OVERLAP_CHECK && <>
+        <p>원본 두 곳을 확인하고 이미 넣은 거래는 빼고 이 항목의 실제 추가 사용액을 적어 주세요.</p>
+        <button type="button" className="button" onClick={() => void patch({confirm:true,date:item.date,amount:item.amount})}>이 금액을 실제 반영액으로 확인</button>
+      </>}
       {!status.ok && itemStatus({ ...item, keep: true }, book).ok && (
         <button type="button" className="button" onClick={() => void patch({ keep: true })}>간소화 자료에 없어요. 넣어 주세요</button>
       )}
@@ -559,7 +564,7 @@ function ItemSheet({ item, onClose }: { item: DeductItem; onClose: () => void })
         </select>
       </label>
       {asksPay(item) && <Segmented label="무엇으로 냈나요" value={unconfirmedCulture(item) ? null : item.pay} onChange={(pay) => void patch({ pay })} options={[{ value: "card", label: "신용카드" }, { value: "debit", label: "체크카드" }, { value: "cash", label: "현금영수증" }]} />}
-      <Field label="금액" money value={comma(item.amount)} onSave={(value) => patch({ amount: toNumber(value) })} />
+      <Field label={item.cardBaseAmount !== undefined && item.cardBaseAmount < 0 ? "환불액" : "금액"} money value={comma(item.cardBaseAmount !== undefined && item.cardBaseAmount < 0 ? Math.abs(item.amount) : item.amount)} onSave={(value) => patch({ amount: (item.cardBaseAmount !== undefined && item.cardBaseAmount < 0 ? -1 : 1) * toNumber(value) })} />
       <Field label="날짜" type="date" value={item.date} onSave={(date) => patch({ date })} />
       <Original docs={book.docs.filter((doc) => item.docIds.includes(doc.id))} />
       <button type="button" className="button danger" onClick={() => void remove(`/api/items/${item.id}`, "공제 항목을")}><Trash2 size={18} aria-hidden /> 이 항목 지우기</button>

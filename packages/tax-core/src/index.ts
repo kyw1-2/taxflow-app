@@ -17,6 +17,7 @@ export * from "./forms";
 export * from "./demo";
 export * from "./rates";
 export * from "./personal";
+export * from "./personal-card";
 export * from "./materials";
 export * from "./filings";
 export * from "./late";

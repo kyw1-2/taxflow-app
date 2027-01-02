@@ -4,7 +4,8 @@ import { personalIncentive } from "./incentive";
 import type { BundleCategory, Extraction } from "./extract";
 import { nextId } from "./ledger";
 import { DOC_LABEL, type Doc, type DocField } from "./model";
-import { REFUND_CHECK } from "./table";
+import { REFUND_CHECK, type CardRecord } from "./table";
+import { CARD_OVERLAP_CHECK, CARD_SOURCE_CHECK, reconcilePersonalCards } from "./personal-card";
 import { namesAnotherShop } from "./accounts";
 import { josa } from "./josa";
 import { isBizNo, merchantKey, short, won } from "./parse";
@@ -171,6 +172,18 @@ export type DeductCategory =
 export type PayMethod = "card" | "debit" | "cash";
 
 export interface DeductItem {
+  /** 개인 카드표 한 그룹의 원본 거래. docIds의 단일 파일에 속한다. */
+  purchases?: CardRecord[];
+  /** 미리보기/수동 수정의 반영액과 별도로 항상 원본 금액을 보존한다. */
+  cardBaseAmount?: number;
+  cardDuplicates?: number;
+  cardReviewed?: true;
+  /** 자동 기여액과 중복 불명 상태를 기록해, 수동 편집의 원본 범위가 바뀌면 다시 확인한다. */
+  cardComputedAmount?: number;
+  cardApprovedBase?: number;
+  cardUncertain?: boolean;
+  cardApprovedUncertain?: boolean;
+  cardClassEdited?: true;
   bundleAmounts?: { docId: string; amount: number }[];
   amountEdited?: boolean;
   payConfirmed?: boolean;
@@ -761,7 +774,7 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
     dateMissing: !found.date || undefined,
     check: found.check ?? (found.date ? undefined : "거래일을 읽지 못했어요. 원본에서 확인해 주세요."),
   };
-  const twin = book.items.find((other) => other.source === "receipt" && !other.check && !item.check && sameItem(other, item));
+  const twin = book.items.find((other) => other.source === "receipt" && other.cardBaseAmount === undefined && !other.check && !item.check && sameItem(other, item));
   if (twin) {
     twin.docIds.push(docId);
     return { doc: { ...okDoc(found.type, "이미 있는 영수증이라 원본만 연결했어요.", [], 0), duplicateCount: 1 }, itemIds: [] };
@@ -787,7 +800,7 @@ export const itemLabel = (item: Pick<DeductItem, "category" | "pay">) =>
     : DEDUCT_LABEL[item.category];
 
 /** 카드 내역 파일은 줄마다 넣지 않고 공제 종류별 합계로 묶는다. */
-export function ingestPersonalTable(book: PersonalBook, table: TableResult, docId: string): PersonalIngest {
+export function ingestPersonalTable(book: PersonalBook, table: TableResult, docId: string, deferCardReconcile = false): PersonalIngest {
   // 원래 결제가 다른 파일에 있는 취소도 쓴 돈에서 뺀다. 한 줄 때문에 파일 전체를 돌려보내지 않는다.
   const loose = table.rows.filter((row) => row.check === REFUND_CHECK && row.date.startsWith(String(book.year))).length;
   const pending = table.rows.find((row) => row.check && row.check !== REFUND_CHECK);
@@ -800,11 +813,18 @@ export function ingestPersonalTable(book: PersonalBook, table: TableResult, docI
     const picked = classifyPersonal(`${row.merchant} ${row.hint}`, row.evidence, row.debit, row.date);
     // 상호별 자격과 지급일이 다르므로 체육시설 후보는 한 행씩 원본과 대조한다.
     const academy = picked.category === "usage" && isAcademy(row.merchant);
-    const key = picked.sportsCandidate ? `sports:${count}` : `${picked.category}:${picked.pay}${academy ? ":academy" : ""}`;
+    // 카드와 다른 증빙을 한 묶음에 섞지 않아 원본 행 합계를 정확히 재계산한다.
+    const card = row.evidence === "card" && !row.bank;
+    const key = picked.sportsCandidate ? `sports:${count}` : `${picked.category}:${picked.pay}${academy ? ":academy" : ""}:${card ? "card" : "other"}`;
     const group = groups.get(key) ?? {
       id: nextId("i"), docIds: [docId], ...picked, date: row.date, name: picked.sportsCandidate ? row.merchant : academy ? "학원비" : "", amount: 0, source: "receipt" as const, count: 0,
     };
     group.amount += row.total;
+    if (card) {
+      const { date, merchant, merchantNo, direction, evidence, total, approvalNo, originalApprovalNo, cardNo, partialRefund } = row;
+      (group.purchases ??= []).push({ date, merchant, merchantNo, direction, evidence, total, approvalNo, originalApprovalNo, cardNo, partialRefund });
+      group.cardBaseAmount = group.amount;
+    }
     if (!Number.isSafeInteger(group.amount)) return failDoc("table", "개인 지출 합계가 계산 범위를 넘었어요. 금액과 단위를 확인해 주세요.");
     group.count += 1;
     if (row.date > group.date) group.date = row.date;
@@ -814,6 +834,7 @@ export function ingestPersonalTable(book: PersonalBook, table: TableResult, docI
     name: item.sportsCandidate ? item.name : `${item.name || (table.rows.every((row) => row.bank) ? "통장 이체" : "카드 내역")} ${count}건` }));
   if (items.length === 0) return failDoc("table", `${book.year}년에 쓴 내역이 없어요.`);
   book.items.push(...items);
+  if (!deferCardReconcile) reconcilePersonalCards(book.items);
   return {
     doc: okDoc("table", `${book.year}년 지출 ${count}건을 공제 종류별로 나눴어요.${loose ? ` 원래 결제를 못 찾은 취소 ${loose}건도 뺐어요.` : ""}`, items.map((item) => ({ label: itemLabel(item), value: won(item.amount) })), items.length),
     itemIds: items.map((item) => item.id),
@@ -1099,7 +1120,7 @@ function compute(book: PersonalBook, itemized: boolean, joined: boolean): Person
   for (const item of book.items) {
     const status = itemStatus(item, book, bundles);
     if (!status.ok) {
-      if (item.date.startsWith(String(year)) && sportsTooEarly(item)) reviewReasons.add(status.why);
+      if (item.date.startsWith(String(year)) && (sportsTooEarly(item) || item.check === CARD_OVERLAP_CHECK || item.check === CARD_SOURCE_CHECK)) reviewReasons.add(status.why);
       continue;
     }
     if (item.sportsCandidate && item.date >= SPORTS_START && item.category === "usage" && cultureRate(gross, year)) reviewReasons.add(sportsReview);
@@ -1308,7 +1329,7 @@ function compute(book: PersonalBook, itemized: boolean, joined: boolean): Person
     deductions: { basic, extra, pension, health, loan, housing, card: hasWage ? card.deduction : 0, yellowUmbrella: yellow, personalPension, youthFund, employeeStock, growthFund, over: capped - others, total },
     extras, loans: { lease, mortgage },
     base, rate, minus, tax, reduction, credits, bases, pensionRate, rentRate, finalTax, penalty, withheld,
-    refund: withheld - finalTax - penalty, ready: !netHeld && (gross > 0 || freelance > 0 || joined),
+    refund: withheld - finalTax - penalty, ready: !reviewReasons.has(CARD_OVERLAP_CHECK) && !reviewReasons.has(CARD_SOURCE_CHECK) && !netHeld && (gross > 0 || freelance > 0 || joined),
     paidUnknown: gross > 0 && !wages.length && answers.withheld == null, paidGuess: unsettled && wages.length > 0, freelanceGuess: net > 0, freelanceNetHeld: netHeld,
   };
 }
@@ -1636,4 +1657,5 @@ export function removePersonalDoc(book: PersonalBook, docId: string): void {
     for (const p of book.pays) if (p.check === ambiguousPayment && counts.get(key(p)) === 1) delete p.check;
   }
   if (prior) updateEmployer(book, Number(prior.date.slice(0,4)), prior);
+  reconcilePersonalCards(book.items);
 }

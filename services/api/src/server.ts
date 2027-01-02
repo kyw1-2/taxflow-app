@@ -126,7 +126,7 @@ const personalSchema = z.object({
 }).partial();
 const category = z.enum(DEDUCT_CATEGORIES as [DeductCategory, ...DeductCategory[]]);
 const itemSchema = z.object({
-  confirm: z.boolean(), category, pay: z.enum(["card", "debit", "cash"]).nullable(), date, name: text, amount: money, keep: z.boolean(),
+  confirm: z.boolean(), category, pay: z.enum(["card", "debit", "cash"]).nullable(), date, name: text, amount: z.number().int().min(-1_000_000_000_000).max(1_000_000_000_000), keep: z.boolean(),
 }).partial();
 const paySchema = z.object({ confirm: z.boolean(), gross: money, cost: money, tax: money, settledTax: money, pension: money, health: money, employment: money, date, payer: text, payerNo: z.string().max(20).regex(/^[\d\s-]*$/) }).partial();
 
@@ -701,7 +701,26 @@ export async function buildServer(): Promise<FastifyInstance> {
       const item = personal.items.find((other) => other.id === idOf(request));
       if (!item) throw new UserError("이미 지워진 항목이에요.", 404);
       const { confirm, ...values } = parse(itemSchema, request.body);
-      if (confirm && item.check && (!values.date || !values.amount)) throw new UserError("거래일과 금액을 원본에서 확인해 주세요.");
+      if (values.amount !== undefined && values.amount < 0 && (item.cardBaseAmount === undefined || item.cardBaseAmount >= 0))
+        throw new UserError("환불인 카드표 항목만 음수 금액을 입력할 수 있어요.");
+      if (confirm && item.check && (!values.date || (item.cardBaseAmount === undefined ? !values.amount : values.amount === undefined)))
+        throw new UserError("거래일과 금액을 원본에서 확인해 주세요.");
+      if (item.cardBaseAmount !== undefined) {
+        if (values.amount !== undefined && (values.amount !== item.amount || confirm)) {
+          item.amountEdited = true;
+          if (confirm || !item.check) {
+            item.cardReviewed = true;
+            item.cardApprovedBase = item.cardComputedAmount ?? item.amount;
+            item.cardApprovedUncertain = !!item.cardUncertain;
+          } else {
+            // 금액을 입력하는 것과 보류된 자료를 확인하는 것은 별개의 동작이다.
+            delete item.cardReviewed;
+          }
+        }
+        if (values.category !== undefined && values.category !== item.category || values.pay !== undefined && values.pay !== item.pay ||
+            values.date !== undefined && values.date !== item.date) item.cardClassEdited = true;
+        if (confirm) item.cardReviewed = true;
+      }
       Object.assign(item, clean(values));
       if (values.pay !== undefined) item.payConfirmed = !!values.pay;
       if (item.source === "hometax" && values.amount !== undefined) item.amountEdited = true;
