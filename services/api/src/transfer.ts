@@ -230,20 +230,25 @@ export async function readBackup(data: Buffer, limit: number) {
   const ids = new Map<string, string>();
   const renamed = parsed as unknown as { business?: Book; personal?: PersonalBook };
   const expected = new Map<string,Doc>();
-  for (const b of [renamed.business,renamed.personal]) {
+  // 먼저 양쪽 번호를 모두 알아야 사업자 거래에서 개인 원본을 가리킨 경우도 걸러진다.
+  const books = [renamed.business, renamed.personal];
+  for (const book of books) {
+    for (const doc of book?.docs ?? []) {
+      for (const old of [doc.id, doc.previewId]) {
+        if (!old) continue;
+        if (ids.has(old)) throw new ArchiveError(notBackup);
+        ids.set(old, randomUUID());
+      }
+    }
+  }
+  for (const b of books) {
     if (!b) continue;
     const local = new Map<string,string>();
-    const renameId = (old: string) => {
-      if (ids.has(old)) throw new ArchiveError(notBackup);
-      const id = randomUUID();
-      ids.set(old,id);
-      return id;
-    };
     for (const doc of b.docs) {
       const old = doc.id;
-      doc.id = renameId(old);
+      doc.id = ids.get(old)!;
       local.set(old,doc.id);
-      if (doc.previewId) doc.previewId = renameId(doc.previewId);
+      if (doc.previewId) doc.previewId = ids.get(doc.previewId)!;
       if (!b.demo || doc.size) expected.set(doc.id,doc);
     }
     // 상호, 회사명, 거래 번호 등 우연히 원본 번호와 같은 문자열은 바꾸지 않는다.

@@ -32,3 +32,11 @@ it("서로 다른 목록은 행 번호가 같아도 복원한다", async () => {
   state.personal.items[0]!.id = state.business.entries[0]!.id;
   expect((await restore(state)).books.personal?.items).toHaveLength(state.personal.items.length);
 });
+
+it.each(["business", "personal"])("복원 순서에 상관없이 다른 장부의 원본을 가리키는 행을 거절한다 (%s)", async mode => {
+  const state = books();
+  const { business, personal } = state;
+  if (mode === "business") business.entries[0]!.docIds = [personal.docs[0]!.id];
+  else personal.pays[0]!.docIds = [business.docs[0]!.id];
+  await expect(restore(state)).rejects.toBeInstanceOf(ArchiveError);
+});
