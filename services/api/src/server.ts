@@ -21,7 +21,7 @@ import { isIncluded,
   businessFilings,
   calculatePersonal,
   CHORES, finishChore, markFiled,
-  vatPeriod,
+  vatPeriod, viewedPeriod,
   createBook,
   selectPersonalYear,
   selectPeriod,
@@ -250,6 +250,8 @@ export async function buildServer(): Promise<FastifyInstance> {
     // 내려받기 링크는 머리글을 달 수 없어 주소에 장부를 적는다.
     const shown = request.headers["x-taxflow-mode"] ?? (request.query as { book?: string } | undefined)?.book;
     if (shown && shown !== workspace.mode) throw new UserError("다른 탭에서 장부가 바뀌었어요. 새로고침해 주세요.", 409);
+    const period = request.headers["x-taxflow-period"] ?? (request.query as { period?: string } | undefined)?.period;
+    if (period && period !== viewedPeriod(workspace)) throw new UserError("다른 탭에서 신고 기간이 바뀌었어요. 새로고침해 주세요.", 409);
     return workspace;
   };
   const scoped = (mode: Mode, work: Work): Work => (ws,before) => {
@@ -735,6 +737,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   app.post("/api/clear", (request, reply) =>
     change(request, reply, async (workspace) => {
       const { mode } = parse(modeSchema, request.body);
+      if (workspace.mode !== mode) throw new UserError("보이는 장부와 비울 장부가 달라요. 새로고침해 주세요.", 409);
       // 장부를 지우면 신고 파일에 쓰려고 적은 주민등록번호도 남기지 않는다.
       if (!SHARED) { await forgetHometaxWindow(); await (mode === "business" ? forgetEfile() : forgetIncomeEfile()); }
 

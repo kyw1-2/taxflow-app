@@ -61,3 +61,23 @@ it("gzip을 거부한 방문자에게는 같은 장부를 압축하지 않는다
   }
   expect((await app.inject({url:"/api/state",headers:{cookie:c,"accept-encoding":"GZIP; q=0.8"}})).headers["content-encoding"]).toBe("gzip");
 });
+
+it("같은 사업자라도 다른 탭의 반기에 금액을 쓰지 않는다", async () => {
+  const c=cookie(); await mode(c);
+  const set=(year:number,half:number)=>app.inject({method:"PATCH",url:"/api/period",headers:{cookie:c},payload:{year,half}});
+  expect((await set(2025,1)).statusCode).toBe(200);
+  expect((await set(2025,2)).statusCode).toBe(200);
+  const put=(period:string)=>app.inject({method:"PATCH",url:"/api/answers",headers:{cookie:c,"x-taxflow-mode":"business","x-taxflow-period":period},payload:{vatPrepaid:777}});
+  expect((await put("2025-1")).statusCode).toBe(409);
+  expect((await app.inject({url:"/api/backup.zip?book=business&period=2025-1",headers:{cookie:c}})).statusCode).toBe(409);
+  expect((await app.inject({url:"/api/state",headers:{cookie:c}})).json().business.answers.vatPrepaid).not.toBe(777);
+  expect((await put("2025-2")).statusCode).toBe(200);
+});
+it("표시한 장부와 다른 지우기 요청은 저장된 쪽을 보존한다", async () => {
+  const c=cookie(); await mode(c);
+  await app.inject({method:"PATCH",url:"/api/profile",headers:{cookie:c},payload:{name:"남길 상호"}});
+  await app.inject({method:"POST",url:"/api/mode",headers:{cookie:c},payload:{mode:"personal"}});
+  const res=await app.inject({method:"POST",url:"/api/clear",headers:{cookie:c},payload:{mode:"business"}});
+  expect(res.statusCode).toBe(409);
+  expect((await app.inject({url:"/api/state",headers:{cookie:c}})).json().business.profile.name).toBe("남길 상호");
+});

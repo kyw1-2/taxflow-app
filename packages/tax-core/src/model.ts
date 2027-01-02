@@ -387,6 +387,13 @@ export function filingDay(date: string): string {
 }
 const workdays = new Map<string, string>();
 
+/** The period that a visible action or download refers to (without exposing any ledger contents). */
+export function viewedPeriod(view: { mode: "business" | "personal" | null; business: { period: Period }; personal: { year: number } }): string | undefined {
+  if (view.mode === "business") return `${view.business.period.year}-${view.business.period.half}`;
+  if (view.mode === "personal") return String(view.personal.year);
+  return undefined;
+}
+
 export function vatKey(type: Profile["taxpayer"], { year, half }: Period) {
   return year + "-" + (type === "general" ? half : type);
 }

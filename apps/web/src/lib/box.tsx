@@ -1,6 +1,6 @@
 import { type ReactNode, type RefObject, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import type { Book, PersonalBook } from "@taxflow/tax-core";
+import { viewedPeriod, type Book, type PersonalBook } from "@taxflow/tax-core";
 import { clearCells } from "./copyProgress";
 
 export type Mode = "business" | "personal";
@@ -25,12 +25,13 @@ const undoOf = new WeakMap<object, string>();
 // 한 번 고른 대로 함께 바뀐 같은 거래처의 건수
 const alsoOf = new WeakMap<object, number>();
 
-export async function call<T>(method: string, url: string, body?: unknown, mode?: Mode | null, undo?: string): Promise<T> {
+export async function call<T>(method: string, url: string, body?: unknown, mode?: Mode | null, undo?: string, period?: string): Promise<T> {
   let response: Response;
   try {
     const headers = new Headers();
     if (undo) headers.set("X-TaxFlow-Undo", undo);
     if (mode) headers.set("X-TaxFlow-Mode", mode);
+    if (period) headers.set("X-TaxFlow-Period",period);
     const json = body !== undefined && !(body instanceof FormData);
     if (json) headers.set("Content-Type", "application/json");
     response = await fetch(url, { method, headers, body: body instanceof FormData ? body : JSON.stringify(body) });
@@ -51,7 +52,7 @@ export async function call<T>(method: string, url: string, body?: unknown, mode?
 }
 
 /** 내려받는 주소. 다른 탭에서 장부를 바꿨다면 그 장부를 내려 주지 않는다. */
-export const fileUrl = (box: Pick<Box, "mode">, path: string) => `${path}${path.includes("?") ? "&" : "?"}book=${box.mode}`;
+export const fileUrl = (box: Pick<Box, "mode" | "business" | "personal">, path: string) => `${path}${path.includes("?") ? "&" : "?"}book=${box.mode}&period=${viewedPeriod(box) ?? ""}`;
 
 type Publish = (next: Box, keepUndo?: boolean) => void;
 interface BoxContext {
@@ -121,7 +122,7 @@ export function BoxProvider({ children }: { children: ReactNode }) {
         const payload = url === "/api/period" ? { ...period, ...body as Partial<typeof period> } : body;
         const undo = url === "/api/undo" ? undoOf.get(shown) : undefined;
         if (url === "/api/undo" && !undo) throw new Error("되돌릴 변경을 확인하지 못했어요. 장부를 다시 확인해 주세요.");
-        const next = await call<Box>(method, url, payload, url === "/api/mode" ? null : current.mode, undo);
+        const next = await call<Box>(method, url, payload, url === "/api/mode" ? null : current.mode, undo, url === "/api/mode" ? undefined : viewedPeriod(shown));
         also = alsoOf.get(next) ?? 0;
         canUndo = undoOf.has(next);
         update(next);
