@@ -6,7 +6,7 @@ import { nextId } from "./ledger";
 import { DOC_LABEL, type Doc, type DocField } from "./model";
 import { REFUND_CHECK, type CardRecord } from "./table";
 import { CARD_OVERLAP_CHECK, CARD_SOURCE_CHECK, reconcilePersonalCards } from "./personal-card";
-import { RECEIPT_OVERLAP_CHECK, RECEIPT_CARD_CHECK, RECEIPT_CARD_COVERED, receiptMatch, receiptCardIdentity, reconcileReceiptReviews, reconcileReceiptCards, type ReceiptProof } from "./personal-receipt";
+import { BUSINESS_CARD_REASON, RECEIPT_OVERLAP_CHECK, RECEIPT_CARD_CHECK, RECEIPT_CARD_COVERED, receiptMatch, receiptCardIdentity, reconcileReceiptReviews, reconcileReceiptCards, type ReceiptProof } from "./personal-receipt";
 import { namesAnotherShop } from "./accounts";
 import { josa } from "./josa";
 import { isBizNo, isRealDate, merchantKey, short, won } from "./parse";
@@ -35,7 +35,7 @@ import {
   wageDeduction,
 } from "./rates";
 import type { Saving } from "./savings";
-import type { TableResult } from "./table";
+import type { TableResult, TableRow } from "./table";
 import { daysUntil, incomeDue, OTHER_LIMIT } from "./tax";
 
 /** 개인(직장인·프리랜서) 장부. 사업자 장부와 저장 파일부터 다르다. */
@@ -483,8 +483,9 @@ const isAcademy = (name: string) => ACADEMY.test(name) && !GROWN_UP.test(name);
 const methodOf = (evidence: string, debit?: boolean): PayMethod | null =>
   evidence === "card" ? (debit ? "debit" : "card") : evidence.startsWith("cash_receipt") ? "cash" : null;
 
-export function classifyPersonal(name: string, evidence: string, debit?: boolean, date?: string | null): Pick<DeductItem, "category" | "pay" | "reason" | "sportsCandidate"> {
+export function classifyPersonal(name: string, evidence: string, debit?: boolean, date?: string | null, purpose?: TableRow["cardPurpose"]): Pick<DeductItem, "category" | "pay" | "reason" | "sportsCandidate"> {
   const pay = methodOf(evidence, debit);
+  if (evidence === "card" && purpose === "business") return { category: "none", pay, reason: BUSINESS_CARD_REASON };
   if (evidence === "etc" && /월세|임대료|임차료/.test(name)) return { category: "rent", pay: null, reason: "통장에서 보낸 월세예요." };
   const blocked = name.match(NOT_COUNTED)?.[0];
   if (blocked && !namesAnotherShop(name, blocked)) return { category: "none", pay: null, reason: `'${blocked}'은 공제에서 빠지는 지출이에요.` };
@@ -828,7 +829,7 @@ export function ingestPersonalTable(book: PersonalBook, table: TableResult, docI
   for (const row of table.rows) {
     if (row.direction === "sale" || !row.date.startsWith(String(book.year))) continue;
     count += 1;
-    const picked = classifyPersonal(`${row.merchant} ${row.hint}`, row.evidence, row.debit, row.date);
+    const picked = classifyPersonal(`${row.merchant} ${row.hint}`, row.evidence, row.debit, row.date, row.cardPurpose);
     // 상호별 자격과 지급일이 다르므로 체육시설 후보는 한 행씩 원본과 대조한다.
     const academy = picked.category === "usage" && isAcademy(row.merchant);
     // 카드와 다른 증빙을 한 묶음에 섞지 않아 원본 행 합계를 정확히 재계산한다.

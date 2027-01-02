@@ -19,6 +19,8 @@ export interface TableRow {
   originalApprovalNo?: string;
   partialRefund?: boolean;
   cardNo?: string;
+  /** 카드 명의나 홈택스 등록 여부와 별개로, 해당 결제에 명시한 용도 */
+  cardPurpose?: "business" | "personal";
   hint: string;
   electronic?: boolean;
   sentOn?: string;
@@ -96,7 +98,7 @@ const COLUMNS: [Column, RegExp][] = [
   ["status", /^(승인구분|거래구분|거래종류|거래상태|구분|상태|취소여부|매출구분|거래유형|승인상태|승인여부|매입구분|매입상태|전표상태|결제상태|처리상태|취소상태|취소구분|상태구분|승인취소구분|거래상태구분)$/],
   ["voidAmount", /^(승인|부분|매출)?취소(금액|액)(\(원\))?$/],
   ["voidDate", /^(승인|매출)?취소(일자|일시|일)$/],
-  ["purpose", /^(용도|발행용도|발급용도|거래용도|용도구분)$/],
+  ["purpose", /^(용도|발행용도|발급용도|거래용도|사용용도|용도구분)$/],
   ["item", /^(품목명?|업종|업종명|가맹점유형|비고|적요|메모)$/],
 ];
 
@@ -293,9 +295,13 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
       ? resolved === "sale" ? buyerNo : supplierNo
       : String(at(row, "bizNo") ?? "").replace(/\D/g, "");
     const deduct = key(at(row, "deduct"));
-    const personal = /소득공제/.test(key(at(row, "purpose")));
+    const purpose = key(at(row, "purpose"));
+    const personal = /소득공제/.test(purpose);
+    const cardPurpose = isCash || isInvoice || resolved !== "purchase" ? undefined :
+      /^(사업|업무)(용|지출|비용)$/.test(purpose) ? "business" : /^(개인용|개인지출|가계지출)$/.test(purpose) ? "personal" : undefined;
     result.push({
       date,
+      ...(cardPurpose && {cardPurpose}),
       merchant: merchant || (cashSales ? "홈택스 현금영수증" : merchantSales ? "여신금융협회" : "이름 없음"),
       ...(resolved === "sale" && !isInvoice ? {sales: {source: merchantSales ? "여신금융협회" as const :
         cashSales || /홈택스/.test(label) ? "홈택스" as const : "매출표" as const}} : {}),

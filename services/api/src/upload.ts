@@ -157,7 +157,7 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
       if (row.direction !== "purchase" || !deductible(row)) continue;
       const year = Number(row.date.slice(0,4));
       purchasesCount++;
-      const picked = classifyPersonal(`${row.merchant} ${row.hint}`, row.evidence, row.debit, row.date);
+      const picked = classifyPersonal(`${row.merchant} ${row.hint}`, row.evidence, row.debit, row.date, row.cardPurpose);
       const key = picked.sportsCandidate || (row.evidence === "card" && row.total < 0)
         ? "single" + groups.size : [year, picked.category, picked.pay].join("/");
       if (!groups.has(key)) groups.set(key, []);
@@ -184,13 +184,21 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
   }
   const ownerTransfer = (row: TableRow) => row.bank === "cost" && row.merchant === business.profile.owner;
   const bankCost = (row: TableRow) => row.bank === "cost" && !ownerTransfer(row);
-  const entries: Entry[] = tables.flatMap((table, sheet) => entriesFromTable(business, table.rows.filter(row => !row.bank || bankCost(row)), docId).map(entry => {
-    if (entry.sales) entry.sales.sheet = sheet;
-    if (entry.check === REFUND_CHECK) delete entry.check;
-    if (table.unsure) entry.check ??= "매출·매입 방향이 불분명해요. 원본의 거래처와 거래 구분을 확인해 주세요.";
-    if (entry.date > today) entry.check ??= "앞날의 날짜로 읽혔어요. 원본의 거래일을 확인해 주세요.";
-    return entry;
-  }));
+  const entries: Entry[] = tables.flatMap((table, sheet) => {
+    const rows = table.rows.filter(row => !row.bank || bankCost(row));
+    return entriesFromTable(business, rows, docId).map((entry,index) => {
+      const purpose = rows[index]!.cardPurpose;
+      if (purpose) {
+        entry.use = purpose;
+        entry.reason = purpose === "business" ? "카드 내역에 사업용으로 표시된 거래예요." : "카드 내역에 개인 지출로 표시되어 사업 비용에서 뺐어요.";
+      }
+      if (entry.sales) entry.sales.sheet = sheet;
+      if (entry.check === REFUND_CHECK) delete entry.check;
+      if (table.unsure) entry.check ??= "매출·매입 방향이 불분명해요. 원본의 거래처와 거래 구분을 확인해 주세요.";
+      if (entry.date > today) entry.check ??= "앞날의 날짜로 읽혔어요. 원본의 거래일을 확인해 주세요.";
+      return entry;
+    });
+  });
   const { added, duplicates, rowIds } = addEntries(business, entries);
   const skipped = tables.reduce((acc, table) => acc + table.skipped - (table.explained ?? 0), 0);
   const voided = tables.reduce((acc, table) => acc + (table.voided ?? 0), 0);

@@ -118,6 +118,7 @@ export function reconcileReceiptReviews(items:DeductItem[]) {
 /** 카드 사용표와 개별 영수증은 서로 다른 원본이다. 자동으로 원본을 지우지 않는다. */
 export const RECEIPT_CARD_CHECK = "카드 사용표와 같은 결제로 보이는 영수증이 있어요. 원본과 계산된 사용액을 확인해 주세요.";
 export const RECEIPT_CARD_COVERED = "확인된 카드 사용표의 같은 거래에 이미 들어 있어 한 번만 셈했어요. 영수증 원본은 보존했어요.";
+export const BUSINESS_CARD_REASON = "카드 내역에 사업용으로 표시되어 개인 사용액에서 뺐어요.";
 
 type CandidateRow={group:DeductItem;proof:ReceiptProof};
 type CrossMatch={rows:CandidateRow[];fit:Fit};
@@ -144,6 +145,7 @@ function fit(receipt:DeductItem,row:CandidateRow,agrees:boolean):Fit {
     proof.date?.slice(0,4)===receipt.date.slice(0,4);
   if (!settled) return "ask";
   if (group.category===receipt.category) return "same";
+  if (group.category==="none" && group.reason===BUSINESS_CARD_REASON && !own) return "same";
   return own && group.category==="usage" ? "paid" : "ask";
 }
 const MAX_CANDIDATES=128;
