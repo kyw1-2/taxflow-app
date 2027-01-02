@@ -104,6 +104,26 @@ const COLUMNS: [Column, RegExp][] = [
 
 const key = (cell: Cell) => String(cell ?? "").replace(/[\s\r\n]+/g, "").replace(/^[①-⑳]/, "");
 
+// 열 매핑과 같이 단위가 원이 아닌 표를 임의로 확대하거나 환산하지 않는다.
+function unitProblem(rows: Cell[][]): TableResult | null {
+  const warning = (unit: string): TableResult => ({
+    title: "금액 단위 확인", rows: [], skipped: 0, unsure: false,
+    issue: `금액 단위가 ${unit}으로 표시되어 있어요. 원화 금액을 원 단위로 표시한 내역을 올려 주세요.`,
+  });
+  for (const row of rows) {
+    const labels = row.map(key);
+    const notice = labels.join("").match(/(?:단위|통화)[:：]?(백만원|만원|천원|포인트|외화|달러|미화|유로|엔화|USD|EUR|JPY|CNY|GBP|HKD|TWD|CAD|AUD|[$€¥])/i);
+    if (notice) return warning(notice[1]!);
+    if (!labels.some(l => /(?:일시|일자|일|날짜|년월|월|매출구분|결제수단|신고기간)$/.test(l))) continue;
+    for (const label of labels) {
+      const scaled = label.match(/^(?:공급가액|공급가|부가세액?|세액|합계|총액|이용액|승인액|출금액?|입금액?|취소금액)\((백만원|만원|천원|포인트|P)\)$/i);
+      if (scaled) return warning(scaled[1]!);
+    }
+    if (labels.some(l => /금액|출금|입금|공급가|매출|합계/.test(l))) break;
+  }
+  return null;
+}
+
 /** "이용일자/시간", "가맹점명(이용처)"처럼 덧붙인 설명을 뗀 제목. 괄호 안이 다른 나라 돈이면 떼지 않는다. */
 const plainTitle = (text: string) => text.replace(/\/(?:시간|시각)$/, "").replace(/\((?!(?:US)?[$€¥]|[A-Z]{3}\)|외화|현지|달러)[^)]*\)$/, "");
 const columnOf = (text: string) => COLUMNS.find(([, pattern]) => pattern.test(text)) ??
@@ -129,11 +149,11 @@ function findHeader(rows: Cell[][]): Header | null {
     if (dates?.some(i => /^(이용|승인|거래|사용)일/.test(key(row[i])))) {
       columns.set("date", dates.filter(i => !/^결제일/.test(key(row[i]))));
     }
-    // 할부 명세서의 결제금액은 당월 청구분이다. 다른 거래금액끼리의 충돌은 계속 검사한다.
+    // 할부 명세서의 결제·청구금액은 당월 청구분이다. 다른 거래금액끼리의 충돌은 계속 검사한다.
     for (const kind of ["total", "won"] as const) {
       const indices = columns.get(kind);
       if (indices?.some(i => /^(이용|승인)금액(?:\(|$)/.test(key(row[i])))) {
-        columns.set(kind, indices.filter(i => !/^결제금액/.test(key(row[i]))));
+        columns.set(kind, indices.filter(i => !/^(결제|청구|원화청구)금액/.test(key(row[i]))));
       }
     }
     // 적립 포인트나 천원 단위 열은 원화 금액 열이 따로 있으면 참고일 뿐이다.
@@ -155,6 +175,8 @@ function findHeader(rows: Cell[][]): Header | null {
 
 /** 홈택스·카드사에서 내려받은 표를 알아서 해석한다. 파일 종류를 고를 필요가 없다. */
 export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): TableResult | null {
+  const units = unitProblem(rows);
+  if (units) return units;
   // 카카오뱅크처럼 "거래금액" 한 칸만 있는 통장 내역을 카드 내역으로 읽지 않게 먼저 본다.
   const bank = bankTable(rows, fileName);
   if (bank) return bank;
@@ -226,7 +248,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
     const foreign = currency ? nonWon(currency)
       : !/^[-0.,]*$/.test(key(at(row, "foreign"))) || /해외(이용|사용|승인|거래)|외화내역/.test(label);
     const headerRow = rows[header.index]!;
-    const billedWon = (columns.get("won") ?? []).every(i => /^결제금액/.test(key(headerRow[i])));
+    const billedWon = (columns.get("won") ?? []).every(i => /^(결제|청구|원화청구)금액/.test(key(headerRow[i])));
     const purchaseTotal = (columns.get("total") ?? []).some(i => /^(이용|승인)금액$/.test(key(headerRow[i])));
     const useWon = !!key(at(row, "won")) && (foreign || !billedWon || !purchaseTotal);
     if (foreign && (!useWon || parseWon(at(row, "won")) === null)) {
