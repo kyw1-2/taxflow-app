@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { createHash, randomBytes } from "node:crypto";
 import { constants, lstat, mkdir, open, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { type Book, type PersonalBook, createBook, createPersonalBook, refreshLearned } from "@taxflow/tax-core";
+import { type Book, type PersonalBook, createBook, createPersonalBook, needsCheck, refreshLearned } from "@taxflow/tax-core";
 import { REPO_ROOT } from "./root";
 import { OriginalBudget } from "./original-budget";
 import {refreshDocumentReview,refreshPersonalReview} from "./review-state";
@@ -153,7 +153,7 @@ function validWorkspace(value:unknown):value is Workspace {
     &&(value.before.actionId===undefined||typeof value.before.actionId==="string");
 }
 // 신고 때의 금액은 그대로 두고, 금액이 같거나 없는 신고도 그 기간의 줄과 원본으로 대조한다.
-// 예전 장부는 처음 읽은 내용을 첫 변경 전 기준으로 삼는다. 복원 때 바뀌는 내부 ID는 제외한다.
+// 예전 장부는 처음 읽은 내용을 첫 변경 전 기준으로 삼는다. 신고서 금액과 무관한 것(내부 ID, 이어 붙인 원본, 확인 문구)은 넣지 않는다.
 function refreshFiledLedger(book: Book) {
   const keys = Object.keys(book.filed ?? {}).filter(k => /^\d{4}-(1|2|simplified|exempt|income)$/.test(k));
   if (!keys.length) {
@@ -161,7 +161,6 @@ function refreshFiledLedger(book: Book) {
     return;
   }
   const groups = new Map(keys.map(k => [k, createHash("sha256")]));
-  const sources = new Map(book.docs.map(d => [d.id, d.sha256 || d.id]));
   for (const e of book.entries) {
     const g = e.gift;
     const periods = new Set<string>();
@@ -175,9 +174,8 @@ function refreshFiledLedger(book: Book) {
     if (!periods.size) continue;
     const row = JSON.stringify([e.date,e.dateMissing,e.direction,e.merchant,e.merchantNo,e.supply,e.vat,e.total,e.use,
       e.account,e.evidence,e.electronic,e.sentOn,e.issuedOn,e.cardNo,e.registered,e.approvalNo,e.originalApprovalNo,
-      e.partialRefund,e.vatBlocked,e.vatMissing,e.grossConfirmed,e.serves,e.donation,e.check,e.separateSale,
-      g && [g.date,g.kind,g.market,g.incomeValue,g.basis,g.deducted,g.ordinary,g.ownRisk],
-      e.docIds.map(id => sources.get(id) ?? id).sort()]);
+      e.partialRefund,e.vatBlocked,e.vatMissing,e.grossConfirmed,e.serves,e.donation,needsCheck(e),e.separateSale,
+      g && [g.date,g.kind,g.market,g.incomeValue,g.basis,g.deducted,g.ordinary,g.ownRisk]]);
     for (const key of periods) groups.get(key)!.update(row);
   }
   book.filedLedger = Object.fromEntries(keys.map(key => {
