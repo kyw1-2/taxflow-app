@@ -178,6 +178,9 @@ export async function buildServer(): Promise<FastifyInstance> {
       "Content-Security-Policy":
         "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
     });
+    // Ledger values, errors, document titles and even search queries may
+    // describe private financial matters; no API response belongs in a shared cache.
+    if (request.url.startsWith("/api/")) reply.header("Cache-Control","no-store");
     const host = request.headers.host ?? "";
     // 내 컴퓨터에서만 쓰는 서버를 다른 웹페이지가 몰래 부르지 못하게 한다.
     if (!SHARED && !LOOPBACK.test(host) && LOOPBACK.test(process.env.HOST ?? "127.0.0.1")) {
@@ -233,11 +236,13 @@ export async function buildServer(): Promise<FastifyInstance> {
   const uploading = new Map<UndoAction, string | null>();
   const actionFor = (visitor: string | null, reply: FastifyReply): UndoAction => {
     const id = randomUUID();
-    return { id, saved() {
-      // 실제로 저장한 작업에만 번호를 주고, 이후 다른 탭이 저장하면 이 번호의 되돌리기를 거절한다.
-      reply.header("X-TaxFlow-Undo", id);
+    return { id, saved(undoAvailable) {
       if (!SHARED) cancelPendingEfile();
       clearTimeout(undoing.get(visitor));
+      undoing.delete(visitor);
+      // 다른 탭의 저장이 중간에 끼면 일부 파일만 취소하는 번호를 내보내지 않는다.
+      if (!undoAvailable) {reply.removeHeader("X-TaxFlow-Undo");return;}
+      reply.header("X-TaxFlow-Undo", id);
       undoing.set(visitor,setTimeout(() => {
         undoing.delete(visitor);
         void expireUndo(visitor,id).catch(() => app.log.error("되돌리기 정리 실패"));
@@ -333,7 +338,9 @@ export async function buildServer(): Promise<FastifyInstance> {
         message: (error as FastifyError).code === "FST_FILES_LIMIT" ? "한 번에 50개까지 올릴 수 있어요." : "나머지 파일을 받지 못했어요. 빠진 파일만 다시 올려 주세요." });
     } finally { uploading.delete(action); }
     if (results.length === 0) throw new UserError("올린 파일이 없어요.");
-    return { results, state: view(await loadWorkspace(visitor, action)) };
+    const state=await loadWorkspace(visitor,action);
+    if (!action.currentUndo) reply.removeHeader("X-TaxFlow-Undo");
+    return { results, state: view(state) };
   });
 
   /** 홈택스·카드사에서 받기. 이 컴퓨터의 다운로드 폴더를 보므로 여러 사람이 쓰는 서버에서는 열지 않는다. */
@@ -360,7 +367,9 @@ export async function buildServer(): Promise<FastifyInstance> {
           keepLocked(file, mode, rows);
           results.push(...rows);
         }
-        return { results, state: results.length ? view(await loadWorkspace(visitor, action)) : null };
+        const state=results.length ? view(await loadWorkspace(visitor,action)) : null;
+        if (!action.currentUndo) reply.removeHeader("X-TaxFlow-Undo");
+        return { results, state };
       } finally {uploading.delete(action);}
     });
   });
