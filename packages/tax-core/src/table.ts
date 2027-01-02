@@ -1,7 +1,7 @@
 import { cardUse, isSalesReport, salesTable, settlementWarning, type SalesInfo } from "./sales";
 import { bankTable, type BankFlow, type BankUse } from "./bank";
 import type { Direction, Evidence } from "./model";
-import { currencyHeader, nonWon, bareDate, formatBizNo, isBizNo, parseDate, parseWon } from "./parse";
+import { currencyHeader, nonWon, bareDate, formatBizNo, isBizNo, parseDate, parseWon, monthDay, tableDateReader, yearWarning } from "./parse";
 
 export type Cell = string | number | Date | boolean | null | undefined;
 
@@ -214,21 +214,9 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
   if (cashSales || merchantSales) fileDirection = "sale";
   const result: TableRow[] = [];
   const headingLines = rows.slice(0, header.index).map(row => row.map(key).join(" "));
-  const periods = headingLines.filter(line => /(?:조회|사용|이용|거래|대상|승인)\s*기간/.test(line));
-  const titles = headingLines.filter(line => !/(출력|발급|인쇄|작성|조회|발행|결제|다운로드)(일|시)|카드번호|계좌번호/.test(line));
-  const yearText = periods.length ? periods.join(" ") : [fileName, ...titles].join(" ");
-  const years = new Set(yearText.match(/(?<!\d)20\d{2}(?=\d{4}(?!\d)|\D|$)/g));
-  const shortDate = /^(\d{1,2})([./-])(\d{1,2})(\s+[\d:]+)?$/;
+  const dateOf = tableDateReader(headingLines, fileName);
   const issues = new Set<string>();
   let explained = 0;
-  function dateOf(cell: Cell) {
-    const text = bareDate(cell);
-    const md = text.match(shortDate);
-    if (!md) return parseDate(cell);
-    if (years.size === 1) return parseDate([...years][0] + "." + md[1] + "." + md[3] + (md[4] ?? ""));
-    issues.add("연도를 정할 수 없어요. 거래일에 연도까지 적어 주세요.");
-    return null;
-  }
   let skipped = 0;
   const flipped = new Set<TableRow>();
   const voids: { row: TableRow; amount: number; date: string; cancelled: boolean }[] = [];
@@ -240,7 +228,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
     if (!date) {
       if (!/합계|소계|총계/.test(row.map(key).join(""))) {
         skipped++;
-        if (shortDate.test(bareDate(at(row, "date"))) && years.size !== 1) explained++;
+        if (monthDay.test(bareDate(at(row, "date")))) { issues.add(yearWarning); explained++; }
       }
       continue;
     }
@@ -289,12 +277,13 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
     }).join(" ");
     if (/거절|실패|한도초과/.test(status)) continue;
     // 원래 결제 줄에 취소금액이나 취소일만 덧붙이는 카드사가 있다. 결제와 취소를 두 줄로 나눠 적는다.
-    const voidDate = parseDate(at(row, "voidDate"));
+    const voidDate = dateOf(at(row, "voidDate"));
+    const badVoidDate = !/^-?$/.test(key(at(row, "voidDate"))) && (!voidDate || voidDate < date);
     const refund = parseWon(at(row, "voidAmount"));
     const badRefund = total > 0 && (refund === null ? !/^-?$/.test(key(at(row, "voidAmount"))) : Math.abs(refund) > total);
-    const voided = total > 0 && !badRefund ? Math.abs(refund ?? 0) || (voidDate ? total : 0) : 0;
+    const voided = total > 0 && !badRefund && !badVoidDate ? Math.abs(refund ?? 0) || (voidDate ? total : 0) : 0;
     const cancelled = /취소|반품|환불/.test(status);
-    if (cancelled && total > 0 && !voided && !badRefund) {
+    if (cancelled && total > 0 && !voided && !badRefund && !badVoidDate) {
       supply = -supply;
       vat = -vat;
       total = -total;
@@ -349,6 +338,7 @@ export function parseTable(rows: Cell[][], fileName: string, ownBizNo = ""): Tab
         : competing ? "같은 종류의 날짜·금액 열이 서로 달라요. 원본에서 거래일과 금액을 확인해 주세요."
         : !grossConfirmed && columns.get("tip")?.some(i => !/^-?$/.test(key(row[i])) && parseWon(row[i]) !== 0)
         ? "봉사료가 따로 있고 결제 총액이 없어요. 원본에서 금액을 확인해 주세요."
+        : badVoidDate ? "취소일을 읽지 못했거나 승인일보다 빨라요. 원본에서 확인해 주세요."
         : badRefund ? "취소금액을 읽지 못했거나 승인금액보다 커요. 원본에서 확인해 주세요."
         : malformed ? "금액 칸에 읽을 수 없는 값이 있어요. 원본에서 확인해 주세요."
         : total !== supply + vat || (vat !== 0 && (Math.sign(vat) !== Math.sign(total) || Math.abs(vat) > Math.abs(total) / 11 + 1))
