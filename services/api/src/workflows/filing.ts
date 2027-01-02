@@ -17,7 +17,7 @@ const snapshotShape=z.strictObject({
   workspaceRevision:hashShape,engineVersion:z.string().max(50),ruleVersion:z.string().max(100),formId:z.enum(formIds),title:z.string().max(160),
   formCells:z.array(cell).max(5000),sourceRefs:z.array(ref).max(5000),heldReasonIDs:z.array(z.string().max(250)).max(1000),
   status:snapshotStatus,createdAt:z.iso.datetime(),receiptHash:hashShape.optional(),result:z.object({label:z.string().max(200),amount:z.number().safe()}).nullable(),
-  sourceScope:z.literal("form").optional(),digest:hashShape,
+  digest:hashShape,
 });
 export const filingSchema=z.strictObject({snapshots:z.array(snapshotShape).max(50)}).superRefine((value,ctx)=>{
   const seen=new Set<string>();
@@ -111,6 +111,8 @@ function filingDocs(book:WorkflowBook,form:FormId,period:string,receiptHash?:str
   }
   return book.docs.filter(d=>ids.has(d.id)||!!receiptHash&&d.sha256?.toLowerCase()===receiptHash);
 }
+// 판본에 칸을 더하면 2.17이 장부를 열지 못한다. 만든 버전으로 가린다.
+const wholeLibrary=(made:string)=>{const [major=0,minor=0]=made.split(".").map(Number);return major<2||major===2&&minor<18;};
 function sourceRefs(docs:Doc[]){
   return docs.filter(d=>typeof d.sha256==="string"&&/^[a-f0-9]{64}$/i.test(d.sha256)).map(d=>({sha256:d.sha256.toLowerCase(),name:d.name,size:d.size}));
 }
@@ -131,7 +133,7 @@ export function createSnapshot(ws:Workspace,input:z.infer<typeof makeInput>,fail
     formCells:numericCells(form),sourceRefs:sourceRefs(docs),
     heldReasonIDs:[...(form.estimateOnly?["estimateOnly"]:[]),...form.missing.map(m=>`${m.kind}:${m.key}`),
       ...(docs.some(d=>typeof d.sha256!=="string"||!(/^[a-f0-9]{64}$/i.test(d.sha256)))?["unverified-source-digest"]:[])],
-    status:input.status,createdAt:new Date().toISOString(),...(input.receiptHash?{receiptHash:input.receiptHash}:{}),result:form.result,sourceScope:"form",
+    status:input.status,createdAt:new Date().toISOString(),...(input.receiptHash?{receiptHash:input.receiptHash}:{}),result:form.result,
   };
   const snapshot=snapshotShape.parse({...payload,digest:digest(payload)});
   workflowState(book).filing={snapshots:[...state.snapshots,snapshot]};
@@ -141,8 +143,8 @@ export function snapshotDiff(ws:Workspace,id:string,fail:WorkflowContext["fail"]
   const saved=filingData(book).snapshots.find(s=>s.id===id);
   if(!saved)return fail("신고 판본을 찾지 못했어요.",404);
   const sources=sourceRefs(filingDocs(book,saved.formId,saved.period,saved.receiptHash)),before=new Set(saved.sourceRefs.map(s=>s.sha256));
-  // 이전 판본에는 보관함 전체가 들어 있다. 다른 서식에 남아 있는 파일을 삭제로 보지 않는다.
-  const retained=new Set((saved.sourceScope?sources:sourceRefs(book.docs)).map(s=>s.sha256));
+  // 2.17까지의 판본에는 보관함 전체가 들어 있다. 다른 서식에 남아 있는 파일을 삭제로 보지 않는다.
+  const retained=new Set((wholeLibrary(saved.engineVersion)?sourceRefs(book.docs):sources).map(s=>s.sha256));
   const sourceChanges={removed:saved.sourceRefs.filter(s=>!retained.has(s.sha256)),added:sources.filter(s=>!before.has(s.sha256))};
   const comparable=saved.mode===ws.mode&&saved.period===formPeriod(book,saved.formId);
   const current=comparable?forms(ws).find(f=>f.id===saved.formId):undefined;
