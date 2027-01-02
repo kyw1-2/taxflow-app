@@ -33,7 +33,8 @@ it("닫은 뒤의 반기에는 부가세 신고가 없고 소득세만 남는다
 });
 
 it("간이과세자는 한 해, 면세사업자는 다음 해 2월 10일 그대로다", () => {
-  expect(annualRange(shop("2026-08-31", "simplified"))).toMatchObject({ end: "2026-08-31", due: "2026-09-25" });
+  // 부가세법 §67① 원기한인 9월 25일은 추석. 국세기본법 §5에 따라 월요일까지다.
+  expect(annualRange(shop("2026-08-31", "simplified"))).toMatchObject({ end: "2026-08-31", due: "2026-09-28" });
   expect(annualRange(shop("2026-08-31", "exempt"))).toMatchObject({ end: "2026-08-31", due: "2027-02-10" });
   // 여덟 달 매출 3,300만원은 한 해로 치면 4,950만원이라 납부가 면제되지 않는다.
   const book = shop("2026-08-31", "simplified"), like = book.entries.find(entry => entry.direction === "sale")!;

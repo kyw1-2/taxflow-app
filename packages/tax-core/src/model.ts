@@ -1,3 +1,4 @@
+import { isNamedFilingHoliday } from "./filing-holidays";
 /** 증빙 한 장이 어떤 종류인지. 부가세 공제 가능 여부가 여기서 갈린다. */
 export type Evidence =
   | "tax_invoice" // 세금계산서(전자·종이)
@@ -372,15 +373,17 @@ export function defaultPeriod(today: string): Period {
   return { year, half: month <= 6 || today <= filingDay(`${year}-07-25`) ? 1 : 2 };
 }
 
-/** 국세기본법 제5조. 주말과 설 연휴에 걸린 정기 신고일을 보정한다. */
+/** 국세기본법 §5: 주말 및 검증된 2025~2027년 공휴일·대체일·노동절을 순연한다. */
 export function filingDay(date: string): string {
-  if (date === "2025-01-25") return "2025-01-31";
   // 거래마다 같은 날짜로 불린다. 1만 건 장부에서 절세 계산의 대부분이 이 날짜 셈이었다.
   const known = workdays.get(date);
   if (known) return known;
   const d = new Date(date + "T00:00:00Z");
-  while ([0, 6].includes(d.getUTCDay())) d.setUTCDate(d.getUTCDate() + 1);
-  const day = d.toISOString().slice(0, 10);
+  let day = d.toISOString().slice(0, 10);
+  while (d.getUTCDay() === 0 || d.getUTCDay() === 6 || isNamedFilingHoliday(day)) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    day = d.toISOString().slice(0, 10);
+  }
   if (workdays.size > 5000) workdays.clear();
   workdays.set(date, day);
   return day;
