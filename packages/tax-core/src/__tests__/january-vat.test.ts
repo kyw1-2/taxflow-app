@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { type Book, type Entry, buildQuestions, calculateVat, createDemoBook, entriesFromTable, extractDocument, lettings, parseTable, patchEntry, paymentNotice, periodRange, simpleVat, addEntries, createBook } from "../index";
+import { type Book, type Entry, buildQuestions, businessForms, calculateVat, createDemoBook, entriesFromTable, extractDocument, lettings, parseTable, patchEntry, paymentNotice, periodRange, simpleVat, addEntries, createBook } from "../index";
 import { depositInterest } from "../rent";
 
 const ME = "120-81-47521", SHOP = "220-81-62517";
@@ -53,6 +53,32 @@ it("2025년 보증금 이자도 연 3.1%로 셈하고, 이자율이 나오지 �
   book.period = { year: 2025, half: 2 };
   expect(calculateVat(book).lines["4"]).toMatchObject({ supply: 1_562_740, vat: 156_274 });
   expect(lettings(book, book.period)[0]!.interest).toBe(1_562_740);
+});
+
+it("폐업한 일반 임대업은 간주임대료를 폐업일까지, 이미 닫은 반기는 0으로 계산한다", () => {
+  const book = createBook("2026-12-31");
+  Object.assign(book.profile, { taxpayer: "general", bizType: "부동산업", bizItem: "비주거용 건물 임대업", openDate: "2020-01-01", closeDate: "2026-10-15" });
+  book.period = { year: 2026, half: 2 };
+  book.answers.selfFiling = false;
+  book.tenants = [{ id: "a", name: "합성", no: "", floor: "", unit: "", area: "33", deposit: 100_000_000, rent: 1_000_000 }];
+  // 7/1~10/15는 양끝 포함 107일. 반기 184일을 쓰면 안 된다.
+  const expected = Math.round(100_000_000 * 31 * 107 / 365_000);
+  expect(depositInterest(book, book.period)).toMatchObject({ supply: expected, vat: Math.floor(expected / 10), ask: "" });
+  expect(calculateVat(book).lines["4"]).toMatchObject({ supply: expected, vat: Math.floor(expected / 10) });
+  expect(businessForms(book).find(f => f.id === "vat")?.lines.find(l => l.no === "4")?.amount).toBe(expected);
+  expect(depositInterest(book, { year: 2026, half: 1 }).supply).toBe(1_537_260);
+  expect(lettings(book, { year: 2027, half: 1 })).toEqual([]);
+  expect(depositInterest(book, { year: 2027, half: 1 })).toMatchObject({ supply: 0, ask: "" });
+});
+
+it("간이 임대업 간주임대료 계산은 화면에서 고른 해가 아닌 요청된 귀속연도를 따른다", () => {
+  const book = createBook("2026-12-31");
+  Object.assign(book.profile, { taxpayer: "simplified", bizType: "부동산업", bizItem: "비주거용 건물 임대업", openDate: "2025-01-01", closeDate: "2026-01-31" });
+  book.period = { year: 2026, half: 2 };
+  book.tenants = [{ id: "a", name: "합성", no: "", floor: "", unit: "", area: "33", deposit: 100_000_000, rent: 1_000_000 }];
+  expect(depositInterest(book, { year: 2025, half: 2 }).supply).toBe(3_100_000);
+  expect(depositInterest(book, book.period).supply).toBe(Math.round(100_000_000 * 31 * 31 / 365_000));
+  expect(book.period).toEqual({ year: 2026, half: 2 });
 });
 
 it("예정신고로 줄일 수 있는지는 면세 매출을 빼고 견준다", () => {

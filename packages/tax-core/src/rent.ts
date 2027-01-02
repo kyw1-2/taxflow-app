@@ -1,4 +1,4 @@
-import { type Book, type Entry, type Period, type Tenant, periodRange } from "./model";
+import { type Book, type Entry, type Period, type Tenant, vatPeriod } from "./model";
 import { annualRange } from "./annual";
 import { isIncluded } from "./sales";
 
@@ -18,11 +18,13 @@ const DEPOSIT_RATE: Record<number, number> = { 2025: 31, 2026: 31 };
 const DAY = 86_400_000;
 
 const general = (book: Book) => book.profile.taxpayer === "general";
-/** 일반과세자는 반년, 간이과세자는 한 해. 기간 중에 개업했으면 개업일부터다(부가가치세법 제5조②). */
+/** 일반은 반년, 간이는 한 해. 임대용역이 개업 전·폐업 후 존재한다고 가정하지 않는다 (부가세법 제5조②③). */
 function rangeOf(book: Book, period: Period) {
-  if (!general(book)) return annualRange(book);
-  const { start, end } = periodRange(period), { openDate } = book.profile;
-  return { start: openDate > start && openDate <= end ? openDate : start, end };
+  const range = general(book) ? vatPeriod(book, period) : annualRange({ ...book, period });
+  const { openDate, closeDate } = book.profile;
+  // 이미 폐업한 다음 기간이나 아직 개업 전인 기간은 start > end인 빈 구간이다.
+  return { start: openDate > range.start ? openDate : range.start,
+    end: closeDate && closeDate < range.end ? closeDate : range.end };
 }
 const invoicesOf = (book: Book, period: Period) => {
   const { start, end } = rangeOf(book, period);
@@ -36,6 +38,7 @@ export interface Let extends Tenant { interest: number; /** 이 기간의 월세
 /** 이 기간에 있던 세입자마다 보증금 이자(시행령 제65조①, 끝수는 국세청 2026년 2기 작성사례처럼 반올림)와 받은 월세. 월세는 세금계산서를 따르고, 없으면 적은 월세 × 달수로 본다. */
 export function lettings(book: Book, period: Period): Let[] {
   const { start, end } = rangeOf(book, period), rate = DEPOSIT_RATE[period.year] ?? 0;
+  if (start > end) return [];
   const here = (book.tenants ?? []).filter(t => (t.from ?? start) <= end && (t.to ?? end) >= start);
   const invoices = invoicesOf(book, period);
   const rows = here.map(t => {
@@ -77,6 +80,8 @@ export function depositsToAsk(book: Book, period: Period): Tenant[] {
 export function depositInterest(book: Book, period: Period) {
   const none = { supply: 0, vat: 0, count: 0, ask: "" };
   if (!letsProperty(book)) return none;
+  const { start, end } = rangeOf(book, period);
+  if (start > end) return none;
   const lead = "세입자에게 받은 보증금이 있으면 그 이자만큼을 매출에 더해 신고해야 해요. ";
   if (!DEPOSIT_RATE[period.year]) return { ...none, ask: `${lead}${period.year}년 이자율을 아직 확인하지 못해 넣지 않았어요.` };
   const rows = lettings(book, period), blank = rows.filter(row => row.deposit === null);
