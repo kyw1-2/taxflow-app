@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
+import {expectUndoWithHistory} from "./workflow-assertions";
 
 const fault = vi.hoisted(() => ({ full: false, originals: 0, reads: 0 }));
 vi.mock("node:fs/promises", async importOriginal => {
@@ -151,13 +152,18 @@ it("업로드 직전 장부가 같으면 되돌리기용 전체 복제를 반복
   await post("clear",{mode:"business"});
   await upload("documents","first.csv",csv(700001));
   const before=(await app.inject("/api/state")).json();
+  const original=await readFile(path.join(dir,"originals",before.business.docs[0].id));
+  const originalsBefore=(await readdir(path.join(dir,"originals"))).sort();
   const clone=vi.spyOn(globalThis,"structuredClone");
   try {
     const r=await upload("documents","next.csv",csv(700002));
     expect(r.json().state.business.entries).toHaveLength(2);
     expect(clone.mock.calls.filter(([x])=>x && typeof x==="object" && "business" in x && "personal" in x)).toHaveLength(0);
   } finally {clone.mockRestore();}
-  expect((await post("undo")).json().business).toEqual(before.business);
+  const undone=(await post("undo")).json().business;
+  expectUndoWithHistory(before.business,undone);
+  expect(await readFile(path.join(dir,"originals",before.business.docs[0].id))).toEqual(original);
+  expect((await readdir(path.join(dir,"originals"))).sort()).toEqual(originalsBefore);
 });
 
 it("업로드 조회 뒤 디스크의 장부가 바뀌면 최신 장부로 되돌린다",async()=>{

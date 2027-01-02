@@ -1,8 +1,9 @@
 import {afterAll,beforeAll,expect,it,vi} from "vitest";
-import {mkdtemp,rm} from "node:fs/promises";
+import {mkdtemp,rm,readdir} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import path from "node:path";
 import type {FastifyInstance} from "fastify";
+import {expectUndoWithHistory} from "./workflow-assertions";
 let dir:string,app:FastifyInstance,store:typeof import("../../../../services/api/src/store");
 beforeAll(async()=>{
  dir=await mkdtemp(path.join(tmpdir(),"taxflow-batch-"));vi.stubEnv("TAXFLOW_DATA_DIR",dir);vi.stubEnv("TAXFLOW_NO_AUTOSTART","1");
@@ -48,14 +49,15 @@ it("파일 묶음 사이 다른 탭의 저장이 끼면 부분 취소를 묶음 
 },30_000);
 
 it("중간 저장이 없는 원본 묶음은 입력 전 값과 전체 원본을 함께 복구한다",async()=>{
- const {cookie}=await book();
+ const {cookie,owner}=await book();
  const prior=(await state(cookie)).json().business;
  const response=await batch(cookie,[1,2,2]);
  expect(response.json().state.business.docs).toHaveLength(2);
  const undo=response.headers["x-taxflow-undo"];
  expect(typeof undo).toBe("string");
  const result=await app.inject({method:"POST",url:"/api/undo",headers:{cookie,"x-taxflow-undo":String(undo)}});
- expect(result.statusCode).toBe(200);expect(result.json().business).toEqual(prior);
+ expect(result.statusCode).toBe(200);expectUndoWithHistory(prior,result.json().business);
+ expect(await readdir(store.uploadsDir(owner))).toEqual([]);
 });
 
 it("장부 변경 응답과 오류 응답은 중간 브라우저·프록시 캐시에 저장하지 않는다",async()=>{
