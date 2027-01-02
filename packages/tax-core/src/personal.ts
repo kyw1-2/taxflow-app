@@ -1324,8 +1324,14 @@ function compute(book: PersonalBook, itemized: boolean, joined: boolean): Person
   // 제61조②의 공제군 한도를 먼저 적용하고, ③의 전체 초과액만큼 연금계좌 미공제로 본다.
   const pensionRequested = Math.floor(pensionCreditBase(of("pensionSavings"), of("retirementPension")) * Math.round(pensionRate * 100) / 100);
   const donationRoom = Math.max(0, tax - child - birth - pensionRequested - insurance - insuranceDisabled - medical - education - political - hometown - standard);
+  // 소득세법 제59조의4④·⑨2: 사업소득만 있는 경우와 달리 합산 기타소득도 대상이다.
+  // 근로소득이 없으면 표준세액공제와 일반기부금이 양자택일이 아니다.
+  const claimGift = hasWage ? itemized : joined;
   const gift = Math.min(of("donation"), Math.floor(income * 30 / 100));
-  const donation = wants ? take(Math.min(donationRoom, (Math.min(gift, 10_000_000) * 15 + Math.max(0, gift - 10_000_000) * 30) / 100)) : 0;
+  const giftCredit = Math.floor((Math.min(gift, 10_000_000) * 15 + Math.max(0, gift - 10_000_000) * 30) / 100);
+  const donation = claimGift ? take(Math.min(donationRoom, giftCredit)) : 0;
+  if ((hasWage || joined) && (of("donation") > gift || giftCredit > donationRoom))
+    reviewReasons.add("일반 기부금 중 소득 한도나 공제기준산출세액을 넘긴 몫은 다음 해부터 10년간 이월할 수 있어요. 지난해 이월액은 자동으로 더하지 않으니 기부금명세서를 확인해 주세요.");
   if (of("donation")) reviewReasons.add("일반 기부금은 종교단체가 아닌 곳에 낸 것으로 셈했어요. 종교단체라면 한도가 달라요.");
   const pensionCredit = take(pensionRequested);
   const credits = {
@@ -1338,7 +1344,7 @@ function compute(book: PersonalBook, itemized: boolean, joined: boolean): Person
     medical: wants ? Math.floor(familyOver + selfOver + infertilityOver) : 0,
     education: wants ? educationBase : 0,
     rent: wants && rentOk ? rentBase : 0,
-    donation: wants ? gift : 0,
+    donation: claimGift ? gift : 0,
   };
   const finalTax = tax - reduction - credits.total;
   // 소득세법 제81조의5: 산출세액 중 장부 없는 소득 몫의 20%. 지난해 수입 4,800만원 미만은 빼 준다 (시행령 제147조①·제132조④).
