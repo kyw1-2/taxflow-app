@@ -181,10 +181,10 @@ export function TaxPlanning(){
     if(!view||busy)return undefined;setBusy(true);setProblem("");
     try{return await call<Comparison>("POST","/api/workflows/tax-planning/scenario",{revision:view.revision,scenario:s},box.mode,undefined,viewedPeriod(box));}catch(e){setProblem((e as Error).message);return undefined;}finally{setBusy(false);}
   };
-  if(!box.mode)return <main><p>업무대장은 장부를 선택한 뒤 사용할 수 있어요.</p></main>;
-  if(!view)return <main><h1>세무 업무대장</h1><p role="status">{problem||"장부 근거를 읽는 중…"}</p>{problem&&<button type="button" className="button" onClick={load}>다시 읽기</button>}</main>;
+  if(!box.mode)return <div><p>업무대장은 장부를 선택한 뒤 사용할 수 있어요.</p></div>;
+  if(!view)return <div><h2>세무 업무대장</h2><p role="status">{problem||"장부 근거를 읽는 중…"}</p>{problem&&<button type="button" className="button" onClick={load}>다시 읽기</button>}</div>;
   const business=view.mode==="business",selected=business?tab:(tab==="payments"?"received":"trace");
-  return <main className="page"><h1>세무 업무대장</h1><p>근거 기록과 가상 비교만 제공합니다. 신고·공제·접수·납부를 자동 확정하지 않으며 실제 원장은 변경하지 않습니다.</p>
+  return <div className="workflow-stack"><h2>세무 업무대장</h2><p>근거 기록과 가상 비교만 제공합니다. 신고·공제·접수·납부를 자동 확정하지 않으며 실제 원장은 변경하지 않습니다.</p>
     <nav className="card" aria-label="세무 업무"><button type="button" className="button quiet" aria-pressed={selected==="trace"} onClick={()=>setTab("trace")}>계산 근거·비교</button>
       {business?<><button type="button" className="button quiet" aria-pressed={selected==="asset"} onClick={()=>setTab("asset")}>자산 대장</button><button type="button" className="button quiet" aria-pressed={selected==="payments"} onClick={()=>setTab("payments")}>지급 달력</button><button type="button" className="button quiet" aria-pressed={selected==="loss"} onClick={()=>setTab("loss")}>결손금 대장</button></>:<button type="button" className="button quiet" aria-pressed={selected==="received"} onClick={()=>setTab("payments")}>받은 소득·지급일</button>}</nav>
     {problem&&<p role="alert">{problem}</p>}{busy&&<p role="status">처리 중…</p>}
@@ -194,6 +194,6 @@ export function TaxPlanning(){
     :selected==="loss"?<Losses view={view} save={save} archive={archive} compare={compare}/>
     :<Trace view={view} compare={compare}/>}
     {business&&<details><summary>보존된 기록 판본 수</summary><p>자산 {view.history.assets} / 상각 {view.history.depreciation} / 지급 {view.history.payments} / 기한 대조 {view.history.tasks} / 결손금 {view.history.losses} / 결손금 사용 {view.history.lossUses}. 정정은 이전 기록을 덮어쓰지 않아요.</p><ul>{view.revisions.items.map(r=><li key={r.id}><strong>{r.kind} · {r.at.slice(0,10)} {r.archived?" · 보관":r.replaces?" · 정정":""}</strong><br/>{r.summary}<br/>{r.evidence}</li>)}</ul>{view.revisions.count>view.revisions.items.length&&<p>최근 40개를 표시합니다. 이전 전체 기록은 업무대장 데이터에 보존됩니다.</p>}</details>}
-  </main>;
+  </div>;
 }
 export default TaxPlanning;

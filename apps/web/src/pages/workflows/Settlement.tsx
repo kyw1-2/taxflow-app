@@ -3,10 +3,10 @@ import { useBox } from "../../lib/box";
 import { won } from "../../lib/format";
 import { useWorkflowQuery } from "./useWorkflowQuery";
 import { toast } from "sonner";
-type Fact={id:string;date:string;direction:"in"|"out";amount:number;sourceHash?:string;rowLocator?:string;accountSuffix?:string;note?:string;remaining:number;sourcePresent:boolean|null};
-type Entry={id:string;date:string;merchant:string;direction:"sale"|"purchase";total:number;remaining:number};
+type Fact={id:string;date:string;direction:"in"|"out";amount:number;sourceHash?:string;rowLocator?:string;accountSuffix?:string;note?:string;remaining:number;confirmed:number;reviewReserved:number;sourcePresent:boolean|null};
+type Entry={id:string;date:string;merchant:string;direction:"sale"|"purchase";total:number;remaining:number;reviewReserved:number};
 type Link={id:string;factId:string;entryId:string;cash:number;fee:number;entryDate:string|null;entryName:string|null;status:"linked"|"review"};
-type State={revision:string;facts:Fact[];links:Link[];entries:Entry[];sources:{hash:string;name:string}[];months:{month:string;in:number;out:number;sales:number;purchases:number}[]};
+type State={revision:string;facts:Fact[];links:Link[];entries:Entry[];sources:{hash:string;name:string}[];months:{month:string;in:number;out:number;sales:number;purchases:number;pending:number}[]};
 export function Settlement(){
   const {box,act}=useBox();
   const {data,error,reload}=useWorkflowQuery<State>("/api/workflows/settlement");
@@ -38,15 +38,15 @@ export function Settlement(){
       </>}
     </section>
     {data&&<>
-      <section className="card"><h2>월별 현금과 장부 발생액</h2><div className="workflow-scroll"><table><thead><tr><th>월</th><th>입금</th><th>출금</th><th>장부 매출</th><th>장부 매입</th></tr></thead><tbody>{data.months.map(m=><tr key={m.month}><td>{m.month}</td><td>{won(m.in)}</td><td>{won(m.out)}</td><td>{won(m.sales)}</td><td>{won(m.purchases)}</td></tr>)}</tbody></table></div><p className="note">등록한 행의 합계와 원장 총액이며 계좌의 실제 잔액/확정 세액은 아니에요.</p></section>
+      <section className="card"><h2>월별 현금과 장부 발생액</h2><div className="workflow-scroll"><table><thead><tr><th>월</th><th>입금</th><th>출금</th><th>장부 매출</th><th>장부 매입</th><th>확인 대기 원금</th></tr></thead><tbody>{data.months.map(m=><tr key={m.month}><td>{m.month}</td><td>{won(m.in)}</td><td>{won(m.out)}</td><td>{won(m.sales)}</td><td>{won(m.purchases)}</td><td>{won(m.pending)}</td></tr>)}</tbody></table></div><p className="note">등록한 은행 행과 중복 제외 원장 금액의 총합이에요. 확인 대기는 따로 표시하며 계좌 잔액이나 확정 세액은 아니에요.</p></section>
       <section className="card"><h2>원장과 입출금 연결</h2>
         <label className="field"><span>은행 행</span><select value={factId} onChange={ev=>{setFact(ev.target.value);setEntry("");setCash("");setFee("");setFeeSource("");}}><option value="">선택</option>{data.facts.filter(x=>x.remaining>0&&x.sourcePresent!==false).map(x=><option key={x.id} value={x.id}>{x.date} {x.direction==="in"?"입금":"출금"} {won(x.amount)} · 남은 {won(x.remaining)}</option>)}</select></label>
-        <label className="field"><span>실제 상대 거래</span><select value={entryId} onChange={ev=>setEntry(ev.target.value)}><option value="">원장 선택</option>{data.entries.filter(x=>f&&x.remaining>0&&x.direction===(f.direction==="in"?"sale":"purchase")).map(x=><option value={x.id} key={x.id}>{x.date} {x.merchant} · 남은 {won(x.remaining)}</option>)}</select></label>
+        <label className="field"><span>실제 상대 거래</span><select value={entryId} onChange={ev=>setEntry(ev.target.value)}><option value="">원장 선택</option>{data.entries.filter(x=>f&&x.remaining>0&&x.direction===(f.direction==="in"?"sale":"purchase")).map(x=><option value={x.id} key={x.id}>{x.date} {x.merchant} · 추가 연결 가능 {won(x.remaining)} · 재검토 예약 {won(x.reviewReserved)}</option>)}</select></label>
         <label className="field"><span>이번에 연결할 실제 현금</span><input type="number" min="1" step="1" value={cash} onChange={ev=>setCash(ev.target.value)}/></label>
         {f?.direction==="in"&&<><label className="field"><span>별도 확인된 정산 수수료 (세무 비용 자동 등록 안 함)</span><input type="number" min="0" step="1" value={fee} onChange={ev=>setFee(ev.target.value)}/></label>{Number(fee)>0&&<label className="field"><span>수수료 근거 원본</span><select value={feeSource} onChange={ev=>setFeeSource(ev.target.value)}><option value="">근거 선택</option>{data.sources.map(d=><option key={d.hash} value={d.hash}>{d.name}</option>)}</select></label>}</>}
         <button className="button" disabled={!f||!e||!(Number(cash)>0)||Number(cash)>f.remaining||Number(cash)+Number(fee)>e.remaining||Number(fee)>0&&!feeSource} onClick={()=>void send({kind:"link",link:{id:crypto.randomUUID(),factId,entryId,cash:Number(cash),fee:Number(fee||0),...(Number(fee)>0?{feeSourceHash:feeSource}:{})}},"확인한 정산을 연결했어요.").then(ok=>{if(ok){setFact("");setEntry("");setCash("");setFee("");setFeeSource("");}})}>확인한 금액 연결</button>
       </section>
-      <section className="card"><h2>은행 행·확인 현황</h2>{data.facts.map(x=><div key={x.id} className="workflow-row"><p>{x.date} · {x.direction==="in"?"입금":"출금"} {won(x.amount)} · 미연결 {won(x.remaining)}{x.sourcePresent===false?" · 원본 없음":x.sourcePresent===null?" · 수기":""}{x.rowLocator?` · ${x.rowLocator}`:""}</p>
+      <section className="card"><h2>은행 행·확인 현황</h2>{data.facts.map(x=><div key={x.id} className="workflow-row"><p>{x.date} · {x.direction==="in"?"입금":"출금"} {won(x.amount)} · 추가 연결 가능 {won(x.remaining)} · 확인 연결 {won(x.confirmed)} · 재검토 예약 {won(x.reviewReserved)}{x.sourcePresent===false?" · 원본 없음":x.sourcePresent===null?" · 수기":""}{x.rowLocator?` · ${x.rowLocator}`:""}</p>
         {confirm===x.id?<button className="button quiet" onClick={()=>void send({kind:"remove-fact",id:x.id,confirm:true},"은행 행만 삭제했어요.").then(ok=>{if(ok)setConfirm("");})}>은행 행만 삭제 확인</button>:<button className="text-link" onClick={()=>setConfirm(x.id)}>은행 행 삭제…</button>}</div>)}
         {data.links.map(l=><div className="workflow-row" key={l.id}><p>{l.entryDate??"거래 없음"} {l.entryName??""} · {won(l.cash)}{l.fee?` + 확인 수수료 ${won(l.fee)}`:""} · {l.status==="review"?"재검토 필요":"연결"}</p>{confirm===l.id?<button className="button quiet" onClick={()=>void send({kind:"unlink",id:l.id,confirm:true},"연결을 해제했어요.").then(ok=>{if(ok)setConfirm("");})}>연결 해제 확인</button>:<button className="text-link" onClick={()=>setConfirm(l.id)}>연결 해제…</button>}</div>)}
         {confirm&&<button className="text-link" onClick={()=>setConfirm("")}>취소</button>}

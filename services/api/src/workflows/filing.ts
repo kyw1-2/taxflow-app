@@ -33,14 +33,44 @@ export const filingData=(book:WorkflowBook)=>book.workflow?.filing===undefined?{
 const makeInput=z.strictObject({revision:revisionShape,id:workflowId,formId:z.enum(formIds),status:snapshotStatus,receiptHash:hashShape.optional()});
 const removeInput=z.strictObject({revision:revisionShape,confirm:z.literal(true)});
 const forms=(ws:Workspace)=>ws.mode==="business"?businessForms(ws.business):personalForms(ws.personal,todayKst());
+function formPeriod(book:WorkflowBook,form:FormId){
+  if(!("period" in book))return String(book.year);
+  const annual=["income","ledger","vat-simple","exempt-status","exempt-sales","exempt-purchases"].includes(form)||
+    book.profile.taxpayer!=="general";
+  return annual?String(book.period.year):bookPeriod(book);
+}
+const partyForms=new Set<FormId>(["exempt-sales","exempt-purchases","sales-invoices","purchase-invoices"]);
+/** Official numbered fixed cells stay comparable even when their display
+ * labels change. Unnumbered/dynamic detail rows use semantic labels, never
+ * the position of the preceding optional row. */
 function numericCells(form:FormView){
-  const occurrences=new Map<string,number>();
+  const numberCounts=new Map<string,number>(),occurrences=new Map<string,number>();
+  for(const line of form.lines)numberCounts.set(line.no,(numberCounts.get(line.no)??0)+1);
   return form.lines.flatMap(line=>{
-    const count=(occurrences.get(line.no)??0)+1;occurrences.set(line.no,count);
     if(line.amount===undefined&&line.tax===undefined)return [];
-    return [{key:`${line.no}#${count}`,no:line.no,label:line.label,
+    const fixed=!!line.no&&line.no!=="참고"&&!(form.id==="income-simple"&&line.no==="88")&&
+      !(partyForms.has(form.id)&&line.no!=="계")&&numberCounts.get(line.no)===1;
+    const base=fixed?`fixed:${line.no}`:`label:${line.no}:${line.label}`;
+    const count=(occurrences.get(base)??0)+1;occurrences.set(base,count);
+    return [{key:`${base}#${count}`,no:line.no,label:line.label,
       ...(line.amount!==undefined?{amount:line.amount}:{}),...(line.tax!==undefined?{tax:line.tax}:{})}];
   });
+}
+type FormResult=NonNullable<FormView["result"]>;
+function signedMetric(form:FormId,value:FormResult):{kind:string;amount:number}|null{
+  if(form==="vat"||form==="vat-simple"){
+    if(value.label==="낼 부가세"||value.label==="돌려받을 부가세")return {kind:"납부(+)·환급(-)",amount:value.label.startsWith("돌려")?-value.amount:value.amount};
+  }else if(form==="income"||form==="income-simple"){
+    if(/^(낼|더 낼|돌려받을) 소득세$/.test(value.label))return {kind:"납부(+)·환급(-)",amount:value.label.startsWith("돌려")?-value.amount:value.amount};
+  }else if(form==="ledger"){
+    if(value.label==="사업 손실"||value.label==="사업으로 번 돈")return {kind:"이익(+)·손실(-)",amount:value.label==="사업 손실"?-value.amount:value.amount};
+  }
+  return {kind:value.label,amount:value.amount};
+}
+export function compareResult(form:FormId,saved:FormView["result"],current:FormView["result"]){
+  if(!saved||!current)return {resultDelta:null,resultDeltaMeaning:null};
+  const a=signedMetric(form,saved),b=signedMetric(form,current);
+  return a&&b&&a.kind===b.kind?{resultDelta:b.amount-a.amount,resultDeltaMeaning:a.kind}:{resultDelta:null,resultDeltaMeaning:null};
 }
 function sourceRefs(book:WorkflowBook){
   return book.docs.filter(d=>typeof d.sha256==="string"&&/^[a-f0-9]{64}$/i.test(d.sha256)).map(d=>({sha256:d.sha256.toLowerCase(),name:d.name,size:d.size}));
@@ -56,7 +86,7 @@ export function createSnapshot(ws:Workspace,input:z.infer<typeof makeInput>,fail
     return fail("현재 보관함의 접수 확인 자료를 골라 주세요.",409);
   if(input.status!=="receiptAttached"&&input.receiptHash)return fail("접수 자료 상태를 확인해 주세요.");
   const payload={
-    id:input.id,mode:ws.mode,taxKind:form.id,period:bookPeriod(book),workspaceRevision:input.revision,
+    id:input.id,mode:ws.mode,taxKind:form.id,period:formPeriod(book,form.id),workspaceRevision:input.revision,
     engineVersion:version,ruleVersion:`embedded-${version}`,formId:form.id,title:form.title,
     formCells:numericCells(form),sourceRefs:sourceRefs(book),
     heldReasonIDs:[...(form.estimateOnly?["estimateOnly"]:[]),...form.missing.map(m=>`${m.kind}:${m.key}`),
@@ -72,20 +102,26 @@ export function snapshotDiff(ws:Workspace,id:string,fail:WorkflowContext["fail"]
   if(!saved)return fail("신고 판본을 찾지 못했어요.",404);
   const sources=sourceRefs(book),before=new Set(saved.sourceRefs.map(s=>s.sha256)),after=new Set(sources.map(s=>s.sha256));
   const sourceChanges={removed:saved.sourceRefs.filter(s=>!after.has(s.sha256)),added:sources.filter(s=>!before.has(s.sha256))};
-  const comparable=saved.mode===ws.mode&&saved.period===bookPeriod(book);
+  const comparable=saved.mode===ws.mode&&saved.period===formPeriod(book,saved.formId);
   const current=comparable?forms(ws).find(f=>f.id===saved.formId):undefined;
   if(!current)return {saved,sourceChanges,comparable:false,reason:"같은 장부·신고기간·서식을 먼저 열어 주세요."};
   const old=new Map(saved.formCells.map(c=>[c.key,c])),now=new Map(numericCells(current).map(c=>[c.key,c]));
+  const semanticCount=(cells:Iterable<string>)=>{const counts=new Map<string,number>();for(const key of cells){const base=key.slice(0,key.lastIndexOf("#"));counts.set(base,(counts.get(base)??0)+1);}return counts;};
+  const oldCount=semanticCount(old.keys()),newCount=semanticCount(now.keys());
   const cells=[...new Set([...old.keys(),...now.keys()])].flatMap(key=>{
     const a=old.get(key),b=now.get(key);
     if(a&&b&&a.label===b.label&&a.amount===b.amount&&a.tax===b.tax)return [];
-    // A missing cell is not a confirmed zero. Keep presence distinct.
+    // Missing/ambiguous display rows are not confirmed zero or the same
+    // counterparty. Invoice summaries have no stable identity in a form cell.
+    const base=key.slice(0,key.lastIndexOf("#"));
+    const matched=!!a&&!!b&&oldCount.get(base)===1&&newCount.get(base)===1&&
+      (!partyForms.has(saved.formId)||a.no==="계");
     return [{key,no:(b??a)!.no,label:(b??a)!.label,before:a??null,after:b??null,
-      amountDelta:a?.amount!==undefined&&b?.amount!==undefined?b.amount-a.amount:null,
-      taxDelta:a?.tax!==undefined&&b?.tax!==undefined?b.tax-a.tax:null}];
+      amountDelta:matched&&a?.amount!==undefined&&b?.amount!==undefined?b.amount-a.amount:null,
+      taxDelta:matched&&a?.tax!==undefined&&b?.tax!==undefined?b.tax-a.tax:null}];
   });
   return {saved,sourceChanges,comparable:true,cells,currentResult:current.result,
-    resultDelta:saved.result&&current.result?current.result.amount-saved.result.amount:null,
+    ...compareResult(saved.formId,saved.result,current.result),
     estimateOnly:!!current.estimateOnly,heldReasons:current.missing.map(m=>m.label)};
 }
 export function registerFilingRoutes(app:FastifyInstance,ctx:WorkflowContext){

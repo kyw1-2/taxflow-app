@@ -213,3 +213,41 @@ it("실제 증빙·가져오기·OCR routes: 미리보기 비저장, 확정 시 
  broken.file("workspace.json",JSON.stringify(ws));
  expect((await archiveRequest(b.cookie,"/api/workflows/restore-preview",await broken.generateAsync({type:"nodebuffer"}))).statusCode).toBe(400);
 });
+it("이미 다른 자료에 포함된 거래를 보류나 현금 대조 가능 중복으로 표시하지 않는다",async()=>{
+ const {cookie,id}=await book();const first=await sale(cookie,11000);
+ const {SALES_INCLUDED}=await import("../index");
+ await store.withWorkspace(id,ws=>{
+   ws.business.entries.push({...first,id:"synthetic-covered",check:SALES_INCLUDED});
+ });
+ const evidence=(await import("../../../../services/api/src/workflows/evidence")).buildEvidenceWorkbench(await store.loadWorkspace(id),"0".repeat(64));
+ expect(evidence.groups.find(g=>g.rowId==="synthetic-covered")).toMatchObject({covered:true,pending:false,included:false,reviewState:"covered"});
+ const v=await get(cookie,settle);
+ expect(v.entries.map((e:any)=>e.id)).not.toContain("synthetic-covered");
+ expect(v.months.find((m:any)=>m.month==="2026-10").sales).toBe(11000);
+});
+it("신고 판본 납부↔환급 부호 전환, 연간 종소세 반기 이동, 선택 항목 변경 시 잘못된 행 짝짓기 방지",async()=>{
+ const {cookie}=await book();await sale(cookie,330000);
+ const {id}=await snapshot(cookie);
+ expect((await req(cookie,"PATCH","/api/answers",{vatPrepaid:60000})).statusCode).toBe(200);
+ const flipped=await get(cookie,filing+"/"+id+"/diff");
+ expect(flipped.saved.result.label).toBe("낼 부가세");
+ expect(flipped.currentResult.label).toBe("돌려받을 부가세");
+ expect(flipped.resultDelta).toBe(-60000);
+ expect((await req(cookie,"PATCH","/api/answers",{wageGross:50000000,carriedLoss:10000})).statusCode).toBe(200);
+ const v=await get(cookie,filing),annual=randomUUID();
+ expect((await req(cookie,"POST",filing,{id:annual,revision:v.revision,formId:"income",status:"draft"})).statusCode).toBe(200);
+ expect((await req(cookie,"PATCH","/api/answers",{wageGross:null,carriedLoss:20000})).statusCode).toBe(200);
+ expect((await req(cookie,"PATCH","/api/period",{year:2026,half:1})).statusCode).toBe(200);
+ const diff=await get(cookie,filing+"/"+annual+"/diff");
+ expect(diff.comparable).toBe(true);expect(diff.saved.period).toBe("2026");
+ expect(diff.cells.filter((c:any)=>c.no===""&&c.before&&c.after).every((c:any)=>c.before.label===c.after.label)).toBe(true);
+});
+it("삭제된 정산 상대의 금액은 확인 연결이 아니라 재검토 예약으로 보여 주고 명시적 해제 전 재연결하지 않는다",async()=>{
+ const {cookie}=await book();const e=await sale(cookie,11000);
+ const f={id:randomUUID(),date:"2026-10-05",direction:"in",amount:11000};
+ expect((await action(cookie,{kind:"add-facts",facts:[f]})).statusCode).toBe(200);
+ expect((await action(cookie,{kind:"link",link:{id:randomUUID(),factId:f.id,entryId:e.id,cash:11000,fee:0}})).statusCode).toBe(200);
+ expect((await req(cookie,"DELETE","/api/entries/"+e.id)).statusCode).toBe(200);
+ const state=await get(cookie,settle);
+ expect(state.facts[0]).toMatchObject({remaining:0,confirmed:0,reviewReserved:11000});expect(state.links[0].status).toBe("review");
+});

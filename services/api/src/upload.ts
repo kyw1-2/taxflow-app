@@ -302,6 +302,9 @@ async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode, 
         business: { ...workspace.business, entries: [], docs: [] } as Workspace["business"],
         personal: { ...workspace.personal, items: [], pays: [], docs: [] } as Workspace["personal"],
       };
+      if(prior.importMapping&&prior.importFormatFingerprint&&
+        (read.kind!=="table"||formatFingerprint(read,prior.importMapping)!==prior.importFormatFingerprint))
+        return {id:prior.id,...failure("기존 열 해석의 머리글과 다시 읽은 원본이 맞지 않아요. 거래를 복원하지 않았어요.")};
       const mapped=prior.importMapping ? (read.kind==="table" ? mapTable(read,prior.importMapping) : null) : read;
       if(!mapped) return {id:prior.id,...failure("이전 열 매핑과 원본 형식이 달라졌어요.")};
       const outcome = apply(isolated, mapped, prior.importMapping ? parseNameFor(prior.importMapping) : prior.name, prior.id);

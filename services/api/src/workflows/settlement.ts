@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import {needsCheck,type Book} from "@taxflow/tax-core";
+import {needsCheck,isIncluded,type Book} from "@taxflow/tax-core";
 import {todayKst,type Workspace} from "../store";
 import type { WorkflowContext } from "./context";
 import { hashShape,revisionShape,workflowDate,workflowId,workflowMoney,workflowState,workflowText,sourceHash } from "./state";
@@ -34,24 +34,29 @@ type Action=z.infer<typeof action>;
 export function settlementView(book:Book){
   const data=settlementData(book),entries=new Map(book.entries.map(e=>[e.id,e])),facts=new Map(data.facts.map(f=>[f.id,f]));
   const remainingFacts=new Map(data.facts.map(f=>[f.id,f.amount])),remainingEntries=new Map(book.entries.map(e=>[e.id,e.total]));
+  const reviewedFacts=new Map<string,number>(),reviewedEntries=new Map<string,number>(),confirmedFacts=new Map<string,number>();
+  const add=(map:Map<string,number>,id:string,value:number)=>map.set(id,(map.get(id)??0)+value);
   const links=data.links.map(l=>{
     const f=facts.get(l.factId)!,e=entries.get(l.entryId);
     const hasProof=(!f.sourceHash||!!sourceHash(book,f.sourceHash))&&(!l.feeSourceHash||!!sourceHash(book,l.feeSourceHash));
-    const valid=!!e&&e.use!=="personal"&&e.total>0&&e.direction===(f.direction==="in"?"sale":"purchase")&&hasProof&&
+    const valid=!!e&&e.use!=="personal"&&!isIncluded(e)&&e.total>0&&e.direction===(f.direction==="in"?"sale":"purchase")&&hasProof&&
       (remainingEntries.get(e.id)??0)>=l.cash+l.fee;
     remainingFacts.set(f.id,(remainingFacts.get(f.id)??0)-l.cash);
-    if(valid)remainingEntries.set(e!.id,remainingEntries.get(e!.id)!-l.cash-l.fee);
-    return {...l,entryDate:e?.date??null,entryName:e?.merchant??null,status:valid&&!needsCheck(e!)?"linked" as const:"review" as const};
+    const confirmed=valid&&!needsCheck(e!)&&!e!.dateMissing&&e!.use==="business";
+    if(e)remainingEntries.set(e.id,Math.max(0,(remainingEntries.get(e.id)??0)-l.cash-l.fee));
+    if(confirmed)add(confirmedFacts,f.id,l.cash);
+    else{add(reviewedFacts,f.id,l.cash);if(e)add(reviewedEntries,e.id,l.cash+l.fee);}
+    return {...l,entryDate:e?.date??null,entryName:e?.merchant??null,status:confirmed?"linked" as const:"review" as const};
   });
   const month=(date:string)=>/^20\d{2}-\d{2}/.test(date)?date.slice(0,7):"미확인";
-  const totals=new Map<string,{month:string,in:number,out:number,sales:number,purchases:number}>();
-  const total=(m:string)=>{if(!totals.has(m))totals.set(m,{month:m,in:0,out:0,sales:0,purchases:0});return totals.get(m)!;};
+  const totals=new Map<string,{month:string,in:number,out:number,sales:number,purchases:number,pending:number}>();
+  const total=(m:string)=>{if(!totals.has(m))totals.set(m,{month:m,in:0,out:0,sales:0,purchases:0,pending:0});return totals.get(m)!;};
   for(const f of data.facts)total(month(f.date))[f.direction]+=f.amount;
-  for(const e of book.entries)if(e.use!=="personal")total(month(e.date))[e.direction==="sale"?"sales":"purchases"]+=e.total;
+  for(const e of book.entries)if(e.use!=="personal"&&!isIncluded(e)){if(needsCheck(e)||e.dateMissing)total(month(e.date)).pending+=e.total;else total(month(e.date))[e.direction==="sale"?"sales":"purchases"]+=e.total;}
   return {
-    facts:data.facts.map(f=>({...f,remaining:remainingFacts.get(f.id)!,sourcePresent:f.sourceHash?!!sourceHash(book,f.sourceHash):null})),
+    facts:data.facts.map(f=>({...f,remaining:remainingFacts.get(f.id)!,confirmed:confirmedFacts.get(f.id)??0,reviewReserved:reviewedFacts.get(f.id)??0,sourcePresent:f.sourceHash?!!sourceHash(book,f.sourceHash):null})),
     links,months:[...totals.values()].sort((a,b)=>a.month.localeCompare(b.month)),
-    entries:book.entries.filter(e=>e.use!=="personal"&&e.total>0).map(e=>({id:e.id,date:e.date,merchant:e.merchant,direction:e.direction,total:e.total,remaining:remainingEntries.get(e.id)!})),
+    entries:book.entries.filter(e=>e.use!=="personal"&&!isIncluded(e)&&e.total>0).map(e=>({id:e.id,date:e.date,merchant:e.merchant,direction:e.direction,total:e.total,remaining:remainingEntries.get(e.id)!,reviewReserved:reviewedEntries.get(e.id)??0})),
     sources:book.docs.filter(d=>typeof d.sha256==="string"&&/^[a-f0-9]{64}$/i.test(d.sha256)).map(d=>({hash:d.sha256.toLowerCase(),name:d.name})),
   };
 }
@@ -67,7 +72,7 @@ export function applySettlement(book:Book,input:Action,fail:WorkflowContext["fai
     }
   }else if(input.kind==="link"){
     const l=input.link, f=data.facts.find(f=>f.id===l.factId),e=book.entries.find(e=>e.id===l.entryId);
-    if(!f||!e||e.use==="personal"||e.total<=0||e.direction!==(f.direction==="in"?"sale":"purchase"))return fail("은행 입출금 방향과 원장의 상대 거래를 확인해 주세요.",409);
+    if(!f||!e||e.use==="personal"||isIncluded(e)||e.total<=0||e.direction!==(f.direction==="in"?"sale":"purchase"))return fail("은행 입출금 방향과 원장의 상대 거래를 확인해 주세요.",409);
     if(l.fee&&f.direction!=="in")return fail("수수료가 포함된 순입금만 이 방식으로 연결할 수 있어요.");
     if(l.feeSourceHash&&!sourceHash(book,l.feeSourceHash)||f.sourceHash&&!sourceHash(book,f.sourceHash))return fail("원본이 없어 확인할 수 없어요.",409);
     const existing=data.links.find(a=>a.id===l.id);

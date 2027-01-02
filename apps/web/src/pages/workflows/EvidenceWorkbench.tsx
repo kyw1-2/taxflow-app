@@ -32,7 +32,7 @@ function ReviewPane({openOcr}:{openOcr:(id:string)=>void}) {
       {view.groups.length===0&&<p>이 범위에서 확인할 연결 또는 중복 기록이 없어요.</p>}
       {view.groups.map(g=><article className="card" key={g.rowId} style={{marginBottom:"1rem"}}>
         <h3>{g.title||"거래처 미확인"} · {amount(g.amount)}</h3><p>{g.date} · {statuses[g.reviewState]??g.reviewState} · {g.included?"현재 장부 반영 대상":"반영되지 않음/확인 필요"}</p>
-        {g.check&&<p role="alert">{g.check}</p>}
+        {g.check&&<p role={g.reviewState==="pending"?"alert":undefined}>{g.check}</p>}
         {g.rawOccurrenceTotal!==null&&<p>원본 표시 합계 {amount(g.rawOccurrenceTotal)} (원본 겹침 포함, 신고 합계 아님)</p>}
         <div style={{overflowX:"auto"}}><table><thead><tr><th>원본과 근거</th><th>날짜</th><th>금액</th><th>식별</th></tr></thead><tbody>
           {g.sourceRefs.map((s,i)=><tr key={s.docId+":"+i}><td>{s.name&&s.docId?<><a href={fileUrl(box,`/api/documents/${encodeURIComponent(s.docId)}/file?original=1`)} target="_blank" rel="noreferrer">{s.name}</a><br/><button type="button" className="text-link" onClick={()=>openOcr(s.docId)}>원본 근거 보기</button></>:s.docId||"수동/미확인"}<br/>{s.role}</td>
@@ -163,7 +163,7 @@ export function EvidenceWorkbench() {
   const [params,setParams]=useSearchParams();
   const tab=params.get("tab")??"review";
   const openOcr=(id:string)=>setParams({tab:"ocr",doc:id});
-  return <div className="page"><h1>자료 확인과 가져오기</h1>
+  return <div className="workflow-stack"><h2>자료 확인과 가져오기</h2>
     <nav aria-label="증빙 작업" className="actions">{[["review","대조 작업대"],["imports","가져오기 검사"],["ocr","원본 근거"]].map(([id,label])=><button key={id} type="button" className="button" aria-pressed={tab===id} onClick={()=>setParams({tab:id!})}>{label}</button>)}</nav>
     {tab==="imports"?<ImportPane/>:tab==="ocr"?<OcrPane selected={params.get("doc")??""}/>:<ReviewPane openOcr={openOcr}/>}
   </div>;

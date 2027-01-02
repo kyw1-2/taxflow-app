@@ -4,7 +4,7 @@ import { z } from "zod";
 import {
   type Entry, type Pay, type DeductItem, type Doc,
   RECEIPT_CARD_CHECK, RECEIPT_OVERLAP_CHECK, reconcileReceiptCards, reconcileReceiptReviews, receiptCardIdentity,
-  itemStatus, yearPays, viewedPeriod, merchantKey, approvalKey, sameCard,
+  itemStatus, yearPays, viewedPeriod, merchantKey, approvalKey, sameCard, isIncluded, needsCheck,
 } from "@taxflow/tax-core";
 import type { Workspace, Mode } from "../store";
 
@@ -54,7 +54,7 @@ const isPay=(row:Row):row is Pay=>"kind" in row;
 type SourceView={docId:string;name:string|null;sha256:string|null;date:string|null;paidOn?:string|null;amount:number|null;unit:"KRW"|null;locator:string|null;approval?:string;card?:string;role:string};
 type Group={key:string;rowId:string;kind:"entry"|"pay"|"item";title:string;date:string;amount:number;included:boolean;check:string|null;
   sourceRefs:SourceView[];documentRefs:Array<{docId:string|null;sha256:string}>;occurrences:number;rawOccurrenceTotal:number|null;rawTotalMeaning:string;
-  covered:boolean;canSeparate:boolean;canReview:boolean;sourceTruncated:boolean;reviewState:"pending"|"covered"|"linked"|"reviewed"|"stale";decision?:EvidenceDecision};
+  covered:boolean;pending:boolean;canSeparate:boolean;canReview:boolean;sourceTruncated:boolean;reviewState:"pending"|"covered"|"linked"|"reviewed"|"stale";decision?:EvidenceDecision};
 function rowSources(row:Row,docs:Map<string,Doc>):SourceView[] {
   const common=(docId:string):Pick<SourceView,"docId"|"name"|"sha256"|"locator">=>({docId,name:docs.get(docId)?.name??null,sha256:docs.get(docId)?.sha256??null,locator:null});
   const out:SourceView[]=[];
@@ -157,19 +157,20 @@ function groups(ws:Workspace):Group[] {
     // Only the core receipt-vs-card review stores a fingerprint that automatically invalidates changed evidence.
     const canSeparate=canReview&&!!item&&!item.dateMissing&&item.amount>0&&!!item.receiptCardReviewKey&&
       (item.check===RECEIPT_CARD_CHECK||!!item.receiptCardCovered);
-    const covered=!!item?.receiptCardCovered||!!item?.cardDuplicates;
+    const covered=entry&&isIncluded(row)||!!item?.receiptCardCovered||!!item?.cardDuplicates;
+    const pending=entry?needsCheck(row):!!row.check;
     const raw=sources.length && sources.every(s=>s.amount!==null)?sources.reduce((sum,s)=>sum+(s.amount??0),0):null;
     return [{key,rowId:row.id,kind:entry?"entry":pay?"pay":"item",title,date:row.date,amount,included,check:row.check??null,
       sourceRefs:sources.slice(0,100),documentRefs,occurrences:sources.length,rawOccurrenceTotal:!sourceTruncated&&Number.isSafeInteger(raw)?raw:null,
-      rawTotalMeaning:"원본별 금액 합계(겹치는 원본도 포함). 신고 합계가 아닙니다.",covered,canSeparate,canReview,sourceTruncated,
-      reviewState:prior&&!decision?"stale":row.check?"pending":decision?"reviewed":covered?"covered":"linked",decision} as Group];
+      rawTotalMeaning:"원본별 금액 합계(겹치는 원본도 포함). 신고 합계가 아닙니다.",covered,pending,canSeparate,canReview,sourceTruncated,
+      reviewState:prior&&!decision?"stale":pending?"pending":decision?"reviewed":covered?"covered":"linked",decision} as Group];
   });
 }
 export function buildEvidenceWorkbench(ws:Workspace,revision:string,offset=0,kind="all") {
   const all=groups(ws).filter(g=>kind==="all"||g.reviewState===kind);
   const subset=all.slice(Math.max(0,offset),Math.max(0,offset)+40);
   return {revision,scope:ws.mode,period:viewedPeriod(ws),count:all.length,offset,next:offset+subset.length<all.length?offset+subset.length:null,
-    totals:{pending:all.filter(g=>g.check).length,includedRows:all.filter(g=>g.included).length,covered:all.filter(g=>g.covered).length},
+    totals:{pending:all.filter(g=>g.pending).length,includedRows:all.filter(g=>g.included).length,covered:all.filter(g=>g.covered).length},
     groups:subset};
 }
 const requestSchema=z.object({revision:z.string().min(1).max(200),key:hex,rowId:docKey,choice:z.enum(["reviewed","separate","undo"])});

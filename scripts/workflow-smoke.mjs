@@ -42,14 +42,14 @@ try{
  await page.getByLabel("실제 입출금일").fill("2026-10-05");
  await page.getByLabel("실제 원 단위 금액").fill("5000");
  await page.getByRole("button",{name:"은행 행 추가 (세무 원장에 미반영)"}).click();
- await page.getByText(/미연결 5,000원/).waitFor();
+ await page.getByText(/추가 연결 가능 5,000원/).waitFor();
  let settlement=await api("GET","/api/workflows/settlement");
  assert.equal(settlement.facts.length,1);
  await page.getByLabel("은행 행",{exact:true}).selectOption(settlement.facts[0].id);
  await page.getByLabel("실제 상대 거래").selectOption(entry);
  await page.getByLabel("이번에 연결할 실제 현금").fill("5000");
  await page.getByRole("button",{name:"확인한 금액 연결"}).click();
- await page.getByText(/미연결 0원/).waitFor();
+ await page.getByText(/추가 연결 가능 0원/).waitFor();
  settlement=await api("GET","/api/workflows/settlement");assert.equal(settlement.links.length,1);
  assert.equal((await api("GET","/api/state")).business.entries.length,1);
  console.log("F04 bank fact and partial settlement UI passed");

@@ -11,7 +11,7 @@ type Result={label:string;amount:number};
 type Status="draft"|"userReported"|"receiptAttached";
 type Snapshot={id:string;title:string;period:string;status:Status;createdAt:string;formCells:Cell[];sourceRefs:Source[];result:Result|null;digest:string;heldReasonIDs:string[];engineVersion:string;ruleVersion:string};
 type FilingView={revision:string;period:string;snapshots:Snapshot[];forms:{id:string;title:string;result:Result|null;estimateOnly:boolean;held:number}[];sources:Source[]};
-type Diff={saved:Snapshot;sourceChanges:{removed:Source[];added:Source[]};comparable:boolean;reason?:string;cells?:{key:string;label:string;no:string;before:Cell|null;after:Cell|null;amountDelta:number|null;taxDelta:number|null}[];currentResult?:Result|null;resultDelta?:number|null;estimateOnly?:boolean;heldReasons?:string[]};
+type Diff={saved:Snapshot;sourceChanges:{removed:Source[];added:Source[]};comparable:boolean;reason?:string;cells?:{key:string;label:string;no:string;before:Cell|null;after:Cell|null;amountDelta:number|null;taxDelta:number|null}[];currentResult?:Result|null;resultDelta?:number|null;resultDeltaMeaning?:string|null;estimateOnly?:boolean;heldReasons?:string[]};
 const statusLabel={draft:"준비한 초안",userReported:"직접 신고했다고 기록",receiptAttached:"접수 관련 자료를 선택"};
 export function FilingSnapshots(){
   const {box,act}=useBox(),{data,error,reload}=useWorkflowQuery<FilingView>("/api/filing-snapshots");
@@ -53,7 +53,7 @@ export function FilingSnapshots(){
       <h2>{diff.saved.title} · 저장 판본과 현재</h2>
       <p className="note">저장한 엔진 {diff.saved.engineVersion} · {diff.saved.ruleVersion} · 판본 해시 <code>{diff.saved.digest.slice(0,12)}…</code>. 변경 후 다시 비교를 누르면 최신 값으로 읽어요.</p>
       {!diff.comparable?<p role="status">{diff.reason}</p>:<>
-        <p>저장 {diff.saved.result?won(diff.saved.result.amount):"미확인"} → 현재 {diff.currentResult?won(diff.currentResult.amount):"미확인"} · 차액 {diff.resultDelta!=null?won(diff.resultDelta):"계산 불가"}</p>
+        <p>저장 {diff.saved.result?won(diff.saved.result.amount):"미확인"} → 현재 {diff.currentResult?won(diff.currentResult.amount):"미확인"} · 차액 {diff.resultDelta!=null?won(diff.resultDelta):"서식 결과 구분이 달라 비교 불가"}{diff.resultDeltaMeaning?` (${diff.resultDeltaMeaning})`:""}</p>
         {diff.estimateOnly&&<p className="note">현재 서식은 예상 계산이에요.</p>}
         <div className="workflow-scroll"><table><thead><tr><th>항목</th><th>보관 금액/세액</th><th>현재 금액/세액</th><th>차이</th></tr></thead><tbody>{diff.cells?.map(c=><tr key={c.key}><td>{c.no} {c.label}</td><td>{c.before?`${c.before.amount!=null?comma(c.before.amount):"—"} / ${c.before.tax!=null?comma(c.before.tax):"—"}`:"항목 없음"}</td><td>{c.after?`${c.after.amount!=null?comma(c.after.amount):"—"} / ${c.after.tax!=null?comma(c.after.tax):"—"}`:"항목 없음"}</td><td>{c.amountDelta!=null?comma(c.amountDelta):"—"} / {c.taxDelta!=null?comma(c.taxDelta):"—"}</td></tr>)}</tbody></table></div>
         {!diff.cells?.length&&<p>바뀐 숫자 항목이 없어요.</p>}
