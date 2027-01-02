@@ -589,7 +589,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
       steps: ["세무사 기장료와 비교해 보세요. 기장료보다 공제가 크면 유리해요.", "업종별 매출 기준을 넘으면 복식부기가 의무라 이 공제는 없어요."],
       basis: [basis(INCOME, "제56조의2")],
     });
-    const instant = purchases.filter(entry => entry.account === "asset" && entry.use === "business" && !entry.check);
+    const instant = purchases.filter(entry => entry.account === "asset" && entry.use === "business" && !entry.check && (!profile.closeDate || entry.date <= profile.closeDate));
     if (!income.simple && income.assets > 0 && instant.length) {
       list.push({
         id: "depreciation",

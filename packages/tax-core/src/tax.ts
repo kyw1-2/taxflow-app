@@ -567,7 +567,7 @@ export interface IncomeReturn {
   entertainOver: number;
   /** 한도를 넘어 비용에서 뺀 기부금 */
   donationOver: number;
-  /** 다음 해부터 나눠 넣을 장비 값 */
+  /** 장비의 미상각잔액. 폐업연도의 잔액은 처분·개인전용을 확인할 금액 */
   assets: number;
   /** 종합소득금액. 이월결손금까지 뺀 금액 */
   income: number;
@@ -809,6 +809,9 @@ function computeIncome(book: Book, year: number, insured: boolean, withOther: bo
   if (offset) review.push(`사업 손실 ${offset.toLocaleString("ko-KR")}원을 월급에서 뺐어요. 장부로 신고할 때만 되고, 남은 손실은 15년 동안 빠져요.`);
   else if (profit < 0) review.push("올해는 손실이라 사업소득을 0원으로 계산했어요. 다른 소득에서 빼고 남은 손실은 다음 해 설정의 '이월결손금'에 적으면 15년 동안 빠져요.");
   if (equipment.used && !simple) review.push("장비는 비품·차량 기준인 5년 정률법으로 나눠 넣었어요. 업종 전용 기계라면 내용연수를 확인해 주세요.");
+  if (book.profile.closeDate?.startsWith(`${year}-`) && (equipment.used || equipment.left) && !simple)
+    review.push("폐업일까지의 사업사용 월수만 감가상각에 반영했어요. 미상각 장비는 처분·개인전용 여부에 따라 소득세·부가세가 달라져 잔액 전부를 비용으로 넣지 않았어요.");
+  if (equipment.afterClose && !simple) review.push(`폐업일 이후 취득 날짜가 적힌 장비 ${equipment.afterClose}건은 감가상각에서 뺐어요. 실제 취득·사업사용일과 수정 증빙을 확인해 주세요.`);
   if (equipment.property && !simple) review.push(`건물·토지 취득액 ${equipment.property.toLocaleString("ko-KR")}원은 비용에서 뺐어요. 건물은 감가상각비를 따로 확인해 주세요.`);
   if (donationOver && !simple) review.push(`한도를 넘은 기부금 ${donationOver.toLocaleString("ko-KR")}원은 비용에서 뺐어요. 일반기부금은 10년 동안 이월할 수 있어요.`);
   if (donated > special && !simple) review.push("기부금은 비종교단체 한도 30%로 셈했어요. 종교단체라면 10%예요.");
