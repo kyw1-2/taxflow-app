@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { ChevronRight, Download, Upload } from "lucide-react";
 import { Link } from "react-router-dom";
-import { type Answers, type PersonalAnswers, type Profile, buildQuestions, calculatePersonal, childCutoff, consumerTrade, CREDIT_ENDED, wageImport, FREELANCE_CODES, freelanceTaxName, industries, sellsExempt, letsProperty, sector, vatKey, periodLabel, yearPays, viewedPeriod } from "@taxflow/tax-core";
+import { type Answers, type PersonalAnswers, type Profile, buildQuestions, calculatePersonal, childCutoff, consumerTrade, CREDIT_ENDED, wageImport, FREELANCE_CODES, freelanceTaxName, industries, sellsExempt, letsProperty, sector, vatKey, periodLabel, yearPays } from "@taxflow/tax-core";
 import { call, fileUrl, useBox, useUndo } from "../lib/box";
 import { useUpload } from "../lib/upload";
 import { comma, personalYears, toNumber, won } from "../lib/format";
@@ -268,7 +268,7 @@ function Transfer({ onRestore }: { onRestore: () => void }) {
     setRestoring(true);setChecked(null);setProblem("");
     try{
       const body=new FormData();body.append("file",backup);
-      const plan=await call<RestorePreview>("POST","/api/workflows/restore-preview",body,box.mode,undefined,viewedPeriod(box));
+      const plan=await call<RestorePreview>("POST","/api/workflows/restore-preview",body,box.mode);
       setChecked({backup,plan});
     }catch(error){setProblem((error as Error).message);}
     finally{setRestoring(false);}

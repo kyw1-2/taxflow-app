@@ -751,7 +751,7 @@ export function FilesPage() {
   const tab = params.get("show") === "docs" ? "docs" : "read";
   return (
     <div className="page">
-      <header className="page-head"><h1>자료</h1><Link className="text-link" to="/workflow/evidence">증빙·가져오기 작업대</Link></header>
+      <header className="page-head"><h1>자료</h1></header>
       <section className="card">
         <div className="file-actions">
           <UploadButton />
@@ -759,6 +759,7 @@ export function FilesPage() {
           {!personal && <CashButton onClick={() => setWriting(true)} />}
         </div>
         <HometaxPanel />
+        <Link className="text-link" to="/workflow/evidence">증빙·가져오기 작업대</Link>
       </section>
       {!personal && writing && <CashEntry onClose={() => setWriting(false)} />}
       <UploadReportCard />
