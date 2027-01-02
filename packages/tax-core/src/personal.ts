@@ -6,7 +6,7 @@ import { nextId } from "./ledger";
 import { DOC_LABEL, type Doc, type DocField } from "./model";
 import { REFUND_CHECK, type CardRecord } from "./table";
 import { CARD_OVERLAP_CHECK, CARD_SOURCE_CHECK, reconcilePersonalCards } from "./personal-card";
-import { RECEIPT_OVERLAP_CHECK, receiptMatch, receiptCardIdentity, reconcileReceiptReviews, type ReceiptProof } from "./personal-receipt";
+import { RECEIPT_OVERLAP_CHECK, RECEIPT_CARD_CHECK, RECEIPT_CARD_COVERED, receiptMatch, receiptCardIdentity, reconcileReceiptReviews, reconcileReceiptCards, type ReceiptProof } from "./personal-receipt";
 import { namesAnotherShop } from "./accounts";
 import { josa } from "./josa";
 import { isBizNo, isRealDate, merchantKey, short, won } from "./parse";
@@ -175,6 +175,12 @@ export type PayMethod = "card" | "debit" | "cash";
 export interface DeductItem {
   /** 개별 영수증의 확인된 번호·결제수단. 구버전 원본은 없는 정보 그대로 남긴다. */
   receiptProofs?: ReceiptProof[];
+  /** 카드 사용표 포함 여부는 현재 원본과 수정값에서 다시 계산한다. */
+  receiptCardCovered?: true;
+  /** 의료비처럼 따로 공제받되 카드 사용액은 카드표에 이미 들어 있는 영수증 */
+  receiptCardPaid?: true;
+  receiptCardReviewKey?: string;
+  receiptCardApprovedKey?: string;
   /** 개인 카드표 한 그룹의 원본 거래. docIds의 단일 파일에 속한다. */
   purchases?: CardRecord[];
   /** 미리보기/수동 수정의 반영액과 별도로 항상 원본 금액을 보존한다. */
@@ -783,11 +789,13 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
     if (!twin.docIds.includes(docId)) twin.docIds.push(docId);
     twin.receiptProofs=(twin.receiptProofs ?? []).filter(source=>source.docId!==docId);
     twin.receiptProofs.push(proof);
+    reconcileReceiptCards(book.items);
     const summary="이미 있는 영수증이라 원본만 연결했어요.";
     return { doc: { ...okDoc(found.type, twin.check ?? summary, [], 0), status:twin.check?"check":"done",summary,duplicateCount: 1 }, itemIds: [] };
   }
   if (match.ambiguous) item.check = RECEIPT_OVERLAP_CHECK;
   book.items.push(item);
+  reconcileReceiptCards(book.items);
   return {
     doc: {
       ...okDoc(found.type, item.check ?? `${item.name} ${won(amount)}`, [
@@ -843,7 +851,10 @@ export function ingestPersonalTable(book: PersonalBook, table: TableResult, docI
     name: item.sportsCandidate ? item.name : `${item.name || (table.rows.every((row) => row.bank) ? "통장 이체" : "카드 내역")} ${count}건` }));
   if (items.length === 0) return failDoc("table", `${book.year}년에 쓴 내역이 없어요.`);
   book.items.push(...items);
-  if (!deferCardReconcile) reconcilePersonalCards(book.items);
+  if (!deferCardReconcile) {
+    reconcilePersonalCards(book.items);
+    reconcileReceiptCards(book.items);
+  }
   return {
     doc: okDoc("table", `${book.year}년 지출 ${count}건을 공제 종류별로 나눴어요.${loose ? ` 원래 결제를 못 찾은 취소 ${loose}건도 뺐어요.` : ""}`, items.map((item) => ({ label: itemLabel(item), value: won(item.amount) })), items.length),
     itemIds: items.map((item) => item.id),
@@ -869,7 +880,7 @@ export function bundleIndex(book: PersonalBook) {
 
 /** 안경·교복의 별도 공제와 간소화 카드 사용액이 겹치지 않게 한다. */
 export function countCardPayment(item: DeductItem, book: PersonalBook, index?: ReturnType<typeof bundleIndex>): boolean {
-  if (!item.pay || !CARD_TOO.includes(item.category)) return false;
+  if (!item.pay || item.receiptCardPaid || !CARD_TOO.includes(item.category)) return false;
   return item.category === "usage" || !(index ?? bundleIndex(book)).payments.has(item.pay);
 }
 
@@ -880,6 +891,7 @@ export const unconfirmedCulture = (item: DeductItem) => item.category === "cultu
 /** 이 항목을 계산에 넣는지. 간소화 자료와 겹치는 영수증은 자동으로 뺀다. */
 export function itemStatus(item: DeductItem, book: PersonalBook, index?: ReturnType<typeof bundleIndex>): { ok: boolean; why: string } {
   if (item.check) return { ok: false, why: item.check };
+  if (item.receiptCardCovered) return { ok: false, why: RECEIPT_CARD_COVERED };
   if (item.category === "none") return { ok: false, why: item.reason };
   if (!item.date.startsWith(String(book.year))) return { ok: false, why: `${book.year}년 지출이 아니에요.` };
   if (sportsTooEarly(item)) {
@@ -1129,7 +1141,7 @@ function compute(book: PersonalBook, itemized: boolean, joined: boolean): Person
   for (const item of book.items) {
     const status = itemStatus(item, book, bundles);
     if (!status.ok) {
-      if (item.date.startsWith(String(year)) && (sportsTooEarly(item) || item.check === CARD_OVERLAP_CHECK || item.check === CARD_SOURCE_CHECK || item.check === RECEIPT_OVERLAP_CHECK)) reviewReasons.add(status.why);
+      if (item.date.startsWith(String(year)) && (sportsTooEarly(item) || item.check === CARD_OVERLAP_CHECK || item.check === CARD_SOURCE_CHECK || item.check === RECEIPT_OVERLAP_CHECK || item.check === RECEIPT_CARD_CHECK)) reviewReasons.add(status.why);
       continue;
     }
     if (item.sportsCandidate && item.date >= SPORTS_START && item.category === "usage" && cultureRate(gross, year)) reviewReasons.add(sportsReview);
@@ -1671,4 +1683,5 @@ export function removePersonalDoc(book: PersonalBook, docId: string): void {
   }
   if (prior) updateEmployer(book, Number(prior.date.slice(0,4)), prior);
   reconcilePersonalCards(book.items);
+  reconcileReceiptCards(book.items);
 }

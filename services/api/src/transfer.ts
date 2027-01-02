@@ -10,14 +10,60 @@ import {
 import { z } from "zod";
 import { ArchiveError, type Member, members } from "./archive";
 import { recoveryPositions } from "./row-recovery";
-import { type Mode, type Workspace, DATA_DIR, REPO_ROOT, syncDirectory, readRegular, readOriginal, saveOriginal, todayKst } from "./store";
+import { type Mode, type Workspace, DATA_DIR, REPO_ROOT, syncDirectory, readRegular, readOriginal, originalFileSize, originalFingerprint, saveOriginal, todayKst } from "./store";
 import { type CardItem, MAX_DOCS, MAX_SHARED_DOCS, refreshTables } from "./upload";
 
 /** 받은 원본 크기 합계의 한도. 백업 하나를 메모리에 올려 읽을 수 있는 크기로 둔다. */
 export const backupLimit = (visitor: string | null) => (visitor ? 160 : 1024) * 1024 * 1024;
 const matches = (doc: Pick<Doc,"size"|"sha256">, data: Buffer) =>
-  doc.size === data.length && createHash("sha256").update(data).digest("hex") === doc.sha256;
+  doc.size === data.length && createHash("sha256").update(data).digest("hex") === doc.sha256.toLowerCase();
 const notBackup = "TaxFlow에서 받은 장부 백업이 아니에요.";
+export class OriginalIntegrityError extends Error {}
+const goodDigest=(doc:Pick<Doc,"sha256">)=>typeof doc.sha256==="string"&&/^[a-f0-9]{64}$/i.test(doc.sha256);
+const originalProblem=(doc:Doc)=>new OriginalIntegrityError(`원본 '${doc.name}'이 없거나 저장 당시 내용과 맞지 않아요. 원본을 확인한 뒤 다시 이용해 주세요.`);
+
+/** Check required source bytes as they are read. Do not create a restorable
+ * looking archive from a file whose stored size/digest disagrees. A legacy
+ * file with no digest can be inspected, but not advertised as verified backup. */
+export async function readVerifiedOriginal(visitor:string|null, doc:Doc, requireDigest=false) {
+  const data=await readOriginal(visitor,doc.id);
+  if(data.length!==doc.size||goodDigest(doc)&&!matches(doc,data)||requireDigest&&!goodDigest(doc))throw originalProblem(doc);
+  return data;
+}
+// A cheap preflight catches missing originals/size/metadata before ZIP headers.
+// The byte hash is still verified once while streaming, not by a second full read.
+export async function preflightOriginals(visitor:string|null,book:Book|PersonalBook,requireDigest:boolean) {
+  const docs=book.docs.filter(doc=>!(book.demo&&!doc.size));
+  for(let i=0;i<docs.length;i+=16)await Promise.all(docs.slice(i,i+16).map(async doc=>{
+    let size:number;
+    try {size=await originalFileSize(visitor,doc.id);}catch{throw originalProblem(doc);}
+    if(size!==doc.size||requireDigest&&!goodDigest(doc))throw originalProblem(doc);
+  }));
+}
+/** A displayable derivative must not conceal a broken required original. */
+export async function verifyOriginalForPreview(visitor:string|null,doc:Doc) {
+  try {
+    if(!goodDigest(doc)){
+      if(await originalFileSize(visitor,doc.id)!==doc.size)throw originalProblem(doc);
+      return;
+    }
+    const fingerprint=await originalFingerprint(visitor,doc.id);
+    if(fingerprint.size!==doc.size||fingerprint.sha256!==doc.sha256.toLowerCase())throw originalProblem(doc);
+  }catch{throw originalProblem(doc);}
+}
+/** A preview is derived from an original, not a replacement for it. */
+function validPreview(doc:Pick<Doc,"previewSize"|"previewSha256">,data:Buffer) {
+  return doc.previewSize===undefined&&doc.previewSha256===undefined ||
+    typeof doc.previewSha256==="string"&&doc.previewSize===data.length&&matches({size:doc.previewSize,sha256:doc.previewSha256},data);
+}
+function forgetPreview(doc:Pick<Doc,"previewId"|"previewSize"|"previewSha256">) {
+  delete doc.previewId;delete doc.previewSize;delete doc.previewSha256;
+}
+export async function optionalPreview(visitor:string|null,doc:Doc) {
+  if(!doc.previewId)return null;
+  const data=await readOriginal(visitor,doc.previewId).catch(()=>null);
+  return data&&validPreview(doc,data)?data:null;
+}
 
 const compress = promisify(deflateRaw);
 function header(signature: number, name: Buffer, data: { crc: number; size: number; packed?: number }, offset?: number) {
@@ -68,11 +114,11 @@ export function backup(visitor: string | null, workspace: Workspace, mode: Mode)
   async function* files() {
     yield { name: "workspace.json", data: Buffer.from(JSON.stringify({ version: 2, mode, [mode]: book })) };
     for (const doc of book.docs) {
-      for (const [id, label] of [[doc.id, ` ${doc.name}`], [doc.previewId, ""]] as const) {
-        if (!id || (book.demo && !doc.size)) continue;
-        const data = await readOriginal(visitor, id);
-        yield { name: `originals/${id}${label.replace(/[\\/\x00-\x1f]/g," ")}`, data };
-      }
+      if(book.demo&&!doc.size)continue;
+      const data=await readVerifiedOriginal(visitor,doc,true);
+      yield {name:`originals/${doc.id} ${doc.name.replace(/[\\/\x00-\x1f]/g," ")}`,data};
+      const preview=await optionalPreview(visitor,doc);
+      if(preview)yield {name:`originals/${doc.previewId}`,data:preview};
     }
   }
   return pack(files());
@@ -129,7 +175,7 @@ export function bundle(visitor: string | null, book: Book | PersonalBook, report
       const title = link?.count === 1 && doc.entryCount <= 1 && !doc.duplicateCount && doc.status === "done"
         ? link.title : undefined;
       const name = unique(folder, title || original.slice(0, original.length - ext.length), ext);
-      yield { name, data: await readOriginal(visitor, doc.id) };
+      yield { name, data: await readVerifiedOriginal(visitor,doc) };
     }
   }
   return pack(files());
@@ -159,7 +205,7 @@ const personalAnswers = z.looseObject({
 }).partial();
 const line = { id: key, docIds: z.array(key).max(200), date: z.string().max(10), reason: z.string().optional(), check: z.string().optional() };
 const docs = z.array(z.looseObject({
-  id: key, previewId: key.optional(), name: z.string().max(400).regex(/^[^\\/\x00-\x1f]+$/), ext: z.string().max(20), size: z.number().int().nonnegative(), sha256: z.string(), type: z.string(),
+  id: key, previewId: key.optional(),previewSize:z.number().int().nonnegative().optional(),previewSha256:z.string().regex(/^[a-f0-9]{64}$/i).optional(), name: z.string().max(400).regex(/^[^\\/\x00-\x1f]+$/), ext: z.string().max(20), size: z.number().int().nonnegative(), sha256: z.string(), type: z.string(),
   status: z.enum(["done", "check", "failed"]), message: z.string(), entryCount: z.number(), duplicateCount: z.number(),
   fields: z.array(z.object({ label: z.string(), value: z.string() })),
   rowIds:z.array(key).optional(),removed:z.array(z.number().int().nonnegative()).optional(),
@@ -217,6 +263,10 @@ const personalSchema = z.looseObject({
   pays: z.array(z.looseObject({ ...line, kind:z.enum(["yearly","freelance","payslip","other"]), payer:z.string(), payerNo:z.string().optional(), paidOn:z.iso.date().optional(), withholdingNote:z.string().max(250).optional(), gross: amount, cost: amount.optional(), tax: amount, settledTax:amount.optional(), pension:amount, health:amount, employment:amount })).max(20_000),
   items: z.array(z.looseObject({ ...line, ...cardSourceFields, name: z.string(), category: z.enum(DEDUCT_CATEGORIES), amount,
     receiptProofs:z.array(receiptProof).min(1).max(200).optional(),
+    receiptCardCovered:z.literal(true).optional(),
+    receiptCardPaid:z.literal(true).optional(),
+    receiptCardReviewKey:z.string().regex(/^sha256:[0-9a-f]{64}$/).optional(),
+    receiptCardApprovedKey:z.string().regex(/^sha256:[0-9a-f]{64}$/).optional(),
   })).max(200_000),
 });
 const fileSchema = z.looseObject({
@@ -267,6 +317,8 @@ export async function readBackup(data: Buffer, limit: number) {
     throw new ArchiveError("카드 원본의 거래·합계가 맞지 않아요. 기존 장부는 그대로 두었어요.");
   }
 
+  if(renamed.personal?.items.some(item=>!item.receiptProofs?.length&&
+    (item.receiptCardCovered!==undefined||item.receiptCardPaid!==undefined||item.receiptCardReviewKey!==undefined||item.receiptCardApprovedKey!==undefined)))throw new ArchiveError(notBackup);
   const expected = new Map<string,Doc>();
   // 먼저 양쪽 번호를 모두 알아야 사업자 거래에서 개인 원본을 가리킨 경우도 걸러진다.
   const books = [renamed.business, renamed.personal];
@@ -353,13 +405,22 @@ export async function readBackup(data: Buffer, limit: number) {
       if (visitor && [next.business,next.personal].some(b=>b && b.docs.length>MAX_SHARED_DOCS)) {
         throw new ArchiveError("보관함에 넣을 수 있는 파일 수를 넘었어요.");
       }
+      const previews=new Map([...expected.values()].flatMap(doc=>doc.previewId?[[doc.previewId,doc] as const]:[]));
       for (const [id,file] of originals) {
-        const data = await file.read();
-        const doc = expected.get(id);
-        if (doc && !matches(doc,data)) throw new ArchiveError(notBackup);
-        await saveOriginal(visitor,id,data);
+        const doc=expected.get(id);
+        if(doc){
+          const data=await file.read();
+          if(!matches(doc,data))throw new ArchiveError(notBackup);
+          await saveOriginal(visitor,id,data);
+        }else{
+          const owner=previews.get(id);
+          if(!owner)continue;
+          const data=await file.read().catch(()=>null);
+          if(!data||!validPreview(owner,data)){forgetPreview(owner);continue;}
+          await saveOriginal(visitor,id,data);
+        }
       }
-      for (const doc of expected.values()) if (doc.previewId && !originals.has(doc.previewId)) delete doc.previewId;
+      for(const doc of expected.values())if(!doc.previewId||!originals.has(doc.previewId))forgetPreview(doc);
     },
   };
 }
@@ -415,13 +476,13 @@ export async function inheritLedger(root = REPO_ROOT, dir = DATA_DIR): Promise<s
       for (const book of [parsed.business,parsed.personal]) {
         for (const doc of book.docs) {
           if (book.demo && !doc.size) continue;
-          for (const id of [doc.id,doc.previewId]) {
-            if (!id) continue;
-            const data = await readRegular(path.join(origin,id));
-            if (id===doc.id && !matches(doc,data)) {
-              throw new Error(notBackup);
-            }
-            await writeFile(path.join(dest,id),data,{flag:"wx",mode:0o600,flush:true});
+          const data=await readRegular(path.join(origin,doc.id));
+          if(!matches(doc,data))throw new Error(notBackup);
+          await writeFile(path.join(dest,doc.id),data,{flag:"wx",mode:0o600,flush:true});
+          if(doc.previewId){
+            const preview=await readRegular(path.join(origin,doc.previewId)).catch(()=>null);
+            if(preview&&validPreview(doc,preview))await writeFile(path.join(dest,doc.previewId),preview,{flag:"wx",mode:0o600,flush:true});
+            else forgetPreview(doc);
           }
         }
       }

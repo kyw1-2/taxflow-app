@@ -13,17 +13,14 @@ import {
   ingestExtraction,
   ingestPersonal,
   ingestPersonalTable,
-  reconcilePersonalCards,
-  reconcileReceiptReviews,
   parseTable,
   REFUND_CHECK,
   settleManual,
   settlePeriod,
   settlePersonalYear,
-  needsCheck,
-  SALES_INCLUDED,
 } from "@taxflow/tax-core";
 import { recoveryPositions } from "./row-recovery";
+import {refreshPersonalReview,refreshDocumentReview} from "./review-state";
 import { ArchiveError, FILE_BYTES, members } from "./archive";
 import { type ReadResult, ReadError, BusyError, PasswordError, readDocument, sniff } from "./read";
 import { CapacityError, type Mode, type Workspace, type UndoAction, loadWorkspace, saveOriginal, todayKst, withWorkspace } from "./store";
@@ -68,54 +65,13 @@ export function markRemoved(docs: IndexedDoc[], rows: Linked[], id: string) {
 type Outcome = Pick<Doc, "type" | "status" | "message" | "fields" | "entryCount" | "duplicateCount" | "family"> & TableInfo & { unsure?: boolean };
 const failure = (message: string): Outcome => ({ type: "unknown", status: "failed", message, fields: [], entryCount: 0, duplicateCount: 0 });
 
-// 개인은 양수 지출을 기존처럼 합산하되 취소의 근거가 되는 거래를 묶음 안에 보존한다.
 export type CardItem = DeductItem;
-function reconcilePersonal(personal: Workspace["personal"]) {
-  const items: CardItem[] = personal.items;
-  // 원래 결제가 없는 취소도 쓴 돈에서 그대로 뺀다. 공제가 줄어드는 쪽이라 원본을 더 받지 않아도 된다.
-  for (const item of items) if (item.check === REFUND_CHECK) delete item.check;
-  reconcilePersonalCards(items);
-  reconcileReceiptReviews(items);
-}
 
-/** 승인이나 원본이 추가·삭제되면 파일 목록에도 지금 보류된 이유만 보여 준다. */
+/** Recompute document review after a committed change. */
 export function refreshTables(workspace: Workspace) {
-  reconcilePersonal(workspace.personal);
+  refreshPersonalReview(workspace.personal);
   settleManual(workspace.business);
-  const update = (docs: IndexedDoc[], rows: (Linked & { check?: string })[]) => {
-    const checks = new Map<string, string[]>(), included = new Map<string, number>();
-    for (const row of rows) {
-      if (row.check === SALES_INCLUDED) for (const id of row.docIds) included.set(id, (included.get(id) ?? 0) + 1);
-      if (!needsCheck(row)) continue;
-      for (const id of row.docIds) {
-        if (!checks.has(id)) checks.set(id, []);
-        checks.get(id)!.push(row.check!);
-      }
-    }
-    for (const doc of docs) {
-      if (!doc.summary) continue;
-      const pending = checks.get(doc.id) ?? [];
-      doc.status = pending.length || doc.issue ? "check" : "done";
-      const same = included.get(doc.id);
-      doc.message = [doc.summary, doc.issue, same ? `다른 매출 자료와 겹친 ${same}건은 한 번만 셈했어요` : "",
-        pending.length ? `확인 전 ${pending.length}건을 계산에서 제외했어요` : "",
-        ...new Set(pending)].filter(Boolean).join(" · ");
-    }
-  };
-  update(workspace.business.docs, workspace.business.entries);
-  update(workspace.personal.docs, workspace.personal.items);
-  const counts = new Map<string, number>();
-  const cardDocs = new Set<string>();
-  for (const item of workspace.personal.items) if (item.cardBaseAmount !== undefined) {
-    for (const id of item.docIds) {
-      cardDocs.add(id);
-      counts.set(id,(counts.get(id) ?? 0) + (item.cardDuplicates ?? 0));
-    }
-  }
-  for (const doc of workspace.personal.docs as IndexedDoc[]) if (cardDocs.has(doc.id) || doc.rowIds && doc.summary) {
-    doc.duplicateCount = counts.get(doc.id) ?? 0;
-    if (doc.duplicateCount) doc.message += ` · 다른 원본의 카드 거래 ${doc.duplicateCount}건과 겹쳐요(직접 확인한 금액은 그대로)`;
-  }
+  refreshDocumentReview(workspace.business.docs,workspace.business.entries);
 }
 
 type Sheet = Extract<ReadResult, { kind: "table" }>;
@@ -364,8 +320,10 @@ async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode, 
     }
     await saveOriginal(visitor, docId, file.buffer);
     if (read?.kind === "pages" && read.preview) {
-      doc.previewId = randomUUID();
-      await saveOriginal(visitor, doc.previewId, read.preview);
+      doc.previewId=randomUUID();
+      doc.previewSize=read.preview.length;
+      doc.previewSha256=createHash("sha256").update(read.preview).digest("hex");
+      await saveOriginal(visitor,doc.previewId,read.preview);
     }
     return doc;
   }, action);

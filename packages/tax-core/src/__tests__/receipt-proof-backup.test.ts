@@ -56,3 +56,21 @@ it("사업자 날짜 상충의 별도 증빙 날짜와 손으로 확인한 날�
  book.entries[0]!.sources![0]!.date="2027-02-30";
  await expect(readBackup(await archive(book,"business"),8_000_000)).rejects.toThrow();
 });
+
+it("교차 영수증 확인 해시는 원본 proof와 정해진 형태에서만 복원하며 실제 보류 상태는 다시 계산한다",async()=>{
+ const book=personal(),item=book.items[0]!;
+ const key="sha256:"+"0".repeat(64);
+ item.receiptCardCovered=true;item.receiptCardReviewKey=key;item.receiptCardApprovedKey=key;
+ const restored=(await readBackup(await archive(book,"personal"),8_000_000)).books.personal!;
+ const {refreshTables}=await import("../../../../services/api/src/upload");
+ refreshTables({version:2,mode:"personal",business:createBook("2027-01-01"),personal:restored});
+ // The stored marker cannot itself suppress this receipt; no matching card table exists.
+ expect(restored.items[0]?.receiptCardCovered).toBeUndefined();
+ expect(restored.items[0]?.receiptCardReviewKey).toBeUndefined();
+ expect(restored.items[0]?.receiptCardApprovedKey).toBeUndefined();
+ for(const bad of [(p:PersonalBook)=>{p.items[0]!.receiptCardReviewKey="unsafe";},
+  (p:PersonalBook)=>{delete p.items[0]!.receiptProofs;}]) {
+  const broken=structuredClone(book);bad(broken);
+  await expect(readBackup(await archive(broken,"personal"),8_000_000)).rejects.toThrow();
+ }
+});

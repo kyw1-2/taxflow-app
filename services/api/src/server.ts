@@ -39,7 +39,7 @@ import { isIncluded,
   patchEntry,
   removeDoc,
   reconcileLedger,
-  removePersonalDoc,
+  removePersonalDoc, reconcileReceiptCards, RECEIPT_CARD_CHECK,
   suggestedTenants,
 } from "@taxflow/tax-core";
 import { version } from "../package.json";
@@ -63,13 +63,12 @@ import {
   loadWorkspace, pinWorkspace, expireUndo,
   setAside,
   newVisitorId,
-  readOriginal,
   sweepVisitors,
   todayKst,
   withWorkspace,
 } from "./store";
 import { ArchiveError, FILE_BYTES } from "./archive";
-import { backup, backupLimit, bundle, hasBookData, inheritLedger, readBackup, tenantSchema } from "./transfer";
+import { backup, backupLimit, bundle, hasBookData, inheritLedger, readBackup, tenantSchema, readVerifiedOriginal, optionalPreview, verifyOriginalForPreview, preflightOriginals, OriginalIntegrityError } from "./transfer";
 import { type UploadResult, ingestUpload, markRemoved, refreshTables } from "./upload";
 
 const WEB_DIST = process.env.TAXFLOW_WEB_DIST
@@ -533,16 +532,26 @@ export async function buildServer(): Promise<FastifyInstance> {
       checkMode(request,workspace);
       doc = workspace[selectedMode(workspace)].docs.find(item => item.id === idOf(request));
       if (!doc) throw new UserError("원본을 찾지 못했어요.",404);
-      return [doc.previewId ?? doc.id];
+      return doc.previewId ? [doc.id,doc.previewId] : [doc.id];
     });
     const found = doc!;
     try {
-      const buffer = await readOriginal(visitor, found.previewId ?? found.id).catch(() => null);
-      if (!buffer) throw new UserError("원본을 읽지 못했어요. 예시 자료이거나 파일이 없어요.",404);
+      const raw=(request.query as {original?:string}|undefined)?.original==="1";
+      const preview=raw ? null : await optionalPreview(visitor,found);
+      let buffer=preview;
+      if(preview)await verifyOriginalForPreview(visitor,found);
+      if(!buffer){
+        try {buffer=await readVerifiedOriginal(visitor,found);}
+        catch(error){
+          if(error instanceof OriginalIntegrityError)throw error;
+          throw new UserError("원본을 읽지 못했어요. 예시 자료이거나 파일이 없어요.",404);
+        }
+      }
       const inline: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", bmp: "image/bmp", heic: "image/heic", pdf: "application/pdf" };
       const type = inline[found.ext];
       const filename = encodeURIComponent(toUSVString(found.name)).replace(/['()*]/g, c => "%" + c.charCodeAt(0).toString(16).toUpperCase());
       return reply
+        .header("X-TaxFlow-Document-View",preview?"preview":"original")
         .header("Content-Type", type ?? "application/octet-stream")
         .header("Content-Disposition", `${type ? "inline" : "attachment"}; filename*=UTF-8''${filename}`)
         .header("X-Frame-Options", "SAMEORIGIN")
@@ -714,6 +723,8 @@ export async function buildServer(): Promise<FastifyInstance> {
       const item = personal.items.find((other) => other.id === idOf(request));
       if (!item) throw new UserError("이미 지워진 항목이에요.", 404);
       const { confirm, ...values } = parse(itemSchema, request.body);
+      if(confirm&&item.check===RECEIPT_CARD_CHECK&&!item.receiptCardReviewKey)
+        throw new UserError("겹치는 원본이 너무 많아 확정할 수 없어요. 해당 거래와 원본을 좁혀 다시 확인해 주세요.",409);
       if (values.amount !== undefined && values.amount < 0 && (item.cardBaseAmount === undefined || item.cardBaseAmount >= 0))
         throw new UserError("환불인 카드표 항목만 음수 금액을 입력할 수 있어요.");
       if (confirm && item.check && (!values.date || (item.cardBaseAmount === undefined ? !values.amount : values.amount === undefined)))
@@ -734,12 +745,18 @@ export async function buildServer(): Promise<FastifyInstance> {
             values.date !== undefined && values.date !== item.date) item.cardClassEdited = true;
         if (confirm) item.cardReviewed = true;
       }
+      const reviewingCardReceipt = !!(confirm && item.receiptCardReviewKey);
       Object.assign(item, clean(values));
       if (values.pay !== undefined) item.payConfirmed = !!values.pay;
       if (item.source === "hometax" && values.amount !== undefined) item.amountEdited = true;
       if (confirm) {
         delete item.check;
         delete item.dateMissing;
+        if (reviewingCardReceipt) {
+          // 같은 요청에서 금액/날짜까지 수정했으면 수정 뒤 원본 범위로 확인을 결합한다.
+          reconcileReceiptCards(personal.items);
+          if (item.receiptCardReviewKey) item.receiptCardApprovedKey = item.receiptCardReviewKey;
+        }
       }
     })));
   app.delete("/api/items/:id", (request, reply) =>
@@ -812,6 +829,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       const book = workspace[mode];
       // 기존 ZIP 스트림의 32비트 오프셋 범위를 지킨다.
       if (book.docs.reduce((n, d) => n + d.size, 0) > 3 * 1024 ** 3) throw new UserError("원본이 너무 많아 한 파일로 묶지 못했어요.", 413);
+      await preflightOriginals(visitor,book,false);
       const { renderExcel } = await import("./excel");
       const { renderAllForms } = await import("./forms-pdf");
       const excel = await renderExcel(workspace);
@@ -835,6 +853,7 @@ export async function buildServer(): Promise<FastifyInstance> {
       if (workspace[mode].docs.reduce((sum, doc) => sum + doc.size, 0) > backupLimit(visitor) * 0.9) {
         throw new UserError("원본이 너무 커서 한 파일로 묶지 못했어요. .data 폴더를 통째로 복사해 주세요.", 413);
       }
+      await preflightOriginals(visitor,workspace[mode],true);
       const name = `TaxFlow ${mode === "personal" ? "개인" : "사업자"} 장부 ${todayKst()}.zip`;
       reply.header("Content-Type", "application/zip")
         .header("Content-Disposition", `attachment; filename="taxflow-backup.zip"; filename*=UTF-8''${encodeURIComponent(name)}`)
@@ -973,6 +992,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   app.setErrorHandler((error: FastifyError | UserError, request, reply) => {
     if (error instanceof WorkspaceError) return reply.code(409).send({ message: error.message, unreadable: true });
     if (error instanceof CapacityError) return reply.code(507).send({ message: error.message });
+    if (error instanceof OriginalIntegrityError) return reply.code(409).send({ message: error.message });
     if (error instanceof HometaxError) return reply.code(409).send({ message: error.message });
     if (error instanceof UserError) return reply.code(error.status).send({ message: error.message });
     const code = (error as FastifyError).code;

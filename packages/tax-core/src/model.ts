@@ -144,6 +144,9 @@ export interface DocField {
 
 export interface Doc {
   previewId?: string;
+  /** Optional derived copy has its own integrity metadata; old copies may lack it. */
+  previewSize?: number;
+  previewSha256?: string;
   id: string;
   name: string;
   ext: string;

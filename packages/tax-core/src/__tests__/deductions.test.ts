@@ -59,6 +59,40 @@ describe("감가상각", () => {
     book.entries.at(-1)!.date = "2025-12-20";
     expect(calculateIncome(book).expenses.asset).toBe(Math.floor(4_510_000 * 10 / 12));
   });
+  it("폐업 월할의 짧은 날짜 경계와 거래단위 즉시 비용 예외를 구분한다", () => {
+    const bought = "2026-07-31", closed = "2026-08-01";
+    expect(assetCost(10_000_000, bought, 2026, false, closed)).toEqual({ used: 375_833, left: 9_624_167 });
+    expect(assetCost(-10_000_000, bought, 2026, false, closed)).toEqual({ used: -375_833, left: -9_624_167 });
+    expect(assetCost(10_000_000, bought, 2027, false, closed)).toEqual({ used: 0, left: 9_624_167 });
+    expect(assetCost(900_000, bought, 2026, false, closed)).toEqual({ used: 900_000, left: 0 });
+    expect(assetCost(900_000, "2026-08-02", 2026, false, closed)).toEqual({ used: 0, left: 0 });
+  });
+  it("폐업한 해에는 비품의 실제 사업사용기간까지만 월할 상각한다", () => {
+    const book = shop(sell(60_000_000), buy({ total: 10_000_000, account: "asset", date: "2026-01-05", merchant: "합성장비" }));
+    book.profile.closeDate = "2026-04-04"; // 1월 5일부터 4월 4일까지 정확히 3개월
+    const r = calculateIncome(book);
+    expect(r.expenses.asset).toBe(Math.floor(4_510_000 * 3 / 12));
+    expect(r.assets).toBe(10_000_000 - Math.floor(4_510_000 * 3 / 12));
+    expect(r.review.join()).toContain("폐업");
+    const following = calculateIncome(book, 2027);
+    expect(following.expenses.asset ?? 0).toBe(0);
+    expect(following.assets).toBe(0);
+  });
+
+  it("전년 취득 비품은 폐업연도만 월할하고 폐업 후 날짜의 취득은 자동추가하지 않는다", () => {
+    const asset = buy({ total: 10_000_000, account: "asset", date: "2025-01-05", merchant: "합성장비" });
+    const late = buy({ total: 2_000_000, account: "asset", date: "2026-06-01", merchant: "원본대조장비" });
+    const book = shop(sell(60_000_000), asset, late);
+    book.profile.closeDate = "2026-05-31";
+    const r = calculateIncome(book);
+    const previous = 10_000_000 - 4_510_000;
+    const limit = Math.floor(Math.floor(previous * 451 / 1000) * 5 / 12);
+    expect(r.expenses.asset).toBe(limit);
+    expect(r.assets).toBe(previous - limit);
+    expect(r.review.join()).toContain("폐업일 이후");
+    expect(book.entries.at(-1)).toEqual(late);
+  });
+
   it("지난해 산 장비도 이어서 비용에 넣고 건물은 뺀다", () => {
     const book = shop(sell(60_000_000), buy({ total: 10_000_000, account: "asset", date: "2025-01-05", merchant: "주방설비" }),
       buy({ total: 90_000_000, account: "asset", merchant: "상가 분양" }));

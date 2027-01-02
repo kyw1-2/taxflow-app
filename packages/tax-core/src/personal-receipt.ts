@@ -2,6 +2,7 @@ import type { Evidence } from "./model";
 import type { DeductCategory, DeductItem, PayMethod } from "./personal";
 import { merchantKey } from "./parse";
 import { approvalKey, sameCard } from "./table";
+import { evidenceFingerprint } from "./evidence-fingerprint";
 
 /** 개별 영수증의 원본 식별값. 날짜가 읽히지 않았으면 null로 남긴다. */
 export interface ReceiptProof {
@@ -57,7 +58,7 @@ function relation(a:ReceiptProof,b:ReceiptProof):Relation {
 }
 
 const canMatch=(item:DeductItem)=>item.source==="receipt" && item.cardBaseAmount===undefined && !item.purchases &&
-  (!item.check || item.check===RECEIPT_OVERLAP_CHECK);
+  (!item.check || item.check===RECEIPT_OVERLAP_CHECK || item.check===RECEIPT_CARD_CHECK);
 
 function legacyBase(item:DeductItem):ReceiptBase|undefined {
   if (item.dateMissing || item.docIds.every(id=>item.receiptProofs?.some(proof=>proof.docId===id))) return;
@@ -111,5 +112,125 @@ export function reconcileReceiptReviews(items:DeductItem[]) {
       if (overlaps) break;
     }
     if (!overlaps) delete item.check;
+  }
+}
+
+/** 카드 사용표와 개별 영수증은 서로 다른 원본이다. 자동으로 원본을 지우지 않는다. */
+export const RECEIPT_CARD_CHECK = "카드 사용표와 같은 결제로 보이는 영수증이 있어요. 원본과 계산된 사용액을 확인해 주세요.";
+export const RECEIPT_CARD_COVERED = "확인된 카드 사용표의 같은 거래에 이미 들어 있어 한 번만 셈했어요. 영수증 원본은 보존했어요.";
+
+type CandidateRow={group:DeductItem;proof:ReceiptProof};
+type CrossMatch={rows:CandidateRow[];fit:Fit};
+const crossBase=(proof:ReceiptProof)=>baseKeys({...proof,category:"usage"});
+const broadKey=(base:string)=>base+"/*";
+const authBucket=(base:string,auth:string)=>base+"/"+JSON.stringify(auth);
+const proofFact=(proof:ReceiptProof)=>[proof.date,proof.amount,proof.category,nameKey(proof.name),numberKey(proof.merchantNo),
+  proof.pay,proof.evidence,authKey(proof.approvalNo),receiptCardIdentity(proof.cardNo)];
+/** 카드로 냈을 때 카드 사용액에도 함께 들어가는 별도 공제. 영수증의 공제는 살리고 카드 사용액만 표의 것 하나로 센다. */
+const BOTH:DeductCategory[]=["medicalSelf","medicalFamily","glasses","postnatal","uniform"];
+/** 영수증 자체가 카드 사용액으로 들어가는 분류 */
+const SPENT:DeductCategory[]=["usage","culture","market","transit"];
+type Fit="same"|"paid"|"apart"|"ask";
+function fit(receipt:DeductItem,row:CandidateRow,agrees:boolean):Fit {
+  const {group,proof}=row;
+  const own=!SPENT.includes(receipt.category), spent=SPENT.includes(group.category);
+  // 교육비, 기부금처럼 카드 사용액에 더하지 않는 영수증은 카드표의 사용액과 두 번 세지지 않는다.
+  if (own && spent && !BOTH.includes(receipt.category)) return "apart";
+  const settled=agrees && group.cardBaseAmount!==undefined && !group.amountEdited && !group.cardReviewed && !group.cardClassEdited &&
+    !group.check && !!group.keep===!!receipt.keep && (!proof.pay || !receipt.pay || proof.pay===receipt.pay) &&
+    proof.date?.slice(0,4)===receipt.date.slice(0,4);
+  if (!settled) return "ask";
+  if (group.category===receipt.category) return "same";
+  return own && group.category==="usage" ? "paid" : "ask";
+}
+const MAX_CANDIDATES=128;
+
+/**
+ * 같은 실제 카드 결제는 계산에서 한 번만 반영한다. 범위를 확정할 수 없는
+ * 영수증/표는 사용자 확인 전까지 보류하고, 어느 원본도 없애지 않는다.
+ */
+export function reconcileReceiptCards(items:DeductItem[]) {
+  for (const item of items) {
+    if (item.receiptCardCovered) delete item.receiptCardCovered;
+    if (item.receiptCardPaid) delete item.receiptCardPaid;
+    if (item.receiptCardReviewKey) delete item.receiptCardReviewKey;
+    if (item.check===RECEIPT_CARD_CHECK) delete item.check;
+    if (!item.receiptProofs?.some(p=>p.evidence==="card")) delete item.receiptCardApprovedKey;
+  }
+  const receipts=items.filter(item=>item.source==="receipt" && item.cardBaseAmount===undefined && item.receiptProofs?.some(p=>p.evidence==="card"));
+  if (!receipts.length) return;
+  const index=new Map<string,CandidateRow[]>();
+  function put(key:string,row:CandidateRow) {
+    const bucket=index.get(key);
+    if (bucket) bucket.push(row); else index.set(key,[row]);
+  }
+  for (const group of items) for (const row of group.purchases ?? []) {
+    if (!row || row.evidence!=="card" || row.direction!=="purchase" || !Number.isSafeInteger(row.total) ||
+        row.total<=0 || typeof row.date!=="string" || typeof row.merchant!=="string") continue;
+    const proof:ReceiptProof={docId:"",date:row.date,amount:row.total,category:group.category,name:row.merchant,pay:group.pay,
+      evidence:row.evidence,merchantNo:row.merchantNo,approvalNo:row.approvalNo,cardNo:receiptCardIdentity(row.cardNo)};
+    const candidate={group,proof};
+    for (const base of crossBase(proof)) {
+      // 번호가 확인된 거래는 다른 번호의 같은 금액·상호를 순회하지 않는다.
+      put(broadKey(base),candidate);
+      put(authBucket(base,authKey(proof.approvalNo)),candidate);
+    }
+  }
+
+  const matches=new Map<DeductItem,CrossMatch>();
+  const competing=new Map<CandidateRow,Set<DeductItem>>();
+  for (const receipt of receipts) {
+    if (receipt.check) continue;
+    const seen=new Map<CandidateRow,boolean>();
+    let overflow=false;
+    for (const proof of receipt.receiptProofs ?? []) {
+      if (proof.evidence!=="card" || !proof.date) continue;
+      const auth=authKey(proof.approvalNo);
+      const keys=crossBase(proof).flatMap(base=>auth ? [authBucket(base,auth),authBucket(base,"")] : [broadKey(base)]);
+      const found=new Set<CandidateRow>();
+      for (const key of keys) {
+        const bucket=index.get(key) ?? [];
+        // 파일이 지나치게 모호하면 전체 후보를 무한히 만들어 계산하지 않는다.
+        if (bucket.length>MAX_CANDIDATES) {overflow=true;break;}
+        for (const candidate of bucket) found.add(candidate);
+      }
+      if (overflow || found.size>MAX_CANDIDATES) {overflow=true;break;}
+      for (const candidate of found) {
+        // 분류가 달라도 같은 결제일 수 있다. 먼저 결제 자체의 근거만 대조한다.
+        const match=relation({...proof,category:"usage"},{...candidate.proof,category:"usage"});
+        if (match==="distinct" || match==="other") continue;
+        seen.set(candidate,(seen.get(candidate) ?? true) && match!=="maybe");
+      }
+      if (seen.size>MAX_CANDIDATES) {overflow=true;break;}
+    }
+    if (!seen.size && !overflow) {delete receipt.receiptCardApprovedKey;continue;}
+    const judged=[...seen].map(([row,agrees])=>({row,fit:fit(receipt,row,agrees)})).filter(one=>one.fit!=="apart");
+    if (!judged.length && !overflow) {delete receipt.receiptCardApprovedKey;continue;}
+    const rows=judged.map(one=>one.row), fits=new Set(judged.map(one=>one.fit));
+    // 사용자가 금액이나 분류를 고친 영수증은 원본과 같은 결제인지 단정하지 않는다.
+    const untouched=receipt.docIds.every(id=>receipt.receiptProofs?.some(proof=>proof.docId===id)) &&
+      (receipt.receiptProofs ?? []).some(p=>p.amount===receipt.amount && p.date===receipt.date);
+    const verdict:Fit=!overflow && untouched && fits.size===1 ? [...fits][0]! : "ask";
+    // 원본 ID를 넣지 않아 ZIP에서 번호를 다시 매겨도 같은 확인을 유지한다. 거래·범위가 달라지면 다시 확인한다.
+    const key=overflow ? undefined : evidenceFingerprint(JSON.stringify([
+      [receipt.amount,receipt.date,receipt.category,receipt.pay,nameKey(receipt.name),!!receipt.keep],
+      (receipt.receiptProofs ?? []).map(p=>JSON.stringify(proofFact(p))).sort(),
+      rows.map(({group,proof})=>JSON.stringify([proofFact(proof),group.cardBaseAmount,group.cardComputedAmount,
+        group.amount,!!group.amountEdited,!!group.cardReviewed,!!group.cardClassEdited,!!group.keep,group.check ?? ""])).sort(),
+    ]));
+    receipt.receiptCardReviewKey=key;
+    if (key && key===receipt.receiptCardApprovedKey) continue;
+    if (receipt.receiptCardApprovedKey !== key) delete receipt.receiptCardApprovedKey;
+    matches.set(receipt,{rows,fit:verdict});
+    for (const row of rows) {
+      const group=competing.get(row) ?? new Set<DeductItem>();
+      group.add(receipt);competing.set(row,group);
+    }
+  }
+  for (const [item,match] of matches) {
+    const alone=match.rows.every(row=>competing.get(row)?.size===1);
+    if (alone && match.fit==="same") item.receiptCardCovered=true;
+    else if (alone && match.fit==="paid") item.receiptCardPaid=true;
+    else item.check=RECEIPT_CARD_CHECK;
   }
 }

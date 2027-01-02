@@ -2,6 +2,7 @@ import { annualRange, exemptStatus, simpleVat } from "./annual";
 import { inYear } from "./ledger";
 import { closedBefore, filingDay, isFiled, vatKey, vatPeriod, type Book } from "./model";
 import { certifiedDuty } from "./bookkeeping";
+import { parseDate } from "./parse";
 import { calculateIncome, calculateVat, incomeDue, isExemptSale, vatClosingConflict } from "./tax";
 
 /** 이 사업자가 해야 하는 신고 하나. 가까운 것부터 준다. */
@@ -66,7 +67,7 @@ export function lastYearIncomeDue(book: Book, today: string): string | null {
   return book.period.year === last + 1 && today <= due && had ? due : null;
 }
 
-export interface PayReport { name: "간이지급명세서" | "지급명세서"; from: string; to: string; due: string; paid: number; /** 내지 않으면 붙는 가산세 */ penalty: number }
+export interface PayReport { name: "간이지급명세서" | "지급명세서"; from: string; to: string; due: string; paid: number; /** 전액 미제출 가정의 가산세 */ penalty: number; closure?: true; afterClosure?: true }
 
 const payrollPaid = (book: Book, from: string, to: string) => book.entries.filter(entry => entry.account === "payroll" && entry.direction === "purchase" && entry.use === "business"
     && !entry.check && !entry.dateMissing && entry.date >= from && entry.date <= to).reduce((sum, entry) => sum + entry.total, 0);
@@ -80,6 +81,30 @@ export function payReport(book: Book, today: string): PayReport | null {
   const open = month === 7 || month === 8 ? half(`${year}-01-01`, `${year}-06-30`, `${year}-07-31`)
     : month === 1 || today <= filingDay(`${year}-01-31`) ? half(`${last}-07-01`, `${last}-12-31`, `${year}-01-31`)
     : { name: "지급명세서" as const, from: `${last}-01-01`, to: `${last}-12-31`, due: filingDay(`${year}-03-10`), rate: 100 };
+  // 2026년 상용근로 급여: 폐업일이 속한 달의 다음달 말일(간이), 다다음달 말일(지급).
+  // 실제 지급일·지급 의제와 근로형태는 현재 급여 장부 날짜만으로 확정할 수 없다.
+  const closed = book.profile.closeDate;
+  if (closed?.startsWith("2026-") && parseDate(closed) === closed && today >= closed) {
+    const halfStart = Number(closed.slice(5, 7)) <= 6 ? "2026-01-01" : "2026-07-01";
+    const endOfMonth = (offset: number) => filingDay(new Date(Date.UTC(2026, Number(closed.slice(5, 7)) + offset, 0)).toISOString().slice(0, 10));
+    // 이미 지나간 상반기 제출, 전년도 연간 제출 등 독립 기간은 기존 일정대로 둔다.
+    const samePeriod = open.from.startsWith("2026-") && (open.name === "지급명세서" || open.from >= halfStart);
+    const candidates = [
+      ...(!samePeriod ? [{ ...open, closure: false }] : []),
+      { ...half(halfStart, closed, endOfMonth(1)), closure: true },
+      { name: "지급명세서" as const, from: "2026-01-01", to: closed, due: endOfMonth(2), rate: 100, closure: true },
+    ].sort((a, b) => a.due.localeCompare(b.due));
+    // 폐업 이후 날짜의 급여 거래도 원본은 유지하고 실제 지급일 및 정정 여부를 확인하도록 알린다.
+    const later = book.entries.some(e => e.account === "payroll" && e.direction === "purchase" && e.use === "business" &&
+      !e.dateMissing && e.date > closed && e.date <= "2026-12-31");
+    for (const candidate of candidates) {
+      const { rate, closure, ...rest } = candidate;
+      const sum = paid(rest.from, rest.to);
+      if (today > rest.due || book.filed?.[`pay-${rest.due}`] !== undefined || (sum <= 0 && !(closure && later))) continue;
+      return { ...rest, paid: sum, penalty: Math.floor(Math.max(0, sum) * rate / 10_000), ...(closure ? { closure: true as const, ...(later ? { afterClosure: true as const } : {}) } : {}) };
+    }
+    return null;
+  }
   const sum = paid(open.from, open.to);
   if (sum <= 0 || today > open.due) return null;
   const { rate, ...rest } = open;

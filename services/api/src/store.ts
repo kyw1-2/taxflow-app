@@ -1,10 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { constants, lstat, mkdir, open, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { type Book, type PersonalBook, createBook, createPersonalBook, refreshLearned } from "@taxflow/tax-core";
 import { REPO_ROOT } from "./root";
 import { OriginalBudget } from "./original-budget";
+import {refreshPersonalReview} from "./review-state";
 
 export { REPO_ROOT };
 export const DATA_DIR = path.resolve(process.env.TAXFLOW_DATA_DIR ?? path.join(REPO_ROOT, ".data"));
@@ -130,6 +131,25 @@ async function expire(visitor: string, now: number, touch = false) {
   return false;
 }
 
+type StateRecord=Record<string,unknown>;
+const record=(value:unknown):value is StateRecord=>!!value&&typeof value==="object"&&!Array.isArray(value);
+const yearNumber=(value:unknown)=>typeof value==="number"&&Number.isSafeInteger(value)&&value>=2000&&value<=2100;
+const validMode=(mode:unknown)=>mode==null||mode==="business"||mode==="personal";
+const records=(value:unknown)=>Array.isArray(value)&&value.every(row=>record(row)&&typeof row.id==="string");
+/** Check only the structural envelope needed by every reader and writer.
+ * Old optional tax answers and per-source metadata remain untouched. */
+function validBookPair(value:unknown):boolean {
+  if(!record(value)||!validMode(value.mode)||!record(value.business)||!record(value.personal))return false;
+  const b=value.business,p=value.personal;
+  return record(b.period)&&yearNumber(b.period.year)&&(b.period.half===1||b.period.half===2)
+    &&record(b.profile)&&record(b.answers)&&record(b.learned)&&records(b.docs)&&records(b.entries)
+    &&yearNumber(p.year)&&record(p.person)&&record(p.answers)&&records(p.docs)&&records(p.pays)&&records(p.items);
+}
+function validWorkspace(value:unknown):value is Workspace {
+  if(!record(value)||value.version!==2||!validBookPair(value))return false;
+  return value.before==null||record(value.before)&&validBookPair(value.before)
+    &&(value.before.actionId===undefined||typeof value.before.actionId==="string");
+}
 async function readWorkspace(visitor: string | null, touch = true): Promise<Workspace> {
   if (visitor && await expire(visitor, Date.now(), touch)) return fresh();
   const file = stateFile(visitor);
@@ -139,13 +159,16 @@ async function readWorkspace(visitor: string | null, touch = true): Promise<Work
   });
   if (raw === null) return fresh();
   try {
-    const parsed = JSON.parse(raw) as Workspace;
-    if (parsed.version !== 2 || (parsed.mode != null && parsed.mode !== "personal" && parsed.mode !== "business") ||
-        !Array.isArray(parsed.business?.docs) || !Array.isArray(parsed.business?.entries) ||
-        !Array.isArray(parsed.personal?.docs) || !Array.isArray(parsed.personal?.pays) || !Array.isArray(parsed.personal?.items)) {
-      throw new Error("unknown workspace");
-    }
+    const parsed:unknown=JSON.parse(raw);
+    if(!validWorkspace(parsed))throw new Error("unknown workspace");
+    if(parsed.mode==null)parsed.mode=null;
+    if(parsed.before===null)delete parsed.before;
     refreshLearned(parsed.business);
+    // Previous release ledgers may have receipt/card source proofs but no
+    // derived cross-source status. Re-evaluate before any read/calculation,
+    // without writing the original workspace or clearing its undo snapshot.
+    if(parsed.personal.items.some(item=>item.receiptProofs!==undefined||item.receiptCardCovered||
+        item.receiptCardReviewKey!==undefined||item.receiptCardApprovedKey!==undefined))refreshPersonalReview(parsed.personal);
     return parsed;
   } catch {
     throw new WorkspaceError("장부 파일을 읽지 못해 저장을 멈췄어요. 파일은 그대로 두었어요.");
@@ -160,8 +183,9 @@ export function setAside(visitor: string | null) {
     } catch (error) {
       if (!(error instanceof WorkspaceError)) throw error;
       const file = stateFile(visitor);
-      await rename(file, `${file}.broken-${Date.now()}`);
+      await rename(file, `${file}.broken-${Date.now()}-${randomBytes(6).toString("hex")}`);
       changed(visitor);
+      await syncDirectory(dirOf(visitor));
     }
   });
 }
@@ -365,6 +389,27 @@ export async function saveOriginal(visitor: string | null, id: string, buffer: B
   } else await write();
 }
 export const readOriginal = async (visitor: string | null, id: string) => readRegular(originalPath(visitor,id));
+export async function originalFileSize(visitor:string|null,id:string) {
+  const info=await lstat(originalPath(visitor,id));
+  if(!info.isFile())throw new Error("일반 파일이 아니에요.");
+  return info.size;
+}
+/** Verify an underlying original before displaying a derived copy, without
+ * allocating a second full-size document buffer. */
+export async function originalFingerprint(visitor:string|null,id:string) {
+  const name=originalPath(visitor,id);
+  if(!(await lstat(name)).isFile())throw new Error("일반 파일이 아니에요.");
+  const file=await open(name,constants.O_RDONLY|(constants.O_NOFOLLOW??0));
+  try {
+    if(!(await file.stat()).isFile())throw new Error("일반 파일이 아니에요.");
+    const hash=createHash("sha256");
+    let size=0;
+    for await(const chunk of file.createReadStream({autoClose:false})){
+      size+=(chunk as Buffer).length;hash.update(chunk as Buffer);
+    }
+    return {size,sha256:hash.digest("hex")};
+  }finally{await file.close();}
+}
 export async function readRegular(name: string) {
   if (!(await lstat(name)).isFile()) throw new Error("일반 파일이 아니에요.");
   const file = await open(name,constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
