@@ -751,7 +751,7 @@ export function FilesPage() {
   const tab = params.get("show") === "docs" ? "docs" : "read";
   return (
     <div className="page">
-      <header className="page-head"><h1>자료</h1></header>
+      <header className="page-head"><h1>자료</h1><Link className="text-link" to="/workflow">증빙·정산 작업대</Link></header>
       <section className="card">
         <div className="file-actions">
           <UploadButton />

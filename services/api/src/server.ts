@@ -71,6 +71,13 @@ import { ArchiveError, FILE_BYTES } from "./archive";
 import { backup, backupLimit, bundle, hasBookData, inheritLedger, readBackup, tenantSchema, readVerifiedOriginal, optionalPreview, verifyOriginalForPreview, preflightOriginals, OriginalIntegrityError } from "./transfer";
 import { type UploadResult, ingestUpload, markRemoved, refreshTables } from "./upload";
 
+import type { WorkflowContext } from "./workflows/context";
+import { revision as workflowRevision } from "./workflows/state";
+import { registerFilingRoutes } from "./workflows/filing";
+import { registerSettlementRoutes } from "./workflows/settlement";
+import { auditData } from "./workflows/audit";
+import { restorePlanToken,validRestorePlan,restoreImpact } from "./workflows/restore-plan";
+
 const WEB_DIST = process.env.TAXFLOW_WEB_DIST
   ? path.resolve(process.env.TAXFLOW_WEB_DIST)
   : path.join(REPO_ROOT, "apps/web/dist");
@@ -278,12 +285,37 @@ export async function buildServer(): Promise<FastifyInstance> {
       if (!SHARED && !action) cancelPendingEfile();
       if (!replaced) return;
       for (const [pending, owner] of uploading) if (owner === visitor) pending.cancelled = true;
-    });
+    },["/api/clear","/api/demo"].includes(request.routeOptions.url??"")?"reset":
+      request.routeOptions.url==="/api/restore"?"restore":request.routeOptions.url==="/api/undo"?"undo":
+      request.routeOptions.url?.startsWith("/api/workflows")||request.routeOptions.url?.startsWith("/api/filing-snapshots")||
+      request.routeOptions.url?.startsWith("/api/reconcile")||request.routeOptions.url?.startsWith("/api/imports")?"workflow":"edit");
     const replace = ["/api/mode", "/api/clear", "/api/demo", "/api/restore", "/api/undo"].includes(request.routeOptions.url ?? "");
     return !SHARED && replace ? downloadTask(save) : save();
   };
   const undoable = (request: FastifyRequest, reply: FastifyReply, work: Work) => change(request,reply,work,true);
   const idOf = (request: FastifyRequest) => (request.params as { id: string }).id;
+
+  const workflowContext:WorkflowContext={
+    visitor:visitorOf,revision:workflowRevision,
+    fail(message,status=400):never{throw new UserError(message,status);},
+    async read(request,reply){const ws=checkMode(request,await loadWorkspace(visitorOf(request,reply)));selectedMode(ws);return ws;},
+    write(request,reply,revision,work){
+      return undoable(request,reply,async ws=>{
+        selectedMode(ws);
+        if(workflowRevision(ws)!==revision)throw new UserError("장부나 확인 범위가 바뀌었어요. 최신 자료를 다시 확인해 주세요.",409);
+        await work(ws);
+      });
+    },
+    pin(request,reply,select){
+      return pinWorkspace(visitorOf(request,reply),ws=>{checkMode(request,ws);selectedMode(ws);return select(ws);});
+    }
+  };
+  registerFilingRoutes(app,workflowContext);
+  registerSettlementRoutes(app,workflowContext);
+  app.get("/api/workflows/history",async(request,reply)=>{
+    const ws=await workflowContext.read(request,reply);
+    return auditData(ws[selectedMode(ws)]);
+  });
 
   app.get("/api/health", async () => {
     const [law, qa] = await Promise.all([getCorpusMetadata(), getNtsQaMetadata()]);
@@ -860,6 +892,38 @@ export async function buildServer(): Promise<FastifyInstance> {
   });
   // 방문자당 하나, 공유 서버에서는 다른 방문자를 위해 한 자리 더 둔다.
   const restoring = new Set<string | null>();
+  async function receiveBackup(request:FastifyRequest,limit:number){
+    let data:Buffer|undefined,plan:string|undefined;
+    for await(const part of request.parts({limits:{fileSize:limit+1,files:2,fields:2,fieldSize:1024}})){
+      if(part.type==="field"){
+        if(part.fieldname==="plan"&&typeof part.value==="string"&&!part.valueTruncated&&!plan)plan=part.value;
+        else throw new UserError("백업 확인 정보를 읽지 못했어요.");
+        continue;
+      }
+      if(part.fieldname!=="file"||data){part.file.resume();throw new UserError("백업 파일을 하나만 골라 주세요.");}
+      data=await part.toBuffer();
+      if(part.file.truncated||data.length>limit)throw new UserError(`백업 파일은 ${limit / 1024 / 1024}MB까지 넣을 수 있어요.`,413);
+    }
+    if(!data||request.raw.complete===false||request.raw.aborted)throw new UserError("백업 파일을 끝까지 받지 못했어요. 다시 골라 주세요.");
+    return {data,plan};
+  }
+  app.post("/api/workflows/restore-preview",async(request,reply)=>{
+    const visitor=visitorOf(request,reply);
+    if(restoring.has(visitor)||restoring.size>=2)throw new UserError("다른 백업을 검사하는 중이에요. 잠시 뒤 다시 해 주세요.",503);
+    restoring.add(visitor);
+    try{
+      const initial=await workflowContext.read(request,reply),limit=backupLimit(visitor);
+      const {data,plan}=await receiveBackup(request,limit);
+      if(plan)throw new UserError("검사할 백업만 보내 주세요.");
+      const found=await readBackup(data,limit);
+      const proof=await found.verify();
+      const current=await workflowContext.read(request,reply);
+      if(!isDeepStrictEqual(initial,current))throw new UserError("검사 중 장부가 바뀌었어요. 다시 확인해 주세요.",409);
+      return {...restorePlanToken(visitor,initial,data),checkedAt:new Date().toISOString(),verification:proof,
+        selectedMode:found.mode,impact:restoreImpact(initial,found.books)};
+    }catch(error){if(error instanceof ArchiveError)throw new UserError(error.message);throw error;}
+    finally{restoring.delete(visitor);}
+  });
   app.post("/api/restore", async (request, reply) => {
     const visitor = visitorOf(request, reply);
     if (restoring.has(visitor) || restoring.size >= 2) throw new UserError("다른 백업을 넣는 중이에요. 잠시 뒤 다시 해 주세요.", 503);
@@ -868,21 +932,11 @@ export async function buildServer(): Promise<FastifyInstance> {
       const initial = checkMode(request,await loadWorkspace(visitor));
       delete initial.before;
       const limit = backupLimit(visitor);
-      let data: Buffer | undefined;
-      // 첫 파일의 끝과 요청의 끝은 다르다. 뒤의 파일이나 전송 중단까지 확인한 후 복원한다.
-      for await (const part of request.parts({limits:{fileSize:limit+1,files:2}})) {
-        if (part.type === "field") continue;
-        if (part.fieldname !== "file" || data) {
-          part.file.resume();
-          throw new UserError("백업 파일을 하나만 골라 주세요.");
-        }
-        data = await part.toBuffer();
-        if (part.file.truncated || data.length > limit) throw new UserError(`백업 파일은 ${limit / 1024 / 1024}MB까지 넣을 수 있어요.`,413);
-      }
-      if (!data || request.raw.complete === false || request.raw.aborted) throw new UserError("백업 파일을 끝까지 받지 못했어요. 다시 골라 주세요.");
+      const {data,plan}=await receiveBackup(request,limit);
+      if(plan&&!validRestorePlan(plan,visitor,initial,data))throw new UserError("백업 또는 장부가 바뀌었거나 검사 시간이 지났어요. 다시 검사해 주세요.",409);
       const found = await readBackup(data, limit);
       return await undoable(request, reply, async (workspace) => {
-        if (!isDeepStrictEqual(initial,workspace))
+        if (!isDeepStrictEqual(initial,workspace)||plan&&!validRestorePlan(plan,visitor,workspace,data))
           throw new UserError("백업을 읽는 동안 장부가 바뀌었어요. 최신 장부를 확인하고 다시 넣어 주세요.",409);
         await found.save(visitor);
         Object.assign(workspace, found.books, { mode: found.mode });

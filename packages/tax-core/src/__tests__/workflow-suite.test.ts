@@ -1,0 +1,150 @@
+import { afterAll,beforeAll,expect,it,vi } from "vitest";
+import { mkdtemp,readFile,rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import type { FastifyInstance } from "fastify";
+import JSZip from "jszip";
+
+let dir:string,app:FastifyInstance,store:typeof import("../../../../services/api/src/store");
+beforeAll(async()=>{
+ dir=await mkdtemp(path.join(tmpdir(),"taxflow-workflow-suite-"));
+ vi.stubEnv("TAXFLOW_DATA_DIR",dir);vi.stubEnv("TAXFLOW_NO_AUTOSTART","1");vi.stubEnv("TAXFLOW_SHARED","1");vi.stubEnv("LOG_LEVEL","silent");
+ store=await import("../../../../services/api/src/store");
+ app=await (await import("../../../../services/api/src/server")).buildServer();
+});
+afterAll(async()=>{await app?.close();await rm(dir,{recursive:true,force:true});vi.unstubAllEnvs();});
+const req=(cookie:string,method:"GET"|"POST"|"PATCH"|"DELETE",url:string,payload?:unknown)=>app.inject({method,url,headers:{cookie},...(payload!==undefined?{payload:payload as object}:{})});
+async function book(mode:"business"|"personal"="business"){
+ const id=store.newVisitorId(),cookie="tf_box="+id;
+ expect((await req(cookie,"POST","/api/mode",{mode})).statusCode).toBe(200);
+ if(mode==="business")expect((await req(cookie,"PATCH","/api/period",{year:2026,half:2})).statusCode).toBe(200);
+ else expect((await req(cookie,"PATCH","/api/personal",{year:2026})).statusCode).toBe(200);
+ return {cookie,id,file:path.join(path.dirname(store.uploadsDir(id)),"workspace.json")};
+}
+async function sale(cookie:string,total:number){
+ const response=await req(cookie,"POST","/api/entries",{direction:"sale",date:"2026-10-01",merchant:"합성 매출",total,evidence:"card"});
+ expect(response.statusCode).toBe(200);
+ return response.json().business.entries.at(-1);
+}
+async function get(cookie:string,url:string){
+ const res=await req(cookie,"GET",url);expect(res.statusCode).toBe(200);return res.json();
+}
+const upload=(cookie:string)=>app.inject({method:"POST",url:"/api/documents",headers:{cookie,"content-type":"multipart/form-data; boundary=b"},payload:'--b\r\nContent-Disposition: form-data; name="file"; filename="fixture.csv"\r\n\r\n카드이용내역\n이용일,가맹점,이용금액,승인번호\n2026-11-03,합성가게,11000,123001\n\r\n--b--\r\n'});
+function archiveRequest(cookie:string,url:string,archive:Buffer,plan?:string){
+ return app.inject({method:"POST",url,headers:{cookie,"content-type":"multipart/form-data; boundary=restore"},payload:Buffer.concat([
+  Buffer.from("--restore\r\nContent-Disposition: form-data; name=\"file\"; filename=\"synthetic.zip\"\r\n\r\n"),archive,
+  Buffer.from(plan?`\r\n--restore\r\nContent-Disposition: form-data; name="plan"\r\n\r\n${plan}\r\n--restore--\r\n`:"\r\n--restore--\r\n")
+ ])});
+}
+const filing="/api/filing-snapshots",settle="/api/workflows/settlement",history="/api/workflows/history";
+async function snapshot(cookie:string,status="draft",receiptHash?:string){
+ const view=await get(cookie,filing);
+ const id=randomUUID();
+ const res=await req(cookie,"POST",filing,{id,revision:view.revision,formId:"vat",status,...(receiptHash?{receiptHash}:{})});
+ expect(res.statusCode).toBe(200);
+ return {id,revision:view.revision,record:(await get(cookie,filing)).snapshots.find((s:any)=>s.id===id)};
+}
+async function action(cookie:string,value:object,rev?:string){
+ return req(cookie,"POST",settle+"/action",{revision:rev??(await get(cookie,settle)).revision,...value});
+}
+it("불변 신고 서식 판본과 수정 후 숫자 차이, 이전 자료 해시 및 다른 기간 비교 차단",async()=>{
+ const {cookie}=await book();
+ const e=await sale(cookie,330000),u=await upload(cookie);expect(u.statusCode).toBe(200);
+ const doc=u.json().state.business.docs[0];
+ const {id,revision,record}=await snapshot(cookie,"receiptAttached",doc.sha256);
+ expect(record.status).toBe("receiptAttached");expect(record.result).not.toBeNull();
+ const stale=await req(cookie,"POST",filing,{id:randomUUID(),revision,formId:"vat",status:"draft"});
+ expect(stale.statusCode).toBe(409);
+ const change=await req(cookie,"PATCH","/api/entries/"+e.id,{supply:350000,vat:35000});
+ expect(change.statusCode).toBe(200);
+ const diff=await get(cookie,filing+"/"+id+"/diff");
+ expect(diff.comparable).toBe(true);expect(diff.resultDelta).toBe(5000);
+ expect(diff.cells.some((c:any)=>c.taxDelta===5000)).toBe(true);
+ expect(diff.saved).toEqual(record);
+ expect((await req(cookie,"DELETE","/api/documents/"+doc.id)).statusCode).toBe(200);
+ expect((await get(cookie,filing+"/"+id+"/diff")).sourceChanges.removed.some((r:any)=>r.sha256===doc.sha256)).toBe(true);
+ expect((await req(cookie,"PATCH","/api/period",{year:2026,half:1})).statusCode).toBe(200);
+ expect((await get(cookie,filing+"/"+id+"/diff")).comparable).toBe(false);
+ expect((await get(cookie,filing)).snapshots[0]).toEqual(record);
+});
+it("타 보관함 판본을 조회하거나 다른 장부의 접수 자료로 저장할 수 없다",async()=>{
+ const a=await book(),b=await book();await sale(a.cookie,11000);
+ const made=await snapshot(a.cookie);
+ expect((await req(b.cookie,"GET",filing+"/"+made.id+"/diff")).statusCode).toBe(404);
+ const {revision}=await get(b.cookie,filing);
+ expect((await req(b.cookie,"POST",filing,{id:randomUUID(),revision,formId:"vat",status:"receiptAttached",receiptHash:"0".repeat(64)})).statusCode).toBe(409);
+});
+it("두 건 부분 입금으로 원장의 한 매출 대조; 정산 금액 추가 계상 금지",async()=>{
+ const {cookie}=await book();
+ const e=await sale(cookie,11000);
+ const rows=[{id:randomUUID(),date:"2026-10-05",direction:"in",amount:5000},{id:randomUUID(),date:"2026-10-07",direction:"in",amount:6000}];
+ expect((await action(cookie,{kind:"add-facts",facts:rows})).statusCode).toBe(200);
+ for(const row of rows)expect((await action(cookie,{kind:"link",link:{id:randomUUID(),factId:row.id,entryId:e.id,cash:row.amount,fee:0}})).statusCode).toBe(200);
+ const v=await get(cookie,settle);
+ expect(v.facts.map((f:any)=>f.remaining)).toEqual([0,0]);expect(v.entries.find((a:any)=>a.id===e.id).remaining).toBe(0);
+ expect(v.months.find((m:any)=>m.month==="2026-10")).toMatchObject({in:11000,sales:11000});
+ const state=await get(cookie,"/api/state");expect(state.business.entries).toHaveLength(1);expect(state.business.entries[0].total).toBe(11000);
+ expect((await action(cookie,{kind:"link",link:{id:randomUUID(),factId:rows[0]!.id,entryId:e.id,cash:1,fee:0}})).statusCode).toBe(409);
+ expect((await action(cookie,{kind:"remove-fact",id:rows[0]!.id,confirm:true})).statusCode).toBe(409);
+ const l=v.links[0];expect((await action(cookie,{kind:"unlink",id:l.id,confirm:true})).statusCode).toBe(200);
+ expect((await get(cookie,settle)).entries.find((a:any)=>a.id===e.id).remaining).toBe(5000);
+});
+it("원본 은행행 중복·다른 방향·확인 없는 수수료·stale revision 방어",async()=>{
+ const {cookie}=await book();const e=await sale(cookie,11000);
+ const u=await upload(cookie),doc=u.json().state.business.docs[0];
+ const v=await get(cookie,settle);
+ const f={id:randomUUID(),date:"2026-10-05",direction:"out",amount:10000,sourceHash:doc.sha256,rowLocator:"1시트 2행"};
+ expect((await action(cookie,{kind:"add-facts",facts:[f]},v.revision)).statusCode).toBe(200);
+ expect((await action(cookie,{kind:"add-facts",facts:[{...f,id:randomUUID()}]},v.revision)).statusCode).toBe(409);
+ expect((await action(cookie,{kind:"add-facts",facts:[{...f,id:randomUUID()}]})).statusCode).toBe(409);
+ expect((await action(cookie,{kind:"link",link:{id:randomUUID(),factId:f.id,entryId:e.id,cash:10000,fee:0}})).statusCode).toBe(409);
+ expect((await action(cookie,{kind:"link",link:{id:randomUUID(),factId:f.id,entryId:e.id,cash:10000,fee:1000}})).statusCode).toBe(400);
+ expect((await get(cookie,settle)).facts).toHaveLength(1);
+});
+it("복원 미리보기는 장부 bytes 불변, verified manifest, 오래된/다른 파일 승인 거절 및 정상 roundtrip",async()=>{
+ const a=await book(),b=await book();
+ await sale(a.cookie,11000);await upload(a.cookie);
+ const {record}=await snapshot(a.cookie);
+ const zipRes=await req(a.cookie,"GET","/api/backup.zip");expect(zipRes.statusCode).toBe(200);
+ const zip=await JSZip.loadAsync(zipRes.rawPayload);
+ expect(zip.file("manifest.json")).not.toBeNull();
+ const original=await readFile(b.file,"utf8");
+ const p=await archiveRequest(b.cookie,"/api/workflows/restore-preview",zipRes.rawPayload);
+ expect(p.statusCode).toBe(200);expect(p.json().verification.required).toBe(1);
+ expect(await readFile(b.file,"utf8")).toEqual(original);
+ expect((await archiveRequest(a.cookie,"/api/restore",zipRes.rawPayload,p.json().token)).statusCode).toBe(409);
+ await sale(b.cookie,22000);
+ expect((await archiveRequest(b.cookie,"/api/restore",zipRes.rawPayload,p.json().token)).statusCode).toBe(409);
+ const fresh=await archiveRequest(b.cookie,"/api/workflows/restore-preview",zipRes.rawPayload);expect(fresh.statusCode).toBe(200);
+ const restored=await archiveRequest(b.cookie,"/api/restore",zipRes.rawPayload,fresh.json().token);expect(restored.statusCode).toBe(200);
+ expect((await get(b.cookie,filing)).snapshots[0]).toEqual(record);
+ expect((await get(b.cookie,history)).events.at(-1).kind).toBe("restore");
+});
+it("미리보기에서 같은 길이 원본 변조 및 변경 판본 검증 실패, 쓰지 않음",async()=>{
+ const a=await book(),b=await book();await sale(a.cookie,33000);await upload(a.cookie);await snapshot(a.cookie);
+ const data=(await req(a.cookie,"GET","/api/backup.zip")).rawPayload;
+ const zip=await JSZip.loadAsync(data);
+ const original=Object.keys(zip.files).find(f=>f.startsWith("originals/"))!;
+ const bytes=await zip.file(original)!.async("nodebuffer");bytes[bytes.length-2]^=1;zip.file(original,bytes);
+ const broken=await zip.generateAsync({type:"nodebuffer"}),before=await readFile(b.file,"utf8");
+ expect((await archiveRequest(b.cookie,"/api/workflows/restore-preview",broken)).statusCode).toBe(400);
+ const state=await JSZip.loadAsync(data),parsed=JSON.parse(await state.file("workspace.json")!.async("string"));
+ parsed.business.workflow.filing.snapshots[0].formCells[0].amount=777;
+ state.file("workspace.json",JSON.stringify(parsed));
+ expect((await archiveRequest(b.cookie,"/api/workflows/restore-preview",await state.generateAsync({type:"nodebuffer"}))).statusCode).toBe(400);
+ expect(await readFile(b.file,"utf8")).toBe(before);
+});
+it("변경 이력에 원문/성명 없이 digest·행수; 되돌리기와 지우기 보존 정책",async()=>{
+ const {cookie}=await book();
+ const created=await req(cookie,"POST","/api/entries",{direction:"sale",date:"2026-10-01",merchant:"원문비공개합성",total:11000,evidence:"card"});
+ const events=(await get(cookie,history)).events;expect(events.at(-1).after.rows).toBe(1);
+ expect(events.at(-1).beforeDigest).not.toBe(events.at(-1).afterDigest);
+ expect(JSON.stringify(events)).not.toContain("원문비공개합성");
+ const undo=await app.inject({method:"POST",url:"/api/undo",headers:{cookie,"x-taxflow-undo":created.headers["x-taxflow-undo"] as string}});
+ expect(undo.statusCode).toBe(200);
+ expect((await get(cookie,history)).events.at(-1).kind).toBe("undo");
+ expect((await get(cookie,"/api/state")).business.entries).toHaveLength(0);
+ expect((await req(cookie,"POST","/api/clear",{mode:"business"})).statusCode).toBe(200);
+ expect((await get(cookie,history)).events).toEqual([]);
+});

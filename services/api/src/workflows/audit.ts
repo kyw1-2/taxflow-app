@@ -9,7 +9,7 @@ const event=z.strictObject({
   targetIds:z.array(z.string().max(80)).max(60),moreTargets:z.number().int().nonnegative(),
   evidenceRefs:z.array(hashShape).max(60),actorKind:z.literal("local-user"),
 });
-export const auditSchema=z.strictObject({events:z.array(event).max(150),discarded:z.number().int().nonnegative()});
+export const auditSchema=z.strictObject({events:z.array(event).max(150),discarded:z.number().int().nonnegative()}).refine(v=>new Set(v.events.map(e=>e.id)).size===v.events.length,"중복된 변경 기록");
 export type ChangeEvent=z.infer<typeof event>;
 export const auditData=(book:WorkflowBook)=>book.workflow?.audit===undefined?{events:[],discarded:0}:auditSchema.parse(book.workflow.audit);
 export type AuditFrame={

@@ -1,8 +1,8 @@
 import { useRef, useState } from "react";
 import { ChevronRight, Download, Upload } from "lucide-react";
 import { Link } from "react-router-dom";
-import { type Answers, type PersonalAnswers, type Profile, buildQuestions, calculatePersonal, childCutoff, consumerTrade, CREDIT_ENDED, wageImport, FREELANCE_CODES, industries, sellsExempt, letsProperty, sector, vatKey, periodLabel, yearPays } from "@taxflow/tax-core";
-import { fileUrl, useBox, useUndo } from "../lib/box";
+import { type Answers, type PersonalAnswers, type Profile, buildQuestions, calculatePersonal, childCutoff, consumerTrade, CREDIT_ENDED, wageImport, FREELANCE_CODES, industries, sellsExempt, letsProperty, sector, vatKey, periodLabel, yearPays, viewedPeriod } from "@taxflow/tax-core";
+import { call,fileUrl, useBox, useUndo } from "../lib/box";
 import { useUpload } from "../lib/upload";
 import { comma, personalYears, toNumber, won } from "../lib/format";
 import { Field, Sheet } from "../ui/base";
@@ -252,21 +252,37 @@ function PersonalSettings() {
   );
 }
 
+type RestoreBookImpact={documents:number;rows:number;period:string;snapshotCount:number;sales?:number;purchases?:number;income?:number;deductionInputs?:number};
+const restoreAmount=(value:RestoreBookImpact)=>value.sales!==undefined?`전체 원장 매출 ${won(value.sales)} · 매입 ${won(value.purchases??0)}`:`전체 원장 수입 ${won(value.income??0)} · 공제자료 원금 ${won(value.deductionInputs??0)}`;
+type RestorePreview={token:string;expiresAt:number;checkedAt:string;verification:{required:number;missingPreview:number;verifiedPreview:number;legacyPreview:number};impact:{mode:"business"|"personal";replace:boolean;current:RestoreBookImpact;incoming?:RestoreBookImpact;retained?:number;added?:number;removed?:number}[]};
 function Transfer({ onRestore }: { onRestore: () => void }) {
   const { box, act } = useBox();
   const { busy, dismiss } = useUpload();
   const undo = useUndo();
   const file = useRef<HTMLInputElement>(null);
   const [restoring, setRestoring] = useState(false);
-  const restore = async (backup: File) => {
+  const [checked,setChecked]=useState<{backup:File;plan:RestorePreview}|null>(null);
+  const [problem,setProblem]=useState("");
+  const inspect=async(backup:File)=>{
+    setRestoring(true);setChecked(null);setProblem("");
+    try{
+      const body=new FormData();body.append("file",backup);
+      const plan=await call<RestorePreview>("POST","/api/workflows/restore-preview",body,box.mode,undefined,viewedPeriod(box));
+      setChecked({backup,plan});
+    }catch(error){setProblem((error as Error).message);}
+    finally{setRestoring(false);}
+  };
+  const restore = async () => {
+    if(!checked)return;
     const body = new FormData();
-    body.append("file", backup);
+    body.append("file", checked.backup);
+    body.append("plan",checked.plan.token);
     setRestoring(true);
     if (await act("POST", "/api/restore", body)) {
-      dismiss();
+      dismiss();setChecked(null);
       onRestore();
       undo("백업한 장부를 넣었어요");
-    }
+    }else{setProblem("장부 또는 백업이 바뀌었거나 시간이 지났을 수 있어요. 다시 검사해 주세요.");setChecked(null);}
     setRestoring(false);
   };
   return <section className="card" aria-label="장부 옮기기">
@@ -275,14 +291,29 @@ function Transfer({ onRestore }: { onRestore: () => void }) {
     <div className="form-actions">
       <a className="button quiet" href={fileUrl(box, "/api/backup.zip")} download><Download size={18} aria-hidden />백업 받기</a>
       <button type="button" className="button quiet" disabled={restoring || !!busy} onClick={() => file.current?.click()}>
-        <Upload size={18} aria-hidden />{restoring ? "넣는 중" : "백업 넣기"}
+        <Upload size={18} aria-hidden />{restoring ? "확인 중" : "백업 검사하기"}
       </button>
       <input type="file" accept=".zip" aria-label="장부 백업 파일" hidden ref={file} onChange={event => {
         const backup = event.currentTarget.files?.[0];
         event.currentTarget.value = "";
-        if (backup) void restore(backup);
+        if (backup) void inspect(backup);
       }} />
     </div>
+    {problem&&<p role="alert">{problem}</p>}
+    {checked&&<div className="workflow-stack" aria-live="polite">
+      <h3>검사 완료 · 아직 복원하지 않았어요</h3>
+      <p>{checked.backup.name} · 필수 원본 {checked.plan.verification.required}개 해시 검증, 미리보기 {checked.plan.verification.verifiedPreview}개 확인</p>
+      {!!checked.plan.verification.missingPreview&&<p>파생 미리보기 {checked.plan.verification.missingPreview}개 없거나 불일치. 원본은 확인됐으므로 복원시 미리보기만 제외합니다.</p>}
+      {!!checked.plan.verification.legacyPreview&&<p>예전 미리보기 {checked.plan.verification.legacyPreview}개는 별도 해시가 없어요.</p>}
+      {checked.plan.impact.map(i=><div key={i.mode} className="workflow-row"><strong>{i.mode==="business"?"사업자":"개인"} · {i.replace?"백업으로 교체될 장부":"유지할 장부"}</strong>
+        <p>{i.current.period} · 자료 {i.current.documents}개 · 항목 {i.current.rows}개 · 판본 {i.current.snapshotCount}개{ i.incoming?` → ${i.incoming.period} · 자료 ${i.incoming.documents}개 · 항목 ${i.incoming.rows}개 · 판본 ${i.incoming.snapshotCount}개`:""}</p>
+        <p className="note">{restoreAmount(i.current)}{i.incoming?` → ${restoreAmount(i.incoming)}`:""} (신고 확정 세액 아님)</p>
+        {i.replace&&<p>기존 원본 해시 유지 {i.retained}개 · 추가 {i.added}개 · 교체 후 빠지는 자료 {i.removed}개</p>}
+      </div>)}
+      <p className="note">검사 후 5분 안에 같은 파일과 장부 상태로 복원할 수 있어요. 검사만으로 원본이나 장부가 바뀌지 않았어요. 현재 장부는 먼저 백업할 수 있어요.</p>
+      <div className="form-actions"><button className="button" disabled={restoring||!!busy} onClick={()=>void restore()}>검사한 백업으로 교체 확인</button><button className="button quiet" disabled={restoring} onClick={()=>setChecked(null)}>취소</button></div>
+    </div>}
+    <Link className="text-link" to="/workflow/history">최근 장부 변경 이력</Link>
   </section>;
 }
 

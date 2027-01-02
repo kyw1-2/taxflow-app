@@ -661,3 +661,15 @@ mark { background: var(--accent-wash-2); color: inherit; font-weight: 600; borde
   .form-actions .button, .form-actions:has(.only-small) .button { flex-basis: 100%; }
   .sheet-body, .review-form { gap: 10px; }
 }
+
+/* Workflow suite: compact aligned native controls, readable overflow. */
+.workflow-stack { display:grid; gap:16px; min-width:0; }
+.workflow-actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+.workflow-row { display:grid; gap:8px; padding:12px 0; border-top:1px solid var(--wash-2); min-width:0; }
+.workflow-row:first-child {border-top:0;}
+.workflow-scroll {overflow-x:auto; max-width:100%; }
+.workflow-scroll table {border-collapse:collapse; width:100%; min-width:460px; }
+.workflow-scroll th,.workflow-scroll td {text-align:left; vertical-align:top; padding:10px 12px; border-bottom:1px solid var(--wash-2); }
+.workflow-scroll td {font-variant-numeric:tabular-nums; }
+.workflow-break {overflow-wrap:anywhere;}
+.workflow-stack textarea {width:100%; min-width:0; min-height:100px; border:0; border-radius:14px; background:var(--wash); color:var(--ink); padding:12px; font:inherit;}
