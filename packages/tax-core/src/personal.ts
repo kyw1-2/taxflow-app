@@ -117,9 +117,9 @@ export const MORTGAGE_CAP = { both: 20_000_000, either: 18_000_000, plain: 8_000
 const MORTGAGE_CAP_2023 = { both: 18_000_000, either: 15_000_000, plain: 5_000_000, short: 3_000_000, old: 5_000_000 };
 
 const payFields = ["settledTax", "pension", "health", "employment"] as const;
-type PayField = typeof payFields[number] | "cost" | "payer" | "payerNo" | "industry" | "until";
+type PayField = typeof payFields[number] | "cost" | "payer" | "payerNo" | "industry" | "until" | "paidOn";
 type PayDetail = Pick<Pay, typeof payFields[number]> &
-  Partial<Pick<Pay, "cost" | "payer" | "payerNo" | "industry" | "until">> & { docId: string; sourceV?: 1 };
+  Partial<Pick<Pay, "cost" | "payer" | "payerNo" | "industry" | "until" | "paidOn">> & { docId: string; sourceV?: 1 };
 export interface Pay {
   details?: PayDetail[];
   manualFields?: PayField[];
@@ -552,10 +552,11 @@ function reconcileBundle(item: DeductItem) {
 const payConflict = "같은 급여 자료의 결정세액이나 보험료가 달라요. 원본을 봐 주세요.";
 
 const paySourceConflict = "같은 지급자료의 필요경비·업종·근무기간이 달라요. 원본을 확인해 주세요.";
+const ambiguousPayment = "같은 귀속일·금액인 사업소득 자료가 있지만 실제 지급일이 없어 중복인지 확인할 수 없어요. 원본을 확인해 주세요.";
 const checkPaySources = (check?: string) => check === payConflict || check === paySourceConflict;
 function payDetail(docId: string, source: Pick<Pay, PayField>): PayDetail {
-  const { settledTax, pension, health, employment, cost, payer, payerNo, industry, until } = source;
-  return { docId, sourceV: 1, settledTax, pension, health, employment, cost, payer, payerNo, industry, until };
+  const { settledTax, pension, health, employment, cost, payer, payerNo, industry, until, paidOn } = source;
+  return { docId, sourceV: 1, settledTax, pension, health, employment, cost, payer, payerNo, industry, until, paidOn };
 }
 const payerDigits = (value?: string) => (value ?? "").trim().replace(/[\s-]/g, "");
 const payerName = (value: string) => value.normalize("NFC").trim().replace(/\s+/g, " ");
@@ -566,6 +567,8 @@ function payCandidates(rows: Pay[], kind: Pay["kind"], date: string, incoming: N
   for (const row of rows) {
     if ((row.check && !checkPaySources(row.check)) || row.kind !== kind || row.gross !== incoming.gross ||
         row.tax !== incoming.tax || (kind === "yearly" ? row.date.slice(0,4) !== date.slice(0,4) : row.date !== date)) continue;
+    // 귀속월을 같게 표시하는 정기 지급도 실제 지급일이 다르면 각기 다른 지급이다.
+    if (kind === "freelance" && row.paidOn && incoming.paidOn && row.paidOn !== incoming.paidOn) continue;
     const other = payerDigits(row.payerNo);
     if (other && id) {
       if (other !== id) continue;
@@ -573,7 +576,9 @@ function payCandidates(rows: Pay[], kind: Pay["kind"], date: string, incoming: N
     }
     if (name && payerName(row.payer) === name) named.push(row);
   }
-  return numbered.length ? numbered : named;
+  const possible = numbered.length ? numbered : named;
+  const dated = kind === "freelance" && incoming.paidOn ? possible.filter(row => row.paidOn === incoming.paidOn) : [];
+  return dated.length ? dated : possible;
 }
 
 function reconcilePay(pay: Pay) {
@@ -593,7 +598,7 @@ function reconcilePay(pay: Pay) {
   }
   // 새 원본은 비용 0원도 값이다. 옛 details가 저장하지 않은 필드는 현재 값을 함부로 지우지 않는다.
   const full = pay.details.every(d => d.sourceV === 1);
-  for (const key of ["cost", "industry", "until"] as const) {
+  for (const key of ["cost", "industry", "until", "paidOn"] as const) {
     if (pay.manualFields?.includes(key)) continue;
     const values = new Set(pay.details.map(d => d[key]).filter(v => v !== undefined && v !== ""));
     if (!full && pay[key] !== undefined) values.add(pay[key]!);
@@ -663,7 +668,8 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
     let check = found.check ?? (found.date ? undefined : "귀속일을 읽지 못했어요. 날짜와 금액을 확인해 주세요.");
     const candidates = check ? [] : payCandidates(book.pays, kind, date, found.pay);
     if (candidates.length > 1) check = "같은 이름·금액인 지급자료가 여러 건이에요. 지급처 사업자번호와 원본을 확인해 주세요.";
-    const twin = candidates.length === 1 ? candidates[0] : undefined;
+    if (candidates.length === 1 && kind === "freelance" && (!found.pay.paidOn || !candidates[0]!.paidOn)) check = ambiguousPayment;
+    const twin = !check && candidates.length === 1 ? candidates[0] : undefined;
     if (twin) {
       const prior = twin.employerSource ? { ...twin } : undefined;
       twin.details ??= twin.docIds.map(id => payDetail(id, twin));
@@ -1620,6 +1626,13 @@ export function removePersonalDoc(book: PersonalBook, docId: string): void {
     if (!pay.details || !hadDoc.has(pay.id)) continue;
     pay.details = pay.details.filter(detail => detail.docId !== docId);
     reconcilePay(pay);
+  }
+  // 같은 귀속일·금액 묶음에서 하나만 남으면 중복 보류만 푼다. 많은 후보를 서로 대조하지 않는다.
+  if (hadDoc.size && book.pays.some(p => p.check === ambiguousPayment)) {
+    const key = (p: Pay) => p.date + "/" + p.gross + "/" + p.tax;
+    const counts = new Map<string, number>();
+    for (const p of book.pays) if (p.kind === "freelance") counts.set(key(p), (counts.get(key(p)) ?? 0) + 1);
+    for (const p of book.pays) if (p.check === ambiguousPayment && counts.get(key(p)) === 1) delete p.check;
   }
   if (prior) updateEmployer(book, Number(prior.date.slice(0,4)), prior);
 }

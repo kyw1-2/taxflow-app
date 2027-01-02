@@ -8,7 +8,7 @@ const today = "2026-10-05", biz = (nine: string) => Array.from({ length: 10 }, (
 const idA = biz("123456789"), idB = biz("123456788");
 const base = { payer: "합성상사", payerNo: idA, gross: 1_000_000, tax: 10_000, pension: 0, health: 0, employment: 0 };
 const statement = (patch: Partial<NonNullable<Extraction["pay"]>>, type: Extraction["type"] = "wage_statement"): Extraction => ({
-  type, merchant: "합성상사", evidence: "etc", date: today, supply: 0, vat: 0, total: 0, hint: "", pay: { ...base, ...patch },
+  type, merchant: "합성상사", evidence: "etc", date: today, supply: 0, vat: 0, total: 0, hint: "", pay: { ...base, ...(type === "freelance_statement" && {paidOn:today}), ...patch },
 });
 
 describe("지급자료의 실제 지급자·비용·업종", () => {
@@ -67,6 +67,29 @@ describe("지급자료의 실제 지급자·비용·업종", () => {
     markPayEdits(p,{cost:21_000}); p.cost=21_000; delete p.check;
     removePersonalDoc(book,"b");
     expect(book.pays[0]?.cost).toBe(21_000);
+  });
+
+  it("같은 귀속 표시·같은 지급자의 2회 지급이라도 실제 지급일이 다르면 모두 남긴다", () => {
+    const book = createPersonalBook(today);
+    for (const [doc,day] of [["a","2026-10-01"],["b","2026-10-02"],["copy","2026-10-01"]]) {
+      ingestPersonal(book,statement({industry:"940926",paidOn:day},"freelance_statement"),doc,today);
+    }
+    expect(book.pays.map(p=>p.docIds)).toEqual([["a","copy"],["b"]]);
+    expect(calculatePersonal(book).freelance).toBe(2_000_000);
+  });
+
+  it.each([true,false])("실지급일이 없는 사본을 금액만으로 확정하지 않고 원본 삭제 후 보류를 재평가 (%s)", datedFirst => {
+    const book=createPersonalBook(today);
+    const dated=statement({industry:"940926",paidOn:today},"freelance_statement");
+    const undated=statement({industry:"940926",paidOn:undefined},"freelance_statement");
+    ingestPersonal(book,datedFirst?dated:undated,"one",today);
+    const next=ingestPersonal(book,datedFirst?undated:dated,"two",today);
+    expect(next.doc.status).toBe("check");
+    expect(book.pays).toHaveLength(2);
+    expect(calculatePersonal(book).freelance).toBe(1_000_000);
+    removePersonalDoc(book,"one");
+    expect(book.pays.map(p=>[p.docIds,p.check,p.paidOn])).toEqual([[["two"],undefined,datedFirst?undefined:today]]);
+    expect(calculatePersonal(book).freelance).toBe(1_000_000);
   });
 
   it("서로 다른 업종의 중복으로 보이는 영수증은 원본 대조 후 사용한다", () => {
