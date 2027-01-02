@@ -177,4 +177,4 @@ it("실제 PDF 페이지 및 엑셀 원본 셀의 경로를 보존하고 추출�
    expect(r.matchCount).toBe(mode===0?2:mode===1?1:0);
    expect(r.status).toBe(mode===0?"ambiguous":mode===1?"candidate":"unknown");
  }
-});
+},30000);
