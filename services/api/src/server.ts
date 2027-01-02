@@ -72,11 +72,12 @@ import { backup, backupLimit, bundle, hasBookData, inheritLedger, readBackup, te
 import { type UploadResult, ingestUpload, markRemoved, refreshTables } from "./upload";
 
 import type { WorkflowContext } from "./workflows/context";
-import { revision as workflowRevision } from "./workflows/state";
-import { registerFilingRoutes } from "./workflows/filing";
+import { revision as workflowRevision,workflowState,revisionShape } from "./workflows/state";
+import { registerFilingRoutes,filingData } from "./workflows/filing";
 import { registerSettlementRoutes } from "./workflows/settlement";
 import { auditData } from "./workflows/audit";
 import { restorePlanToken,validRestorePlan,restoreImpact } from "./workflows/restore-plan";
+import {taxPlanningView,applyTaxPlanningAction,compareTaxPlanning,TaxPlanningError} from "./workflows/tax-planning";
 
 const WEB_DIST = process.env.TAXFLOW_WEB_DIST
   ? path.resolve(process.env.TAXFLOW_WEB_DIST)
@@ -312,6 +313,23 @@ export async function buildServer(): Promise<FastifyInstance> {
   };
   registerFilingRoutes(app,workflowContext);
   registerSettlementRoutes(app,workflowContext);
+  app.get("/api/workflows/tax-planning",async(request,reply)=>{
+    const ws=await workflowContext.read(request,reply),book=ws[selectedMode(ws)];
+    return {...taxPlanningView(ws,book.workflow?.planning,filingData(book).snapshots,todayKst()),revision:workflowRevision(ws)};
+  });
+  app.post("/api/workflows/tax-planning/action",async(request,reply)=>{
+    const body=parse(z.strictObject({revision:revisionShape,action:z.unknown()}),request.body);
+    return workflowContext.write(request,reply,body.revision,ws=>{
+      const book=ws[selectedMode(ws)];
+      workflowState(book).planning=applyTaxPlanningAction(ws,book.workflow?.planning,body.action,filingData(book).snapshots);
+    });
+  });
+  app.post("/api/workflows/tax-planning/scenario",async(request,reply)=>{
+    const body=parse(z.strictObject({revision:revisionShape,scenario:z.unknown()}),request.body);
+    const ws=await workflowContext.read(request,reply),book=ws[selectedMode(ws)];
+    if(workflowRevision(ws)!==body.revision)throw new UserError("장부가 바뀌었어요. 가정을 다시 확인해 주세요.",409);
+    return compareTaxPlanning(ws,body.scenario,book.workflow?.planning,filingData(book).snapshots,todayKst());
+  });
   app.get("/api/workflows/history",async(request,reply)=>{
     const ws=await workflowContext.read(request,reply);
     return auditData(ws[selectedMode(ws)]);
@@ -1045,6 +1063,7 @@ export async function buildServer(): Promise<FastifyInstance> {
     if (error instanceof CapacityError) return reply.code(507).send({ message: error.message });
     if (error instanceof OriginalIntegrityError) return reply.code(409).send({ message: error.message });
     if (error instanceof HometaxError) return reply.code(409).send({ message: error.message });
+    if (error instanceof TaxPlanningError) return reply.code(error.status).send({message:error.message});
     if (error instanceof UserError) return reply.code(error.status).send({ message: error.message });
     const code = (error as FastifyError).code;
     if (code === "FST_REQ_FILE_TOO_LARGE") return reply.code(413).send({ message: "파일 하나는 25MB까지 올릴 수 있어요." });
