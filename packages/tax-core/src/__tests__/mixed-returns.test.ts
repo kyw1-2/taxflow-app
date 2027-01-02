@@ -100,7 +100,8 @@ it.each([2025, 2026])("%i년 장부 120개: 독립식과 화면·표·인쇄본�
     const m = mixed(i);
     state.mode = "personal";
     Object.assign(p.person, { name: "합성인", address: "가상시", mobile: "01000000000" });
-    Object.assign(p.answers, { job: "both", selfFiling: false, freelanceNet: m.gross * 967 / 1000, freelanceCode: "940926",
+    // 독립식은 전액 3.3% 실공제를 가정한다. 지급일이 없는 순액 역산에도 이 조건을 명시한다.
+    Object.assign(p.answers, { job: "both", selfFiling: false, freelanceNet: m.gross * 967 / 1000, freelanceNetRate: "3.3", freelanceCode: "940926",
       bigFreelance: false, spouse: false, olderChildren: 0, youngerChildren: 0, parents: 0, siblings: 0, elder: 0, disabled: 0,
       married: false, woman: false, smallCompany: "no" });
     const pay = { date, docIds: ["test"], pension: 0, health: 0, employment: 0 };
