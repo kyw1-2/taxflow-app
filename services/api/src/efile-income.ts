@@ -111,6 +111,7 @@ export const isLate = (year: number, today: string) => today > incomeDue(year);
 export function incomeBlock(book: PersonalBook, today = todayKst(), r = calculatePersonal(book)): string | null {
   const { year } = book;
   if ([...book.pays, ...book.items].some(row => row.check && (row.dateMissing || row.date.startsWith(`${year}-`)))) return "확인하지 않은 자료가 있어요. 원본과 대조한 뒤 만들 수 있어요.";
+  if (r.freelanceNetHeld) return "실입금만으로는 총수입과 원천세가 불분명해요. 사업소득 원천징수영수증을 올려 주세요.";
   if (!r.ready) return "소득 자료를 먼저 올려 주세요.";
   if (r.filing !== "income_tax") return "회사 연말정산으로 끝나는 소득이라 종합소득세 신고 파일이 필요 없어요.";
   if (year < INCOME_SPEC_YEAR) return `${INCOME_SPEC_YEAR}년 귀속부터 만들 수 있어요.`;
@@ -119,7 +120,7 @@ export function incomeBlock(book: PersonalBook, today = todayKst(), r = calculat
   if (r.freelance > 0 && !r.simpleOk) return "단순경비율로 신고할 수 없는 수입이에요. 장부나 기준경비율로 홈택스에서 직접 신고해 주세요.";
   if (r.freelance > 0 && RATE_NOTICE.year !== year) return `${year}년 귀속 경비율이 아직 없어요.`;
   if (r.other.joined && r.other.guess) return "강연료·원고료는 기타소득 원천징수영수증이 있어야 신고 파일에 넣을 수 있어요.";
-  if (r.freelanceGuess) return "3.3% 소득은 사업소득 원천징수영수증이 있어야 신고 파일에 넣을 수 있어요.";
+  if (r.freelanceGuess) return "사업소득 원천징수영수증이 있어야 신고 파일에 넣을 수 있어요.";
   const open = personalQuestions(book, r);
   if (open.length) return `남은 질문 ${open.length}개에 답하면 만들 수 있어요.`;
   if (r.gross > 0 && !yearPays(book).some(pay => pay.kind === "yearly"))

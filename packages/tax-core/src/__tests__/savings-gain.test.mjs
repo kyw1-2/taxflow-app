@@ -19,7 +19,7 @@ it.each([2025, 2026])("%i년: 같은 소득의 결정세액 감소만 양수, �
 });
 
 it.each([2025, 2026])("%i년: 미상인 기납부세액이 밝혀지거나 환급액만 달라져도 절세가 아니다", year => {
-  const both = { job: "both", freelanceNet: 9_670_000 };
+  const both = { job: "both", freelanceNet: 9_670_000, freelanceNetRate: "3.3" };
   const old = box(year, both), paid = box(year, { ...both, withheld: 4_000_000 });
   expect(calculatePersonal(old.personal).paidUnknown).toBe(true);
   expect(calculatePersonal(paid.personal).refund).toBeGreaterThan(0);
@@ -28,7 +28,7 @@ it.each([2025, 2026])("%i년: 미상인 기납부세액이 밝혀지거나 환�
 });
 
 it("월급·3.3% 중 한쪽이라도 바뀌거나 연도·예시가 바뀌면 세금이 줄어도 비교하지 않는다", () => {
-  const both = { job: "both", freelanceNet: 9_670_000 };
+  const both = { job: "both", freelanceNet: 9_670_000, freelanceNetRate: "3.3" };
   const before = box(2026, both);
   for (const after of [box(2026, { ...both, gross: 32_000_000 }), box(2026, { ...both, freelanceNet: 967_000 }),
     box(2025, { ...both, married: true })]) {

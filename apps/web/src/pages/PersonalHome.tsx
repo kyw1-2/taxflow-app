@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Link, useLocation } from "react-router-dom";
 import clsx from "clsx";
-import { RATE_NOTICE, calculatePersonal, filedNote, freelanceTaxName, incomeDue, latePersonal, personalQuestions, personalSavings, settledRefund, yearPays } from "@taxflow/tax-core";
+import { RATE_NOTICE, calculatePersonal, filedNote, incomeDue, latePersonal, personalQuestions, personalSavings, settledRefund, yearPays } from "@taxflow/tax-core";
 import { useBox } from "../lib/box";
 import { personalYears, won } from "../lib/format";
 import { Rolling } from "../ui/base";
@@ -29,14 +29,14 @@ export function PersonalHome() {
   </select>;
 
   // 신고서에서 질문으로 바로 왔다면 급여 자료가 없어도 가족 등 남은 질문을 열어 둔다.
-  if (hash !== "#questions" && book.docs.length === 0 && !book.items.length && !result.ready) {
+  if (hash !== "#questions" && book.docs.length === 0 && !book.items.length && !result.ready && !result.freelanceNetHeld) {
     return (
       <div className="page empty">
         <UploadReportCard />
         <p role="heading" aria-level={1}>{yearPicker} 소득 자료</p>
         <UploadHero title="소득·공제 자료 올리기" hint={book.answers.job === "freelancer"
-          ? "3.3% 소득은 사업소득 원천징수영수증을 올려 주세요."
-          : book.answers.job === "both" ? "급여명세서, 원천징수영수증, 3.3% 사업소득 원천징수영수증, 간소화 PDF"
+          ? "사업소득 원천징수영수증을 올려 주세요."
+          : book.answers.job === "both" ? "급여명세서, 원천징수영수증, 사업소득 원천징수영수증, 간소화 PDF"
           : "급여명세서, 원천징수영수증, 간소화 PDF, 병원·안경 영수증"} />
         <Questions key={book.year} asks={questions.filter((item) => item.key === "job" || item.key === "gross" || item.key === "freelanceNet").map((item) => toAsk(item))} title="질문" />
         <IncomeCorrection />
@@ -107,7 +107,7 @@ export function PersonalHome() {
               : left ? "회사 연말정산에서 빠진 공제가 있어요. 홈택스에서 직접 신고하면 돌려받아요."
               : "지금 자료로는 회사가 정한 세금보다 줄어들지 않아요. 빠뜨린 영수증이 있으면 올려 주세요."}</p>}
             <LateNote late={late} refund={back} />
-            {result.freelanceGuess && <p className="hero-note">{freelanceTaxName(result.year, book.answers.freelanceCode)} 수입은 통장에 받은 돈으로 어림했어요. 신고하려면 사업소득 원천징수영수증을 올려 주세요.</p>}
+            {result.freelanceGuess && <p className="hero-note">사업소득은 통장에 받은 돈으로 어림했어요. 신고하려면 사업소득 원천징수영수증을 올려 주세요.</p>}
             {result.payMonths < 12 && <p className="hero-note">급여 {result.payMonths}개월치를 1년으로 환산했어요. <Link className="text-link" to="/settings#gross">실제 연봉 입력</Link></p>}
             {result.freelance > 0 && !asking && (!result.simpleOk || result.year !== RATE_NOTICE.year || !book.answers.freelanceCode || book.answers.bigFreelance === null) &&
               <p className="hero-note">{!result.simpleOk ? "작년이나 올해 수입이 많아 기준경비율로 셈했어요. 장부로 신고하면 쓴 돈을 다 뺄 수 있어요."
@@ -141,7 +141,9 @@ export function PersonalHome() {
             </details>
           </>
         ) : (
-          <><h1 className="hero-wait">소득 자료가 있어야<br />세금을 예상할 수 있어요</h1><ReviewNotice /><IncomeCorrection /></>
+          <><h1 className="hero-wait">{result.freelanceNetHeld ? "사업소득 계산 보류" : <>소득 자료가 있어야<br />세금을 예상할 수 있어요</>}</h1>
+            {result.freelanceNetHeld && <p>입금 전부의 공제율을 확인하거나 지급별 원천징수영수증을 올려 주세요. <Link to="/settings#freelanceNetRate">공제율 확인</Link></p>}
+            <ReviewNotice /><IncomeCorrection /></>
         )}
         <Link to="/forms" className={clsx("button big wide", (!result.ready || pending || questions.length > 0) && "weak")}>{file && result.ready && !filed ? "신고 파일 만들기" : "신고서 보기"}</Link>
         {canMark && <button type="button" className="text-link filed" onClick={() => mark(true)}>{news ? "다시 신고했어요" : "신고했어요"}</button>}

@@ -1,3 +1,4 @@
+import { keepsThree, knownFreelanceRate } from "./freelance-withholding";
 import { expenseRate } from "./expense-rates";
 import { personalIncentive } from "./incentive";
 import type { BundleCategory, Extraction } from "./extract";
@@ -69,8 +70,10 @@ export interface PersonalAnswers {
   job: "employee" | "freelancer" | "both" | "other" | null;
   gross: number | null;
   withheld: number | null;
-  /** 3.3%를 떼고 통장에 들어온 돈. 원천징수영수증이 없을 때 어림하는 데만 쓴다. */
+  /** 세금을 떼고 통장에 들어온 돈. 원천징수영수증이 없을 때 어림하는 데만 쓴다. */
   freelanceNet?: number | null;
+  /** 실입금 전부에 원천징수된 율(지방세 포함)을 사용자가 확인. mixed면 역산하지 않는다. */
+  freelanceNetRate?: "2.2" | "3.3" | "mixed" | null;
   /** 8.8%를 떼고 통장에 들어온 강연료·원고료. 영수증이 없을 때만 쓴다. */
   otherNet?: number | null;
   /** 기타소득금액이 300만원 이하일 때 합쳐 신고할지. 비어 있으면 5월에 어차피 신고할 때만 유리한 쪽을 고른다. */
@@ -122,7 +125,10 @@ export interface Pay {
   manualFields?: PayField[];
   /** 직장 연말정산이 끝난 뒤의 결정 소득세. 5월 합산 신고에 사용한다. */
   settledTax?: number;
-  /** 3.3% 영수증에 적힌 업종구분 */
+  /** 원본에 명시된 실제 지급일. date는 귀속을 나타낸다. */
+  paidOn?: string;
+  withholdingNote?: string;
+  /** 사업소득 영수증에 적힌 업종구분 */
   industry?: string;
   /** 근무기간 마지막 날 */
   until?: string;
@@ -330,12 +336,12 @@ export const FREELANCE_CODES: { code: string; label: string; base: number; over:
   ["940911", "모집·채권회수 수당", 15.8], ["940923", "대출 모집인", 28.6], ["940924", "신용카드 모집인", 29.2], ["940929", "중고차 판매원", 24.2], ["940928", "통학버스 기사", 19.8], ["940917", "심부름 용역", 25.6], ["940919", "이삿짐 운반", 27.6], ["940915", "목욕관리사", 39.7],
   ["940927", "관광통역 안내사", 17.0], ["940902", "꽃꽂이·요리 강사", 22.3], ["940304", "가수", 5.7], ["940301", "작곡가", 5.8], ["940305", "성악가", 26.6], ["940500", "연예 보조", 16.2], ["940905", "댄서·유흥접객원", 23.5], ["940901", "바둑기사", 16.9],
 ] as const).map(([code, label, standard]) => { const [base, over] = expenseRate(code)!; return { code, label, base, over, standard }; });
-/** 3%를 그대로 떼는 업종: 보험 모집, 음료 배달, 방문판매 (소득세법 제129조①3나) */
-const KEEPS_THREE = new Set(["940906", "940907", "940908"]);
-/** 프리랜서 수입에서 떼는 소득세율(%). 2027년에 받은 돈부터 2%다 (법률 제22151호 부칙 제16조). */
-export const freelanceTaxRate = (year: number, code: string | null = null) => year >= 2027 && !KEEPS_THREE.has(code ?? "") ? 2 : 3;
-/** 지방소득세까지 더한 이름: 3.3% 또는 2.2% */
-export const freelanceTaxName = (year: number, code: string | null = null) => `${freelanceTaxRate(year, code) * 11 / 10}%`;
+/** 실제 지급연도 기준. 알 수 없는 경우 국세·지방세의 비율을 만들지 않는다. */
+export const freelanceTaxRate = knownFreelanceRate;
+export const freelanceTaxName = (paymentYear: number, code: string | null = null) => {
+  const rate = knownFreelanceRate(paymentYear, code);
+  return rate ? `${rate * 11 / 10}%` : "공제율 미확인";
+};
 export const RATE_NOTICE = { year: 2025, title: "국세청 고시 제2026-14호(2025년 귀속 경비율)" };
 
 /** 4천만원까지는 기본율, 넘는 부분은 초과율 (고시 제4조) */
@@ -649,7 +655,7 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
 
   if (found.pay) {
     if (found.pay.gross <= 0) return failDoc(found.type, found.type === "freelance_statement"
-      ? "3.3% 수입을 읽지 못했어요. 금액이 보이는 사업소득 원천징수영수증을 올려 주세요."
+      ? "사업소득 지급총액을 읽지 못했어요. 금액이 보이는 사업소득 원천징수영수증을 올려 주세요."
       : found.type === "other_statement" ? "강연료·원고료 금액을 읽지 못했어요. 지급총액, 필요경비, 소득세가 보이는 기타소득 원천징수영수증을 올려 주세요."
       : "급여를 읽지 못했어요. 연간 총급여와 소득세를 확인해 주세요.");
     const kind = found.type === "freelance_statement" ? "freelance" : found.type === "other_statement" ? "other" : found.type === "wage_statement" ? "yearly" : "payslip";
@@ -909,8 +915,10 @@ export interface PersonalReturn {
   paidUnknown: boolean;
   /** 회사에서 정산을 끝낸 세금(결정세액)을 몰라 월급에서 뗀 세금으로 어림했다. 연말정산에서 돌려받았다면 환급이 실제보다 크게 나온다. */
   paidGuess: boolean;
-  /** 3.3% 수입을 영수증 없이 통장에 들어온 돈으로 어림했다. */
+  /** 영수증 없는 순액 자료라 신고에 쓸 수 없다(역산 보류 포함). */
   freelanceGuess: boolean;
+  /** 단일 공제율이 확인되지 않아 순액 역산과 확정 합계를 보류한다. */
+  freelanceNetHeld: boolean;
 }
 
 export interface OtherIncome { gross: number; cost: number; income: number; tax: number; guess: boolean; must: boolean }
@@ -1041,9 +1049,17 @@ function compute(book: PersonalBook, itemized: boolean, joined: boolean): Person
   const free = pays.filter((pay) => pay.kind === "freelance");
   const net = freelanceNet(book, free.length > 0);
   // 소득세와 그 10%인 지방소득세를 뗀 돈이 통장에 들어온다.
-  const cut = freelanceTaxRate(year, answers.freelanceCode), cutName = freelanceTaxName(year, answers.freelanceCode);
-  const freelance = net ? Math.round(net * 1000 / (1000 - cut * 11)) : free.reduce((acc, pay) => acc + pay.gross, 0);
-  if (net) reviewReasons.add(`${cutName} 수입을 통장에 받은 돈으로 어림했어요. 신고하려면 사업소득 원천징수영수증을 올려 주세요.`);
+  // 귀속연도로 지급일이나 원천징수율을 추정하지 않는다. 기존 2025년 이전 장부의
+  // 어림만 유지한다. 혼합·미확인·근거와 상충하는 공제율은 증빙이 올 때까지 보류한다.
+  const netRate = answers.freelanceNetRate;
+  const cut = netRate === "2.2" && !keepsThree(answers.freelanceCode) ? 2 : netRate === "3.3" ? 3 : netRate == null && year <= 2025 ? 3 : 0;
+  const pendingFree = net > 0 && book.pays.some(p => p.kind === "freelance" && p.check && (p.dateMissing || p.date.startsWith(`${year}-`)));
+  const netHeld = net > 0 && (!cut || pendingFree);
+  const freelance = net && !netHeld ? Math.round(net * 1000 / (1000 - cut * 11)) : free.reduce((acc, pay) => acc + pay.gross, 0);
+  if (pendingFree) reviewReasons.add("원천징수영수증에 확인할 금액이 있어요. 순입금액 어림으로 대신하지 않고 확인할 때까지 보류했어요.");
+  else if (netHeld) reviewReasons.add("사업소득 실입금의 공제율이 확인되지 않거나 섞여서 총수입과 뗀 세금의 역산을 보류했어요. 지급별 원천징수영수증을 올려 주세요.");
+  else if (net) reviewReasons.add(`${cut * 11 / 10}% 수입을 통장에 받은 돈으로 어림했어요. 신고하려면 사업소득 원천징수영수증을 올려 주세요.`);
+  for (const pay of free) if (pay.withholdingNote) reviewReasons.add(pay.withholdingNote);
   const other = otherIncome(book);
   if (joined && other.guess) reviewReasons.add("강연료·원고료는 통장에 받은 돈으로 어림했어요. 신고하려면 기타소득 원천징수영수증을 올려 주세요.");
   const combined = freelance > 0 || multiple || joined;
@@ -1068,7 +1084,7 @@ function compute(book: PersonalBook, itemized: boolean, joined: boolean): Person
   const freelanceIncome = freelance - freelanceExpense;
   const income = wageIncome + freelanceIncome + (joined ? other.income : 0);
   // 3.3% 수입도 있다고 했으면 금액을 적기 전에도 5월 신고다. 0원이라고 답하면 연말정산으로 끝난다.
-  const filing = combined || (answers.job === "both" && answers.freelanceNet == null) || (!gross && (answers.job === "freelancer" || answers.job === "both")) ? "income_tax" : "year_end";
+  const filing = combined || netHeld || (answers.job === "both" && answers.freelanceNet == null) || (!gross && (answers.job === "freelancer" || answers.job === "both")) ? "income_tax" : "year_end";
 
   const sums: Partial<Record<DeductCategory, number>> = {};
   const usage: CardUsage = { card: 0, debit: 0, cash: 0, culture: 0, market: 0, transit: 0 };
@@ -1271,7 +1287,7 @@ function compute(book: PersonalBook, itemized: boolean, joined: boolean): Person
   const finalTax = tax - reduction - credits.total;
   // 소득세법 제81조의5: 산출세액 중 장부 없는 소득 몫의 20%. 지난해 수입 4,800만원 미만은 빼 준다 (시행령 제147조①·제132조④).
   // 회사가 연말정산해 주는 보험 모집·음료 배달·방문판매 소득만 있으면 뺀다 (같은 항 제3호, 법 제73조①4). 복식부기 의무자는 아니다.
-  const exempt = KEEPS_THREE.has(answers.freelanceCode ?? "") && lastFree < 75_000_000 && !gross && !joined;
+  const exempt = keepsThree(answers.freelanceCode) && lastFree < 75_000_000 && !gross && !joined;
   const unkept = freelance > 0 && !simpleOk && income > 0 && !exempt ? Math.floor(tax * freelanceIncome / income * 0.2) : 0;
   // 지난해 영수증으로 확인한 때에만 예상 세금에 넣는다. 모르는 수입을 넘겨짚지 않는다.
   const penalty = lastFree >= 48_000_000 ? unkept : 0;
@@ -1285,8 +1301,8 @@ function compute(book: PersonalBook, itemized: boolean, joined: boolean): Person
     deductions: { basic, extra, pension, health, loan, housing, card: hasWage ? card.deduction : 0, yellowUmbrella: yellow, personalPension, youthFund, employeeStock, growthFund, over: capped - others, total },
     extras, loans: { lease, mortgage },
     base, rate, minus, tax, reduction, credits, bases, pensionRate, rentRate, finalTax, penalty, withheld,
-    refund: withheld - finalTax - penalty, ready: gross > 0 || freelance > 0 || joined,
-    paidUnknown: gross > 0 && !wages.length && answers.withheld == null, paidGuess: unsettled && wages.length > 0, freelanceGuess: net > 0,
+    refund: withheld - finalTax - penalty, ready: !netHeld && (gross > 0 || freelance > 0 || joined),
+    paidUnknown: gross > 0 && !wages.length && answers.withheld == null, paidGuess: unsettled && wages.length > 0, freelanceGuess: net > 0, freelanceNetHeld: netHeld,
   };
 }
 
@@ -1332,13 +1348,16 @@ export function personalQuestions(book: PersonalBook, result = calculatePersonal
   };
   ask(!hasWage && !hasFree, {
     key: "job", type: "choice", title: "어떻게 돈을 버세요?", detail: "맞는 신고 방법을 알아서 골라 드려요.",
-    options: [{ label: "회사에 다녀요", value: "employee" }, { label: `${freelanceTaxName(year)} 떼고 받아요`, value: "freelancer" }, { label: "둘 다요", value: "both" },
+    options: [{ label: "회사에 다녀요", value: "employee" }, { label: year < 2026 ? "3.3% 떼고 받아요" : "사업소득을 받아요", value: "freelancer" }, { label: "둘 다요", value: "both" },
       ...(result.other.gross ? [{ label: "강연료·원고료만 받았어요", value: "other" }] : [])],
   });
   const wage = answers.job === "employee" || answers.job === "both" || hasWage;
   ask(wage && !hasWage, { key: "gross", type: "money", title: `${year}년 세전 연봉은 얼마예요?`, detail: "급여명세서나 원천징수영수증을 올리면 자동으로 채워져요." });
   ask(result.gross > 0 && !pays.some(isWage), { key: "withheld", type: "money", title: `${year}년 월급에서 뗀 소득세는요?`, detail: "급여명세서 '소득세'를 1년치 더한 금액이에요. 적으면 돌려받거나 더 낼 돈이 나와요." });
-  ask(!documented && (answers.job === "both" || (answers.job === "freelancer" && !hasWage)), { key: "freelanceNet", type: "money", title: `${year}년에 ${freelanceTaxName(year, answers.freelanceCode)} 떼고 받은 돈은요?`, detail: "통장에 들어온 금액을 모두 더해 주세요. 떼기 전 금액과 뗀 세금은 알아서 셈해요." });
+  ask(!documented && (answers.job === "both" || (answers.job === "freelancer" && !hasWage)), { key: "freelanceNet", type: "money", title: year < 2026 ? `${year}년에 3.3% 떼고 받은 돈은요?` : `${year}년 귀속 사업소득 중 통장에 받은 돈은요?`, detail: "소득세와 지방소득세만 공제한 실입금액을 적어 주세요. 수수료 등 다른 공제가 있으면 영수증을 올려 주세요." });
+  ask(year >= 2026 && !documented && result.freelanceGuess, { key: "freelanceNetRate", type: "choice", title: "이 입금 전부에 실제로 뗀 비율은요?",
+    detail: "지방소득세를 포함해 같은 비율인 때만 어림해요. 귀속연도로 지급 시기를 넘겨짚지 않아요.",
+    options: [{ label: "모두 2.2%", value: "2.2" }, { label: "모두 3.3%", value: "3.3" }, { label: "섞였거나 모름", value: "mixed" }] });
   // 영수증에 업종이 둘 이상이면 수입이 큰 일부터 보인다. 94로 시작하는 일은 한 건으로 합쳐 신고한다.
   const jobs = FREELANCE_CODES.map((item) => ({ ...item, gross: pays.reduce((sum, pay) => sum + (pay.kind === "freelance" && pay.industry === item.code ? pay.gross : 0), 0) }))
     .filter(({ gross }) => gross > 0).sort((x, y) => y.gross - x.gross);

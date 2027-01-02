@@ -150,7 +150,7 @@ const businessAnswers = z.looseObject({
   sharedCosts:yes,smallPriorSales:yes,lateFiling:yes,consumerFacing:yes,vehicle:z.enum(["passenger","deductible"]).nullable(),
 }).partial();
 const personalAnswers = z.looseObject({
-  selfFiling:yes,job:z.enum(["employee","freelancer","both","other"]).nullable(),gross:value,withheld:value,freelanceNet:value,otherNet:value,otherJoin:yes,
+  selfFiling:yes,job:z.enum(["employee","freelancer","both","other"]).nullable(),gross:value,withheld:value,freelanceNet:value,freelanceNetRate:z.enum(["2.2","3.3","mixed"]).nullable(),otherNet:value,otherJoin:yes,
   spouse:yes,olderChildren:value,youngerChildren:value,newborn:value,parents:value,seniors:value,
   disabled:value,married:yes,noHouse:yes,smallCompany:z.enum(["youth","other","no"]).nullable(),
   freelanceCode:z.string().nullable(),bigFreelance:yes,freelanceCosts:value,siblings:value,elder:value,single:yes,woman:yes,lateFiling:yes,spouseGross:value,
@@ -190,7 +190,7 @@ const personalSchema = z.looseObject({
   version:z.literal(2).optional(), demo:z.boolean().optional(), materialSkips,
   year, docs, person: z.record(z.string(),z.string()), answers:personalAnswers,
   pastAnswers:z.record(z.string(),personalAnswers).optional(), filed,
-  pays: z.array(z.looseObject({ ...line, kind:z.enum(["yearly","freelance","payslip","other"]), payer:z.string(), payerNo:z.string().optional(), gross: amount, cost: amount.optional(), tax: amount, settledTax:amount.optional(), pension:amount, health:amount, employment:amount })).max(20_000),
+  pays: z.array(z.looseObject({ ...line, kind:z.enum(["yearly","freelance","payslip","other"]), payer:z.string(), payerNo:z.string().optional(), paidOn:z.iso.date().optional(), withholdingNote:z.string().max(250).optional(), gross: amount, cost: amount.optional(), tax: amount, settledTax:amount.optional(), pension:amount, health:amount, employment:amount })).max(20_000),
   items: z.array(z.looseObject({ ...line, name: z.string(), category: z.enum(DEDUCT_CATEGORIES), amount })).max(200_000),
 });
 const fileSchema = z.looseObject({

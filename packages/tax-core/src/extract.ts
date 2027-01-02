@@ -1,3 +1,4 @@
+import { readFreelance } from "./freelance-withholding";
 import type { DocType, Evidence, Profile } from "./model";
 import { findBizNos, findDates, formatBizNo, isBizNo, isRealDate, parseWon } from "./parse";
 
@@ -49,6 +50,9 @@ export interface PayInfo {
   settledTax?: number;
   /** 기타소득 원천징수영수증의 필요경비 */
   cost?: number;
+  /** 지급일과 귀속 연도를 별도로 보존한다. 지급일이 없으면 만들지 않는다. */
+  paidOn?: string;
+  withholdingNote?: string;
   /** 사업소득 원천징수영수증의 업종구분 여섯 자리 */
   industry?: string;
   /** 근로소득 원천징수영수증의 근무기간 마지막 날. 이직한 해에 지금 회사를 가린다. */
@@ -508,7 +512,7 @@ function withholdingTax(lines: string[]): number {
   return 0;
 }
 
-function extractPay(source: string[], type: DocType): PayInfo {
+function extractPay(source: string[], type: DocType, freelance?: ReturnType<typeof readFreelance>["pay"]): PayInfo {
   const text = source.join("\n");
   const lines = type === "payroll" ? payCells(source) : source;
   const pick = (label: RegExp, avoid?: RegExp) => labelled(lines, label, avoid) ?? 0;
@@ -519,17 +523,7 @@ function extractPay(source: string[], type: DocType): PayInfo {
     /대표|성명|사업자|\d{3}-/,
   );
   const base = { payer: cleanName(payer), payerNo: numbers[0] };
-  if (type === "freelance_statement") {
-    const gross = pick(/지급총액|지급액|총지급액|합계/);
-    // 줄에 여러 숫자가 이어지므로 세율에 맞는 값을 고른다.
-    const fits = (tax: number, value: number) => freelanceRates(text).some(rate => Math.abs(tax - value * rate / 100) <= 10);
-    const all = lines.flatMap(amountsIn);
-    const total = Math.max(gross, ...all.filter((value) => all.some((tax) => value >= 1000 && fits(tax, value))), 0);
-    const tax = all.find((value) => total > 0 && fits(value, total)) ?? pick(/소득세/, /지방/);
-    // 940909처럼 생년월일과 모양이 같은 코드가 있다. 업종 칸 바로 뒤에 하나만 적힌 값만 믿는다.
-    const codes = new Set([...text.matchAll(/업종\s*(?:구분|코드)[^\d\n]{0,12}(9\d{5})(?![\d,]|\s*[-–~*])/g)].map(m => m[1]!));
-    return { ...base, ...(codes.size === 1 && { industry: [...codes][0] }), gross: total, tax, pension: 0, health: 0, employment: 0 };
-  }
+  if (freelance) return { ...base, ...freelance, pension: 0, health: 0, employment: 0 };
   if (type === "other_statement") {
     // 한 줄에 지급총액, (비과세), 필요경비, 소득금액, 세율, 소득세가 이어진다. 세 금액과 20%가 맞는 줄만 믿고, 같은 줄이 또 나오면 사본이다.
     const rows = [...new Set(lines)].flatMap(line => {
@@ -601,9 +595,6 @@ const BUNDLE_LABELS: [RegExp, BundleCategory][] = [
   [/교육비|교복|수능|학자금/, "education"],
   [/기부금/, "donation"],
 ];
-
-/** 프리랜서 수입에서 뗀 소득세율. 2027년에 받은 돈부터 2%이고 보험 모집 등은 3% 그대로다. */
-const freelanceRates = (text: string) => /20(?:2[7-9]|[3-9]\d)/.test(text) ? [3, 2] : [3];
 
 function attributionYears(text: string): Set<number> {
   return new Set([...text.matchAll(/(20\d{2})년?(?:도)?귀속|귀속(?:연도|년도|년월)?[:：]?(20\d{2})/g)]
@@ -855,14 +846,16 @@ export function extractDocument(pages: string[][]): Extraction {
     case "freelance_statement":
     case "other_statement":
     case "payroll": {
-      const pay = extractPay(lines, type);
+      const freelance = type === "freelance_statement" ? readFreelance(lines, taxYear) : undefined;
+      const pay = extractPay(lines, type, freelance?.pay);
       const month = packed.match(/(20\d{2})년(0?[1-9]|1[012])월/);
-      const statementMonth = type === "freelance_statement" || type === "other_statement" ? text.match(/(?:^|\n)\s*(20\d{2})\s+(0?[1-9]|1[012])\s+\d/) : null;
+      const statementMonth = type === "other_statement" ? text.match(/(?:^|\n)\s*(20\d{2})\s+(0?[1-9]|1[012])\s+\d/) : null;
       const period = lines.find((line) => /근무기간|귀속기간|지급일|귀속일/.test(compact(line)));
       const day = period ? findDates(period)[0] : undefined;
       // 주(현) 근무지 칸이 맨 앞이고 그 뒤에 종(전) 근무지 기간이 이어진다.
       if (type === "wage_statement") pay.until = findDates(lines.find((line) => /근무기간/.test(compact(line))) ?? "")[1];
-      const date = type === "payroll" && month
+      const date = freelance ? (freelance.attribution ?? (taxYear ? `${taxYear}-12-31` : null))
+        : type === "payroll" && month
         ? (day?.startsWith(`${month[1]}-${month[2]!.padStart(2, "0")}`) ? day : `${month[1]}-${month[2]!.padStart(2, "0")}-01`)
         : statementMonth ? `${statementMonth[1]}-${statementMonth[2]!.padStart(2, "0")}-01`
         : taxYear && type !== "payroll" ? `${taxYear}-12-31` : day ?? base.date;
@@ -880,8 +873,8 @@ export function extractDocument(pages: string[][]): Extraction {
         (deducted !== null && (deducted < deductions || (net !== null && pay.gross - deducted !== net))) ||
         [pay.tax, pay.pension, pay.health, pay.employment, pay.settledTax ?? 0].some((n) => n < 0 || n > pay.gross) || deductions > pay.gross) {
         check = "급여와 공제액이 맞지 않아요. 원본의 총액·세액을 확인해 주세요.";
-      } else if (type === "freelance_statement" && !freelanceRates(pages.flat().join("\n")).some(rate => Math.abs(pay.tax - pay.gross * rate / 100) <= 10)) {
-        check = "프리랜서(인적용역) 자료인지 지급액과 소득세를 확인해 주세요.";
+      } else if (freelance?.check) {
+        check = freelance.check;
       } else if (type === "wage_statement" && !pay.tax) {
         check = "기납부 소득세가 0원으로 읽혔어요. 결정세액과 구분해 확인해 주세요.";
       }
