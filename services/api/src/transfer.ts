@@ -10,6 +10,10 @@ import {
 import { z } from "zod";
 import { ArchiveError, type Member, members } from "./archive";
 import { recoveryPositions } from "./row-recovery";
+import {backupManifest} from "./workflows/restore-plan";
+import {validateWorkflowBook} from "./workflows/validation";
+import {columnMappingSchema} from "./workflows/import-mapping";
+import {remapEvidenceState} from "./workflows/evidence";
 import { type Mode, type Workspace, DATA_DIR, REPO_ROOT, syncDirectory, readRegular, readOriginal, originalFileSize, originalFingerprint, saveOriginal, todayKst } from "./store";
 import { type CardItem, MAX_DOCS, MAX_SHARED_DOCS, refreshTables } from "./upload";
 
@@ -113,6 +117,7 @@ export function backup(visitor: string | null, workspace: Workspace, mode: Mode)
   const book = workspace[mode];
   async function* files() {
     yield { name: "workspace.json", data: Buffer.from(JSON.stringify({ version: 2, mode, [mode]: book })) };
+    yield { name:"manifest.json",data:Buffer.from(JSON.stringify(backupManifest(book,new Date().toISOString()))) };
     for (const doc of book.docs) {
       if(book.demo&&!doc.size)continue;
       const data=await readVerifiedOriginal(visitor,doc,true);
@@ -205,7 +210,7 @@ const personalAnswers = z.looseObject({
 }).partial();
 const line = { id: key, docIds: z.array(key).max(200), date: z.string().max(10), reason: z.string().optional(), check: z.string().optional() };
 const docs = z.array(z.looseObject({
-  id: key, previewId: key.optional(),previewSize:z.number().int().nonnegative().optional(),previewSha256:z.string().regex(/^[a-f0-9]{64}$/i).optional(), name: z.string().max(400).regex(/^[^\\/\x00-\x1f]+$/), ext: z.string().max(20), size: z.number().int().nonnegative(), sha256: z.string(), type: z.string(),
+  id: key,importMapping:columnMappingSchema.optional(),importMappingHash:z.string().regex(/^[a-f0-9]{64}$/).optional(),importFormatFingerprint:z.string().regex(/^[a-f0-9]{64}$/).optional(),previewId: key.optional(),previewSize:z.number().int().nonnegative().optional(),previewSha256:z.string().regex(/^[a-f0-9]{64}$/i).optional(), name: z.string().max(400).regex(/^[^\\/\x00-\x1f]+$/), ext: z.string().max(20), size: z.number().int().nonnegative(), sha256: z.string(), type: z.string(),
   status: z.enum(["done", "check", "failed"]), message: z.string(), entryCount: z.number(), duplicateCount: z.number(),
   fields: z.array(z.object({ label: z.string(), value: z.string() })),
   rowIds:z.array(key).optional(),removed:z.array(z.number().int().nonnegative()).optional(),
@@ -274,7 +279,7 @@ const fileSchema = z.looseObject({
 });
 
 export const hasBookData = (book: Book | PersonalBook) =>
-  book.docs.length || Object.values(book.answers).some(v=>v!=null) ||
+  !!book.workflow || book.docs.length || Object.values(book.answers).some(v=>v!=null) ||
   Object.values(book.pastAnswers ?? {}).some(a=>Object.values(a).some(v=>v!=null)) ||
   Object.keys(book.materialSkips ?? {}).length ||
   ("entries" in book ? book.entries.length || Object.entries(book.profile).some(([k,v])=>k==="taxpayer" ? v!=="general" : !!v) ||
@@ -297,6 +302,19 @@ export async function readBackup(data: Buffer, limit: number) {
     }));
   } catch { throw new ArchiveError(notBackup); }
 
+  // An optional new manifest describes the actual archived book; legacy
+  // backups without it are still accepted. Never trust manifest alone.
+  try {
+    const manifests=files.filter(file=>file.name===base+"manifest.json");
+    if(manifests.length>1)throw new Error(notBackup);
+    if(manifests.length){
+      if(manifests[0]!.size>2*1024*1024)throw new Error(notBackup);
+      const m=JSON.parse((await manifests[0]!.read()).toString("utf8"));
+      const b=parsed.mode?parsed[parsed.mode]:undefined;
+      if(!b||typeof m.generatedAt!=="string"||JSON.stringify(m)!==JSON.stringify(backupManifest(b as unknown as Book|PersonalBook,m.generatedAt)))throw new Error(notBackup);
+    }
+    for(const b of [parsed.business,parsed.personal])if(b)validateWorkflowBook(b as unknown as Book|PersonalBook);
+  }catch{throw new ArchiveError(notBackup);}
   // 수정과 삭제는 행 번호로 대상을 고른다. 번호가 겹친 줄은 버리지 않고 새 번호를 준다.
   for (const rows of [parsed.business?.entries, parsed.business?.tenants, parsed.personal?.pays, parsed.personal?.items]) {
     const seen = new Set<string>();
@@ -362,6 +380,17 @@ export async function readBackup(data: Buffer, limit: number) {
         }
       }
     }
+    if(b.workflow?.evidence!==undefined){
+      const history=remapEvidenceState(b.workflow.evidence,old=>local.get(old));
+      const docs=new Map(b.docs.map(doc=>[doc.id,doc]));
+      // A historical removed or altered source remains a missing reference,
+      // never remapped to a different document or another visitor.
+      for(const decision of history.decisions)for(const source of decision.sourceRefs){
+        const doc=source.docId?docs.get(source.docId):undefined;
+        if(!doc||doc.sha256!==source.sha256)source.docId=null;
+      }
+      b.workflow.evidence=history;
+    }
     // 삭제 위치가 어긋난 옛 백업도 장부는 살린다. 어느 줄을 지웠는지 모르니 같은 파일을 다시 올려도 줄을 되살리지 않는다.
     const rowsById = new Map(rows.map(row => [row.id,row]));
     for (const doc of b.docs as (Doc & {rowIds?:string[];removed?:number[]})[]) {
@@ -401,6 +430,21 @@ export async function readBackup(data: Buffer, limit: number) {
   for (const [id,doc] of expected) if (originals.get(id)?.size !== doc.size) throw new ArchiveError(notBackup);
   return {
     mode, books: next,
+    async verify(){
+      let required=0,missingPreview=0,verifiedPreview=0,legacyPreview=0;
+      for(const [id,doc] of expected){
+        const item=originals.get(id);
+        if(!item||!matches(doc,await item.read()))throw new ArchiveError("원본 내용과 저장된 해시가 맞지 않아요.");
+        required++;
+        if(doc.previewId){
+          const derivative=await originals.get(doc.previewId)?.read().catch(()=>null);
+          if(!derivative||!validPreview(doc,derivative))missingPreview++;
+          else if(!doc.previewSha256)legacyPreview++;
+          else verifiedPreview++;
+        }
+      }
+      return {required,missingPreview,verifiedPreview,legacyPreview};
+    },
     async save(visitor: string | null) {
       if (visitor && [next.business,next.personal].some(b=>b && b.docs.length>MAX_SHARED_DOCS)) {
         throw new ArchiveError("보관함에 넣을 수 있는 파일 수를 넘었어요.");
@@ -467,6 +511,7 @@ export async function inheritLedger(root = REPO_ROOT, dir = DATA_DIR): Promise<s
     const draft = await mkdtemp(dir+".part-"+process.pid+"-");
     try {
       const parsed = fileSchema.parse(JSON.parse(before.toString("utf8")));
+      for(const b of [parsed.business,parsed.personal])if(b)validateWorkflowBook(b as unknown as Book|PersonalBook);
       if (!parsed.business || !parsed.personal) throw new Error(notBackup);
       const dest = path.join(draft,"originals");
       await mkdir(dest,{mode:0o700});

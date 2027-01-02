@@ -1,6 +1,6 @@
 {
   "name": "@taxflow/web",
-  "version": "2.15.0",
+  "version": "2.16.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@fontsource-variable/pretendard": "^6.0.1",
-    "@taxflow/tax-core": "2.15.0",
+    "@taxflow/tax-core": "2.16.0",
     "clsx": "^2.1.1",
     "lucide-react": "^0.553.0",
     "react": "^19.2.0",

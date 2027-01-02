@@ -20,6 +20,7 @@ import {
   settlePersonalYear,
 } from "@taxflow/tax-core";
 import { recoveryPositions } from "./row-recovery";
+import {mapTable,parseNameFor,mappingDigest, formatFingerprint,type ColumnMapping,type TableRead} from "./workflows/import-mapping";
 import {refreshPersonalReview,refreshDocumentReview} from "./review-state";
 import { ArchiveError, FILE_BYTES, members } from "./archive";
 import { type ReadResult, ReadError, BusyError, PasswordError, readDocument, sniff } from "./read";
@@ -47,7 +48,7 @@ export const MAX_DOCS = 2_000;
 export const MAX_SHARED_DOCS = 60;
 
 type TableInfo = { rowIds?: string[]; summary?: string; issue?: string };
-type IndexedDoc = Doc & TableInfo & { removed?: number[] };
+type IndexedDoc = Doc & TableInfo & { removed?: number[]; importMapping?:ColumnMapping; importMappingHash?:string; importFormatFingerprint?:string };
 type Linked = { id: string; docIds: string[] };
 
 export function markRemoved(docs: IndexedDoc[], rows: Linked[], id: string) {
@@ -218,6 +219,30 @@ function shortName(name: string) {
   return name.slice(0, 160 - ext.length).replace(/[\ud800-\udbff]$/, "") + ext;
 }
 
+/** Read-only projection and approved commit share the same parser/entry logic.
+ * Call with a cloned workspace for preview, or with the locked workspace for commit. */
+export function stageTableImport(ws:Workspace, file:{name:string;size:number;sha256:string;ext:string}, read:TableRead, docId:string,
+    mapping?:ColumnMapping, limit=MAX_DOCS):IndexedDoc {
+  if(!ws.mode)throw new Error("먼저 사용할 장부를 선택해 주세요.");
+  const mode=ws.mode,book=ws[mode];
+  if(book.demo)throw new Error("예시 장부 대신 내 자료로 시작한 뒤 가져와 주세요.");
+  if(mapping?.kind==="sale"&&mode==="personal")throw new Error("개인 장부에는 매출표를 넣지 않아요.");
+  if(book.docs.some(doc=>doc.sha256===file.sha256))throw new Error("이미 같은 원본이 있어요. 삭제할 원본인지 확인해 주세요.");
+  if(book.docs.length>=limit)throw new CapacityError("올릴 수 있는 파일 수를 넘었어요.");
+  const mapped=mapping?mapTable(read,mapping):read;
+  const name=file.name.normalize("NFC").replace(/[\\/\u0000-\u001f]/g," ").slice(0,160)||"이름 없는 파일";
+  const outcome=apply(ws,mapped,mapping?parseNameFor(mapping):name,docId);
+  // An unreadable or entirely invalid table must not become an approved import.
+  if(outcome.status==="failed")throw new ReadError(outcome.message);
+  const doc:IndexedDoc={id:docId,name,ext:file.ext,size:file.size,sha256:file.sha256,uploadedAt:new Date().toISOString(),
+    ...outcome,...(mapping?{importMapping:mapping,importMappingHash:mappingDigest(mapping),importFormatFingerprint:formatFingerprint(read,mapping)??undefined}:{})};
+  book.docs.unshift(doc);
+  refreshTables(ws);
+  if(mode==="business"&&doc.entryCount>0&&ws.business.entries.some(e=>!e.check&&e.docIds.includes(docId)))settlePeriod(ws.business,todayKst());
+  if(mode==="personal"&&doc.entryCount>0)settlePersonalYear(ws.personal,todayKst());
+  return doc;
+}
+
 /** 파일을 읽는 일(느림)은 동시에, 장부에 넣는 일(빠름)은 한 줄로 한다. */
 async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode, action: UndoAction): Promise<UploadResult | null> {
   const name = shortName(file.name.normalize("NFC").replace(/[\\/\u0000-\u001f]/g, " ")) || "이름 없는 파일";
@@ -283,7 +308,12 @@ async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode, 
         business: { ...workspace.business, entries: [], docs: [] } as Workspace["business"],
         personal: { ...workspace.personal, items: [], pays: [], docs: [] } as Workspace["personal"],
       };
-      const outcome = apply(isolated, read, prior.name, prior.id);
+      if(prior.importMapping&&prior.importFormatFingerprint&&
+        (read.kind!=="table"||formatFingerprint(read,prior.importMapping)!==prior.importFormatFingerprint))
+        return {id:prior.id,...failure("기존 열 해석의 머리글과 다시 읽은 원본이 맞지 않아요. 거래를 복원하지 않았어요.")};
+      const mapped=prior.importMapping ? (read.kind==="table" ? mapTable(read,prior.importMapping) : null) : read;
+      if(!mapped) return {id:prior.id,...failure("이전 열 매핑과 원본 형식이 달라졌어요.")};
+      const outcome = apply(isolated, mapped, prior.importMapping ? parseNameFor(prior.importMapping) : prior.name, prior.id);
       const { items, pays } = isolated.personal;
       const rows = mode === "business" ? isolated.business.entries : [...items, ...pays];
       if (outcome.status === "failed" || rows.length !== prior.rowIds.length) {

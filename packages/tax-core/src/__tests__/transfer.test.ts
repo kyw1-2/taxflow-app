@@ -100,7 +100,7 @@ it("백업한 장부와 원본을 넣고 되돌린다", async () => {
   const file = await send("GET", "/api/backup.zip");
   expect(decodeURIComponent(String(file.headers["content-disposition"]))).toContain("사업자 장부");
   const inside = await JSZip.loadAsync(file.rawPayload);
-  expect(Object.keys(inside.files)).toEqual(["workspace.json", `originals/${doc.id} 10월 카드.csv`]);
+  expect(Object.keys(inside.files)).toEqual(["workspace.json", "manifest.json", `originals/${doc.id} 10월 카드.csv`]);
   expect(Object.keys(JSON.parse(await inside.file("workspace.json")!.async("string")))).not.toContain("personal");
 
   await send("POST", "/api/clear", { mode: "business" });

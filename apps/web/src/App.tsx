@@ -1,5 +1,5 @@
-import { FileText, FolderOpen, House, PiggyBank, Settings } from "lucide-react";
-import { useEffect } from "react";
+import { FileText, FolderOpen, House, PiggyBank, Settings, Layers } from "lucide-react";
+import { useEffect,lazy,Suspense } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { toast } from "sonner";
 import { Segmented } from "./ui/base";
@@ -12,14 +12,16 @@ import { LawPage } from "./pages/LawPage";
 import { PersonalHome } from "./pages/PersonalHome";
 import { SavingsPage } from "./pages/SavingsPage";
 import { SettingsPage } from "./pages/SettingsPage";
+const WorkflowHub=lazy(()=>import("./pages/workflows/WorkflowHub").then(m=>({default:m.WorkflowHub})));
 import { StartPage } from "./pages/StartPage";
 
 const HOME = { to: "/", label: "홈", icon: House };
 const FILES = { to: "/files", label: "자료", icon: FolderOpen };
 const FORMS = { to: "/forms", label: "신고서", icon: FileText };
+const WORKFLOW = {to:"/workflow",label:"작업대",icon:Layers};
 const SAVINGS = { to: "/savings", label: "절세", icon: PiggyBank };
 // 개인은 절세 목록을 홈에서 바로 본다.
-const TABS = { business: [HOME, FILES, SAVINGS, FORMS], personal: [HOME, FILES, FORMS] };
+const TABS = { business: [HOME, FILES, SAVINGS, FORMS, WORKFLOW], personal: [HOME, FILES, FORMS, WORKFLOW] };
 
 export function App() {
   const { box, act } = useBox();
@@ -76,6 +78,7 @@ export function App() {
           <Route path="/files" element={<FilesPage />} />
           <Route path="/savings" element={mode === "personal" ? <Navigate to="/" replace /> : <SavingsPage />} />
           <Route path="/forms/:id?" element={<FormsPage />} />
+          <Route path="/workflow/:part?" element={<Suspense fallback={<div className="page"><p role="status">작업대를 여는 중…</p></div>}><WorkflowHub /></Suspense>} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/law" element={<LawPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />

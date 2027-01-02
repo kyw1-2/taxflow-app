@@ -277,7 +277,7 @@ function Detail({ forms, form, stamp, blanks, hasReport }: { forms: FormView[]; 
     <div className="form-detail">
       <div className="form-side">
         <header className="card">
-          <h1>{form.title}</h1>
+          <h1>{form.title}</h1><Link className="text-link" to="/workflow/filing">신고 판본 보관·차액 비교</Link>
           {!form.result && (form.id === "income-simple" || form.id === "deduction") && <IncomeCorrection />}
           {form.result && <p className="form-result">{pending ? "확인 전 자료 제외 · 예상 " : form.estimateOnly ? "예상 " : ""}{form.result.label} <b>{won(form.result.amount)}</b></p>}
           {form.result && form.missing.some(item => item.key === "sales") && !box.business.entries.length && <p className="note">자료를 올리면 계산돼요. 판 것도 산 것도 없었다면 0원으로 신고해요.</p>}

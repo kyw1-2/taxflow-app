@@ -5,6 +5,16 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import JSZip from "jszip";
 
+/** 되돌려도 변경 이력은 쌓인다. 나머지 장부만 견준다. */
+const books = state => {
+  const copy = structuredClone(state);
+  for (const book of [copy.business, copy.personal]) {
+    if (book?.workflow) delete book.workflow.audit;
+    if (book?.workflow && Object.keys(book.workflow).length < 2) delete book.workflow;
+  }
+  return copy;
+};
+
 export async function transfer({ page, base, state, seed, api, look }) {
   state.personal.person.name = "합성인";
   await seed();
@@ -28,14 +38,15 @@ export async function transfer({ page, base, state, seed, api, look }) {
     await switcher.getByRole("button", { name: otherName }).click();
     await settings(otherName);
     const before = await api("/api/state");
-    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "백업 넣기" }).click()]);
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "백업 검사하기" }).click()]);
     await chooser.setFiles({ name: "backup.zip", mimeType: "application/zip", buffer });
+    await page.getByRole("button", { name: "검사한 백업으로 교체 확인" }).click();
     await settings(name);
     assert.equal(await page.getByLabel(label, { exact: true }).inputValue(), value);
-    assert.deepEqual((await api("/api/state"))[other], before[other]);
+    assert.deepEqual(books(await api("/api/state"))[other], books(before)[other]);
     await back.click();
     await settings(otherName);
-    assert.deepEqual(await api("/api/state"), before);
+    assert.deepEqual(books(await api("/api/state")), books(before));
   }
 }
 
@@ -1140,8 +1151,9 @@ export async function connected({ page, base, api, post, upload, locked, look })
   const file = await saved.path();
   await post("/api/clear", { mode: "business" });
   await page.reload();
-  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "백업 넣기" }).click()]);
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "백업 검사하기" }).click()]);
   await chooser.setFiles({ name: "backup.zip", mimeType: "application/zip", buffer: await readFile(file) });
+  await page.getByRole("button", { name: "검사한 백업으로 교체 확인" }).click();
   await page.getByText("백업한 장부를 넣었어요").waitFor();
   const { business: back } = await api("/api/state");
   assert.deepEqual(back.entries.map(e => [e.id, e.total]), business.entries.map(e => [e.id, e.total]));
@@ -1205,9 +1217,10 @@ export async function queue({page, base, seed, api}) {
   const before = await api("/api/state");
   assert.equal(before.business.docs.length,2);
   await page.getByLabel("장부 백업 파일").setInputFiles({name:"backup.zip",mimeType:"application/zip",buffer:backup});
+  await page.getByRole("button", { name: "검사한 백업으로 교체 확인" }).click();
   await button("되돌리기").click();
   await page.getByRole("heading",{name:"개인 설정"}).waitFor();
-  assert.deepEqual(await api("/api/state"),before);
+  assert.deepEqual(books(await api("/api/state")),books(before));
 }
 
 export async function queueUndo({page, base, seed, api}) {
@@ -1217,6 +1230,7 @@ export async function queueUndo({page, base, seed, api}) {
   const backup = await (await page.request.get(base+"/api/backup.zip")).body();
   await api("/api/entries",{direction:"sale",date:"2025-01-01",total:11000,evidence:"etc"});
   await page.getByLabel("장부 백업 파일").setInputFiles({name:"backup.zip",mimeType:"application/zip",buffer:backup});
+  await page.getByRole("button", { name: "검사한 백업으로 교체 확인" }).click();
   const undo = page.getByRole("button",{name:"되돌리기",exact:true});
   await undo.waitFor();
   const held = Promise.withResolvers(), release = Promise.withResolvers();

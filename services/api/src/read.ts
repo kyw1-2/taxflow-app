@@ -10,13 +10,19 @@ import type { Cell } from "@taxflow/tax-core";
 import { REPO_ROOT } from "./root";
 import { FILE_BYTES } from "./archive";
 import { isLockedWorkbook, unlockWorkbook } from "./unlock";
+import {TAX_OCR_GLOSSARY} from "./workflows/ocr-labels";
 
 /** 화면에 그대로 보여줄 수 있는 실패 이유 */
 export class ReadError extends Error {}
 export class PasswordError extends ReadError {}
 export class BusyError extends ReadError {}
 
-export type ReadResult = { kind: "pages"; pages: string[][]; preview?: Buffer } | { kind: "table"; sheets: Cell[][][]; names: string[] };
+export interface LineLocation {
+  /** Only genuine engine-supplied bounding geometry. Absence means not measured. */
+  bounds?:{x:number;y:number;width:number;height:number;space:"normalized"|"pixels"};
+}
+export type ReadResult = { kind: "pages"; pages: string[][]; preview?: Buffer;lineLocations?:LineLocation[][] } |
+  { kind: "table"; sheets: Cell[][][]; names: string[];sheetOrigins?:{row:number;column:number}[] };
 
 export const IMAGE_EXT = ["jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "bmp", "tif", "tiff"];
 const TABLE_EXT = ["xls", "xlsx", "xlsm", "csv", "tsv", "txt"];
@@ -29,10 +35,11 @@ interface Word {
   x: number;
   y: number;
   h: number;
+  w?:number;
 }
 
 /** 글자 조각을 같은 높이끼리 한 줄로 묶는다. 라벨과 금액이 멀리 떨어져 있어도 이어진다. */
-export function toLines(words: Word[]): string[] {
+export function locatedLines(words: Word[],space?:"normalized"|"pixels"): Array<{text:string;location:LineLocation}> {
   if (words.length > 20000) throw new ReadError("한 쪽에 글자가 너무 많아요. 나눠서 올려 주세요.");
   const sorted = words.filter((word) => word.text.trim()).sort((a, b) => a.y - b.y);
   const rows: { y: number; h: number; words: Word[] }[] = [];
@@ -45,9 +52,21 @@ export function toLines(words: Word[]): string[] {
     } else rows.push({ y: middle, h: word.h, words: [word] });
   }
   return rows
-    .sort((a, b) => a.y - b.y)
-    .map((row) => row.words.sort((a, b) => a.x - b.x).map((word) => word.text.trim()).join(" "));
+    .sort((a,b)=>a.y-b.y)
+    .map(row=>{
+      const text=row.words.sort((a,b)=>a.x-b.x).map(word=>word.text.trim()).join(" ");
+      const location:LineLocation={};
+      if(space&&row.words.every(w=>[w.x,w.y,w.h,w.w].every(v=>typeof v==="number"&&Number.isFinite(v)&&v>=0)&&
+          (w.w??0)>0&&w.h>0&&(space==="pixels"||w.x+(w.w??0)<=1.001&&w.y+w.h<=1.001))) {
+        const x=Math.min(...row.words.map(w=>w.x)), y=Math.min(...row.words.map(w=>w.y));
+        const right=Math.max(...row.words.map(w=>w.x+w.w!)),bottom=Math.max(...row.words.map(w=>w.y+w.h));
+        location.bounds={x,y,width:right-x,height:bottom-y,space};
+      }
+      return {text,location};
+    });
 }
+export function toLines(words:Word[]):string[]{return locatedLines(words).map(row=>row.text);}
+
 
 /** macOS에 들어 있는 글자 인식(Vision). 스캔한 PDF도 쪽마다 그림으로 바꿔 읽는다. */
 const VISION = `
@@ -55,10 +74,11 @@ ObjC.import('Vision');ObjC.import('Foundation');ObjC.import('PDFKit');ObjC.impor
 function read(h){
   const r=$.VNRecognizeTextRequest.alloc.init;r.recognitionLevel=0;r.usesLanguageCorrection=true;
   r.recognitionLanguages=$(['ko-KR','en-US']);
+  r.customWords=$(${JSON.stringify(TAX_OCR_GLOSSARY)});
   if(!h.performRequestsError($([r]),$()))throw new Error('vision');
   const out=[],o=r.results;
   for(let i=0;i<o.count;i++){const x=o.objectAtIndex(i),c=x.topCandidates(1);if(!c.count)continue;const b=x.boundingBox;
-    out.push({text:ObjC.unwrap(c.objectAtIndex(0).string),x:b.origin.x,y:1-b.origin.y-b.size.height,h:b.size.height})}
+    out.push({text:ObjC.unwrap(c.objectAtIndex(0).string),x:b.origin.x,y:1-b.origin.y-b.size.height,h:b.size.height,w:b.size.width})}
   return out}
 function run(a){
   const u=$.NSURL.fileURLWithPath(a[0]),none=$.NSDictionary.dictionary;
@@ -112,7 +132,7 @@ function visionImage(file: string, ext: string): Promise<string> {
   });
 }
 
-async function readWithVision(buffer: Buffer, ext: string): Promise<string[][]> {
+async function readWithVision(buffer: Buffer, ext: string): Promise<{pages:string[][];lineLocations:LineLocation[][]}> {
   const dir = await mkdtemp(path.join(os.tmpdir(), "taxflow-"));
   try {
     const file = path.join(dir, `in.${ext}`);
@@ -125,7 +145,8 @@ async function readWithVision(buffer: Buffer, ext: string): Promise<string[][]> 
         (error, stdout) => (error ? reject(error) : resolve(stdout)),
       );
     });
-    return (JSON.parse(output) as Word[][]).map(toLines);
+    const rows=(JSON.parse(output) as Word[][]).map(words=>locatedLines(words,"normalized"));
+    return {pages:rows.map(r=>r.map(l=>l.text)),lineLocations:rows.map(r=>r.map(l=>l.location))};
   } catch {
     throw new ReadError("사진을 열지 못했어요. 다른 사진으로 다시 올려 주세요.");
   } finally {
@@ -157,7 +178,7 @@ async function languageFolder(): Promise<string> {
 }
 
 /** macOS가 아닌 서버용. 언어 자료를 앱에 함께 담아 인터넷 없이 읽는다. */
-async function readWithTesseract(buffer: Buffer): Promise<string[][]> {
+async function readWithTesseract(buffer: Buffer): Promise<{pages:string[][];lineLocations:LineLocation[][]}> {
   const { createWorker, PSM } = require("tesseract.js") as typeof import("tesseract.js");
   worker ??= languageFolder().then((langPath) => createWorker(["kor", "eng"], 1, {
     langPath,
@@ -179,10 +200,11 @@ async function readWithTesseract(buffer: Buffer): Promise<string[][]> {
     const { data } = await job;
     const words: Word[] = (data.blocks ?? []).flatMap((block) =>
       block.paragraphs.flatMap((paragraph) =>
-        paragraph.lines.map((line) => ({ text: line.text, x: line.bbox.x0, y: line.bbox.y0, h: line.bbox.y1 - line.bbox.y0 })),
+        paragraph.lines.map((line) => ({ text: line.text, x: line.bbox.x0, y: line.bbox.y0, h: line.bbox.y1 - line.bbox.y0, w:line.bbox.x1-line.bbox.x0 })),
       ),
     );
-    return [toLines(words).map(joinHangul)];
+    const lines=locatedLines(words,"pixels");
+    return {pages:[lines.map(line=>joinHangul(line.text))],lineLocations:[lines.map(line=>line.location)]};
   } catch {
     throw new ReadError("사진을 열지 못했어요. JPG나 PNG로 다시 올려 주세요.");
   }
@@ -301,7 +323,8 @@ async function readPdf(buffer: Buffer, passwords: string[]): Promise<ReadResult>
   if (isMac) {
     if (pages.length > 30) throw new ReadError("스캔 PDF는 30쪽씩 나눠 올려 주세요.");
     const scans = await readWithVision(preview ?? buffer, "pdf");
-    return { kind:"pages", pages: pages.map((lines, i) => readable && lines.length ? lines : scans[i] ?? []), preview };
+    return {kind:"pages",pages:pages.map((lines,i)=>readable&&lines.length?lines:scans.pages[i]??[]),preview,
+      lineLocations:pages.map((lines,i)=>readable&&lines.length?lines.map(()=>({})):scans.lineLocations[i]??[])};
   }
   if (readable && hasBlank) throw new ReadError("글자를 읽지 못한 쪽이 있어요. 빈 쪽은 빼고 스캔한 쪽은 JPG·PNG로 따로 올려 주세요.");
   throw new ReadError("글자가 없는 스캔 PDF예요. 쪽을 사진(JPG·PNG)으로 올려 주세요.");
@@ -481,6 +504,7 @@ function readTable(buffer: Buffer, ext: string, passwords: string[]): Extract<Re
       }
     }
     const offset = book.Workbook?.WBProps?.date1904 ? 1462 : 0;
+    const sheetOrigins=book.SheetNames.map(name=>{const edge=XLSX.utils.decode_range(book.Sheets[name]!["!ref"]??"A1").s;return {row:edge.r,column:edge.c};});
     const sheets = book.SheetNames.map((name) => {
       const sheet = book.Sheets[name]!;
       // 날짜는 표준 일련번호로, 표시할 때 축소·반올림하거나 부호를 숨긴 숫자는 원래 값으로 읽는다.
@@ -497,7 +521,7 @@ function readTable(buffer: Buffer, ext: string, passwords: string[]): Extract<Re
       }));
       return XLSX.utils.sheet_to_json<Cell[]>(sheet, { header: 1, raw: false, defval: "" });
     });
-    return { kind: "table", sheets, names: book.SheetNames };
+    return {kind:"table",sheets,names:book.SheetNames,sheetOrigins};
   } catch (error) {
     if (error instanceof ReadError) throw error;
     throw new ReadError(
@@ -548,9 +572,9 @@ async function decode(buffer: Buffer, name: string, passwords: string[]): Promis
   if (ext === "pdf") return readPdf(buffer,passwords);
   if (IMAGE_EXT.includes(ext)) {
     checkImage(buffer,ext);
-    if (isMac) return { kind: "pages", pages: await readWithVision(buffer, ext) };
+    if (isMac) return {kind:"pages",...await readWithVision(buffer,ext)};
     if (ext === "heic" || ext === "heif") throw new ReadError("아이폰 HEIC 사진은 이 서버에서 못 읽어요. JPG로 바꿔 올려 주세요.");
-    return { kind: "pages", pages: await readWithTesseract(buffer) };
+    return {kind:"pages",...await readWithTesseract(buffer)};
   }
   if (TABLE_EXT.includes(ext)) return readTable(buffer, ext, passwords);
   if (ext === "hwp" || ext === "hwpx") throw new ReadError("한글 파일은 PDF로 저장해서 올려 주세요.");
@@ -568,7 +592,7 @@ if (process.env.TAXFLOW_READER === "1" && process.send) {
     let reply: ReaderReply;
     try {
       const result = await decode(buffer, name, passwords);
-      if (Buffer.byteLength(JSON.stringify(result.kind === "pages" ? result.pages : result)) > 16 * 1024 * 1024) throw new ReadError(tooLarge);
+      if (Buffer.byteLength(JSON.stringify(result.kind === "pages" ? {pages:result.pages,lineLocations:result.lineLocations} : result)) > 16 * 1024 * 1024) throw new ReadError(tooLarge);
       reply = { result };
     } catch (error) {
       reply = { locked: error instanceof PasswordError, error: error instanceof ReadError ? error.message : "파일을 열지 못했어요. 원본을 확인해 주세요." };
