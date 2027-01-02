@@ -385,3 +385,21 @@ it("병합한 판매와 환불 머리글에서 결제수단별 금액이 바뀌�
   const rows = state.business.entries.filter((r:{direction:string})=>r.direction==="sale");
   expect(rows.map((r:{evidence:string,total:number})=>[r.evidence,r.total])).toEqual([["card",8800],["cash_receipt",1100],["etc",3300]]);
 });
+
+it("원본 받기에서 따옴표와 길이 경계의 이모지가 파일 이름 머리글을 깨지 않는다", async () => {
+  await mode("business");
+  const { default: JSZip } = await import("jszip");
+  const zip = new JSZip();
+  zip.file(`가게'"(1).csv`, header + "2025-09-10,합성상점,11000,910001");
+  zip.file("a".repeat(159) + "📄.csv", header + "2025-09-10,합성상점,22000,910002");
+  const { results } = (await formFile("names.zip", await zip.generateAsync({ type: "nodebuffer" }))).json();
+  expect(results).toHaveLength(2);
+  for (const { docId, name, status } of results) {
+    expect.soft(status).toBe("done");
+    const res = await app.inject("/api/documents/" + docId + "/file");
+    expect.soft(res.statusCode).toBe(200);
+    const filename = String(res.headers["content-disposition"]).split("UTF-8''")[1] ?? "";
+    expect.soft(filename).toMatch(/^[^'"()\r\n]+$/);
+    expect.soft(decodeURIComponent(filename)).toBe(name);
+  }
+}, 15000);
