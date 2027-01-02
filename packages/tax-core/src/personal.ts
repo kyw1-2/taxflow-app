@@ -1492,6 +1492,11 @@ export function personalSavings(book: PersonalBook, today: string): Saving[] {
   const addItem = (category: DeductCategory, amount: number, pay: PayMethod | null = null) => (copy: PersonalBook) => {
     copy.items.push({ id: "what-if", docIds: [], category, pay, date: yearEnd, name: "", amount, source: "manual", reason: "" });
   };
+  // POST /api/items는 직접 적은 연도별 합계만 교체한다. 올린 원본은 그대로 더해진다.
+  const inputStep = (category: DeductCategory, more: number) => {
+    const manual = book.items.reduce((sum, i) => i.source === "manual" && i.category === category && !i.check && i.date.startsWith(`${year}-`) ? sum + i.amount : sum, 0);
+    return `이만큼 더 냈다면 직접 입력할 합계는 ${short(manual + more)}이에요. 올린 자료에 든 금액은 빼고 적으세요.`;
+  };
   const law = (...items: Basis[]) => items;
 
   if (result.other.gross && !result.other.joined && answers.otherJoin !== false && today <= incomeDue(year)) {
@@ -1517,9 +1522,9 @@ export function personalSavings(book: PersonalBook, today: string): Saving[] {
     const room = pensionRoom(savings, retirement, result.finalTax, result.pensionRate);
     if (room > 0) {
       push({
-        id: "pension", title: `연금저축·IRP ${short(room)} 더 넣기`, why: `넣은 돈의 ${Math.round(result.pensionRate * 100)}%를 바로 돌려받아요.`,
+        id: "pension", title: `연금저축·IRP ${short(room)} 더 넣기`, why: `IRP에 더 넣으면 남은 세금 안에서 납입액의 ${Math.round(result.pensionRate * 100)}%까지 공제돼요.`,
         amount: gain(addItem("retirementPension", room)), state: "todo", action: { type: "answer", key: "item:retirementPension" },
-        steps: [`${due} 증권사·은행 앱에서 IRP를 만들어 넣으면 돼요.`, `연금저축은 ${short(PENSION_SAVINGS_CAP)}, 합쳐서 ${short(PENSION_TOTAL_CAP)}까지예요.`, "55세 이후에 받을 돈이라 중간에 빼면 불리해요."],
+        steps: [`${due} 증권사·은행 앱에서 IRP를 만들어 넣으면 돼요.`, inputStep("retirementPension", room), `연금저축은 ${short(PENSION_SAVINGS_CAP)}, 합쳐서 ${short(PENSION_TOTAL_CAP)}까지예요.`, "55세 이후에 받을 돈이라 중간에 빼면 불리해요."],
         basis: law(basis(INCOME, "제59조의3")), deadline: yearEnd,
       });
     }
@@ -1532,13 +1537,13 @@ export function personalSavings(book: PersonalBook, today: string): Saving[] {
       if (more > 0) push({
         id: "yellow-umbrella", title: `노란우산 ${short(more)} 더 넣기`, why: "사업자등록이 없는 프리랜서도 가입할 수 있어요. 넣은 만큼 올해 소득에서 빠져요.",
         amount: gain(addItem("yellowUmbrella", more)), state: "todo", action: { type: "answer", key: "item:yellowUmbrella" },
-        steps: [`${due} 노란우산 누리집이나 은행에서 사업소득 원천징수영수증으로 가입해요.`, "프리랜서는 일을 그만둬도 폐업으로 찾을 수 없고, 60세가 넘고 10년 이상 냈을 때처럼 정해진 때에만 찾아요.", "중간에 해지하면 세금을 다시 낼 수 있으니 여유 자금으로 넣으세요."],
+          steps: [`${due} 노란우산 누리집이나 은행에서 사업소득 원천징수영수증으로 가입해요.`, inputStep("yellowUmbrella", more), "프리랜서는 일을 그만둬도 폐업으로 찾을 수 없고, 60세가 넘고 10년 이상 냈을 때처럼 정해진 때에만 찾아요.", "중간에 해지하면 세금을 다시 낼 수 있으니 여유 자금으로 넣으세요."],
         basis: law(basis(SPECIAL, "제86조의3")), deadline: yearEnd,
       });
     }
     if (!result.sums.hometown) {
       push({
-        id: "hometown", title: "고향사랑기부 10만원", why: "지방소득세까지 합치면 거의 전액을 돌려받고, 답례품도 받아요.",
+        id: "hometown", title: "고향사랑기부 10만원", why: "남은 세금이 적으면 기부금의 일부만 공제돼요. 표시한 금액은 소득세만 비교한 값이에요.",
         amount: gain(addItem("hometown", 100_000)), state: "todo", action: { type: "answer", key: "item:hometown" },
         steps: [`${due} '고향사랑e음'에서 기부하면 돼요.`, result.freelance > 0
           ? "사업소득이 있으면 10만원 초과분은 필요경비 여부를 확인해 주세요."
@@ -1551,23 +1556,26 @@ export function personalSavings(book: PersonalBook, today: string): Saving[] {
     const { card } = result;
     if (result.finalTax > 0 && card.total < card.threshold) {
       list.push({
-        id: "card-threshold", title: `카드공제까지 ${short(card.threshold - card.total)} 남음`, why: `연봉의 25%(${won(card.threshold)})를 넘게 쓴 돈부터 공제돼요.`,
+        id: "card-threshold", title: inTime ? `카드공제까지 ${short(card.threshold - card.total)} 남음` : `${year}년 카드 사용액 확인하기`, why: `연봉의 25%(${won(card.threshold)})를 넘게 쓴 돈부터 공제돼요.`,
         amount: null, state: "check", action: { type: "upload" },
-        steps: ["카드 내역이나 간소화 자료를 아직 안 올렸다면 먼저 올려 주세요.", "25%까지는 혜택 좋은 신용카드로, 그다음부터는 체크카드로 쓰면 유리해요."],
+        steps: ["카드 내역이나 간소화 자료를 아직 안 올렸다면 먼저 올려 주세요.", ...(inTime ? ["25%까지는 혜택 좋은 신용카드로, 그다음부터는 체크카드로 쓰면 유리해요."] : [])],
         basis: law(basis(SPECIAL, "제126조의2")),
       });
-    } else if (result.finalTax > 0 && left >= 14 && card.deduction < card.limit) { // 연말 며칠 앞에서는 바꿀 지출이 거의 없다.
+    } else if (result.finalTax > 0 && left >= 14) { // 연말 며칠 앞에서는 바꿀 지출이 거의 없다.
       push({
-        id: "card-switch", title: "지금부터는 체크카드·현금영수증으로", why: "연봉 25%를 이미 넘겼어요. 체크카드는 30%, 신용카드는 15%만 공제돼요. 금액은 100만원을 체크카드로 쓴 경우예요.",
-        amount: gain(addItem("usage", 1_000_000, "debit")), state: "todo", action: { type: "guide" },
+        id: "card-switch", title: "지금부터는 체크카드·현금영수증으로", why: "연봉 25% 이상을 썼어요. 같은 일반 지출 100만원을 신용카드(15%) 대신 체크카드(30%)로 낼 때의 차이예요.",
+        amount: gain(addItem("usage", 1_000_000, "debit")) - gain(addItem("usage", 1_000_000, "card")), state: "todo", action: { type: "guide" },
         steps: ["카드로 낼 일이 남았다면 체크카드나 현금영수증을 쓰세요.", year < 2027 ? "전통시장과 대중교통은 40%라 더 좋아요." : "전통시장은 40%라 더 좋아요."],
         basis: law(basis(SPECIAL, "제126조의2")), deadline: yearEnd,
       });
     }
+    // 무주택 답변 하나로 기존 청약·대출까지 활성화되는 효과는 새 지출의 절세액이 아니다.
+    const housingGain = answers.noHouse == null && (result.sums.housingSavings || result.sums.leaseLoan)
+      ? gain(copy => { copy.answers.noHouse = true; }) : 0;
     if (!result.sums.rent && result.gross <= 80_000_000 && answers.noHouse !== false) {
       push({
         id: "rent", title: "월세 사시나요?", why: `낸 월세의 ${Math.round(result.rentRate * 100)}%를 돌려받아요. 금액은 월 50만원으로 어림했어요.`,
-        amount: gain((copy) => { copy.answers.noHouse = true; addItem("rent", 6_000_000)(copy); }), state: "check", action: { type: "answer", key: "item:rent" },
+        amount: gain((copy) => { copy.answers.noHouse = true; addItem("rent", 6_000_000)(copy); }) - housingGain, state: "check", action: { type: "answer", key: "item:rent" },
         steps: ["임대차계약서, 이체 내역, 주민등록등본이 필요해요.", "전입신고가 되어 있어야 해요. 집주인 동의는 필요 없어요.",
           ...(year >= 2026 ? [`서로 다른 시·군·구에 사는 무주택 주말부부는 세대주의 배우자도 따로 받아요. 둘이 합쳐 한 해 ${year < 2027 ? "1,000" : "1,400"}만원까지예요.`] : [])],
         basis: law(basis(SPECIAL, "제95조의2")),
@@ -1575,17 +1583,22 @@ export function personalSavings(book: PersonalBook, today: string): Saving[] {
     }
     const lessons = book.items.filter(item => item.category === "usage" && !item.check && item.date.startsWith(String(year)) && isAcademy(item.name)).reduce((sum, item) => sum + item.amount, 0);
     const typed = book.items.some(item => item.source === "manual" && item.category === "educationChild" && item.date.startsWith(String(year)));
-    if (!typed && (lessons > 0 || (answers.youngerChildren ?? 0) > 0)) {
+    const academyGain = !typed && (lessons > 0 || (answers.youngerChildren ?? 0) > 0) ? gain(addItem("educationChild", lessons || 1_200_000)) : 0;
+    if (academyGain >= 1000 && result.sums.educationChild) {
+      push({ id: "academy", title: "학원비가 교육비에 이미 들어 있나요?", why: "이미 읽은 교육비와 겹칠 수 있어 추가 절세액은 계산하지 않았어요.",
+        amount: null, state: "check", action: { type: "answer", key: "item:educationChild" },
+        steps: ["교육비 납입증명서와 올린 자료를 대조해 공제 대상 중 빠진 금액만 적어 주세요."], basis: law(basis(INCOME, "제59조의4")) });
+    } else if (academyGain > 0) {
       push({
         id: "academy", title: lessons > 0 ? `어린 자녀 학원비 ${short(lessons)}을 교육비로도 넣기` : "어린 자녀가 학원에 다니나요?",
         why: `${year >= 2026 ? "취학 전이거나 초등 2학년까지면" : "취학 전이면"} 학원비의 15%를 돌려받아요. 카드공제와 함께 받을 수 있어요.${lessons > 0 ? "" : " 금액은 한 해 120만원으로 어림했어요."}`,
-        amount: gain(addItem("educationChild", lessons || 1_200_000)), state: "check", action: { type: "answer", key: "item:educationChild" },
+        amount: academyGain, state: "check", action: { type: "answer", key: "item:educationChild" },
         steps: [year >= 2026 ? "초등학생은 9세 미만이거나 2학년까지, 음악·미술·무용 학원과 태권도장 같은 체육시설만 돼요." : "초등학생부터는 학원비가 공제되지 않아요.",
           "일주일에 한 번 이상, 달마다 내는 수업이어야 해요. 학교 교육비와 합쳐 한 명당 300만원까지예요.", "간소화 자료에 이미 있으면 넣지 마세요. 없으면 학원에서 '교육비 납입증명서'를 받아 회사에 내세요."],
         basis: law(basis(INCOME, "제59조의4")),
       });
     }
-    if (!result.sums.leaseLoan && !result.sums.mortgage && !result.sums.rent) {
+    if (!result.sums.leaseLoan && !result.sums.mortgage && !result.sums.rent && !(answers.noHouse === false && answers.mortgage === "no")) {
       const own = answers.noHouse === false;
       push({
         id: "home-loan", title: own ? "주택담보대출 이자 내시나요?" : "전세대출 갚고 계신가요?",
@@ -1594,7 +1607,7 @@ export function personalSavings(book: PersonalBook, today: string): Saving[] {
         amount: gain((copy) => {
           if (own) copy.answers.mortgage = "plain"; else copy.answers.noHouse = true;
           addItem(own ? "mortgage" : "leaseLoan", 3_000_000)(copy);
-        }), state: "check", action: { type: "answer", key: own ? "item:mortgage" : "item:leaseLoan" },
+        }) - housingGain, state: "check", action: { type: "answer", key: own ? "item:mortgage" : "item:leaseLoan" },
         steps: own ? ["살고 있는 집 한 채를 살 때 빌린 10년 이상 대출이어야 해요.", "간소화 자료의 '장기주택저당차입금'에 나와요."]
           : ["집이 없는 세대의 세대주이고, 전용 85㎡ 이하 집이어야 해요.", "간소화 자료의 '주택임차차입금'에 나와요. 빠졌다면 은행에서 상환증명서를 받으세요."],
         basis: law(basis(INCOME, "제52조")),
@@ -1622,7 +1635,7 @@ export function personalSavings(book: PersonalBook, today: string): Saving[] {
       push({
         id: "housing", title: "주택청약저축 채우기", why: "1년에 300만원까지 넣은 돈의 40%가 소득에서 빠져요.",
         amount: gain(addItem("housingSavings", 3_000_000 - (result.sums.housingSavings ?? 0))), state: "todo", action: { type: "answer", key: "item:housingSavings" },
-        steps: [`${due}`, "은행에 '무주택확인서'를 내야 간소화 자료에 나와요."],
+        steps: [due, inputStep("housingSavings", 3_000_000 - (result.sums.housingSavings ?? 0)), "은행에 '무주택확인서'를 내야 간소화 자료에 나와요."],
         basis: law(basis(SPECIAL, "제87조")), deadline: yearEnd,
       });
     }
@@ -1647,6 +1660,10 @@ export function personalSavings(book: PersonalBook, today: string): Saving[] {
         : ["한 자녀는 부부 중 한 사람만 받을 수 있어요.", "자녀의 의료비와 교육비도 자녀 공제를 받는 사람만 넣을 수 있어요."],
       basis: law(basis(INCOME, "제50조"), basis(`${INCOME} 시행령`, "제106조")),
     });
+  }
+  const estimates = list.filter(item => item.amount !== null);
+  if (estimates.length > 1) for (const item of estimates) {
+    item.steps.push("이 방법만 적용한 금액이에요. 여러 방법을 함께 쓰면 한도 때문에 합계와 달라질 수 있어요.");
   }
   list.push(...personalIncentive(book, result, today));
   const done: [keyof PersonalReturn["credits"], string][] = [
