@@ -1287,6 +1287,8 @@ function compute(book: PersonalBook, itemized: boolean, joined: boolean): Person
     reviewReasons.add("실손보험금은 내 의료비부터 뺐어요. 가족이 받은 보험금이면 금액이 달라질 수 있어요.");
   if (of("postnatal") > POSTNATAL_CAP) reviewReasons.add("산후조리원은 출산 한 번에 200만원까지만 의료비로 셈했어요. 한 해에 두 번 출산했다면 확인해 주세요.");
   if (of("glasses") > 500_000) reviewReasons.add("안경·렌즈는 한 사람당 1년에 50만원까지예요. 한 사람 몫이 넘지 않는지 봐 주세요.");
+  if (hasWage && (medicalSelf || medicalFamily) && (younger || answers.newborn || inBundle))
+    reviewReasons.add("미숙아의 특별한 치료비와 선천성이상아의 해당 질환 치료비는 20% 공제 대상일 수 있어요. 여기서는 일반 의료비와 구분하지 못하니 신고할 때 따로 확인해 주세요.");
   if (of("medicalFamily") || book.items.some(i => i.source === "hometax" && i.category === "medicalSelf" && i.date.startsWith(String(year)) && !i.check))
     reviewReasons.add("의료비는 가족의 나이나 소득과 상관없이 실제로 낸 사람이 받아요. 맞벌이라면 둘이 같은 의료비를 넣지 않았는지 봐 주세요. 가족 몫은 700만원까지지만 본인·65세 이상 등은 한도가 없어요.");
 
@@ -1429,14 +1431,15 @@ export function personalQuestions(book: PersonalBook, result = calculatePersonal
   });
   ask(hasFree && result.simpleOk, { key: "bigFreelance", type: "choice", title: `${year - 1}년 프리랜서 수입이 3,600만원 이상이었나요?`, detail: `미만이거나 ${year}년에 처음이면 영수증 없이도 비용을 크게 인정받아요.`, options: yesNo("네, 이상이에요", "아니요") });
   ask(true, { group: "family", none: false, key: "spouse", type: "choice", title: "소득이 거의 없는 배우자가 있나요?", detail: `배우자 소득금액이 ${dependentLimit(year)} 이하면 150만원을 공제받아요.`, options: yesNo("있어요", "없어요") });
-  ask(true, { group: "family", none: 0, key: "olderChildren", type: "count", title: `${childCutoff(year)}년 12월 31일까지 태어난 자녀는 몇 명인가요?`, detail: "기본공제 대상인 20세 이하 자녀·손자녀만 세어 주세요." });
-  ask(true, { group: "family", none: 0, key: "youngerChildren", type: "count", title: `${childCutoff(year) + 1}년부터 태어난 자녀는 몇 명인가요?`, detail: "기본공제 대상인 자녀·손자녀만 세어 주세요." });
+  const familyIncome = `연 소득금액 ${dependentLimit(year)} 이하여야 해요.`;
+  ask(true, { group: "family", none: 0, key: "olderChildren", type: "count", title: `${childCutoff(year)}년 12월 31일까지 태어난 자녀는 몇 명인가요?`, detail: `20세 이하 자녀·손자녀예요. 장애인은 나이 제한이 없어요. ${familyIncome}` });
+  ask(true, { group: "family", none: 0, key: "youngerChildren", type: "count", title: `${childCutoff(year) + 1}년부터 태어난 자녀는 몇 명인가요?`, detail: `기본공제 대상인 자녀·손자녀만 세어 주세요. ${familyIncome}` });
   ask((answers.youngerChildren ?? 0) > 0 && year <= 2026, {
     key: "newborn", type: "choice", title: `${year}년에 태어나거나 입양한 아이가 있나요?`, detail: "첫째 30만원, 둘째 50만원, 셋째부터 70만원이에요.",
     options: [{ label: "없어요", value: "0" }, { label: "첫째", value: "1" }, { label: "둘째", value: "2" }, { label: "셋째 이상", value: "3" }],
   });
-  ask(true, { group: "family", none: 0, key: "parents", type: "count", title: "60세 이상이고 소득이 거의 없는 부모님은요?", detail: "따로 살아도 생활비를 드리면 돼요. 형제가 이미 공제받으면 빼 주세요. 장애인이면 60세가 안 되어도 돼요." });
-  ask(true, { group: "family", none: 0, key: "siblings", type: "count", title: "함께 사는 20세 이하 또는 60세 이상 형제자매는요?", detail: "소득이 거의 없고 내가 생활비를 대는 형제자매예요. 배우자의 형제자매도 돼요. 장애인이면 나이는 상관없어요." });
+  ask(true, { group: "family", none: 0, key: "parents", type: "count", title: "60세 이상이고 소득이 거의 없는 부모님은요?", detail: `${familyIncome} 따로 살아도 생활비를 드리면 돼요. 형제가 이미 공제받으면 빼 주세요. 장애인이면 60세가 안 되어도 돼요.` });
+  ask(true, { group: "family", none: 0, key: "siblings", type: "count", title: "함께 사는 20세 이하 또는 60세 이상 형제자매는요?", detail: `${familyIncome} 내가 생활비를 대는 형제자매로 배우자의 형제자매도 돼요. 장애인이면 나이는 상관없어요.` });
   ask(true, { group: "family", none: 0, key: "elder", type: "count", title: "부모님 말고 나, 배우자, 형제자매 중 70세 이상은요?", detail: "한 명마다 100만원을 더 공제받아요. 부모님은 따로 여쭤봐요." });
   ask(true, { group: "family", none: 0, key: "disabled", type: "count", title: "나와 위 가족 중 장애인이나 중증환자는 몇 명인가요?", detail: "한 명마다 200만원을 더 공제받아요. 암처럼 늘 치료가 필요한 중증환자도 병원에서 장애인증명서를 받으면 돼요." });
   ask(result.income <= 30_000_000, { group: "family", none: false, key: "woman", type: "choice", title: "배우자가 있는 여성이거나, 가족을 부양하는 여성 세대주인가요?", detail: "종합소득금액이 3천만원 이하면 50만원을 더 공제받아요. 배우자의 소득은 상관없어요.", options: yesNo() });
