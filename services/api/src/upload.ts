@@ -15,6 +15,8 @@ import {
   ingestPersonalTable,
   reconcilePersonalCards,
   reconcileReceiptReviews,
+  reconcileReceiptCards,
+  RECEIPT_CARD_COVERED,
   parseTable,
   REFUND_CHECK,
   settleManual,
@@ -76,6 +78,7 @@ function reconcilePersonal(personal: Workspace["personal"]) {
   for (const item of items) if (item.check === REFUND_CHECK) delete item.check;
   reconcilePersonalCards(items);
   reconcileReceiptReviews(items);
+  reconcileReceiptCards(items);
 }
 
 /** 승인이나 원본이 추가·삭제되면 파일 목록에도 지금 보류된 이유만 보여 준다. */
@@ -104,6 +107,8 @@ export function refreshTables(workspace: Workspace) {
   };
   update(workspace.business.docs, workspace.business.entries);
   update(workspace.personal.docs, workspace.personal.items);
+  const covered=new Set(workspace.personal.items.filter(item=>item.receiptCardCovered).flatMap(item=>item.docIds));
+  for (const doc of workspace.personal.docs as IndexedDoc[]) if (covered.has(doc.id) && doc.summary) doc.message += " · "+RECEIPT_CARD_COVERED;
   const counts = new Map<string, number>();
   const cardDocs = new Set<string>();
   for (const item of workspace.personal.items) if (item.cardBaseAmount !== undefined) {

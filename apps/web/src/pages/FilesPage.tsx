@@ -5,7 +5,7 @@ import clsx from "clsx";
 import { toast } from "sonner";
 import { vatPeriod, type DeductCategory, type DeductItem, type Doc, type Entry, type Pay,
   ACCOUNTS, DEDUCT_CATEGORIES, DEDUCT_LABEL, DOC_LABEL, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, asksPay, isWage, itemLabel, itemStatus, otherCost, sellsExempt, servesOf, unconfirmedCulture, vatCredits, vatEntryStatuses,
-  giftDecision, GIFT_SOURCE, RENTAL_CASE, CARD_OVERLAP_CHECK, RECEIPT_OVERLAP_CHECK,
+  giftDecision, GIFT_SOURCE, RENTAL_CASE, CARD_OVERLAP_CHECK, RECEIPT_OVERLAP_CHECK, RECEIPT_CARD_CHECK,
   isIncluded, isSaleOverlap, needsCheck, SALES_INCLUDED, isDeliveryApp, annualRange, josa, periodOf,
 } from "@taxflow/tax-core";
 import { useUpload } from "../lib/upload";
@@ -558,6 +558,10 @@ function ItemSheet({ item, onClose }: { item: DeductItem; onClose: () => void })
       {item.check === RECEIPT_OVERLAP_CHECK && <>
         <p>같은 영수증의 사본이면 이 항목만 지워 주세요. 별도 결제라면 두 원본을 대조한 뒤 확인해 주세요.</p>
         <button type="button" className="button" onClick={() => void patch({confirm:true,date:item.date,amount:item.amount})}>별도 거래임을 확인</button>
+      </>}
+      {(item.check === RECEIPT_CARD_CHECK || item.receiptCardCovered) && <>
+        <p>카드 사용표와 영수증 원본을 확인해 주세요. 같은 결제는 한 번만 반영해야 해요.</p>
+        {item.receiptCardReviewKey ? <button type="button" className="button" onClick={() => void patch({confirm:true,date:item.date,amount:item.amount})}>카드표에 없는 별도 거래임을 확인</button> : <p>대조할 거래가 너무 많아요. 승인번호·카드 식별자가 표시된 원본으로 확인해 주세요.</p>}
       </>}
       {!status.ok && itemStatus({ ...item, keep: true }, book).ok && (
         <button type="button" className="button" onClick={() => void patch({ keep: true })}>간소화 자료에 없어요. 넣어 주세요</button>

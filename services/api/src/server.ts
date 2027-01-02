@@ -39,7 +39,7 @@ import { isIncluded,
   patchEntry,
   removeDoc,
   reconcileLedger,
-  removePersonalDoc,
+  removePersonalDoc, reconcileReceiptCards,
   suggestedTenants,
 } from "@taxflow/tax-core";
 import { version } from "../package.json";
@@ -736,12 +736,18 @@ export async function buildServer(): Promise<FastifyInstance> {
             values.date !== undefined && values.date !== item.date) item.cardClassEdited = true;
         if (confirm) item.cardReviewed = true;
       }
+      const reviewingCardReceipt = !!(confirm && item.receiptCardReviewKey);
       Object.assign(item, clean(values));
       if (values.pay !== undefined) item.payConfirmed = !!values.pay;
       if (item.source === "hometax" && values.amount !== undefined) item.amountEdited = true;
       if (confirm) {
         delete item.check;
         delete item.dateMissing;
+        if (reviewingCardReceipt) {
+          // 같은 요청에서 금액/날짜까지 수정했으면 수정 뒤 원본 범위로 확인을 결합한다.
+          reconcileReceiptCards(personal.items);
+          if (item.receiptCardReviewKey) item.receiptCardApprovedKey = item.receiptCardReviewKey;
+        }
       }
     })));
   app.delete("/api/items/:id", (request, reply) =>
