@@ -3,6 +3,7 @@ import path from "node:path";
 import { withoutHistory } from "@taxflow/tax-core";
 import { REPO_ROOT } from "./store";
 import { corpusLoader } from "./corpus-loader";
+import { validatedLawCorpus } from "./reference-corpus";
 
 export interface CorpusArticle {
   key: string;
@@ -86,7 +87,7 @@ export interface CorpusSearchResult {
 
 const CORPUS_PATH = path.join(REPO_ROOT, "data", "law-corpus.json");
 export const loadLawCorpus = corpusLoader<LawCorpus>(async () =>
-  JSON.parse(await readFile(CORPUS_PATH, "utf8")) as LawCorpus);
+  validatedLawCorpus(JSON.parse(await readFile(CORPUS_PATH, "utf8"))));
 
 export async function getCorpusMetadata(): Promise<CorpusMetadata | null> {
   const corpus = await loadLawCorpus();

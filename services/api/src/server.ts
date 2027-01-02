@@ -50,8 +50,8 @@ import { downloadTask, HometaxError, hometaxView, keepLocked, loadHometax, recei
 import { buildIncomeEfile, forgetIncomeEfile, incomeView, isLate, readIncomeEfile, saveIncomeSettings } from "./efile-income";
 import { buildOwnerEfile, ownerView } from "./efile-owner";
 import { BridgeError, HOMETAX_INCOME, cancelPendingEfile, closeHometax, forgetHometaxWindow, uploadStep, uploadStuck, uploadToHometax } from "./hometax-bridge";
-import { getArticle, getCorpusMetadata, legalWords, searchLawCorpus } from "./law-corpus";
-import { getNtsQaMetadata, searchNtsQa } from "./nts-qa";
+import { getArticle, getCorpusMetadata, legalWords, loadLawCorpus, searchLawCorpus } from "./law-corpus";
+import { getNtsQaMetadata, loadNtsQa, searchNtsQa } from "./nts-qa";
 import { closeOcr, ocrName } from "./read";
 import {
   REPO_ROOT,
@@ -288,7 +288,7 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   app.get("/api/health", async () => {
     const [law, qa] = await Promise.all([getCorpusMetadata(), getNtsQaMetadata()]);
-    return { ok: true, version: VERSION, ocr: ocrName, lawDocuments: law?.documentCount ?? 0, qaDocuments: qa?.documentCount ?? 0 };
+    return { ok: true, version: VERSION, ocr: ocrName, lawDocuments: law?.documentCount ?? 0, qaDocuments: qa?.documentCount ?? 0, lawAvailable:!!law,qaAvailable:!!qa };
   });
   app.get("/api/state", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
@@ -951,11 +951,17 @@ export async function buildServer(): Promise<FastifyInstance> {
     const query = q.trim().slice(0, 100);
     if (!query) return { law: [], qa: [] };
     const legal = legalWords(query);
-    const [law, qa] = await Promise.all([searchLawCorpus(legal, { limit: 12 }), searchNtsQa(legal, { limit: 8 })]);
-    return { law: law.results, qa: qa.results, ...(legal !== query && { legal }) };
+    const [lawCorpus,qaCorpus] = await Promise.all([loadLawCorpus(),loadNtsQa()]);
+    const [law,qa] = await Promise.all([
+      lawCorpus ? searchLawCorpus(legal,{limit:12}) : null,
+      qaCorpus ? searchNtsQa(legal,{limit:8}) : null,
+    ]);
+    const unavailable=[...(!lawCorpus?["law"]:[]),...(!qaCorpus?["qa"]:[])];
+    return { law:law?.results??[], qa:qa?.results??[], ...(unavailable.length?{unavailable}:{}), ...(legal!==query&&{legal}) };
   });
   app.get("/api/article", async (request) => {
     const { law = "", article = "" } = request.query as { law?: string; article?: string };
+    if (!await loadLawCorpus()) throw new UserError("법령 자료를 읽지 못했어요. 잠시 뒤 다시 시도해 주세요.",503);
     const found = await getArticle(law, article);
     if (!found) throw new UserError("조문을 찾지 못했어요.", 404);
     return found;

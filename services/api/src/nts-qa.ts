@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { REPO_ROOT } from "./store";
 import { corpusLoader } from "./corpus-loader";
+import { validatedNtsQa } from "./reference-corpus";
 
 export interface NtsQaDocument {
   id: string;
@@ -52,7 +53,7 @@ export interface NtsQaSearchResult {
 
 const QA_PATH = path.join(REPO_ROOT, "data", "nts-qa.json");
 export const loadNtsQa = corpusLoader<NtsQaCorpus>(async () =>
-  JSON.parse(await readFile(QA_PATH, "utf8")) as NtsQaCorpus);
+  validatedNtsQa(JSON.parse(await readFile(QA_PATH, "utf8"))));
 
 export async function getNtsQaMetadata(): Promise<NtsQaMetadata | null> {
   const qa = await loadNtsQa();

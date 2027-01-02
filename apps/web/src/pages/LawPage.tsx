@@ -7,7 +7,7 @@ import { ArticleSheet, articleTitle, Marked } from "../ui/savings";
 interface Law { documentTitle: string; key: string; heading: string; snippet: string }
 interface Answer { id: string; title: string; docNo: string; registeredAt: string; snippet: string; sourceUrl: string }
 
-interface Found { law: Law[]; qa: Answer[]; legal?: string }
+interface Found { law: Law[]; qa: Answer[]; legal?: string; unavailable?: ("law"|"qa")[] }
 
 // 개인과 사업자가 찾는 말이 다르다. 시험(law-search.test.ts)에서 모두 맞는 조문을 찾는다.
 const EXAMPLES = {
@@ -32,7 +32,8 @@ export function LawPage() {
       (error: Error) => { if (turn === latest.current) toast.error(error.message); });
   };
   const words = found ? (found.legal ?? asked).split(/\s+/) : [];
-  const none = found && found.law.length + found.qa.length === 0;
+  const unavailable=found?.unavailable??[];
+  const none = found && !unavailable.length && found.law.length + found.qa.length === 0;
   return (
     <div className="page">
       <header className="page-head"><h1>세법 조문과 국세청 답변 찾기</h1></header>
@@ -41,6 +42,7 @@ export function LawPage() {
         <button className="button" type="submit">찾기</button>
       </form>
       {found?.legal && !none && <p role="status">법에 적힌 말로 바꿔 찾았어요: {found.legal}</p>}
+      {unavailable.length > 0 && <p role="status">{unavailable.map(source=>source==="law"?"법령 자료":"국세청 답변 자료").join("·")}를 읽지 못했어요. 읽힌 자료만 표시해요. <button type="button" className="chip" onClick={()=>search(asked)}>다시 찾기</button></p>}
       {none && <p role="status">‘{asked}’에 맞는 내용이 없어요. 낱말을 줄이거나 아래 말로 찾아 보세요.</p>}
       {(!found || none) && <div className="chips wrap" role="group" aria-label="자주 찾는 말">
         {EXAMPLES[mode].map(text => <button type="button" className="chip" key={text} onClick={() => search(text)}>{text}</button>)}
