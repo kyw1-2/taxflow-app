@@ -722,8 +722,8 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
   }
 
   if (found.bundle) {
-    if (found.check) return failDoc(found.type, found.check);
-    if (found.bundle.length === 0) return failDoc(found.type, "간소화 자료인데 항목을 읽지 못했어요. 홈택스에서 받은 PDF 그대로 올려 주세요.");
+    const gaps = found.bundleGaps?.length ? ` ${found.bundleGaps.join(", ")} 항목은 여기서 계산하지 않으니 회사에 낼 때 빠지지 않았는지 확인해 주세요.` : "";
+    if (found.check || !found.bundle.length) return failDoc(found.type, (found.check || "간소화 자료인데 항목을 읽지 못했어요. 홈택스에서 받은 PDF 그대로 올려 주세요.") + gaps);
     const year = found.taxYear;
     if (!year || !Number.isInteger(year) || year < 2000 || year > 2099) return failDoc(found.type, "간소화 자료의 귀속연도를 확인할 수 없어 반영하지 않았어요. 원본을 확인해 주세요.");
     if (found.bundle.some(({ amount }) => !Number.isSafeInteger(amount) || amount < 0)) return failDoc(found.type, "간소화 금액을 확인할 수 없어 반영하지 않았어요. 원본을 확인해 주세요.");
@@ -747,12 +747,12 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
       reconcileBundle(prior);
       return prior;
     });
-    const doc = okDoc(found.type, `${year}년 공제 항목 ${items.length}개를 읽었어요.${year !== book.year ? " 선택한 연도와 달라 계산에서 제외했어요." : ""}${found.bundleGaps?.length ? ` ${found.bundleGaps.join(", ")} 항목은 여기서 계산하지 않으니 회사에 낼 때 빠지지 않았는지 확인해 주세요.` : ""}`,
+    const doc = okDoc(found.type, `${year}년 공제 항목 ${items.length}개를 읽었어요.${year !== book.year ? " 선택한 연도와 달라 계산에서 제외했어요." : ""}${gaps}`,
       items.map(item => ({ label: itemLabel(item), value: won(item.amount) })), items.length);
     doc.summary = doc.message;
     if (linked.some(item => item.check === bundleConflict)) {
       doc.status = "check";
-      doc.message = bundleConflict;
+      doc.message = bundleConflict + gaps;
     }
     if (found.bundleFamily) doc.family = { year, born: found.bundleFamily };
     return { doc, itemIds: linked.map(item => item.id) };
@@ -1147,6 +1147,7 @@ function compute(book: PersonalBook, itemized: boolean, joined: boolean): Person
   for (const item of book.items) {
     const status = itemStatus(item, book, bundles);
     if (!status.ok) {
+      if (item.date.startsWith(String(year)) && item.check === bundleConflict) reviewReasons.add(`${itemLabel(item)} 제외: ${status.why}`);
       if (item.date.startsWith(String(year)) && (sportsTooEarly(item) || item.check === CARD_OVERLAP_CHECK || item.check === CARD_SOURCE_CHECK || item.check === RECEIPT_OVERLAP_CHECK || item.check === RECEIPT_CARD_CHECK)) reviewReasons.add(status.why);
       continue;
     }

@@ -569,7 +569,19 @@ export function sniff(buffer: Buffer, name: string): string {
 async function decode(buffer: Buffer, name: string, passwords: string[]): Promise<ReadResult> {
   const ext = sniff(buffer, name);
   if (buffer.length === 0) throw new ReadError("빈 파일이에요. 다시 내려받아 올려 주세요.");
-  if (ext === "pdf") return readPdf(buffer,passwords);
+  if (ext === "pdf") {
+    const result = await readPdf(buffer,passwords);
+    // 간소화 합계의 빼기 기호만 통일한다. 카드 집계표의 빈칸(–)은 그대로 둔다.
+    if (result.kind === "pages") for (const lines of result.pages) {
+      if (!lines.some(line => /연말정산간소화|소득(?:[·ㆍ・･.]?세액|\(세액\))?공제증명서류/.test(line.replace(/\s/g, "")))) continue;
+      lines.forEach((line, i) => {
+        const split = i > 0 && /합계(?:금액)?$/.test(lines[i-1]!.replace(/\s/g, "")) && /^\s*[–—－﹣]\s*[0-9０-９,，]+원?\s*$/.test(line);
+        const sign = split ? /^(\s*)[–—－﹣]\s*(?=[0-9０-９])/ : /(합\s*계(?:\s*금\s*액)?[\s:：₩￦]*)[–—－﹣]\s*(?=[0-9０-９])/;
+        lines[i] = line.replace(sign, "$1-");
+      });
+    }
+    return result;
+  }
   if (IMAGE_EXT.includes(ext)) {
     checkImage(buffer,ext);
     if (isMac) return {kind:"pages",...await readWithVision(buffer,ext)};
