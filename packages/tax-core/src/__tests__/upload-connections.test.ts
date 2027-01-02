@@ -1,5 +1,7 @@
 import {expect,it} from "vitest";
-import {calculateIncome,calculatePersonal,createBook,createPersonalBook,patchEntry,removeDoc,PAID_BANK,needsCheck,ingestPersonal} from "../index";
+import {calculateIncome,calculatePersonal,createBook,createPersonalBook,patchEntry,removeDoc,PAID_BANK,needsCheck,ingestPersonal,parseTable} from "../index";
+import * as XLSX from "xlsx";
+import {readDocument} from "../../../../services/api/src/read";
 import {stageTableImport} from "../../../../services/api/src/upload";
 import type {Workspace} from "../../../../services/api/src/store";
 
@@ -8,6 +10,42 @@ const workspace=(mode:"personal"|"business"):Workspace=>({version:2,mode,busines
 const stage=(ws:Workspace,id:string,rows:(string|number)[][],name="카드이용내역")=>
   stageTableImport(ws,{name:name+".csv",size:1,sha256:id,ext:"csv"},{kind:"table",sheets:[rows],names:[""]},id);
 const head=["이용일자","가맹점명","이용금액","승인번호","용도"];
+
+it("병합된 승인과 취소의 하위 열을 각각 읽고 소계·총계는 제외한다",async()=>{
+  const wb=XLSX.utils.book_new();
+  const sheet=XLSX.utils.aoa_to_sheet([["가맹점명","승인","","","취소",""],
+    ["","일자","번호","금액","일자","금액"],
+    ["합성문구",day,"00043210","33,000","25.10.06","△11,000"],
+    ["소계",day,"",33000,"",11000],["총계",day,"",33000,"",11000]]);
+  sheet["!merges"]=["A1:A2","B1:D1","E1:F1"].map(s=>XLSX.utils.decode_range(s));
+  XLSX.utils.book_append_sheet(wb,sheet,"카드이용내역");
+  const read=await readDocument(XLSX.write(wb,{type:"buffer"}),"카드이용내역.xlsx");
+  if(read.kind!=="table")throw Error();
+  const ws=workspace("business");
+  stageTableImport(ws,{name:"카드이용내역.xlsx",size:1,sha256:"merged",ext:"xlsx"},read,"merged");
+  expect(ws.business.entries.map(e=>[e.date,e.approvalNo,e.total,e.check])).toEqual([
+    [day,"00043210",33000,undefined],["2025-10-06","00043210",-11000,undefined]]);
+});
+
+it("빈 줄 뒤 입출금 순서가 뒤집힌 표도 미리보기와 장부에서 같은 방향으로 읽는다",()=>{
+  const rows=[["거래일","내용","출금","입금"],[day,"합성문구",3000,0],[],
+    ["거래일","내용","입금","출금"],[day,"합성고객",90000,0],[day,"합성철물",0,22000]];
+  expect.soft(parseTable(rows,"통장.csv")?.deposits).toEqual({count:1,total:90000});
+  const ws=workspace("business");
+  stage(ws,"bank",rows,"통장");
+  expect(ws.business.entries.map(e=>[e.merchant,e.total])).toEqual([["합성문구",3000],["합성철물",22000]]);
+});
+
+it("표 중간 빈 줄은 유지하고 다음 머리글에서만 금액 열을 다시 찾는다",()=>{
+  const rows=[["이용일자","가맹점명","이용금액","승인번호"],[day,"합성문구",3000,"820001"],[],
+    [day,"합성문구",3000,"820002"],[],["이용일자","가맹점명","승인번호","이용금액"],[day,"합성철물","820003",22000]];
+  for(const mode of ["business","personal"] as const){
+    const ws=workspace(mode);
+    stage(ws,"two",rows);
+    const result=mode==="business"?ws.business.entries:ws.personal.items.flatMap(i=>i.purchases??[]);
+    expect.soft(result.map(e=>e.total)).toEqual([3000,3000,22000]);
+  }
+});
 
 it("카드 명의가 아닌 거래별 용도로 사업 비용과 개인 사용액을 나눈다",()=>{
   const mixed=[head,[day,"합성상점",22000,"84529123","사업용"],[day,"합성문구",11000,"84529124","개인 지출"]];
