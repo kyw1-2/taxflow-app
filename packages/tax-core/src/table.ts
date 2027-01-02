@@ -112,9 +112,12 @@ function unitProblem(rows: Cell[][]): TableResult | null {
   });
   for (const row of rows) {
     const labels = row.map(key);
-    const notice = labels.join("").match(/(?:단위|통화)[:：]?(백만원|만원|천원|포인트|외화|달러|미화|유로|엔화|USD|EUR|JPY|CNY|GBP|HKD|TWD|CAD|AUD|[$€¥])/i);
-    if (notice) return warning(notice[1]!);
-    if (!labels.some(l => /(?:일시|일자|일|날짜|년월|월|매출구분|결제수단|신고기간)$/.test(l))) continue;
+    // 제목 줄에 나란한 "통화"와 "미화금액" 열은 단위 표시가 아니다.
+    if (!labels.some(l => /(?:일시|일자|일|날짜|년월|월|매출구분|결제수단|신고기간)$/.test(l))) {
+      const notice = labels.join("").match(/(?:단위|통화)[:：]?(백만원|만원|천원|포인트|외화|달러|미화|유로|엔화|USD|EUR|JPY|CNY|GBP|HKD|TWD|CAD|AUD|[$€¥])/i);
+      if (notice) return warning(notice[1]!);
+      continue;
+    }
     for (const label of labels) {
       const scaled = label.match(/^(?:공급가액|공급가|부가세액?|세액|합계|총액|이용액|승인액|출금액?|입금액?|취소금액)\((백만원|만원|천원|포인트|P)\)$/i);
       if (scaled) return warning(scaled[1]!);
