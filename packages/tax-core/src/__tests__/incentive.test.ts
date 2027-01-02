@@ -42,6 +42,28 @@ it("해가 끝난 뒤부터 늦은 신청이 끝날 때까지만 개인에게 �
   expect(card(worker(40_000_000), "2027-01-01")).toBeUndefined();
 });
 
+it("기본공제 배우자의 급여도 합쳐서 자녀장려금 기준을 본다", () => {
+  const b = worker(59_000_000);
+  b.year = 2027;
+  Object.assign(b.answers, { spouse: true, spouseGross: 7_500_000, youngerChildren: 1 });
+  b.pays.push({ id: "fee", docIds: [], date: "2027-12-31", kind: "other", payer: "가상", gross: 5_000_000,
+    cost: 1_500_000, tax: 700000, pension: 0, health: 0, employment: 0 });
+  expect(card(b, "2028-01-15")).toBeUndefined(); // 두 사람의 총소득이 정확히 7천만원
+  b.answers.spouseGross = 7_499_999;
+  expect(card(b, "2028-01-15")?.steps.join()).toMatch(/자녀.*100만원.*장애인/);
+});
+
+it("강연료가 있으면 근로소득만 있는 사람의 반기 신청을 권하지 않는다", () => {
+  const b = worker(10_000_000);
+  b.pays.push({ id: "fee", docIds: [], date: "2026-12-31", kind: "other", payer: "가상", gross: 5_000_000,
+    cost: 1_500_000, tax: 700000, pension: 0, health: 0, employment: 0 });
+  const tip = card(b, "2027-01-15")!;
+  expect(tip.steps.join()).not.toContain("3월 1일");
+  b.answers.gross = 0;
+  b.answers.spouseGross = 10_000_000;
+  expect(card(b, "2027-01-15")).toBeUndefined(); // 본인에게는 기타소득만 있다.
+});
+
 it.each([[2026, 32_000_000], [2027, 37_000_000]])("%i년 맞벌이 소득 한도: 두 사람 각각 300만원 이상이어야 한다", (year, oneLimit) => {
   const today = `${year + 1}-05-10`;
   const low = worker(2_999_999);
