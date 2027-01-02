@@ -205,7 +205,7 @@ it("원본이 없거나 바뀐 백업, 경로·보관함이 섞인 백업은 원
   await sendFile("/api/documents","매출.csv",table("2025-09-11,손님,50000,5000,55000,12345678"));
   const before = await business();
   const saved = (await send("GET","/api/backup.zip")).rawPayload;
-  for (const flaw of ["누락","변조","이름","방문자","금액","날짜","중복","유형"]) {
+  for (const flaw of ["누락","변조","이름","방문자","금액","날짜","중복","유형","행 중복","없는 원본 참조","다른 장부 원본 참조","다른 묶음 원본 참조"]) {
     const zip = await JSZip.loadAsync(saved);
     const file = Object.keys(zip.files).find(f=>f.startsWith("originals/"))!;
     const state = JSON.parse(await zip.file("workspace.json")!.async("string"));
@@ -217,6 +217,20 @@ it("원본이 없거나 바뀐 백업, 경로·보관함이 섞인 백업은 원
     if (flaw==="금액") state.business.entries[0].total++;
     if (flaw==="중복") state.business.docs.push(state.business.docs[0]);
     if (flaw==="유형") state.business.profile.birth=123;
+    if (flaw==="행 중복") state.business.entries.push(state.business.entries[0]);
+    if (flaw==="없는 원본 참조") state.business.entries[0].docIds=["missing-original"];
+    if (flaw==="다른 장부 원본 참조") {
+      const p=createPersonalBook("2025-12-31");
+      p.demo=true;
+      p.docs=[{...state.business.docs[0],id:"other-book-doc",size:0}];
+      state.personal=p;
+      state.business.entries[0].docIds=["other-book-doc"];
+    }
+    if (flaw==="다른 묶음 원본 참조") {
+      state.business.docs.push({...state.business.docs[0],id:"other-row-doc"});
+      zip.file("originals/other-row-doc",await zip.file(file)!.async("nodebuffer"));
+      state.business.entries[0].sources=[{docId:"other-row-doc"}];
+    }
     zip.file("workspace.json",JSON.stringify(state));
     expect.soft((await sendFile("/api/restore","backup.zip",await zip.generateAsync({type:"nodebuffer"}))).statusCode,flaw).toBe(400);
   }

@@ -241,19 +241,27 @@ export async function readBackup(data: Buffer, limit: number) {
       if (doc.previewId) doc.previewId = renameId(doc.previewId);
       if (!b.demo || doc.size) expected.set(doc.id,doc);
     }
-    // 상호, 회사명, 거래 번호 등 우연히 원본 번호와 같은 문자열은 바꾸지 않는다.
+    // 원본 번호는 같은 장부에서만 유효하다. 순서와 무관하게 다른 장부/미등록 원본 참조를 거절한다.
+    const brokenLink = () => new ArchiveError("백업의 항목 번호나 연결된 원본이 맞지 않아요. 기존 장부는 그대로 두었어요.");
     const reference = (old: string) => {
-      if (ids.has(old) && !local.has(old)) throw new ArchiveError(notBackup);
-      return local.get(old) ?? old;
+      const id = local.get(old);
+      if (!id) throw brokenLink();
+      return id;
     };
-    for (const row of "entries" in b ? b.entries : [...b.pays,...b.items]) row.docIds = row.docIds.map(reference);
-    const refs = "entries" in b ? b.entries.map(e=>e.sources) :
-      [...b.pays.map(p=>p.details),...b.items.map(i=>i.bundleAmounts)];
-    for (const group of refs) {
+    const rowIds = new Set<string>();
+    for (const row of "entries" in b ? b.entries : [...b.pays,...b.items]) {
+      if (rowIds.has(row.id)) throw brokenLink();
+      rowIds.add(row.id);
+      const linked = new Set(row.docIds);
+      row.docIds = row.docIds.map(reference);
+      const group = "direction" in row ? row.sources : "kind" in row ? row.details : row.bundleAmounts;
       if (group === undefined) continue;
-      if (!Array.isArray(group)) throw new ArchiveError(notBackup);
+      if (!Array.isArray(group)) throw brokenLink();
       for (const s of group) {
-        if (typeof s?.docId !== "string") throw new ArchiveError(notBackup);
+        if (typeof s?.docId !== "string") throw brokenLink();
+        // 손으로 적은 거래와 증빙을 합칠 때 수기 값의 출처만 빈 문자열이다.
+        if (s.docId === "" && "manual" in row && row.manual === true) continue;
+        if (!linked.has(s.docId)) throw brokenLink();
         s.docId = reference(s.docId);
       }
     }
