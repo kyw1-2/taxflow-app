@@ -41,6 +41,17 @@ it("같은 해 거래처 답은 다음 카드표에 쓰고 재분류 건수에�
   expect(b.entries[3]?.use).toBe("personal");
 });
 
+it("개인 장부에서 사업자 계산서를 병원 영수증으로 읽지 않고 함께 올린 카드표는 반영한다",()=>{
+  const ws=workspace("personal");ws.personal.answers.gross=20000000;
+  const invoice=[["작성일자","상호","공급가액","세액"],[day,"합성병원",10000,1000]];
+  expect(()=>stage(ws,"invoice",invoice,"매입 세금계산서")).toThrow(/사업자/);
+  const doc=stageTableImport(ws,{name:"혼합.xlsx",size:1,sha256:"both",ext:"xlsx"},
+    {kind:"table",sheets:[invoice,[head,[day,"합성문구",22000,"84529123",""]]],names:["매입 세금계산서","카드이용내역"]},"both");
+  expect(doc.message).toContain("계산서");
+  expect(ws.personal.items.map(i=>[i.category,i.amount])).toEqual([["usage",22000]]);
+  expect(calculatePersonal(ws.personal).sums.medicalSelf).toBeUndefined();
+});
+
 it.each([true,false])("이체와 매입 계산서가 겹치면 묻지 않고 한 번만 세고 원본 삭제 후 이체를 살린다 (%s)",bankFirst=>{
   const ws=workspace("business");
   const bank=()=>stage(ws,"bank",[["거래일시","수취인","적요","출금","입금"],[day,"합성빌딩","사무실 월세",110000,0]],"통장");

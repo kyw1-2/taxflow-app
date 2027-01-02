@@ -819,6 +819,9 @@ export const itemLabel = (item: Pick<DeductItem, "category" | "pay">) =>
     ? { card: "신용카드", debit: "체크카드", cash: "현금영수증" }[item.pay ?? "card"]
     : DEDUCT_LABEL[item.category];
 
+/** 낱장으로 올린 계산서와 마찬가지로 상호만 보고 개인 영수증으로 분류하지 않는다. */
+export const personalTableEvidence = (row: TableRow) => row.evidence !== "invoice" && row.evidence !== "tax_invoice";
+
 /** 카드 내역 파일은 줄마다 넣지 않고 공제 종류별 합계로 묶는다. */
 export function ingestPersonalTable(book: PersonalBook, table: TableResult, docId: string, deferCardReconcile = false): PersonalIngest {
   // 원래 결제가 다른 파일에 있는 취소도 쓴 돈에서 뺀다. 한 줄 때문에 파일 전체를 돌려보내지 않는다.
@@ -828,7 +831,7 @@ export function ingestPersonalTable(book: PersonalBook, table: TableResult, docI
   const groups = new Map<string, DeductItem & { count: number }>();
   let count = 0;
   for (const row of table.rows) {
-    if (row.direction === "sale" || !row.date.startsWith(String(book.year))) continue;
+    if (row.direction === "sale" || !personalTableEvidence(row) || !row.date.startsWith(String(book.year))) continue;
     count += 1;
     const picked = classifyPersonal(`${row.merchant} ${row.hint}`, row.evidence, row.debit, row.date, row.cardPurpose);
     // 상호별 자격과 지급일이 다르므로 체육시설 후보는 한 행씩 원본과 대조한다.

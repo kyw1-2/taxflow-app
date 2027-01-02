@@ -14,6 +14,7 @@ import {
   ingestExtraction,
   ingestPersonal,
   ingestPersonalTable,
+  personalTableEvidence,
   parseTable,
   REFUND_CHECK,
   settleManual,
@@ -158,7 +159,10 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
   if (issue && !tables.some(t => t.rows.length)) return failure(issue);
   if (workspace.mode === "personal") {
     // 한 시트의 실패를 다른 시트의 성공으로 가리지 않는다. 같은 파일의 여러 연도를 한 번에 분리한다.
-    const rows = tables.flatMap(table => table.rows);
+    const all = tables.flatMap(table => table.rows);
+    const rows = all.filter(personalTableEvidence);
+    const invoices = all.length - rows.length;
+    if (invoices && !rows.length) return failure("계산서 목록은 사업자용 자료예요. 사업자 장부에서 올려 주세요.");
     const pending = rows.find(r => r.check && r.check !== REFUND_CHECK);
     const skipped = tables.reduce((n,t) => n + t.skipped - (t.explained ?? 0), 0);
     if (pending || skipped) return failure((pending?.check ?? `읽지 못한 행이 ${skipped}건 있어요.`) + " 표 전체를 반영하지 않았어요.");
@@ -189,7 +193,7 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
     personal.items.push(...staged);
     return {
       ...parts[0]!, status: issue ? "check" : "done",
-      summary: `개인 지출 ${purchasesCount}건을 공제 종류별로 나눴어요.${unused ? ` 공제와 상관없는 이체 ${unused}건은 뺐어요.` : ""}`, issue,
+      summary: `개인 지출 ${purchasesCount}건을 공제 종류별로 나눴어요.${unused ? ` 공제와 상관없는 이체 ${unused}건은 뺐어요.` : ""}${invoices ? ` 사업자용 계산서 ${invoices}건은 뺐어요.` : ""}`, issue,
       fields: parts.flatMap(part => part.fields.map(field => ({ ...field, label: `${part.year}년 ${field.label}` }))),
       entryCount: parts.reduce((n, part) => n + part.entryCount, 0),
       rowIds: staged.map(item=>item.id),
