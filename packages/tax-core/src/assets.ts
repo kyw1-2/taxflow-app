@@ -48,7 +48,7 @@ export function assetCost(cost: number, bought: string, year: number, opening = 
   return { used: year > through ? 0 : sign * used || 0, left: sign * left || 0 };
 }
 
-export function depreciation(book: Book, year: number, costOf: (entry: Entry) => number): Depreciation {
+export function depreciation(book: Book, year: number, costOf: (entry: Entry) => number, onCost?: (e:Entry, major:null) => void): Depreciation {
   const total = { used: 0, left: 0, property: 0, afterClose: 0 };
   const closed = book.profile.closeDate && parseDate(book.profile.closeDate) === book.profile.closeDate ? book.profile.closeDate : undefined;
   // 개업하면서 산 것은 100만원 이하여도 나눠 넣는다 (제67조④2). 개업한 달까지 산 것을 그렇게 본다.
@@ -70,6 +70,7 @@ export function depreciation(book: Book, year: number, costOf: (entry: Entry) =>
     // 개업 전에 산 것은 사업에 쓴 달, 곧 개업한 달부터 센다 (제62조① 후단).
     const early = !!opened && entry.date.slice(0, 7) <= opened;
     const { used, left } = assetCost(cost, early ? book.profile.openDate : entry.date, year, early, closed);
+    if (used) onCost?.(entry,null);
     total.used += used;
     total.left += left;
   }

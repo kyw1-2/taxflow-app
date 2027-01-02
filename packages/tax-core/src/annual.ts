@@ -3,7 +3,7 @@ import { inYear } from "./ledger";
 import { needsCheck, SALES_INCLUDED } from "./sales";
 import { afterClosing, appliedOf, vatPeriod, closingDue, filingDay, type Book, type Entry } from "./model";
 import { cardIssueRule, vatFilingCredit } from "./rates";
-import { calculateVat, consumerReview, consumerTrade, eInvoiceDuty, eligiblePurchase, lateInvoices, sentInTime, servesOf, supplyDay, VAT_CLOSING_REVIEW, vatClosingConflict } from "./tax";
+import { calculateVat, consumerReview, consumerTrade, eInvoiceDuty, eligiblePurchase, lateInvoices, timelyInvoices, servesOf, supplyDay, VAT_CLOSING_REVIEW, vatClosingConflict } from "./tax";
 
 export const industries = {
   "15": "소매·재생재료 수집 판매·음식점",
@@ -109,7 +109,7 @@ export function annualReview(book: Book) {
   return review;
 }
 
-export function simpleVat(book: Book) {
+export function simpleVat(book: Book, trace?: Map<string,Entry[]>) {
   const { year } = book.period;
   const { rate, mixed } = sector(book);
   const { end, due } = annualRange(book);
@@ -157,7 +157,8 @@ export function simpleVat(book: Book) {
     if (book.answers.vatPrepaid == null || notice)
       blocked.push("상반기 세금계산서가 있어요. 고지서 금액 말고 7월에 신고한 세금을 적어 주세요.");
   }
-  const issued = gross(slips.filter(e => consumer || halves[Number(e.date.slice(5, 7)) > 6 ? 1 : 0] === "영수증"));
+  const issuedRows = slips.filter(e => consumer || halves[Number(e.date.slice(5, 7)) > 6 ? 1 : 0] === "영수증");
+  const issued = gross(issuedRows);
   const filingDate = book.vatFilingDates?.[year + "-simplified"] ?? due;
   if (filingDate <= end || filingDate > due) blocked.push(`신고일이 신고 기간을 벗어났어요. ${end.slice(0, 4)}년이 끝난 뒤부터 ${due} 사이로 고쳐 주세요.`);
   const exempt = total < 4_000_000 * months(book, year);
@@ -169,7 +170,15 @@ export function simpleVat(book: Book) {
   const filingCredit = book.answers.selfFiling === false || exempt ? 0 : Math.min(vatFilingCredit(year, filingDate), Math.max(0, output - purchaseCredit));
   // 제63조④ 및 법률 제19194호 부칙 제3조: 2023.7.1. 이후 공급분부터, 영수증 발급기간 제외.
   const mine = book.profile.openDate >= year + "-01-01" ? [] : invoiced.filter(e => halves[Number(e.date.slice(5, 7)) > 6 ? 1 : 0] !== "영수증");
-  const sent = sentInTime(mine.filter(e => e.date >= "2023-07-01"));
+  const sentRows = timelyInvoices(mine.filter(e => e.date >= "2023-07-01"));
+  const sent = sentRows.length;
+  if (trace) {
+    trace.set("13",sales).set("15",bought).set("20",sentRows).set("22",issuedRows);
+    trace.set("24",[...bought,...issuedRows,...sentRows]).set("payable",[...sold,...bought]);
+    trace.set("37",sold.filter(e => e.evidence === "invoice"));
+    trace.set("세금계산서 발급",invoiced).set("카드·현금영수증 발행",slips);
+    trace.set("기타 매출",sales.filter(e => !slip(e) && e.evidence !== "tax_invoice"));
+  }
   // 영 제89조①: 반기별 영수증 판정과 달리 전년도 공급가액(면세 포함)을 본다.
   const priorSupply = sent ? book.entries.reduce((n, e) => e.direction === "sale" && inYear(e, year - 1) ? n + e.supply : n, 0) : 0;
   const room = exempt ? 0 : Math.max(0, output - purchaseCredit - filingCredit);
@@ -181,7 +190,7 @@ export function simpleVat(book: Book) {
     slips.some(e => halves[Number(e.date.slice(5, 7)) > 6 ? 1 : 0] !== "영수증");
   if (consumerNeeded && !blocked.length) blocked.push("카드·현금영수증 발행 공제 대상인지 골라 주세요.");
   // 제68조의2①: 늦게 발급한 가산세(제60조②1)는 일반과세자와 같다. 납부의무 면제(제69조①)는 제63조② 세액만이라 가산세는 남는다.
-  const late = blocked.length ? { vat: 0, count: 0, supply: 0 } : lateInvoices(book, mine, due).issued;
+  const late = blocked.length ? { vat: 0, count: 0, supply: 0 } : lateInvoices(book, mine, due, trace).issued;
   if (late.vat) notes.push(`${supplyDay(end)}의 다음 달 10일이 지나서 발급한 세금계산서 ${late.count}장의 가산세 ${late.vat.toLocaleString("ko-KR")}원을 넣었어요.`);
   if (!blocked.length) notes.push(...eInvoiceDuty(book, mine, due));
   if (!blocked.length && invoiceCredit) notes.push(`전자세금계산서 ${sent}장의 발급 공제 ${invoiceCredit.toLocaleString("ko-KR")}원을 넣었어요. 발급세액공제신고서도 함께 내요. 신고 파일로 내면 들어 있어요.`);
@@ -204,18 +213,31 @@ export function annualEvidence(e: Entry, book: Book) {
   return invoice?.evidence ?? e.evidence;
 }
 
-export function exemptStatus(book: Book) {
+export function exemptStatus(book: Book, trace?: Map<string,Entry[]>) {
   const rows = book.entries.filter(e => inYear(e, book.period.year));
   const sales = rows.filter(e => e.direction === "sale");
   const buys = rows.filter(e => e.direction === "purchase" && e.use === "business");
-  const amount = (kind: Entry["evidence"]) => gross(sales.filter(e => annualEvidence(e, book) === kind));
+  const amount = (kind: Entry["evidence"]) => {
+    const group = sales.filter(e => annualEvidence(e, book) === kind);
+    trace?.set(kind,group);
+    return gross(group);
+  };
   const invoice = amount("invoice");
   const card = amount("card");
   const cash = amount("cash_receipt") + amount("cash_receipt_personal");
   const total = gross(sales);
   const eligible = buys.filter(e => ["invoice", "tax_invoice", "card", "cash_receipt", "cash_receipt_personal"].includes(annualEvidence(e, book)));
-  const received = (kind: Entry["evidence"], electronic: boolean) =>
-    gross(eligible.filter(e => annualEvidence(e, book) === kind && e.electronic === electronic));
+  const received = (kind: Entry["evidence"], electronic: boolean) => {
+    const group = eligible.filter(e => annualEvidence(e, book) === kind && e.electronic === electronic);
+    trace?.set(kind + "/" + electronic,group);
+    return gross(group);
+  };
+  const slips = eligible.filter(e => !annualEvidence(e, book).endsWith("invoice"));
+  if (trace) {
+    trace.set("수입금액",sales).set("적격증명 수취 합계",eligible).set("카드·현금영수증 매입",slips);
+    trace.set("현금영수증",[...trace.get("cash_receipt")!,...trace.get("cash_receipt_personal")!]);
+    trace.set("기타 매출",sales.filter(e => !["invoice","card","cash_receipt","cash_receipt_personal"].includes(annualEvidence(e,book))));
+  }
   const blocked = annualReview(book);
   if (sales.some(e => annualEvidence(e, book) === "tax_invoice")) blocked.push("세금계산서 매출이 있어요. 면세사업자는 세금계산서를 발급하지 않으니 증빙이나 과세 유형을 고쳐 주세요.");
   const review = [...blocked];
@@ -224,5 +246,5 @@ export function exemptStatus(book: Book) {
   return { hold: blocked.length > 0, total, invoice, card, cash, other: total - invoice - card - cash, proof: gross(eligible),
     paper: received("invoice", false), electronic: received("invoice", true),
     taxPaper: received("tax_invoice", false), taxElectronic: received("tax_invoice", true),
-    slips: gross(eligible.filter(e => !annualEvidence(e, book).endsWith("invoice"))), review };
+    slips: gross(slips), review };
 }

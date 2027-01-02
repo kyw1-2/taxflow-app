@@ -6,7 +6,8 @@ import { annualEvidence, annualRange, filingRange, exemptStatus, simpleOther, si
 import { inPeriod, inYear } from "./ledger";
 import { needsCheck } from "./sales";
 import type { Book, Entry } from "./model";
-import { afterClosing, filingDay, closedBefore, periodLabel } from "./model";
+import { giftDecision } from "./gift";
+import { appliedOf, afterClosing, filingDay, closedBefore, periodLabel } from "./model";
 import { POSTNATAL_CAP } from "./rates";
 import { type PersonalBook, RATE_NOTICE, type SettledRefund, bundleIndex, calculatePersonal, itemStatus, personalQuestions, settledRefund } from "./personal";
 import { won } from "./parse";
@@ -80,11 +81,16 @@ export interface InvoiceSummary {
 }
 
 /** 면세 계산서는 세금계산서합계표가 아니라 제21호서식 (89)·(90)에 적는다. */
-export function exemptInvoices(book: Book) {
+export function exemptInvoices(book: Book, trace?: Map<string,Entry[]>) {
   const totals = { sale: 0, purchase: 0 };
   for (const entry of book.entries) {
     if (entry.evidence !== "invoice" || !inScope(entry, book) || entry.use === "personal") continue;
     totals[entry.direction] += entry.supply;
+    if (trace) {
+      const no = entry.direction === "sale" ? "89" : "90";
+      if (!trace.has(no)) trace.set(no,[]);
+      trace.get(no)!.push(entry);
+    }
   }
   return totals;
 }
@@ -100,7 +106,7 @@ export function sentLate(entry: Entry, book: Book): boolean {
 }
 
 /** 거래처별 세금계산서 합계 (별지 제38·39호) */
-export function groupInvoices(book: Book, direction: Entry["direction"], kind: "invoice" | "tax_invoice" = "tax_invoice"): InvoiceSummary {
+export function groupInvoices(book: Book, direction: Entry["direction"], kind: "invoice" | "tax_invoice" = "tax_invoice", trace?: Map<InvoiceParty,Entry[]>): InvoiceSummary {
   const collect = (electronic: boolean | undefined): InvoiceParty[] => {
     const map = new Map<string, InvoiceParty>();
     for (const entry of book.entries) {
@@ -116,6 +122,10 @@ export function groupInvoices(book: Book, direction: Entry["direction"], kind: "
       party.supply += entry.supply;
       party.vat += entry.vat;
       map.set(key, party);
+      if (trace) {
+        if (!trace.has(party)) trace.set(party,[]);
+        trace.get(party)!.push(entry);
+      }
     }
     return [...map.values()].sort((a, b) => b.supply - a.supply);
   };
@@ -142,13 +152,16 @@ export interface CardSlips {
 }
 
 /** 신용카드매출전표등 수령명세서(별지 제16호) */
-export function cardSlips(book: Book): CardSlips {
+export function cardSlips(book: Book, trace?: Map<string,Entry[]>): CardSlips {
   // 의제매입을 받는 면세 재료도 이 명세서가 증명서류다(시행령 제84조⑤).
   const materials = new Set(book.profile.taxpayer === "general" ? calculateVat(book).deemed?.slips : []);
   const rows = book.entries.filter(
     (entry) => (entry.evidence === "card" || entry.evidence === "cash_receipt") && inScope(entry, book) && (materials.has(entry) || vatStatus(entry, book).ok),
   );
   const other = rows.filter((entry) => entry.evidence === "card" && !entry.registered);
+  const cash = rows.filter(e => e.evidence === "cash_receipt");
+  const registered = rows.filter(e => e.evidence === "card" && e.registered);
+  trace?.set("4", rows).set("5", cash).set("7", registered).set("8", other);
   const groups = new Map<string, SlipDetail>();
   for (const entry of other) {
     const cardNo = entry.cardNo ?? "";
@@ -160,8 +173,8 @@ export function cardSlips(book: Book): CardSlips {
     groups.set(key, detail);
   }
   return {
-    cash: sum(rows.filter((entry) => entry.evidence === "cash_receipt")),
-    registered: sum(rows.filter((entry) => entry.evidence === "card" && entry.registered)),
+    cash: sum(cash),
+    registered: sum(registered),
     other: sum(other),
     details: [...groups.values()].sort((a, b) => b.supply - a.supply),
     total: sum(rows),
@@ -589,3 +602,84 @@ export const countedItems = (book: PersonalBook) => {
   const bundles = bundleIndex(book);
   return book.items.filter(item => itemStatus(item, book, bundles).ok);
 };
+
+/** 현재 서식의 실제 줄을 조회한다. 합계가 같은 거래를 역으로 추정하지 않는다. */
+export function formLineSources(book: Book, id: FormId, line: FormLine, index: number) {
+  const { no, label } = line;
+  const { year, half } = book.period;
+  const trace = new Map<string,Entry[]>();
+  let rows: Entry[] = [], direct = false;
+  let allocated: ((entry:Entry) => number) | undefined;
+  const keys: (keyof Book["answers"])[] = [];
+  if (id === "vat") {
+    const vat = calculateVat(book, book.period, trace);
+    if (no === "89" || no === "90") exemptInvoices(book, trace);
+    if (no === "54") allocated = vat.shared?.cutOf;
+    if (no === "24" || no === "30") keys.push("vatPrepaid");
+    rows = trace.get(no) ?? [];
+    direct = ["10","12","44","45","53"].includes(no);
+  } else if (id === "card-slips") {
+    cardSlips(book,trace);
+    rows = trace.get(no) ?? [];
+    direct = true;
+  } else if (["sales-invoices","purchase-invoices","exempt-sales","exempt-purchases"].includes(id)) {
+    const groups = new Map<InvoiceParty,Entry[]>();
+    const sale = id === "sales-invoices" || id === "exempt-sales";
+    const {unknown=[], electronic, paper} = groupInvoices(book,sale ? "sale" : "purchase",id.startsWith("exempt") ? "invoice" : "tax_invoice",groups);
+    // 전자분은 번호와 표시 이름이 모두 같을 수 있어 서식 순서로 찾는다.
+    const parties = [...unknown,...electronic,...paper];
+    rows = (no === "계" ? parties : parties.slice(index,index+1)).flatMap(p => groups.get(p) ?? []);
+    direct = true;
+  } else if (id === "vat-simple") {
+    simpleVat(book,trace);
+    if (no === "26" || no === "29") keys.push("vatPrepaid");
+    const key = no === "29" ? "payable" : Number(no) <= 9 || label === "업종별 합계" ? "13" : no;
+    rows = trace.get(key) ?? trace.get(label) ?? [];
+  } else if (id === "exempt-status") {
+    exemptStatus(book,trace);
+    const fields: Record<string,string> = {
+      "계산서 발급분":"invoice", "신용카드":"card", "매입 전자계산서":"invoice/true", "그 외 매입 계산서":"invoice/false",
+      "매입 전자세금계산서":"tax_invoice/true", "그 외 매입 세금계산서":"tax_invoice/false",
+    };
+    rows = trace.get(fields[label] ?? label) ?? [];
+  } else if (id === "ledger" || id === "income") {
+    const costs: Entry[] = [], major = new Map<Entry,string>();
+    const income = calculateIncome(book,year,(e,part) => {
+      costs.push(e);
+      if (part) major.set(e,part);
+    });
+    const sales = book.entries.filter(e => e.direction === "sale" && inYear(e,year) ||
+      e.gift?.date.startsWith(year+"-") && giftDecision(book,e)?.revenue);
+    const paid = income.simple ? income.simple.standard ? [...major.keys()] : [] : costs;
+    if (id === "ledger") {
+      if (no === "13") rows = sales;
+      else if (no === "22") rows = [...sales,...costs];
+      else if (no === "18" || no === "41") rows = costs;
+      else if (no === "16") rows = costs.filter(e=>e.account==="entertain");
+      else if (no === "20") rows = costs.filter(e=>e.account==="donation");
+      else rows = costs.filter(e => ACCOUNTS[e.account].line === label);
+      if (["18","22","41"].includes(no) || label === ACCOUNTS.insurance.line) keys.push("healthInsurance");
+      if (["18","22","41"].includes(no) || label === ACCOUNTS.tax.line) keys.push("simpleVatPaid");
+    } else {
+      const parts: Record<string,string> = {"재료·물건값(매입비용)":"goods","임차료":"rent","직원 급여":"payroll"};
+      if (label === "한 해 매출" || label.startsWith("기준경비율") || label.startsWith("비용(단순경비율")) rows = sales;
+      else if (parts[label]) rows = paid.filter(e=>major.get(e)===parts[label]);
+      else if (["19","21","22","23","24","25","29","31","37","53"].includes(no) ||
+        ["사업소득금액","인정되는 비용","월급에서 뺀 올해 사업 손실","기타소득에서 뺀 올해 사업 손실"].includes(label)) rows = [...sales,...paid];
+      else if (label.startsWith("정치자금") || label.startsWith("고향사랑")) rows = costs.filter(e=>e.account==="donation");
+      if (no === "32" || no === "37") {
+        keys.push("incomePrepaid");
+        if (income.wage.gross) keys.push("wageTax");
+        if (income.other.joined) keys.push("otherTax");
+      }
+      if (label === "국민연금" || ["20","21","23","31","37"].includes(no)) keys.push("nationalPension","wagePension");
+      if (label === "노란우산" || ["20","21","23","31","37"].includes(no)) keys.push("yellowUmbrella");
+      if (label === "연금계좌 세액공제" || ["25","31","37"].includes(no)) keys.push("pensionSavings","retirementPension");
+      if (label === "직장 건강보험·고용보험" || ["20","21","23","31","37"].includes(no)) keys.push("wageHealth","wageEmployment");
+      if (!income.simple && ["19","21","23","31","37"].includes(no)) keys.push("healthInsurance","simpleVatPaid");
+    }
+  }
+  const applied = book.docs.filter(d=>appliedOf(d).some(a=>keys.includes(a.key) && a.year===year &&
+    (a.key!=="vatPrepaid" || a.half===(id==="vat" ? half : undefined)) && book.answers[a.key]===a.amount));
+  return { rows:[...new Set(rows)], allocated, applied, direct };
+}

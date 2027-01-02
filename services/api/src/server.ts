@@ -19,7 +19,7 @@ import { isIncluded,
   addManual, businessMaterials, personalMaterials, materialPeriod,
   changeAnswers, changeProfile,
   annualRange,
-  businessFilings,
+  businessFilings, formLineSources,
   calculatePersonal,
   CHORES, finishChore, markFiled,
   vatPeriod, viewedPeriod,
@@ -324,7 +324,23 @@ export async function buildServer(): Promise<FastifyInstance> {
   registerOcrRoutes(app,workflowContext);
   app.get("/api/workflows/tax-planning",async(request,reply)=>{
     const ws=await workflowContext.read(request,reply),book=ws[selectedMode(ws)];
-    return {...taxPlanningView(ws,book.workflow?.planning,filingData(book).snapshots,todayKst()),revision:workflowRevision(ws)};
+    const query=parse(z.object({lineKey:z.string().min(1).max(2048).optional(),revision:revisionShape.optional()}),request.query);
+    const revision=workflowRevision(ws);
+    const view=taxPlanningView(ws,book.workflow?.planning,filingData(book).snapshots,todayKst());
+    if (query.lineKey === undefined) return {...view,revision};
+    if (ws.mode !== "business" || query.revision && query.revision !== revision)
+      throw new UserError("장부가 바뀌었어요. 최신 신고서에서 다시 확인해 주세요.",409);
+    const form=view.trace.forms.find(f=>f.lines.some(l=>l.key===query.lineKey));
+    if (!form) throw new UserError("현재 신고서에 없는 칸이에요.",404);
+    const index=form.lines.findIndex(l=>l.key===query.lineKey), line=form.lines[index]!;
+    const source=formLineSources(ws.business,form.id,line,index);
+    const rows=source.rows.map(e=>({id:e.id,date:e.date,supply:e.supply,vat:e.vat,total:e.total,
+      allocatedVat:source.allocated?.(e),docIds:e.docIds}));
+    const ids=new Set([...rows.flatMap(r=>r.docIds),...source.applied.map(d=>d.id)]);
+    const documents=ws.business.docs.filter(d=>ids.has(d.id)).map(d=>({id:d.id,label:d.name,
+      original:`/api/documents/${encodeURIComponent(d.id)}/file?original=1&book=business&period=${viewedPeriod(ws)}`}));
+    const kind=source.allocated ? "allocated-vat" : source.direct ? "direct" : rows.length ? "calculation" : "no-ledger-rows";
+    return {revision,form:form.id,line,kind,rows,documents};
   });
   app.post("/api/workflows/tax-planning/action",async(request,reply)=>{
     const body=parse(z.strictObject({revision:revisionShape,action:z.unknown()}),request.body);

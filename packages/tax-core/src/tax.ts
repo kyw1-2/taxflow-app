@@ -4,7 +4,7 @@ import { depreciation } from "./assets";
 import { deemedInput, exemptGoods, type Deemed } from "./deemed";
 import { donationKind, inPeriod, inYear } from "./ledger";
 import { isIncluded, PAID_INVOICE } from "./sales";
-import { giftAdjustment, giftIncome } from "./gift";
+import { giftAdjustment, giftDecision, giftIncome } from "./gift";
 import { depositInterest, letsProperty } from "./rent";
 import { type SimpleRate, bookkeepingDuty, certifiedDuty, simpleCost, simpleRateOffer, standardCost, standardRateOffer } from "./bookkeeping";
 import { regionOf, reliefCap, type ReliefKind, reliefOffer } from "./relief";
@@ -236,9 +236,12 @@ export function eInvoiceDuty(book: Book, sales: Entry[], due: string): string[] 
 const nextWorkday = (date: string) => filingDay(new Date(Date.parse(date) + 86_400_000).toISOString().slice(0, 10));
 
 /** 발급한 다음 날까지 전송한 전자세금계산서 장수. 발급일과 전송일을 모두 아는 것만 센다. */
-export function sentInTime(sales: Entry[]): number {
+export function timelyInvoices(sales: Entry[]) {
   return sales.filter(e => e.evidence === "tax_invoice" && e.electronic && e.issuedOn && e.sentOn
-    && e.issuedOn <= "2027-12-31" && e.sentOn <= nextWorkday(e.issuedOn)).length;
+    && e.issuedOn <= "2027-12-31" && e.sentOn <= nextWorkday(e.issuedOn));
+}
+export function sentInTime(sales: Entry[]): number {
+  return timelyInvoices(sales).length;
 }
 
 /** 지난해 매출을 몰라 전자세금계산서 발급 공제를 넣지 못한 까닭 */
@@ -282,14 +285,16 @@ function issuedLate(e: Entry, due: string): boolean {
   const [year, month] = [Number(e.date.slice(0, 4)), Number(e.date.slice(5, 7))];
   return e.issuedOn > filingDay(month === 12 ? `${year + 1}-01-10` : `${year}-${String(month + 1).padStart(2, "0")}-10`);
 }
-export function lateInvoices(book: Book, invoices: Entry[], due: string) {
+export function lateInvoices(book: Book, invoices: Entry[], due: string, trace?: Map<string,Entry[]>) {
   const late = invoices.filter(e => issuedLate(e, due));
   const fine = (rows: Entry[], perMille: number): Money2 => {
     const { supply, count } = sum(rows);
     return { supply, vat: Math.floor(supply * perMille / 1000), count };
   };
-  return { issued: fine(late.filter(e => e.direction === "sale"), 10),
-    received: fine(late.filter(e => e.direction === "purchase" && e.vat > 0 && vatStatus(e, book).ok), 5) };
+  const issued = late.filter(e => e.direction === "sale");
+  const received = late.filter(e => e.direction === "purchase" && e.vat > 0 && vatStatus(e, book).ok);
+  trace?.set("29", [...issued, ...received]).set("28",issued);
+  return { issued: fine(issued, 10), received: fine(received, 5) };
 }
 
 /** 면세 매출. 계산서를 발급했거나 부가세가 0원인 카드·현금영수증 매출이다. 세금계산서의 0원은 영세율이라 여기에 넣지 않는다. */
@@ -425,7 +430,7 @@ export function closingConflicts(book: Book, period: Period = book.period): Entr
 }
 export const vatClosingConflict = (book: Book, period: Period = book.period) => closingConflicts(book, period).length > 0;
 
-export function calculateVat(book: Book, period: Period = book.period): VatReturn {
+export function calculateVat(book: Book, period: Period = book.period, trace?: Map<string,Entry[]>): VatReturn {
   if (period.year !== book.period.year || period.half !== book.period.half) {
     book = { ...book, answers: { ...book.answers }, pastVat: { ...book.pastVat }, pastAnswers: { ...book.pastAnswers } };
     selectPeriod(book, period);
@@ -456,6 +461,7 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   if (ask) review.push(ask);
   if (interest.supply) notes.push(`(4)에는 세입자 보증금의 이자 ${interest.supply.toLocaleString("ko-KR")}원이 들어 있어요.`);
   const taxableSales = (rows: Entry[], no: string, extra = only(0)) => {
+    trace?.set(no, rows);
     const line = plus(sum(rows), extra);
     if (rows.some(mixedSlip)) {
       review.push(no === "3"
@@ -466,24 +472,28 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
     }
     return line;
   };
+  const subtotal = (no:string, rows:Entry[]) => {
+    trace?.set(no,rows);
+    return sum(rows);
+  };
   const line1 = taxableSales(sales.filter((entry) => entry.evidence === "tax_invoice" && entry.vat !== 0), "1");
   const line3 = taxableSales(taxableSlips, "3");
   const mixed = taxableSlips.some(mixedSlip);
   const line4 = taxableSales(sales.filter((entry) => entry.evidence === "simple_receipt" || entry.evidence === "etc"), "4", plus(gifts, interest));
-  const line5 = sum(sales.filter((entry) => entry.evidence === "tax_invoice" && entry.vat === 0));
+  const line5 = subtotal("5", sales.filter((entry) => entry.evidence === "tax_invoice" && entry.vat === 0));
   const line9 = plus(line1, line3, line4, line5);
 
-  const line10 = sum(invoices.filter((entry) => !isAsset(entry)));
-  const line12 = sum(invoices.filter(isAsset));
+  const line10 = subtotal("10", invoices.filter((entry) => !isAsset(entry)));
+  const line12 = subtotal("12", invoices.filter(isAsset));
   const exemptSales = sales.some(isExemptSale);
   const deemed = deemedInput(book, period, line9.supply, exemptSales);
   // 카드로 산 면세 재료는 수령명세서에 적어야 의제매입이 된다(시행령 제84조⑤). (44)의 금액에도 들어간다.
-  const line44 = sum([...cards.filter((entry) => !isAsset(entry)), ...(deemed?.slips ?? [])]);
-  const line45 = sum(cards.filter(isAsset));
+  const line44 = subtotal("44", [...cards.filter((entry) => !isAsset(entry)), ...(deemed?.slips ?? [])]);
+  const line45 = subtotal("45", cards.filter(isAsset));
   const line46: Money2 = deemed ? { supply: deemed.amount, vat: deemed.credit, count: deemed.invoices.length + deemed.slips.length } : only(0);
   const line15 = plus(line44, line45, line46);
   const line16 = plus(line10, line12, line15);
-  const line53 = sum(invoices.filter((entry) => !vatStatus(entry, book).ok && entry.vat !== 0));
+  const line53 = subtotal("53", invoices.filter((entry) => !vatStatus(entry, book).ok && entry.vat !== 0));
   const shared = sharedInput(book, period), line54 = shared?.cut ?? only(0);
   const line17 = plus(line53, line54);
   const line18: Money2 = { supply: line16.supply - line17.supply, vat: line16.vat - line17.vat, count: 0 };
@@ -522,7 +532,26 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   const line19 = only(efile + line58.vat);
   const line21 = only(line19.vat + line20.vat);
   const line24 = only(book.answers.vatPrepaid ?? 0);
-  const fines = book.profile.taxpayer === "general" ? lateInvoices(book, [...sales.filter(e => e.evidence === "tax_invoice"), ...invoices], due) : { issued: only(0), received: only(0) };
+  const fines = book.profile.taxpayer === "general" ? lateInvoices(book, [...sales.filter(e => e.evidence === "tax_invoice"), ...invoices], due, trace) : { issued: only(0), received: only(0) };
+  if (trace) {
+    const union = (...keys:string[]) => [...new Set(keys.flatMap(k => trace.get(k) ?? []))];
+    const inventory = book.entries.filter(e => e.gift && e.gift.date >= range.start && e.gift.date <= range.end && giftDecision(book,e)?.supply);
+    trace.set("4", [...union("4"), ...inventory]);
+    trace.set("9", union("1","3","4","5"));
+    trace.set("46", deemed ? [...deemed.invoices, ...deemed.slips] : []);
+    trace.set("15", union("44","45","46")).set("52", union("15"));
+    trace.set("16", union("10","12","15"));
+    trace.set("54", shared ? buys.filter(shared.has) : []);
+    trace.set("17", union("53","54")).set("56", union("17"));
+    trace.set("18", union("16","17"));
+    trace.set("85", sales.filter(isExemptSale));
+    trace.set("다", union("9","18",...(shared ? ["85"] : [])));
+    trace.set("58", timelyInvoices(sales));
+    trace.set("19", union("58")).set("63", union("58"));
+    trace.set("20", taxableSlips);
+    trace.set("21", union("19","20"));
+    trace.set("30", union("다","21","29"));
+  }
   const line29 = only(fines.issued.vat + fines.received.vat);
   const payable = net - line21.vat - line24.vat + line29.vat;
   for (const [{ count, vat }, what] of [[fines.issued, "발급한"], [fines.received, "발급받은"]] as const)
@@ -666,15 +695,17 @@ function livingCredit(answers: Book["answers"], income: number, businessIncome: 
   return { care: Math.floor((medical + education) * 15 / 100), rent: Math.floor(rentBase * (income <= 45_000_000 ? 17 : 15) / 100), careBase: medical + education, rentBase, review };
 }
 
-export function calculateIncome(book: Book, year: number = book.period.year): IncomeReturn {
+type CostTrace = (e:Entry, major:string|null) => void;
+export function calculateIncome(book: Book, year: number = book.period.year, onCost?: CostTrace): IncomeReturn {
   if (year !== book.period.year) {
     book = { ...book, pastVat: { ...book.pastVat }, pastAnswers: { ...book.pastAnswers } };
     selectPeriod(book, { year, half: 2 });
   }
   // 기타소득금액이 300만원을 넘거나 세금을 떼지 않았으면 꼭 합치고, 아니면 덜 내는 쪽을 고른다 (소득세법 제14조③8).
   const { otherIncome, otherTax } = book.answers;
-  if (!otherIncome) return bestIncome(book, year, false);
-  const joined = bestIncome(book, year, true);
+  // 소득 합산·공제 선택 전의 장부 비용은 모든 후보가 공유하므로 한 번만 기록한다.
+  if (!otherIncome) return bestIncome(book, year, false, onCost);
+  const joined = bestIncome(book, year, true, onCost);
   if (otherIncome > OTHER_LIMIT || otherTax === 0) return joined;
   const apart = bestIncome(book, year, false);
   return joined.payable < apart.payable ? joined : apart;
@@ -683,8 +714,8 @@ export function calculateIncome(book: Book, year: number = book.period.year): In
 /** 기타소득금액이 이보다 많으면 꼭 합쳐 신고한다 (소득세법 제14조③8) */
 export const OTHER_LIMIT = 3_000_000;
 
-function bestIncome(book: Book, year: number, withOther: boolean): IncomeReturn {
-  const plain = computeIncome(book, year, false, withOther);
+function bestIncome(book: Book, year: number, withOther: boolean, onCost?: CostTrace): IncomeReturn {
+  const plain = computeIncome(book, year, false, withOther, onCost);
   if (!book.answers.wageGross) return plain;
   // 특별소득공제(건강·고용보험, 주택자금)와 특별세액공제·월세를 받거나, 받지 않고 표준세액공제 13만원을 받는다 (소득세법 제59조의4⑨1).
   const insured = computeIncome(book, year, true, withOther);
@@ -695,7 +726,7 @@ function bestIncome(book: Book, year: number, withOther: boolean): IncomeReturn 
 const fromBundle = (book: Book, key: "nationalPension" | "healthInsurance", year: number) =>
   book.docs.some(doc => doc.type === "year_end_bundle" && appliedOf(doc).some(a => a.key === key && a.year === year));
 
-function computeIncome(book: Book, year: number, insured: boolean, withOther: boolean): IncomeReturn {
+function computeIncome(book: Book, year: number, insured: boolean, withOther: boolean, onCost?: CostTrace): IncomeReturn {
   const entries = book.entries.filter((entry) => inYear(entry, year));
   const simplified = book.profile.taxpayer !== "general";
   const salesRevenue = entries
@@ -720,11 +751,12 @@ function computeIncome(book: Book, year: number, insured: boolean, withOther: bo
     const cost = costWithVat(entry);
     expenses[entry.account] = (expenses[entry.account] ?? 0) + cost;
     const part = majorCost(entry, book.profile);
+    onCost?.(entry,part);
     if (part) major[part] += cost;
     const kind = entry.account === "donation" && (entry.donation ?? donationKind(entry.merchant));
     if (kind) given[kind] += cost;
   }
-  const equipment = depreciation(book, year, costWithVat);
+  const equipment = depreciation(book, year, costWithVat, onCost);
   if (equipment.used) expenses.asset = equipment.used;
   // 공제받은 의제매입세액은 원재료 값에서 뺀다 (소득세법 시행령 제89조④).
   if (([1, 2] as const).some(half => exemptGoods(book, { year, half }).length)) {
