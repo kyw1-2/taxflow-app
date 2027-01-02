@@ -6,6 +6,8 @@ import { type Book, type PersonalBook, createBook, createPersonalBook, refreshLe
 import { REPO_ROOT } from "./root";
 import { OriginalBudget } from "./original-budget";
 import {refreshPersonalReview} from "./review-state";
+import {auditFrame,appendAudit,type ChangeEvent} from "./workflows/audit";
+import {validateWorkflowBook} from "./workflows/validation";
 
 export { REPO_ROOT };
 export const DATA_DIR = path.resolve(process.env.TAXFLOW_DATA_DIR ?? path.join(REPO_ROOT, ".data"));
@@ -163,6 +165,8 @@ async function readWorkspace(visitor: string | null, touch = true): Promise<Work
     if(!validWorkspace(parsed))throw new Error("unknown workspace");
     if(parsed.mode==null)parsed.mode=null;
     if(parsed.before===null)delete parsed.before;
+    validateWorkflowBook(parsed.business);validateWorkflowBook(parsed.personal);
+    if(parsed.before){validateWorkflowBook(parsed.before.business);validateWorkflowBook(parsed.before.personal);}
     refreshLearned(parsed.business);
     // Previous release ledgers may have receipt/card source proofs but no
     // derived cross-source status. Re-evaluate before any read/calculation,
@@ -301,7 +305,7 @@ export function pinWorkspace(visitor: string | null, select: (workspace: Workspa
 export interface UndoAction { id: string; cancelled?: boolean; currentUndo?:boolean; saved(undoAvailable:boolean): void }
 
 /** 같은 장부를 동시에 고치지 않도록 한 줄로 세운다. 되돌릴 장부는 이번 변경에만 넘기고 비운다. */
-export function withWorkspace<T>(visitor: string | null, work: (workspace: Workspace, before: Workspace["before"]) => Promise<T> | T, action?: UndoAction, committed?: () => void): Promise<T> {
+export function withWorkspace<T>(visitor: string | null, work: (workspace: Workspace, before: Workspace["before"]) => Promise<T> | T, action?: UndoAction, committed?: () => void, auditKind:ChangeEvent["kind"] | "reset"="edit"): Promise<T> {
   return queued(visitor, async () => {
     const snapshot = action && snapshots.get(action);
     if (action) snapshots.delete(action);
@@ -314,7 +318,9 @@ export function withWorkspace<T>(visitor: string | null, work: (workspace: Works
       const previous = !action ? undefined
         : snapshot && snapshot.visitor === visitor && snapshot.revision === revision(visitor) && isDeepStrictEqual(snapshot.workspace, workspace)
           ? snapshot.workspace : structuredClone(workspace);
+      const frames=auditKind==="reset"?null:{business:auditFrame(workspace.business),personal:auditFrame(workspace.personal)};
       const result = await work(workspace, undo);
+      if(frames){for(const mode of ["business","personal"] as const)appendAudit(workspace[mode],frames[mode],mode,auditKind as ChangeEvent["kind"]);}
       if (action && previous) {
         if (isDeepStrictEqual(previous,workspace)) {
           action.currentUndo=undo?.actionId===action.id;

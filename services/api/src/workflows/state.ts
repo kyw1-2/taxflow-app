@@ -19,5 +19,5 @@ export const workspaceRevision=(ws:Workspace)=>digest({mode:ws.mode,business:ws.
 export const commonEnvelope=z.strictObject({version:z.literal(1),evidence:z.unknown().optional(),planning:z.unknown().optional(),filing:z.unknown().optional(),settlement:z.unknown().optional(),audit:z.unknown().optional()});
 export function workflowRows(book:WorkflowBook) {return "entries" in book?book.entries:[...book.pays,...book.items];}
 export function bookPeriod(book:WorkflowBook){return "period" in book?`${book.period.year}-${book.period.half}`:String(book.year);}
-export function sourceHash(book:WorkflowBook,hash:string){return book.docs.find(d=>d.sha256.toLowerCase()===hash);}
+export function sourceHash(book:WorkflowBook,hash:string){return book.docs.find(d=>typeof d.sha256==="string"&&d.sha256.toLowerCase()===hash);}
 export function requireHash(book:WorkflowBook,hash:string){if(!sourceHash(book,hash))throw new Error("연결한 원본을 현재 장부에서 찾지 못했어요.");}
