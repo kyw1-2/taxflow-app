@@ -81,6 +81,7 @@ async function reclaimEmpty(names: string[]) {
         if (!isDeepStrictEqual(ws, { ...fresh(), mode: ws.mode })) return false;
       }
       await rm(dir, { recursive: true, force: true });
+      revision++;
       return true;
     }).catch(() => false);
     if (empty) removed += 1;
@@ -110,6 +111,7 @@ async function expire(visitor: string, now: number, touch = false) {
   if (!info) return false;
   if (now - info.mtimeMs >= VISITOR_TTL) {
     await rm(dir, { recursive: true, force: true });
+    revision++;
     return true;
   }
   if (touch) await utimes(dir, new Date(now), new Date(now));
