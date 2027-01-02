@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { withoutHistory } from "@taxflow/tax-core";
 import { REPO_ROOT } from "./store";
+import { corpusLoader } from "./corpus-loader";
 
 export interface CorpusArticle {
   key: string;
@@ -84,16 +85,8 @@ export interface CorpusSearchResult {
 }
 
 const CORPUS_PATH = path.join(REPO_ROOT, "data", "law-corpus.json");
-let corpusPromise: Promise<LawCorpus | null> | null = null;
-
-export function loadLawCorpus(): Promise<LawCorpus | null> {
-  if (!corpusPromise) {
-    corpusPromise = readFile(CORPUS_PATH, "utf8")
-      .then((raw) => JSON.parse(raw) as LawCorpus)
-      .catch(() => null);
-  }
-  return corpusPromise;
-}
+export const loadLawCorpus = corpusLoader<LawCorpus>(async () =>
+  JSON.parse(await readFile(CORPUS_PATH, "utf8")) as LawCorpus);
 
 export async function getCorpusMetadata(): Promise<CorpusMetadata | null> {
   const corpus = await loadLawCorpus();
@@ -155,8 +148,34 @@ const COMMON_LAWS = new Set(["소득세법", "부가가치세법", "조세특례
 const COMPANY_LAWS = new Set(["법인세법"]);
 const KIND_SCORE = { law: 4, decree: 2, rule: 0 } as const;
 
-function countOf(text: string, token: string): number {
-  return text.split(token).length - 1;
+// Scores cap occurrences at six. Stop searching as soon as additional matches cannot affect the ranking.
+function countUpTo(text: string, token: string, cap: number): number {
+  let from = 0, count = 0;
+  while (count < cap) {
+    const next = text.indexOf(token, from);
+    if (next < 0) break;
+    count++;
+    from = next + token.length;
+  }
+  return count;
+}
+
+const titleOrder = new Intl.Collator("ko").compare;
+const articleOrder = new Intl.Collator("ko", { numeric: true }).compare;
+type Match = { document: CorpusDocument; article: CorpusArticle; score: number };
+const compare = (a: Match, b: Match) => b.score - a.score ||
+  titleOrder(a.document.title, b.document.title) || articleOrder(a.article.key, b.article.key);
+
+function prepare(article: CorpusArticle) {
+  const key = article.key.toLowerCase();
+  return { key, compactKey: key.replace(/\s+/g, ""), heading: article.heading.toLowerCase(),
+    title: article.title.toLowerCase(), body: article.text.toLowerCase() };
+}
+const normalized = new WeakMap<CorpusArticle, ReturnType<typeof prepare>>();
+function searchable(article: CorpusArticle) {
+  let fields = normalized.get(article);
+  if (!fields) { fields = prepare(article); normalized.set(article, fields); }
+  return fields;
 }
 
 function cleanQuery(value: string): string[] {
@@ -192,57 +211,38 @@ export async function searchLawCorpus(
     return { query, total: 0, results: [] };
   }
   const limit = Math.min(20, Math.max(1, options.limit ?? 8));
-  const matches: CorpusSearchResult[] = [];
-
+  const best: Match[] = [];
+  let total = 0;
   for (const document of corpus.documents) {
     if (options.lawId && document.lawId !== options.lawId) continue;
-    const documentHaystack = `${document.title} ${document.baseTitle}`.toLowerCase();
+    const docTitle = `${document.title} ${document.baseTitle}`.toLowerCase();
+    const lookups = tokens.map(token => ({ token, inDoc: docTitle.includes(token), base: document.baseTitle === `${token}법` }));
+    const baseScore = KIND_SCORE[document.kind] + (COMMON_LAWS.has(document.baseTitle) ? 10 : 0)
+      - (COMPANY_LAWS.has(document.baseTitle) && !query.includes("법인") ? 100 : 0);
     for (const article of document.articles) {
-      const articleHaystack =
-        `${article.key} ${article.heading} ${article.title} ${article.text}`.toLowerCase();
-      const haystack = `${documentHaystack} ${articleHaystack}`;
-      if (!tokens.every((token) => haystack.includes(token))) continue;
-      let score = 0;
-      for (const token of tokens) {
-        if (article.key.toLowerCase().replace(/\s+/g, "") === token) score += 20;
-        // 세금 이름으로 찾으면 그 세금의 법이 먼저다(부가가치세 → 부가가치세법).
-        else if (document.baseTitle === `${token}법`) score += 21;
-        else if (article.heading.toLowerCase().includes(token)) score += 9;
-        else if (article.title.toLowerCase().includes(token)) score += 5;
-        else if (documentHaystack.includes(token)) score += 2;
-        else score += 1;
+      const { key, compactKey, heading, title, body } = searchable(article);
+      if (!lookups.every(({ token, inDoc }) => inDoc || key.includes(token) || heading.includes(token) || title.includes(token) || body.includes(token))) continue;
+      total++;
+      let score = baseScore, occurrences = 6;
+      for (const { token, inDoc, base } of lookups) {
+        score += compactKey === token ? 20 : base ? 21 : heading.includes(token) ? 9 : title.includes(token) ? 5 : inDoc ? 2 : 1;
+        occurrences = countUpTo(body, token, occurrences);
       }
-      if (COMMON_LAWS.has(document.baseTitle)) score += 10;
-      score += KIND_SCORE[document.kind];
-      // 제목에 없어도 그 말을 여러 번 다루는 조문이 있다(의료비 → 제59조의4 특별세액공제).
-      const body = article.text.toLowerCase();
-      score += Math.min(6, ...tokens.map((token) => countOf(body, token)));
-      if (COMPANY_LAWS.has(document.baseTitle) && !query.includes("법인")) score -= 100;
-      matches.push({
-        documentId: document.id,
-        lawId: document.lawId,
-        documentTitle: document.title,
-        baseTitle: document.baseTitle,
-        kind: document.kind,
-        effectiveLabel: document.effectiveLabel,
-        promulgationLabel: document.promulgationLabel,
-        key: article.key,
-        heading: article.heading,
-        title: article.title,
-        snippet: snippetAround(withoutHistory(article.text) || article.heading, tokens),
-        score,
-        sourceHash: document.sourceHash,
-      });
+      score += occurrences;
+      // Keep stable input order for exact ties. Only the returned rows need display snippets.
+      const found = { document, article, score };
+      if (best.length === limit && compare(found, best[limit - 1]!) >= 0) continue;
+      const pos = best.findIndex(item => compare(found, item) < 0);
+      best.splice(pos < 0 ? best.length : pos, 0, found);
+      if (best.length > limit) best.pop();
     }
   }
-
-  matches.sort(
-    (left, right) =>
-      right.score - left.score ||
-      left.documentTitle.localeCompare(right.documentTitle, "ko") ||
-      left.key.localeCompare(right.key, "ko", { numeric: true }),
-  );
-  return { query, total: matches.length, results: matches.slice(0, limit) };
+  return { query, total, results: best.map(({ document, article, score }) => ({
+    documentId: document.id, lawId: document.lawId, documentTitle: document.title, baseTitle: document.baseTitle,
+    kind: document.kind, effectiveLabel: document.effectiveLabel, promulgationLabel: document.promulgationLabel,
+    key: article.key, heading: article.heading, title: article.title,
+    snippet: snippetAround(withoutHistory(article.text) || article.heading, tokens), score, sourceHash: document.sourceHash,
+  })) };
 }
 
 /** "소득세법", "제59조의3" 으로 조문 하나를 찾는다. */

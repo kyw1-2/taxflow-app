@@ -1,5 +1,5 @@
 import type { AccountCode, Book, Entry, Period } from "./model";
-import { appliedOf, filingDay, periodRange, selectPeriod, vatPeriod } from "./model";
+import { afterClosing, appliedOf, closedAfter, filingDay, periodRange, selectPeriod, vatPeriod } from "./model";
 import { depreciation } from "./assets";
 import { deemedInput, exemptGoods, type Deemed } from "./deemed";
 import { donationKind, inPeriod, inYear } from "./ledger";
@@ -20,7 +20,7 @@ import {
   birthCredit, childCredit,
   incomeTaxOn,
   pensionCreditBase,
-  minimumTax,
+  minimumTax, businessMinimumRoom,
   pensionNote,
   umbrellaNote,
   umbrellaWithinMinimum,
@@ -45,6 +45,7 @@ export function eligiblePurchase(entry: Entry, book: Pick<Book, "answers" | "pro
   if (entry.check) return { ok: false, why: "원본 확인 전까지 계산에서 제외해요." };
   if (entry.direction === "sale") return { ok: false, why: "" };
   if (entry.use === "personal") return { ok: false, why: "개인 지출은 공제되지 않아요." };
+  if (afterClosing(entry, book)) return { ok: false, why: "폐업일 뒤에 산 거라 부가세 신고에서 뺐어요." };
   if (entry.use === "ask") return { ok: false, why: "업무용인지 먼저 골라 주세요." };
   if (entry.vatBlocked) return { ok: false, why: entry.vatBlocked };
   if (entry.serves === "exempt") return { ok: false, why: "면세 상품에만 쓴 비용이라 부가세를 돌려받지 못해요." };
@@ -315,7 +316,7 @@ export interface SharedInput {
  */
 export function sharedInput(book: Book, period: Period): SharedInput | null {
   if (book.profile.taxpayer !== "general") return null;
-  const entries = book.entries.filter(e => inPeriod(e, period)), sales = entries.filter(e => e.direction === "sale");
+  const entries = book.entries.filter(e => inPeriod(e, period) && !afterClosing(e, book)), sales = entries.filter(e => e.direction === "sale");
   const exempt = sum(sales.filter(isExemptSale)).supply;
   if (exempt <= 0) return null;
   const taxed = sum(sales.filter(e => !isExemptSale(e))).supply + giftAdjustment(book, period).supply + depositInterest(book, period).supply;
@@ -338,12 +339,22 @@ export function vatCredits(book: Book): (entry: Entry) => number | null {
   };
 }
 
+/** 폐업 전 공급의 늦은 증빙인지 닫은 뒤의 거래인지는 날짜만으로 알 수 없다. 답하기 전에는 신고서 금액을 확정하지 않는다. */
+export const VAT_CLOSING_REVIEW = "폐업일 뒤 날짜의 거래가 있어요. 폐업 전에 거래한 것인지 답하면 부가세를 셈해요.";
+export function closingConflicts(book: Book, period: Period = book.period): Entry[] {
+  if (book.answers.afterClose != null || !book.profile.closeDate) return [];
+  const { start, end } = book.profile.taxpayer === "general" ? periodRange(period) : { start: `${period.year}-01-01`, end: `${period.year}-12-31` };
+  return book.entries.filter(e => !e.check && !e.dateMissing && closedAfter(e, book.profile) && book.profile.closeDate! >= start && e.date <= end
+    && (e.direction === "sale" || e.use !== "personal"));
+}
+export const vatClosingConflict = (book: Book, period: Period = book.period) => closingConflicts(book, period).length > 0;
+
 export function calculateVat(book: Book, period: Period = book.period): VatReturn {
   if (period.year !== book.period.year || period.half !== book.period.half) {
     book = { ...book, answers: { ...book.answers }, pastVat: { ...book.pastVat }, pastAnswers: { ...book.pastAnswers } };
     selectPeriod(book, period);
   }
-  const entries = book.entries.filter((entry) => inPeriod(entry, period));
+  const entries = book.entries.filter((entry) => inPeriod(entry, period) && !afterClosing(entry, book));
   const sales = entries.filter((entry) => entry.direction === "sale");
   const buys = entries.filter((entry) => entry.direction === "purchase" && entry.use !== "personal");
   const invoices = buys.filter((entry) => entry.evidence === "tax_invoice");
@@ -353,6 +364,8 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
   const isAsset = (entry: Entry) => entry.account === "asset";
 
   const { review, ...gifts } = giftAdjustment(book, period);
+  const closingConflict = vatClosingConflict(book, period);
+  if (closingConflict) review.push(VAT_CLOSING_REVIEW);
   const notes: string[] = [];
   const range = periodRange(period);
   const paid = book.entries.filter(e => e.check === PAID_INVOICE && e.date >= range.start && e.date <= range.end).length;
@@ -445,7 +458,7 @@ export function calculateVat(book: Book, period: Period = book.period): VatRetur
     filingDate,
     review,
     notes,
-    held: held || review.some(reason => reason.startsWith(creditHeld) || reason.startsWith(invoiceHeld)),
+    held: held || closingConflict || review.some(reason => reason.startsWith(creditHeld) || reason.startsWith(invoiceHeld)),
     gifts,
     eInvoiceUsed,
     depositInterest: interest.supply,
@@ -744,7 +757,10 @@ function computeIncome(book: Book, year: number, insured: boolean, withOther: bo
   // 세액감면과 가산세는 사업소득의 몫으로만 셈한다.
   const otherShare = otherLeft ? Number(BigInt(tax) * BigInt(otherLeft) / BigInt(income)) : 0, ownTax = tax - wageShare - otherShare;
   // 세액감면이 세액공제보다 먼저다 (소득세법 제60조①). 전액 감면이 아니면 최저한세 아래로 못 내린다 (조특법 제132조②4).
-  const minimumRoom = Math.max(0, tax - minimumTax(incomeTaxOn(beforeUmbrella), share));
+  // 근로·기타소득의 산출세액은 사업분의 감면 여유가 아니다. 부동산임대 특례의
+  // 적용 여부는 자료를 더 확인해야 하므로 이 변경에서는 기존 임대 경로와 구분한다.
+  const priorTax = incomeTaxOn(beforeUmbrella);
+  const minimumRoom = rental ? Math.max(0, tax - minimumTax(priorTax, share)) : businessMinimumRoom(priorTax, tax, businessIncome, income);
   const offer = answers.relief ? reliefOffer(book.profile, answers.relief, year, revenue) : null;
   const wanted = offer ? Math.min(Math.floor(ownTax * Math.round(offer.rate * 100) / 100), reliefCap(offer.kind, book.profile.openDate)) : 0;
   const reliefAmount = offer && offer.rate < 1 ? Math.min(wanted, minimumRoom) : wanted;

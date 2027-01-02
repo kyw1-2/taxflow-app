@@ -116,7 +116,7 @@ export function isSame(a: Entry, b: Entry): boolean {
   // 이체와 증빙은 자료가 달라도 거래가 하나다. 합치지 않고 증빙을 남긴다(reconcileBank).
   if (!a.bank !== !b.bank) return false;
   // 월 합계가 먼저 올라와 보류된 승인도 다른 파일의 같은 승인과 연결해야 한다.
-  if ([a,b].some(row => row.check && !overlapping(row.check) && row.check !== REFUND_CHECK && row.check !== CONFLICT)) return false;
+  if ([a,b].some(row => row.check && !overlapping(row.check) && row.check !== REFUND_CHECK && row.check !== CONFLICT && row.check !== EVIDENCE_CONFLICT)) return false;
   // 수기 매출은 월 합계일 수 있어 원본에 합치지 않고 별도로 대조한다.
   if (a.direction === "sale" && (a.manual || b.manual)) return false;
   if (a.direction === "sale" && (!a.sales || !b.sales)) {
@@ -280,12 +280,13 @@ export function refreshLearned(book: Book) {
 }
 
 const CONFLICT = "같은 거래의 원본마다 공급가액이나 부가세가 달라요. 연결된 원본을 모두 봐 주세요.";
+const EVIDENCE_CONFLICT = "같은 거래의 증빙 종류를 확정할 수 없어요. 연결된 원본을 모두 확인해 주세요.";
 
 function sourcesOf(entry: Entry): NonNullable<Entry["sources"]> {
   const { supply, vat, vatMissing, merchantNo, approvalNo, originalApprovalNo, cardNo, registered, vatBlocked, electronic, sentOn, issuedOn } = entry;
   // 직접 적은 거래도 빈 docId로 남겨, 나중에 겹친 원본을 지우면 적었던 값으로 돌아온다.
   return entry.sources ?? (entry.manual ? [""] : entry.docIds).map(docId => ({
-    docId, ...(entry.manual ? { evidence: entry.evidence } : {}), supply, vat, vatMissing, merchantNo, approvalNo, originalApprovalNo, cardNo, registered, vatBlocked, electronic, ...(sentOn && { sentOn }), ...(issuedOn && { issuedOn }),
+    docId, evidence: entry.evidence, supply, vat, vatMissing, merchantNo, approvalNo, originalApprovalNo, cardNo, registered, vatBlocked, electronic, ...(sentOn && { sentOn }), ...(issuedOn && { issuedOn }),
     // 결제액에서 나눈 값은 원본에 적혀 있던 세액이 아니다. 명시된 세액과 구별해 둔다.
     ...(entry.sales && entry.direction === "sale" ? { grossConfirmed: !!entry.grossConfirmed, vatMissing: entry.grossConfirmed || vatMissing } : {}),
     classification: { account: entry.account, use: entry.use, reason: entry.reason },
@@ -297,8 +298,17 @@ function rebuild(entry: Entry) {
   const sources = papers?.length ? papers : entry.sources;
   if (!sources?.length) return;
   const known = sources.filter(s => !s.vatMissing);
-  const first = known[0] ?? sources[0]!;
-  if (entry.check === CONFLICT) delete entry.check;
+  const pool = known.length ? known : sources;
+  // 명시된 금액을 우선한다. 같은 금액이면 실제 계산서를 결제수단보다 우선(별개 날짜 대조와 동일).
+  const rank: Record<Evidence, number> = { tax_invoice: 0, invoice: 1, card: 2, cash_receipt: 3, cash_receipt_personal: 4, simple_receipt: 5, etc: 6 };
+  const first = pool.reduce((best, s) => (s.evidence ? rank[s.evidence] : 7) < (best.evidence ? rank[best.evidence] : 7) ? s : best);
+  if (entry.check === CONFLICT || entry.check === EVIDENCE_CONFLICT) delete entry.check;
+  if (!entry.evidenceEdited) {
+    const types = new Set(sources.map(s => s.evidence));
+    if (!first.evidence || (types.has("tax_invoice") && types.has("invoice")) ||
+        (types.has("cash_receipt") && types.has("cash_receipt_personal"))) entry.check ??= EVIDENCE_CONFLICT;
+    if (first.evidence) entry.evidence = first.evidence;
+  }
   if (!entry.amountEdited) {
     entry.supply = first.supply;
     entry.vat = first.vat;
@@ -309,7 +319,7 @@ function rebuild(entry: Entry) {
   }
   // 총액으로 추정한 자산 여부보다 공급가가 확인된 자료의 분류를 우선한다.
   if (!entry.edited && entry.direction === "purchase" && !entry.gift) {
-    const choices = (known.length ? known : sources).flatMap(s => s.classification ?? []);
+    const choices = [first, ...pool.filter(s => s !== first)].flatMap(s => s.classification ?? []);
     const picked = choices.find(c => c.use !== "ask") ?? choices[0];
     if (picked) Object.assign(entry, picked);
   }
@@ -317,13 +327,13 @@ function rebuild(entry: Entry) {
   entry.approvalNo = sources.find(s => s.approvalNo)?.approvalNo;
   entry.originalApprovalNo = sources.find(s => s.originalApprovalNo)?.originalApprovalNo;
   entry.cardNo = sources.find(s => s.cardNo)?.cardNo;
-  entry.registered = sources.find(s => s.registered !== undefined)?.registered;
-  if (!entry.electronicEdited) entry.electronic = sources.find(s => s.electronic !== undefined)?.electronic;
-  entry.sentOn = sources.find(s => s.sentOn)?.sentOn;
-  entry.issuedOn = sources.find(s => s.issuedOn)?.issuedOn;
-  entry.vatBlocked = sources.find(s => s.vatBlocked)?.vatBlocked;
-  if (first.evidence) entry.evidence = first.evidence;
-  if (entry.sources!.length === 1) delete entry.sources;
+  const form = first.evidence ? [first, ...sources.filter(s => s !== first && s.evidence === first.evidence)] : sources;
+  entry.registered = form.find(s => s.registered !== undefined)?.registered;
+  if (!entry.electronicEdited) entry.electronic = form.find(s => s.electronic !== undefined)?.electronic;
+  entry.sentOn = form.find(s => s.sentOn)?.sentOn;
+  entry.issuedOn = form.find(s => s.issuedOn)?.issuedOn;
+  entry.vatBlocked = form.find(s => s.vatBlocked)?.vatBlocked;
+  if (entry.sources!.length === 1 && first.evidence) delete entry.sources;
 }
 
 const overflow = "거래 합계가 정확히 계산할 수 있는 범위를 넘었어요. 금액과 단위를 확인해 주세요.";
@@ -412,9 +422,7 @@ export function addEntries(book: Book, entries: Entry[]): AddResult {
       matched.add(twin.id);
       rowIds.push(twin.id);
       duplicates += 1;
-      const preserve = book.profile.taxpayer === "exempt";
-      const originals = (row: Entry) => sourcesOf(row).map(s => preserve || twin.manual ? { evidence: row.evidence, ...s } : s);
-      twin.sources = [...originals(twin), ...originals(entry)];
+      twin.sources = [...sourcesOf(twin), ...sourcesOf(entry)];
       twin.docIds = [...new Set([...twin.docIds, ...entry.docIds])];
       if (overlapping(twin.check)) delete twin.check;
       rebuild(twin);
@@ -765,6 +773,7 @@ export function patchEntry(book: Book, id: string, patch: EntryPatch): { entry: 
   const entry = book.entries.find((item) => item.id === id);
   if (!entry) return null;
   const { confirm, electronic, merchantNo, ...fields } = patch;
+  if (patch.evidence && (patch.evidence !== entry.evidence || (confirm && entry.check === EVIDENCE_CONFLICT))) entry.evidenceEdited = true;
   if (merchantNo !== undefined) {
     entry.merchantNo = merchantNo || undefined;
     entry.merchantNoEdited = true;

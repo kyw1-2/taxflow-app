@@ -20,7 +20,7 @@ import {
   pensionRoom,
   yellowUmbrellaCap,
 } from "./rates";
-import { calculateIncome, calculateVat, costOf, daysUntil, lossPeriods, priorSalesReview, RATE_YEAR, vatStatus } from "./tax";
+import { calculateIncome, calculateVat, closingConflicts, costOf, daysUntil, lossPeriods, priorSalesReview, RATE_YEAR, vatStatus } from "./tax";
 
 export type SavingAction =
   | { type: "review" }
@@ -122,6 +122,12 @@ export function buildQuestions(book: Book): Question[] {
       title: `${book.period.year - 1}년 매출이 3억원 미만인가요?`, detail: "부가세를 빼고 면세 매출까지 더한 금액이에요. 3억원 미만이면 전자세금계산서 한 장에 200원씩 부가세가 줄어요.",
       count: 1, amount: 0, options: [{ label: "네", value: "true" }, { label: "아니요", value: "false" }] });
   }
+  const late = closingConflicts(book);
+  if (late.length) questions.unshift({ id: "answer:afterClose", kind: "answer", answerKey: "afterClose",
+    title: `폐업일 뒤 날짜의 거래 ${late.length}건은 폐업 전에 거래한 것인가요?`,
+    detail: "증빙만 늦게 나온 거래면 이번 부가세에 넣고, 닫은 뒤의 거래면 부가세에서 빼요. 날짜가 틀렸으면 거래를 열어 고쳐 주세요.",
+    count: late.length, amount: late.reduce((sum, entry) => sum + Math.abs(entry.total), 0),
+    options: [{ label: "네, 넣어 주세요", value: "true" }, { label: "아니요, 빼 주세요", value: "false" }] });
   const industry = sector(book);
   if (book.profile.taxpayer === "simplified" && !industry.rate && !industry.mixed) {
     questions.unshift({ id: "answer:simpleIndustry", kind: "answer", answerKey: "simpleIndustry",
@@ -278,7 +284,7 @@ export function buildSavings(book: Book, today: string): Saving[] {
       state: "todo",
       action: { type: "guide" },
       steps: [`홈택스에서 '${report.name}'를 찾아 근로소득으로 내세요.`,
-        "3.3%를 떼고 준 돈과 일용직 급여의 명세서는 준 달의 다음 달 말일까지 매달 따로 내요."],
+        "원천징수 대상 사업소득과 일용직 급여의 명세서는 준 달의 다음 달 말일까지 매달 따로 내요."],
       basis: [basis(INCOME, yearly ? "제164조" : "제164조의3"), basis(INCOME, "제81조의11")],
       deadline: report.due,
     });

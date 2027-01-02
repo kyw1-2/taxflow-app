@@ -1,0 +1,30 @@
+import { expect, it, vi } from "vitest";
+import { OriginalBudget } from "../../../../services/api/src/original-budget";
+it("다른 장부가 동시에 정상 원본을 넣어도 총 용량을 넘지 않는다", async () => {
+  const disk: Record<string,number>={a:2,b:3};
+  let release!:()=>void, entered!:()=>void;
+  const waiting=new Promise<void>(r=>{release=r}), writing=new Promise<void>(r=>{entered=r});
+  const budget=new OriginalBudget(8,10,async id=>disk[id]!,async()=>Object.keys(disk));
+  const first=budget.write("a",4,async()=>{entered();await waiting;disk.a!+=4;});
+  await writing;
+  const denied=vi.fn(async()=>{disk.b!+=2;});
+  const second=budget.write("b",2,denied);
+  release();
+  expect(await Promise.all([first,second])).toEqual(["saved","all-full"]);
+  expect(denied).not.toHaveBeenCalled();
+  expect(await budget.write("b",1,async()=>{disk.b!++;})).toBe("saved");
+  expect(disk.a!+disk.b!).toBe(10);
+});
+it("개인 한도를 넘으면 다른 사람 파일을 훑지 않고, 읽기·쓰기 실패 뒤 다시 저장한다", async () => {
+  const list=vi.fn(async()=>["a","b"]);
+  let unreadable=false;
+  const b=new OriginalBudget(4,10,async id=>{if(unreadable && id==="b")throw Error("I/O");return 2;},list);
+  const write=vi.fn(async()=>{});
+  expect(await b.write("a",3,write)).toBe("visitor-full");
+  expect(list).not.toHaveBeenCalled();
+  unreadable=true; await expect(b.write("a",1,write)).rejects.toThrow("I/O");
+  expect(write).not.toHaveBeenCalled();
+  unreadable=false; await expect(b.write("a",1,async()=>{throw Error("disk full");})).rejects.toThrow("disk full");
+  expect(await b.write("a",2,write)).toBe("saved");
+  expect(write).toHaveBeenCalledOnce();
+});

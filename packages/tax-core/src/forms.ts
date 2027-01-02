@@ -6,11 +6,11 @@ import { annualEvidence, annualRange, exemptStatus, simpleVat } from "./annual";
 import { inPeriod, inYear } from "./ledger";
 import { needsCheck } from "./sales";
 import type { Book, Entry } from "./model";
-import { filingDay, closedBefore, periodLabel, vatPeriod } from "./model";
+import { afterClosing, filingDay, closedBefore, periodLabel, vatPeriod } from "./model";
 import { POSTNATAL_CAP } from "./rates";
 import { type PersonalBook, RATE_NOTICE, type SettledRefund, bundleIndex, calculatePersonal, itemStatus, personalQuestions, settledRefund } from "./personal";
 import { won } from "./parse";
-import { calculateIncome, calculateVat, incomeDue, vatDue, vatStatus } from "./tax";
+import { calculateIncome, calculateVat, incomeDue, vatClosingConflict, vatDue, vatStatus } from "./tax";
 
 export type FormId =
   | "vat"
@@ -86,7 +86,7 @@ export function exemptInvoices(book: Book) {
   return totals;
 }
 
-export const inScope = (e: Entry, b: Book) => b.profile.taxpayer === "general" ? inPeriod(e, b.period) : inYear(e, b.period.year);
+export const inScope = (e: Entry, b: Book) => !afterClosing(e, b) && (b.profile.taxpayer === "general" ? inPeriod(e, b.period) : inYear(e, b.period.year));
 
 /** 과세기간이 끝난 다음 달 11일까지 전송해야 합계표의 전자분이다 (부가가치세법 제54조②). 면세 계산서 합계표도 같은 날로 나눈다. */
 export function sentLate(entry: Entry, book: Book): boolean {
@@ -268,6 +268,7 @@ export function businessForms(book: Book): FormView[] {
   const annual = profile.taxpayer !== "general";
   const range = annual ? annualRange(book) : vatPeriod(book);
   const shut = closedBefore(book, annual ? `${year}-01-01` : range.start);
+  const closingConflict = vatClosingConflict(book);
   if (annual && !shut && range.start <= range.end) {
     const need = profile.taxpayer === "exempt" && !sales ? [{ key: "sales", label: "매출 자료(카드 매출, 계산서)", kind: "upload" as const }] : noSales;
     forms.push(annualForm(book, [...identity, ...need, ...review]));
@@ -280,8 +281,9 @@ export function businessForms(book: Book): FormView[] {
       official: "부가가치세법 시행규칙 별지 제21호서식",
       where: "홈택스 → 세금신고 → 부가가치세 → 정기신고(확정)",
       due: range.due,
-      result: { label: vat.payable >= 0 ? "낼 부가세" : "돌려받을 부가세", amount: Math.abs(vat.payable) },
-      lines: keep([
+      ...(closingConflict ? { estimateOnly: true } : {}),
+      result: closingConflict ? null : { label: vat.payable >= 0 ? "낼 부가세" : "돌려받을 부가세", amount: Math.abs(vat.payable) },
+      lines: closingConflict ? [] : keep([
         { no: "1", label: "세금계산서로 판 돈", amount: at("1").supply, tax: at("1").vat },
         { no: "3", label: "카드·현금영수증으로 판 돈", amount: at("3").supply, tax: at("3").vat },
         { no: "4", label: vat.gifts.count ? "기타 매출 (재고 사용·증여 포함)" : "그 밖에 판 돈", amount: at("4").supply, tax: at("4").vat },
@@ -319,7 +321,7 @@ export function businessForms(book: Book): FormView[] {
     });
 
   }
-  if (!shut && (!profile.openDate || profile.openDate <= range.end)) {
+  if (!shut && !closingConflict && (!profile.openDate || profile.openDate <= range.end)) {
     const slips = cardSlips(book);
     if (slips.total.count > 0) {
       forms.push({

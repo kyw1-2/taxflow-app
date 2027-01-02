@@ -71,7 +71,7 @@ function offer({ year, home, pay, extra, kids, childCredit, notes, unsure, wageO
   const day = (date: string) => `${Number(date.slice(5, 7))}월 ${Number(date.slice(8))}일`;
   return [{
     id: "incentive", title: `${name} 신청하기`, amount: null, hint: `${unsure ? "최대 " : ""}약 ${short(got)}`,
-    why: `${year}년에 번 돈이 적으면 나라에서 주는 돈이에요. ${home === "alone" ? "혼자 사는 사람은" : home === "one" ? "한 사람이 버는 집은" : "부부가 둘 다 벌면"} 한 해 소득이 ${short(limit)}보다 적으면 받을 수 있고, 낸 세금이 없어도 줘요.`,
+    why: `${year}년에 번 돈이 적으면 나라에서 주는 돈이에요. ${home === "alone" ? "혼자 사는 사람은" : home === "one" ? "홑벌이 가구는" : "맞벌이 가구(각자 총급여액 등 300만원 이상)는"} 한 해 소득이 ${short(limit)}보다 적으면 받을 수 있고, 낸 세금이 없어도 줘요.`,
     state: open ? "todo" : "check", action: { type: "guide" }, ...(open ? { deadline: late ? last : due } : {}),
     steps: [
       late ? `지금 신청하면 5%를 빼고 줘요. ${day(last)}까지 홈택스에서 신청하세요. 표시 금액은 뺀 값이에요.`
@@ -89,8 +89,11 @@ export function personalIncentive(book: PersonalBook, result: PersonalReturn, to
   // 월급이 한 달 평균 500만원 이상이면 신청할 수 없다 (시행령 제100조의2④2).
   if (!result.ready || result.gross >= 60_000_000) return [];
   const kids = (answers.olderChildren ?? 0) + (answers.youngerChildren ?? 0), other = answers.spouse === true ? 0 : answers.spouseGross ?? 0;
-  const home: Household = other >= 3_000_000 ? "two" : answers.spouse || other || kids ? "one" : "alone";
-  return offer({ year: result.year, home, kids, extra: result.other.income, pay: result.gross + Math.floor(result.freelance * 0.9) + other, childCredit: result.credits.child, wageOnly: result.gross > 0 && !result.freelance,
+  // 제100조의3⑤3: 부부의 총급여액 등이 각각 300만원 이상일 때만 맞벌이 가구다.
+  // 배우자 소득만으로 판정하면 신청자의 소득이 적은 가구에 높은 한도·장려금을 잘못 안내한다.
+  const own = result.gross + Math.floor(result.freelance * 0.9);
+  const home: Household = own >= 3_000_000 && other >= 3_000_000 ? "two" : answers.spouse || other || kids ? "one" : "alone";
+  return offer({ year: result.year, home, kids, extra: result.other.income, pay: own + other, childCredit: result.credits.child, wageOnly: result.gross > 0 && !result.freelance,
     notes: [
       ...(other ? [] : [`배우자도 벌면 두 사람 소득을 더하고, ${short(incentiveLimit(result.year, "two"))}보다 적으면 돼요.`]),
       ...(kids ? ["자녀는 18세 미만만 세요."] : []),

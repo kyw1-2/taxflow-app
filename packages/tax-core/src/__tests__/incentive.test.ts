@@ -42,6 +42,23 @@ it("해가 끝난 뒤부터 늦은 신청이 끝날 때까지만 개인에게 �
   expect(card(worker(40_000_000), "2027-01-01")).toBeUndefined();
 });
 
+it.each([[2026, 32_000_000], [2027, 37_000_000]])("%i년 맞벌이 소득 한도: 두 사람 각각 300만원 이상이어야 한다", (year, oneLimit) => {
+  const today = `${year + 1}-05-10`;
+  const low = worker(2_999_999);
+  low.year = year;
+  low.answers.spouseGross = oneLimit - 2_999_999;
+  // 가구 합계가 홑벌이 한도에 도달했으므로 한 사람의 소득만 300만원 넘으면 지급 대상 아님.
+  expect(card(low, today)).toBeUndefined();
+  const both = worker(3_000_000);
+  both.year = year;
+  both.answers.spouseGross = oneLimit - 3_000_000;
+  expect(card(both, today)).toBeDefined();
+  const reverse = worker(oneLimit - 2_999_999);
+  reverse.year = year;
+  reverse.answers.spouseGross = 2_999_999;
+  expect(card(reverse, today)).toBeUndefined();
+});
+
 it("사업자는 업종마다 매출의 정해진 비율만 소득으로 친다", () => {
   const book = createDemoBook("2026-12-31"), rate = (bizType: string, bizItem: string, industryCode = "") =>
     incentiveRate({ profile: { ...book.profile, bizType, bizItem, industryCode } });

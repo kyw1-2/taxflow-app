@@ -1,3 +1,4 @@
+import { isNamedFilingHoliday } from "./filing-holidays";
 /** 증빙 한 장이 어떤 종류인지. 부가세 공제 가능 여부가 여기서 갈린다. */
 export type Evidence =
   | "tax_invoice" // 세금계산서(전자·종이)
@@ -59,6 +60,8 @@ export interface Entry {
   separateSale?: boolean;
   amountEdited?: boolean;
   electronicEdited?: true;
+  /** 원본 선호순위보다 사용자가 확인한 증빙 종류를 우선한다. */
+  evidenceEdited?: true;
   /** 거래처 사업자등록번호를 직접 적었다. 원본을 다시 맞춰도 지우지 않는다. */
   merchantNoEdited?: true;
   date: string;
@@ -243,6 +246,8 @@ export interface Answers {
   lateFiling?: boolean | null;
   /** 음식점·소매처럼 손님이 주로 일반 소비자인 업종인지 */
   consumerFacing: boolean | null;
+  /** 폐업일 뒤 날짜의 거래를 부가세 신고에 넣을지. 폐업 전에 거래하고 증빙만 늦었으면 넣고, 닫은 뒤의 거래면 뺀다 (부가가치세법 제5조③). */
+  afterClose?: boolean | null;
   /** 승용차인지, 경차·화물차·9인승 이상인지 */
   vehicle: "passenger" | "deductible" | null;
 }
@@ -370,20 +375,29 @@ export function defaultPeriod(today: string): Period {
   return { year, half: month <= 6 || today <= filingDay(`${year}-07-25`) ? 1 : 2 };
 }
 
-/** 국세기본법 제5조. 주말과 설 연휴에 걸린 정기 신고일을 보정한다. */
+/** 국세기본법 §5: 주말 및 검증된 2025~2027년 공휴일·대체일·노동절을 순연한다. */
 export function filingDay(date: string): string {
-  if (date === "2025-01-25") return "2025-01-31";
   // 거래마다 같은 날짜로 불린다. 1만 건 장부에서 절세 계산의 대부분이 이 날짜 셈이었다.
   const known = workdays.get(date);
   if (known) return known;
   const d = new Date(date + "T00:00:00Z");
-  while ([0, 6].includes(d.getUTCDay())) d.setUTCDate(d.getUTCDate() + 1);
-  const day = d.toISOString().slice(0, 10);
+  let day = d.toISOString().slice(0, 10);
+  while (d.getUTCDay() === 0 || d.getUTCDay() === 6 || isNamedFilingHoliday(day)) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    day = d.toISOString().slice(0, 10);
+  }
   if (workdays.size > 5000) workdays.clear();
   workdays.set(date, day);
   return day;
 }
 const workdays = new Map<string, string>();
+
+/** The period that a visible action or download refers to (without exposing any ledger contents). */
+export function viewedPeriod(view: { mode: "business" | "personal" | null; business: { period: Period }; personal: { year: number } }): string | undefined {
+  if (view.mode === "business") return `${view.business.period.year}-${view.business.period.half}`;
+  if (view.mode === "personal") return String(view.personal.year);
+  return undefined;
+}
 
 export function vatKey(type: Profile["taxpayer"], { year, half }: Period) {
   return year + "-" + (type === "general" ? half : type);
@@ -451,6 +465,11 @@ export function vatPeriod({ profile, period }: Pick<Book, "profile" | "period">,
 /** 이 날이 시작되기 전에 이미 문을 닫았는지 */
 export const closedBefore = ({ profile }: Pick<Book, "profile">, start: string) => !!profile.closeDate && profile.closeDate < start;
 
+export const closedAfter = (entry: Entry, { closeDate, taxpayer }: Book["profile"]) =>
+  !!closeDate && taxpayer !== "exempt" && entry.date > closeDate && entry.date.slice(0, 4) === closeDate.slice(0, 4);
+/** 닫은 뒤의 거래라고 답해 부가세 신고에서 뺀 거래. 소득세의 수입·비용에는 그대로 남는다. */
+export const afterClosing = (entry: Entry, book: Pick<Book, "answers" | "profile">) =>
+  book.answers.afterClose === false && closedAfter(entry, book.profile);
 export function periodOf(date: string): Period {
   return { year: Number(date.slice(0, 4)), half: Number(date.slice(5, 7)) <= 6 ? 1 : 2 };
 }

@@ -9,6 +9,7 @@ import {
   businessForms,
   businessMaterials,
   costOf,
+  afterClosing,
   inPeriod,
   periodRange,
   giftDecision,
@@ -226,7 +227,7 @@ export async function renderExcel(workspace: Workspace): Promise<{ name: string;
     business.entries.filter(entry => !entry.check && !entry.dateMissing && entry.date.startsWith(year)).sort((a, b) => a.date.localeCompare(b.date)).map((entry) => {
       const status = vatStatus(entry, business);
       const sale = entry.direction === "sale";
-      const selected = vat && inPeriod(entry, business.period);
+      const selected = vat && inPeriod(entry, business.period) && !afterClosing(entry, business);
       const kind = sale ? "매출" : entry.use === "personal" ? "개인" : entry.use === "ask" ? "확인 필요" : entry.account === "asset" ? "장비" : "비용";
       const taxed = entry.evidence !== "invoice" && (entry.vat !== 0 || !["card", "cash_receipt", "cash_receipt_personal"].includes(entry.evidence));
       return [entry.date, kind, entry.merchant, entry.merchantNo ?? "", EVIDENCE_LABEL[entry.evidence], ACCOUNTS[entry.account].label, entry.supply, entry.vat, entry.total,

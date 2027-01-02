@@ -2,6 +2,7 @@ import { type ReactNode, createContext, useCallback, useContext, useEffect, useM
 import { toast } from "sonner";
 import { type Box, call, ConnectionError, useBox } from "./box";
 import { addGain, gainOf } from "./gain";
+import { viewedPeriod } from "@taxflow/tax-core";
 import { useHometax } from "./hometax";
 
 export interface UploadResult {
@@ -140,7 +141,7 @@ export function UploadProvider({ children }: { children: ReactNode }) {
           if (password && index < files.length) form.append("password", password);
           form.append("files", file, file.name);
           try {
-            const { results: rows, state } = await call<{ results: UploadResult[]; state: Box }>("POST", "/api/documents", form, mode);
+            const { results: rows, state } = await call<{ results: UploadResult[]; state: Box }>("POST", "/api/documents", form, mode, undefined, viewedPeriod(before));
             if (!rows.length || state.mode !== mode) throw new ConnectionError();
             publish(state);
             gain = addGain(gain, before, state);

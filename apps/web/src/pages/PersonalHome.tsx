@@ -29,7 +29,7 @@ export function PersonalHome() {
   </select>;
 
   // 신고서에서 질문으로 바로 왔다면 급여 자료가 없어도 가족 등 남은 질문을 열어 둔다.
-  if (hash !== "#questions" && book.docs.length === 0 && !book.items.length && !result.ready) {
+  if (hash !== "#questions" && book.docs.length === 0 && !book.items.length && !result.ready && !result.freelanceNetHeld) {
     return (
       <div className="page empty">
         <UploadReportCard />
@@ -141,7 +141,8 @@ export function PersonalHome() {
             </details>
           </>
         ) : (
-          <><h1 className="hero-wait">소득 자료가 있어야<br />세금을 예상할 수 있어요</h1><ReviewNotice /><IncomeCorrection /></>
+          <><h1 className="hero-wait">{result.freelanceNetHeld ? <>뗀 비율을 알아야<br />세금을 예상할 수 있어요</> : <>소득 자료가 있어야<br />세금을 예상할 수 있어요</>}</h1>
+            {result.freelanceNetHeld && <ReviewLinks reasons={result.reviewReasons} />}<ReviewNotice /><IncomeCorrection /></>
         )}
         <Link to="/forms" className={clsx("button big wide", (!result.ready || pending || questions.length > 0) && "weak")}>{file && result.ready && !filed ? "신고 파일 만들기" : "신고서 보기"}</Link>
         {canMark && <button type="button" className="text-link filed" onClick={() => mark(true)}>{news ? "다시 신고했어요" : "신고했어요"}</button>}

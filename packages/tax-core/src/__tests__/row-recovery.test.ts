@@ -1,0 +1,59 @@
+import {afterAll,beforeAll,expect,it,vi} from "vitest";
+import {mkdtemp,rm} from "node:fs/promises";
+import path from "node:path";
+import {tmpdir} from "node:os";
+import type {FastifyInstance} from "fastify";
+import JSZip from "jszip";
+import {recoveryPositions} from "../../../../services/api/src/row-recovery";
+
+it("이전 중복 거래의 여러 위치는 삭제 표시를 복원하되 살아 있는 다른 원본의 행은 가져오지 않는다",()=>{
+ const rows = new Map([["kept",{id:"kept",docIds:["file","other"]}],["foreign",{id:"foreign",docIds:["other"]}]]);
+ const old={id:"file",rowIds:["deleted","deleted","kept"],removed:[0]};
+ expect(recoveryPositions(old,rows)).toEqual([0,1]);
+ expect(recoveryPositions({...old,removed:[99]},rows)).toBeNull();
+ expect(recoveryPositions({...old,rowIds:["deleted","deleted","foreign"]},rows)).toBeNull();
+ expect(recoveryPositions({...old,rowIds:["deleted","deleted","missing"]},rows)).toBeNull();
+ expect(recoveryPositions({...old,rowIds:["kept","kept","deleted"]},rows)).toBeNull();
+ expect(recoveryPositions({id:"file"},rows)).toEqual([]);
+ // Old stale (unused) index with no deletions is not used to create rows.
+ expect(recoveryPositions({id:"file",rowIds:["missing"]},rows)).toEqual([]);
+});
+
+let dir:string,app:FastifyInstance,store:typeof import("../../../../services/api/src/store");
+beforeAll(async()=>{
+ dir=await mkdtemp(path.join(tmpdir(),"taxflow-recovery-"));vi.stubEnv("TAXFLOW_DATA_DIR",dir);vi.stubEnv("TAXFLOW_NO_AUTOSTART","1");
+ vi.stubEnv("TAXFLOW_SHARED","1");vi.stubEnv("LOG_LEVEL","silent");
+ store=await import("../../../../services/api/src/store");app=await (await import("../../../../services/api/src/server")).buildServer();
+});
+afterAll(async()=>{await app?.close();await rm(dir,{recursive:true,force:true});vi.unstubAllEnvs();});
+const csv="카드이용내역\n이용일,가맹점,이용금액,승인번호\n2026-10-01,합성 A,11000,123001\n2026-10-02,합성 B,22000,123002\n";
+const up=(c:string,route:string,name:string,data:Buffer|string)=> app.inject({method:"POST",url:"/api/"+route,headers:{cookie:c,"content-type":"multipart/form-data; boundary=r"},payload:Buffer.concat([Buffer.from('--r\r\nContent-Disposition: form-data; name="file"; filename="'+name+'"\r\n\r\n'),Buffer.from(data),Buffer.from('\r\n--r--\r\n')])});
+it("삭제한 줄의 백업 위치가 훼손돼도 장부는 복원하고 줄은 되살리지 않는다. 정상 백업은 삭제 줄만 복구한다",async()=>{
+ const c="tf_box="+store.newVisitorId();
+ await app.inject({method:"POST",url:"/api/mode",headers:{cookie:c},payload:{mode:"business"}});
+ const first=(await up(c,"documents","card.csv",csv)).json().state.business;
+ expect(first.entries).toHaveLength(2);
+ const deleted=first.entries.find((r:{total:number})=>r.total===11000);
+ await app.inject({method:"DELETE",url:"/api/entries/"+deleted.id,headers:{cookie:c}});
+ const backup=(await app.inject({url:"/api/backup.zip",headers:{cookie:c}})).rawPayload;
+ const z=await JSZip.loadAsync(backup), state=JSON.parse(await z.file("workspace.json")!.async("string"));
+ const mapping=state.business.docs[0];
+ expect(mapping.rowIds).toHaveLength(2);
+ expect(mapping.removed).toHaveLength(1);
+ const activeIndex=mapping.removed[0]===0?1:0;
+ for(const mutate of [(d:typeof mapping)=>{d.removed=[999];},(d:typeof mapping)=>{d.rowIds[activeIndex]="unknown";},
+   (d:typeof mapping)=>{d.removed=[activeIndex];}]){
+  const changed=structuredClone(state);mutate(changed.business.docs[0]);
+  z.file("workspace.json",JSON.stringify(changed));
+  const restored=await up(c,"restore","broken.zip",await z.generateAsync({type:"nodebuffer"}));
+  expect(restored.statusCode).toBe(200);
+  expect(restored.json().business.entries.map((r:{total:number})=>r.total)).toEqual([22000]);
+  const again=(await up(c,"documents","card.csv",csv)).json();
+  expect(again.results[0].status).toBe("same");
+  expect(again.state.business.entries).toHaveLength(1);
+ }
+ expect((await up(c,"restore","valid.zip",backup)).statusCode).toBe(200);
+ const recovered=(await up(c,"documents","card.csv",csv)).json();
+ expect(recovered.results[0].message).toContain("삭제한 1건");
+ expect(recovered.state.business.entries.map((r:{total:number})=>r.total).sort((a:number,b:number)=>a-b)).toEqual([11000,22000]);
+});

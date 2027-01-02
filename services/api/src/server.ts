@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -21,7 +22,7 @@ import { isIncluded,
   businessFilings,
   calculatePersonal,
   CHORES, finishChore, markFiled,
-  vatPeriod,
+  vatPeriod, viewedPeriod,
   createBook,
   selectPersonalYear,
   selectPeriod,
@@ -59,7 +60,7 @@ import {
   SHARED,
   type Workspace, type UndoAction, type Mode,
   isVisitorId,
-  loadWorkspace,
+  loadWorkspace, pinWorkspace, expireUndo,
   setAside,
   newVisitorId,
   readOriginal,
@@ -104,7 +105,7 @@ const answersSchema = z.object({
   yellowUmbrella: money.nullable(), nationalPension: money.nullable(), healthInsurance: money.nullable(), incomePrepaid: money.nullable(), carriedLoss: money.nullable(),
   wageGross: money.nullable(), otherIncome: money.nullable(), otherTax: money.nullable(), wageTax: money.nullable(), wagePension: money.nullable(), wageHealth: money.nullable(), wageEmployment: money.nullable(), wageCard: money.nullable(), wageHousing: money.nullable(), wageCredits: money.nullable(),
   relief: z.enum(["startup", "small"]).nullable(), simpleRate: z.boolean().nullable(), standardRate: z.boolean().nullable(), faithful: z.boolean().nullable(), rentPaid: money.nullable(), medicalSelf: money.nullable(), medicalFamily: money.nullable(), educationChild: money.nullable(), educationUniv: money.nullable(),
-  sharedCosts: z.boolean().nullable(), vatPrepaid: money.nullable(), smallPriorSales: z.boolean().nullable(), lateFiling: z.boolean().nullable(), consumerFacing: z.boolean().nullable(), vehicle: z.enum(["passenger", "deductible"]).nullable(),
+  sharedCosts: z.boolean().nullable(), vatPrepaid: money.nullable(), smallPriorSales: z.boolean().nullable(), lateFiling: z.boolean().nullable(), consumerFacing: z.boolean().nullable(), afterClose: z.boolean().nullable(), vehicle: z.enum(["passenger", "deductible"]).nullable(),
 }).partial();
 const profileSchema = z.object({
   name: text, owner: text, bizNo: text, birth: text, openDate: text, closeDate: text, address: text, bizType: text, bizItem: text, industryCode: text,
@@ -115,7 +116,7 @@ const personalSchema = z.object({
   year: z.number().int().min(2020).max(2035),
   person: z.object({ birth: text, name: text, company: text, companyNo: text, mobile: text, address: text }).partial(),
   answers: z.object({
-    selfFiling: z.boolean(), job: z.enum(["employee", "freelancer", "both", "other"]).nullable(), gross: money.nullable(), withheld: money.nullable(), freelanceNet: money.nullable(), otherNet: money.nullable(), otherJoin: z.boolean().nullable(), spouse: z.boolean().nullable(),
+    selfFiling: z.boolean(), job: z.enum(["employee", "freelancer", "both", "other"]).nullable(), gross: money.nullable(), withheld: money.nullable(), freelanceNet: money.nullable(), freelanceNetRate: z.enum(["2.2","3.3","mixed"]).nullable(), otherNet: money.nullable(), otherJoin: z.boolean().nullable(), spouse: z.boolean().nullable(),
     olderChildren: count.nullable(), youngerChildren: count.nullable(), newborn: count.nullable(), parents: count.nullable(), seniors: count.nullable(),
     disabled: count.nullable(), married: z.boolean().nullable(), noHouse: z.boolean().nullable(), smallCompany: z.enum(["youth", "other", "no"]).nullable(),
     freelanceCode: z.string().regex(/^\d{6}$/).nullable(), bigFreelance: z.boolean().nullable(), freelanceCosts: money.nullable(),
@@ -125,7 +126,7 @@ const personalSchema = z.object({
 }).partial();
 const category = z.enum(DEDUCT_CATEGORIES as [DeductCategory, ...DeductCategory[]]);
 const itemSchema = z.object({
-  confirm: z.boolean(), category, pay: z.enum(["card", "debit", "cash"]).nullable(), date, name: text, amount: money, keep: z.boolean(),
+  confirm: z.boolean(), category, pay: z.enum(["card", "debit", "cash"]).nullable(), date, name: text, amount: z.number().int().min(-1_000_000_000_000).max(1_000_000_000_000), keep: z.boolean(),
 }).partial();
 const paySchema = z.object({ confirm: z.boolean(), gross: money, cost: money, tax: money, settledTax: money, pension: money, health: money, employment: money, date, payer: text, payerNo: z.string().max(20).regex(/^[\d\s-]*$/) }).partial();
 
@@ -146,6 +147,20 @@ function selectedMode({mode}: Workspace) {
 }
 const clean = <T extends object>(value: T) =>
   Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as Partial<T>;
+
+// RFC 9110 §12.5.3: an explicitly named coding takes precedence over '*', including q=0.
+function acceptsGzip(header: string | undefined): boolean {
+  let gzip: number | undefined, wildcard: number | undefined;
+  for (const item of (header ?? "").split(",")) {
+    const [coding, ...parameters] = item.trim().toLowerCase().split(/\s*;\s*/);
+    if (coding !== "gzip" && coding !== "*") continue;
+    const q = parameters.length === 0 ? 1 : parameters.length === 1 && /^q=(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.test(parameters[0]!)
+      ? Number(parameters[0]!.slice(2)) : 0;
+    if (coding === "gzip") gzip = q;
+    else wildcard = q;
+  }
+  return (gzip ?? wildcard ?? 0) > 0;
+}
 
 export async function buildServer(): Promise<FastifyInstance> {
   const app = Fastify({ logController: new LogController({ disableRequestLogging: true }), logger: { level: process.env.LOG_LEVEL ?? "warn" }, bodyLimit: 1024 * 1024, requestTimeout: SHARED ? 180_000 : 0, trustProxy: SHARED ? "127.0.0.1" : false });
@@ -189,10 +204,11 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   // 인터넷으로 쓰는 서버에서는 장부 전체가 버튼마다 오간다. 압축해서 보낸다.
   if (SHARED) app.addHook("onSend", async (request, reply, payload) => {
-    if (typeof payload !== "string" || payload.length < 2048 || !/\bgzip\b/.test(request.headers["accept-encoding"] ?? "")
-      || !String(reply.getHeader("content-type")).startsWith("application/json")) return payload;
+    if (typeof payload !== "string" || payload.length < 2048 || !String(reply.getHeader("content-type")).startsWith("application/json")) return payload;
+    reply.header("Vary","Accept-Encoding");
+    if (!acceptsGzip(request.headers["accept-encoding"])) return payload;
     const body = await gzipAsync(payload);
-    reply.headers({ "Content-Encoding": "gzip", "Content-Length": body.length, Vary: "Accept-Encoding" });
+    reply.headers({ "Content-Encoding": "gzip", "Content-Length": body.length });
     return body;
   });
 
@@ -215,16 +231,16 @@ export async function buildServer(): Promise<FastifyInstance> {
   const undoing = new Map<string | null, NodeJS.Timeout>();
   app.addHook("onClose", () => undoing.forEach(timer => clearTimeout(timer)));
   const uploading = new Map<UndoAction, string | null>();
-  const actionFor = (visitor: string | null): UndoAction => {
+  const actionFor = (visitor: string | null, reply: FastifyReply): UndoAction => {
     const id = randomUUID();
     return { id, saved() {
+      // 실제로 저장한 작업에만 번호를 주고, 이후 다른 탭이 저장하면 이 번호의 되돌리기를 거절한다.
+      reply.header("X-TaxFlow-Undo", id);
       if (!SHARED) cancelPendingEfile();
       clearTimeout(undoing.get(visitor));
       undoing.set(visitor,setTimeout(() => {
         undoing.delete(visitor);
-        void withWorkspace(visitor,(workspace,before) => {
-          if (before && before.actionId !== id) workspace.before = before;
-        }).catch(() => app.log.error("되돌리기 정리 실패"));
+        void expireUndo(visitor,id).catch(() => app.log.error("되돌리기 정리 실패"));
       },UNDO_MS).unref());
     }};
   };
@@ -233,6 +249,8 @@ export async function buildServer(): Promise<FastifyInstance> {
     // 내려받기 링크는 머리글을 달 수 없어 주소에 장부를 적는다.
     const shown = request.headers["x-taxflow-mode"] ?? (request.query as { book?: string } | undefined)?.book;
     if (shown && shown !== workspace.mode) throw new UserError("다른 탭에서 장부가 바뀌었어요. 새로고침해 주세요.", 409);
+    const period = request.headers["x-taxflow-period"] ?? (request.query as { period?: string } | undefined)?.period;
+    if (period && period !== viewedPeriod(workspace)) throw new UserError("다른 탭에서 신고 기간이 바뀌었어요. 새로고침해 주세요.", 409);
     return workspace;
   };
   const scoped = (mode: Mode, work: Work): Work => (ws,before) => {
@@ -242,14 +260,14 @@ export async function buildServer(): Promise<FastifyInstance> {
   type Work = (workspace: Workspace, before: Workspace["before"]) => Promise<void> | void;
   const change = (request: FastifyRequest, reply: FastifyReply, work: Work, remember = false) => {
     const visitor = visitorOf(request, reply);
-    const action = remember ? actionFor(visitor) : undefined;
-    if (action) reply.header("X-TaxFlow-Undo", action.id);
+    const action = remember ? actionFor(visitor, reply) : undefined;
     let replaced = false;
     const save = () => withWorkspace(visitor, async (workspace, before) => {
       checkMode(request, workspace);
       const { mode, business, personal } = workspace;
+      const period = viewedPeriod(workspace);
       await work(workspace, before);
-      replaced = mode !== workspace.mode || business !== workspace.business || personal !== workspace.personal;
+      replaced = mode !== workspace.mode || period !== viewedPeriod(workspace) || business !== workspace.business || personal !== workspace.personal;
       refreshTables(workspace);
       return view(workspace);
     }, action, () => {
@@ -282,12 +300,12 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   app.post("/api/documents", async (request, reply) => {
     const visitor = visitorOf(request, reply);
-    const action = actionFor(visitor);
-    const mode = selectedMode(checkMode(request, await loadWorkspace(visitor, action)));
+    const action = actionFor(visitor, reply);
     const results: UploadResult[] = [];
     uploading.set(action, visitor);
     // 한 요청은 한 번에 한 파일만 읽어 다른 방문자의 처리 공간을 남긴다.
     try {
+      const mode = selectedMode(checkMode(request, await loadWorkspace(visitor, action)));
       let password: string | undefined;
       let zipped = false;
       for await (const part of request.parts()) {
@@ -331,17 +349,19 @@ export async function buildServer(): Promise<FastifyInstance> {
     const visitor = visitorOf(request, reply);
     const { password } = parse(z.object({ password: z.string().max(100).optional() }), request.body ?? {});
     return downloadTask(async () => {
-      const action = actionFor(visitor);
-      const { mode } = checkMode(request, await loadWorkspace(visitor, action));
-      if (!mode) return { results: [], state: null };
-      const results: UploadResult[] = [];
-      for await (const file of receive(mode, password !== undefined)) {
-        const rows = await ingestUpload(visitor, { ...file, password }, mode, action);
-        keepLocked(file, mode, rows);
-        results.push(...rows);
-      }
-      if (results.length) reply.header("X-TaxFlow-Undo", action.id);
-      return { results, state: results.length ? view(await loadWorkspace(visitor, action)) : null };
+      const action = actionFor(visitor, reply);
+      uploading.set(action,visitor);
+      try {
+        const { mode } = checkMode(request, await loadWorkspace(visitor, action));
+        if (!mode) return { results: [], state: null };
+        const results: UploadResult[] = [];
+        for await (const file of receive(mode, password !== undefined)) {
+          const rows = await ingestUpload(visitor, { ...file, password }, mode, action);
+          keepLocked(file, mode, rows);
+          results.push(...rows);
+        }
+        return { results, state: results.length ? view(await loadWorkspace(visitor, action)) : null };
+      } finally {uploading.delete(action);}
     });
   });
 
@@ -496,21 +516,28 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   app.get("/api/documents/:id/file", async (request, reply) => {
     const visitor = visitorOf(request, reply);
-    const workspace = checkMode(request, await loadWorkspace(visitor));
-    const doc = workspace[selectedMode(workspace)].docs.find((item) => item.id === idOf(request));
-    if (!doc) throw new UserError("원본을 찾지 못했어요.", 404);
-    const buffer = await readOriginal(visitor, doc.previewId ?? doc.id).catch(() => null);
-    if (!buffer) throw new UserError("예시 자료에는 원본이 없어요.", 404);
-    const inline: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", bmp: "image/bmp", heic: "image/heic", pdf: "application/pdf" };
-    const type = inline[doc.ext];
-    const filename = encodeURIComponent(toUSVString(doc.name)).replace(/['()*]/g, c => "%" + c.charCodeAt(0).toString(16).toUpperCase());
-    return reply
-      .header("Content-Type", type ?? "application/octet-stream")
-      .header("Content-Disposition", `${type ? "inline" : "attachment"}; filename*=UTF-8''${filename}`)
-      .header("X-Frame-Options", "SAMEORIGIN")
-      .header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'")
-      .header("Cache-Control", "no-store")
-      .send(buffer);
+    let doc: Workspace[Mode]["docs"][number] | undefined;
+    const pin = await pinWorkspace(visitor, workspace => {
+      checkMode(request,workspace);
+      doc = workspace[selectedMode(workspace)].docs.find(item => item.id === idOf(request));
+      if (!doc) throw new UserError("원본을 찾지 못했어요.",404);
+      return [doc.previewId ?? doc.id];
+    });
+    const found = doc!;
+    try {
+      const buffer = await readOriginal(visitor, found.previewId ?? found.id).catch(() => null);
+      if (!buffer) throw new UserError("원본을 읽지 못했어요. 예시 자료이거나 파일이 없어요.",404);
+      const inline: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", bmp: "image/bmp", heic: "image/heic", pdf: "application/pdf" };
+      const type = inline[found.ext];
+      const filename = encodeURIComponent(toUSVString(found.name)).replace(/['()*]/g, c => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+      return reply
+        .header("Content-Type", type ?? "application/octet-stream")
+        .header("Content-Disposition", `${type ? "inline" : "attachment"}; filename*=UTF-8''${filename}`)
+        .header("X-Frame-Options", "SAMEORIGIN")
+        .header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'")
+        .header("Cache-Control", "no-store")
+        .send(buffer);
+    } finally { await pin.release().catch(() => app.log.error("원본 읽기 정리 실패")); }
   });
   app.delete("/api/documents/:id", (request, reply) =>
     undoable(request, reply, (workspace) => {
@@ -675,7 +702,26 @@ export async function buildServer(): Promise<FastifyInstance> {
       const item = personal.items.find((other) => other.id === idOf(request));
       if (!item) throw new UserError("이미 지워진 항목이에요.", 404);
       const { confirm, ...values } = parse(itemSchema, request.body);
-      if (confirm && item.check && (!values.date || !values.amount)) throw new UserError("거래일과 금액을 원본에서 확인해 주세요.");
+      if (values.amount !== undefined && values.amount < 0 && (item.cardBaseAmount === undefined || item.cardBaseAmount >= 0))
+        throw new UserError("환불인 카드표 항목만 음수 금액을 입력할 수 있어요.");
+      if (confirm && item.check && (!values.date || (item.cardBaseAmount === undefined ? !values.amount : values.amount === undefined)))
+        throw new UserError("거래일과 금액을 원본에서 확인해 주세요.");
+      if (item.cardBaseAmount !== undefined) {
+        if (values.amount !== undefined && (values.amount !== item.amount || confirm)) {
+          item.amountEdited = true;
+          if (confirm || !item.check) {
+            item.cardReviewed = true;
+            item.cardApprovedBase = item.cardComputedAmount ?? item.amount;
+            item.cardApprovedUncertain = !!item.cardUncertain;
+          } else {
+            // 금액을 입력하는 것과 보류된 자료를 확인하는 것은 별개의 동작이다.
+            delete item.cardReviewed;
+          }
+        }
+        if (values.category !== undefined && values.category !== item.category || values.pay !== undefined && values.pay !== item.pay ||
+            values.date !== undefined && values.date !== item.date) item.cardClassEdited = true;
+        if (confirm) item.cardReviewed = true;
+      }
       Object.assign(item, clean(values));
       if (values.pay !== undefined) item.payConfirmed = !!values.pay;
       if (item.source === "hometax" && values.amount !== undefined) item.amountEdited = true;
@@ -721,6 +767,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   app.post("/api/clear", (request, reply) =>
     change(request, reply, async (workspace) => {
       const { mode } = parse(modeSchema, request.body);
+      if (workspace.mode !== mode) throw new UserError("보이는 장부와 비울 장부가 달라요. 새로고침해 주세요.", 409);
       // 장부를 지우면 신고 파일에 쓰려고 적은 주민등록번호도 남기지 않는다.
       if (!SHARED) { await forgetHometaxWindow(); await (mode === "business" ? forgetEfile() : forgetIncomeEfile()); }
 
@@ -728,39 +775,61 @@ export async function buildServer(): Promise<FastifyInstance> {
       else workspace.business = createBook(todayKst());
     }));
 
+  // Acquire the pin before rendering reports or starting the streamed ZIP.
+  const pinBook = (request: FastifyRequest, visitor: string | null) =>
+    pinWorkspace(visitor, workspace => {
+      checkMode(request,workspace);
+      const book=workspace[selectedMode(workspace)];
+      return book.docs.flatMap(d => d.previewId ? [d.id,d.previewId] : [d.id]);
+    });
+  const releasePin = (pin: Awaited<ReturnType<typeof pinWorkspace>>) =>
+    pin.release().catch(() => app.log.error("내려받기 원본 정리 실패"));
+  function streamBook(reply: FastifyReply, pin: Awaited<ReturnType<typeof pinWorkspace>>, chunks: AsyncIterable<Buffer>) {
+    const stream=Readable.from(chunks,{objectMode:false});
+    stream.once("close", () => {void releasePin(pin);});
+    // The generator might never be started when the requester disconnects.
+    reply.raw.once("close", () => {stream.destroy();});
+    if (reply.raw.destroyed) stream.destroy();
+    return reply.send(stream);
+  }
   app.get("/api/bundle.zip", async (request, reply) => {
     const visitor = visitorOf(request, reply);
-    const workspace = checkMode(request, await loadWorkspace(visitor));
-    const mode = selectedMode(workspace);
-    const book = workspace[mode];
-    // 기존 ZIP 스트림의 32비트 오프셋 범위를 지킨다.
-    if (book.docs.reduce((n, d) => n + d.size, 0) > 3 * 1024 ** 3) throw new UserError("원본이 너무 많아 한 파일로 묶지 못했어요.", 413);
-    const { renderExcel } = await import("./excel");
-    const { renderAllForms } = await import("./forms-pdf");
-    const excel = await renderExcel(workspace);
-    const reports = [{ name: excel.name, data: excel.buffer }];
-    const forms = await recentPdf("all", workspace, () => renderAllForms(workspace));
-    if (forms) reports.push({ name: forms.name, data: Buffer.from(forms.bytes) });
-    const name = (mode === "personal" ? "개인" : "사업자") + " 세무 자료 " + todayKst() + ".zip";
-    return reply.header("Content-Type", "application/zip")
-      .header("Content-Disposition", `attachment; filename="taxflow-bundle.zip"; filename*=UTF-8''${encodeURIComponent(name)}`)
-      .header("Cache-Control", "no-store")
-      .send(Readable.from(bundle(visitor, book, reports), { objectMode: false }));
+    const pin=await pinBook(request,visitor);
+    try {
+      const workspace=pin.workspace;
+      const mode = selectedMode(workspace);
+      const book = workspace[mode];
+      // 기존 ZIP 스트림의 32비트 오프셋 범위를 지킨다.
+      if (book.docs.reduce((n, d) => n + d.size, 0) > 3 * 1024 ** 3) throw new UserError("원본이 너무 많아 한 파일로 묶지 못했어요.", 413);
+      const { renderExcel } = await import("./excel");
+      const { renderAllForms } = await import("./forms-pdf");
+      const excel = await renderExcel(workspace);
+      const reports = [{ name: excel.name, data: excel.buffer }];
+      const forms = await recentPdf("all", workspace, today => renderAllForms(workspace,today));
+      if (forms) reports.push({ name: forms.name, data: Buffer.from(forms.bytes) });
+      const name = (mode === "personal" ? "개인" : "사업자") + " 세무 자료 " + todayKst() + ".zip";
+      reply.header("Content-Type", "application/zip")
+        .header("Content-Disposition", `attachment; filename="taxflow-bundle.zip"; filename*=UTF-8''${encodeURIComponent(name)}`)
+        .header("Cache-Control", "no-store");
+      return streamBook(reply,pin,bundle(visitor,book,reports));
+    } catch (error) {await releasePin(pin);throw error;}
   });
 
   app.get("/api/backup.zip", async (request, reply) => {
     const visitor = visitorOf(request, reply);
-    const workspace = checkMode(request, await loadWorkspace(visitor));
-    const mode = selectedMode(workspace);
-    if (workspace[mode].docs.reduce((sum, doc) => sum + doc.size, 0) > backupLimit(visitor) * 0.9) {
-      throw new UserError("원본이 너무 커서 한 파일로 묶지 못했어요. .data 폴더를 통째로 복사해 주세요.", 413);
-    }
-    const name = `TaxFlow ${mode === "personal" ? "개인" : "사업자"} 장부 ${todayKst()}.zip`;
-    return reply
-      .header("Content-Type", "application/zip")
-      .header("Content-Disposition", `attachment; filename="taxflow-backup.zip"; filename*=UTF-8''${encodeURIComponent(name)}`)
-      .header("Cache-Control", "no-store")
-      .send(Readable.from(backup(visitor, workspace, mode), { objectMode: false }));
+    const pin=await pinBook(request,visitor);
+    try {
+      const workspace=pin.workspace;
+      const mode = selectedMode(workspace);
+      if (workspace[mode].docs.reduce((sum, doc) => sum + doc.size, 0) > backupLimit(visitor) * 0.9) {
+        throw new UserError("원본이 너무 커서 한 파일로 묶지 못했어요. .data 폴더를 통째로 복사해 주세요.", 413);
+      }
+      const name = `TaxFlow ${mode === "personal" ? "개인" : "사업자"} 장부 ${todayKst()}.zip`;
+      reply.header("Content-Type", "application/zip")
+        .header("Content-Disposition", `attachment; filename="taxflow-backup.zip"; filename*=UTF-8''${encodeURIComponent(name)}`)
+        .header("Cache-Control", "no-store");
+      return streamBook(reply,pin,backup(visitor,workspace,mode));
+    } catch (error) {await releasePin(pin);throw error;}
   });
   // 방문자당 하나, 공유 서버에서는 다른 방문자를 위해 한 자리 더 둔다.
   const restoring = new Set<string | null>();
@@ -769,6 +838,8 @@ export async function buildServer(): Promise<FastifyInstance> {
     if (restoring.has(visitor) || restoring.size >= 2) throw new UserError("다른 백업을 넣는 중이에요. 잠시 뒤 다시 해 주세요.", 503);
     restoring.add(visitor);
     try {
+      const initial = checkMode(request,await loadWorkspace(visitor));
+      delete initial.before;
       const limit = backupLimit(visitor);
       let data: Buffer | undefined;
       // 첫 파일의 끝과 요청의 끝은 다르다. 뒤의 파일이나 전송 중단까지 확인한 후 복원한다.
@@ -784,6 +855,8 @@ export async function buildServer(): Promise<FastifyInstance> {
       if (!data || request.raw.complete === false || request.raw.aborted) throw new UserError("백업 파일을 끝까지 받지 못했어요. 다시 골라 주세요.");
       const found = await readBackup(data, limit);
       return await undoable(request, reply, async (workspace) => {
+        if (!isDeepStrictEqual(initial,workspace))
+          throw new UserError("백업을 읽는 동안 장부가 바뀌었어요. 최신 장부를 확인하고 다시 넣어 주세요.",409);
         await found.save(visitor);
         Object.assign(workspace, found.books, { mode: found.mode });
       });
@@ -796,7 +869,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   app.get("/api/forms.pdf", async (request, reply) => {
     const { renderAllForms } = await import("./forms-pdf");
     const workspace = checkMode(request, await loadWorkspace(visitorOf(request, reply)));
-    const all = await recentPdf("all", workspace, () => renderAllForms(workspace));
+    const all = await recentPdf("all", workspace, today => renderAllForms(workspace,today));
     if (!all) throw new UserError("아직 만들 신고서가 없어요.", 404);
     const download = (request.query as { download?: string }).download === "1";
     return reply
@@ -813,20 +886,30 @@ export async function buildServer(): Promise<FastifyInstance> {
     clearTimeout(recent?.timer);
     recent = undefined;
   };
-  app.addHook("onClose", async () => discard());
+  type Pdf = {name:string;bytes:Uint8Array} | null;
+  let renderGeneration=0;
+  const generating=new Map<string,Promise<Pdf>>();
+  app.addHook("onClose", async () => {renderGeneration++;generating.clear();discard();});
   async function recentPdf(id: FormId | "all", workspace: Workspace,
     render: (today: string) => Promise<{name: string; bytes: Uint8Array} | null>) {
     const today = todayKst();
     if (SHARED || !workspace.mode) return render(today);
     const key = [id, today, workspace.mode, createHash("sha256").update(JSON.stringify(workspace[workspace.mode])).digest("hex")].join("/");
     if (recent?.key === key) return recent;
+    const pending=generating.get(key);
+    if (pending) return pending;
     discard();
-    const result = await render(today);
-    if (result && result.bytes.length <= 4 * 1024 * 1024) {
-      discard();
-      recent = { ...result, key, timer: setTimeout(discard, 30_000).unref() };
-    }
-    return result;
+    const generation=++renderGeneration;
+    const work=Promise.resolve().then(()=>render(today)).then(result=>{
+      if (generation === renderGeneration && result && result.bytes.length <= 4 * 1024 * 1024) {
+        discard();
+        recent={...result,key,timer:setTimeout(discard,30_000).unref()};
+      }
+      return result;
+    }).finally(()=>{if(generating.get(key)===work)generating.delete(key);});
+    // Only the local single-user instance shares results. Shared visitors stay isolated.
+    generating.set(key,work);
+    return work;
   }
   app.get("/api/forms/:id", async (request, reply) => {
     const id = idOf(request).replace(/\.pdf$/, "") as FormId;

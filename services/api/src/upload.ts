@@ -2,7 +2,6 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   type Doc,
   type Entry,
-  type CardRecord,
   type DeductItem,
   type TableRow,
   createBook, createPersonalBook,
@@ -14,6 +13,7 @@ import {
   ingestExtraction,
   ingestPersonal,
   ingestPersonalTable,
+  reconcilePersonalCards,
   parseTable,
   REFUND_CHECK,
   settleManual,
@@ -22,6 +22,7 @@ import {
   needsCheck,
   SALES_INCLUDED,
 } from "@taxflow/tax-core";
+import { recoveryPositions } from "./row-recovery";
 import { ArchiveError, FILE_BYTES, members } from "./archive";
 import { type ReadResult, ReadError, BusyError, PasswordError, readDocument, sniff } from "./read";
 import { CapacityError, type Mode, type Workspace, type UndoAction, loadWorkspace, saveOriginal, todayKst, withWorkspace } from "./store";
@@ -57,8 +58,9 @@ export function markRemoved(docs: IndexedDoc[], rows: Linked[], id: string) {
     const doc = docs.find(d => d.id === source);
     if (!doc) continue;
     doc.rowIds ??= rows.filter(r => r.docIds.includes(source)).map(r => r.id);
-    const index = doc.rowIds.indexOf(id);
-    if (index >= 0) (doc.removed ??= []).push(index);
+    const removed=new Set(doc.removed ?? []);
+    doc.rowIds.forEach((rowId,index)=>{if (rowId===id) removed.add(index);});
+    if (removed.size) doc.removed=[...removed].sort((a,b)=>a-b);
   }
 }
 
@@ -66,11 +68,12 @@ type Outcome = Pick<Doc, "type" | "status" | "message" | "fields" | "entryCount"
 const failure = (message: string): Outcome => ({ type: "unknown", status: "failed", message, fields: [], entryCount: 0, duplicateCount: 0 });
 
 // 개인은 양수 지출을 기존처럼 합산하되 취소의 근거가 되는 거래를 묶음 안에 보존한다.
-export type CardItem = DeductItem & { purchases?: CardRecord[] };
+export type CardItem = DeductItem;
 function reconcilePersonal(personal: Workspace["personal"]) {
   const items: CardItem[] = personal.items;
   // 원래 결제가 없는 취소도 쓴 돈에서 그대로 뺀다. 공제가 줄어드는 쪽이라 원본을 더 받지 않아도 된다.
   for (const item of items) if (item.check === REFUND_CHECK) delete item.check;
+  reconcilePersonalCards(items);
 }
 
 /** 승인이나 원본이 추가·삭제되면 파일 목록에도 지금 보류된 이유만 보여 준다. */
@@ -99,6 +102,18 @@ export function refreshTables(workspace: Workspace) {
   };
   update(workspace.business.docs, workspace.business.entries);
   update(workspace.personal.docs, workspace.personal.items);
+  const counts = new Map<string, number>();
+  const cardDocs = new Set<string>();
+  for (const item of workspace.personal.items) if (item.cardBaseAmount !== undefined) {
+    for (const id of item.docIds) {
+      cardDocs.add(id);
+      counts.set(id,(counts.get(id) ?? 0) + (item.cardDuplicates ?? 0));
+    }
+  }
+  for (const doc of workspace.personal.docs as IndexedDoc[]) if (cardDocs.has(doc.id) || doc.rowIds && doc.summary) {
+    doc.duplicateCount = counts.get(doc.id) ?? 0;
+    if (doc.duplicateCount) doc.message += ` · 다른 원본의 카드 거래 ${doc.duplicateCount}건과 겹쳐요(직접 확인한 금액은 그대로)`;
+  }
 }
 
 type Sheet = Extract<ReadResult, { kind: "table" }>;
@@ -193,13 +208,7 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
     const parts = [...groups.values()].map(group => {
       const year = Number(group[0]!.date.slice(0,4));
       const table = { ...tables[0]!, skipped: 0, rows: group.map(r => ({ ...r, check: undefined })) };
-      const part = ingestPersonalTable({ ...personal, year, items: staged }, table, docId);
-      if (part.doc.status === "failed") return { ...part.doc, year };
-      const item = staged.at(-1)!;
-      const purchases = group.filter(r => r.evidence === "card").map(({
-        date, merchant, merchantNo, direction, evidence, total, approvalNo, originalApprovalNo, cardNo, partialRefund,
-      }) => ({ date, merchant, merchantNo, direction, evidence, total, approvalNo, originalApprovalNo, cardNo, partialRefund }));
-      if (purchases.length) item.purchases = purchases;
+      const part = ingestPersonalTable({ ...personal, year, items: staged }, table, docId, true);
       return { ...part.doc, year };
     });
     const failed = parts.find(p => p.status === "failed");
@@ -210,6 +219,7 @@ function apply(workspace: Workspace, read: ReadResult, name: string, docId: stri
       summary: `개인 지출 ${purchasesCount}건을 공제 종류별로 나눴어요.${unused ? ` 공제와 상관없는 이체 ${unused}건은 뺐어요.` : ""}`, issue,
       fields: parts.flatMap(part => part.fields.map(field => ({ ...field, label: `${part.year}년 ${field.label}` }))),
       entryCount: parts.reduce((n, part) => n + part.entryCount, 0),
+      rowIds: staged.map(item=>item.id),
     };
   }
   const ownerTransfer = (row: TableRow) => row.bank === "cost" && row.merchant === business.profile.owner;
@@ -303,7 +313,11 @@ async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode, 
     const book = workspace[mode];
     const prior = findPrior(book.docs);
     if (prior) {
-      if (!prior.removed?.length || !prior.rowIds) return null;
+      if (!prior.removed?.length) return null;
+      const active = mode === "business" ? workspace.business.entries : [...workspace.personal.items,...workspace.personal.pays];
+      const positions=recoveryPositions(prior,new Map(active.map(row=>[row.id,row])));
+      if (!positions?.length || !prior.rowIds)
+        return { id: prior.id, ...failure("원본의 삭제 위치가 맞지 않아 복원하지 않았어요. 장부와 원본을 확인해 주세요.") };
       if (!read) return { id: prior.id, ...failure(problem) };
       // 원본만 다시 읽고 삭제한 위치의 거래만 복원한다. 다른 행의 수동 수정은 유지한다.
       const isolated = {
@@ -317,7 +331,7 @@ async function ingestFile(visitor: string | null, file: UploadFile, mode: Mode, 
       if (outcome.status === "failed" || rows.length !== prior.rowIds.length) {
         return { id: prior.id, ...failure("원본의 줄 수가 달라 복원하지 않았어요. 원본을 확인해 주세요.") };
       }
-      const removed = new Set(prior.removed);
+      const removed = new Set(positions);
       const selected = (_: Linked, i: number) => removed.has(i);
       if (mode === "business") {
         const restored = addEntries(workspace.business, isolated.business.entries.filter(selected));

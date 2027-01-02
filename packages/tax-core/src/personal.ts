@@ -1,12 +1,14 @@
+import { keepsThree } from "./freelance-withholding";
 import { expenseRate } from "./expense-rates";
 import { personalIncentive } from "./incentive";
 import type { BundleCategory, Extraction } from "./extract";
 import { nextId } from "./ledger";
 import { DOC_LABEL, type Doc, type DocField } from "./model";
-import { REFUND_CHECK } from "./table";
+import { REFUND_CHECK, type CardRecord } from "./table";
+import { CARD_OVERLAP_CHECK, CARD_SOURCE_CHECK, reconcilePersonalCards } from "./personal-card";
 import { namesAnotherShop } from "./accounts";
 import { josa } from "./josa";
-import { merchantKey, short, won } from "./parse";
+import { isBizNo, merchantKey, short, won } from "./parse";
 import {
   BASIC_DEDUCTION,
   childCutoff,
@@ -69,8 +71,10 @@ export interface PersonalAnswers {
   job: "employee" | "freelancer" | "both" | "other" | null;
   gross: number | null;
   withheld: number | null;
-  /** 3.3%를 떼고 통장에 들어온 돈. 원천징수영수증이 없을 때 어림하는 데만 쓴다. */
+  /** 세금을 떼고 통장에 들어온 돈. 원천징수영수증이 없을 때 어림하는 데만 쓴다. */
   freelanceNet?: number | null;
+  /** 실입금 전부에 원천징수된 율(지방세 포함)을 사용자가 확인. mixed면 역산하지 않는다. */
+  freelanceNetRate?: "2.2" | "3.3" | "mixed" | null;
   /** 8.8%를 떼고 통장에 들어온 강연료·원고료. 영수증이 없을 때만 쓴다. */
   otherNet?: number | null;
   /** 기타소득금액이 300만원 이하일 때 합쳐 신고할지. 비어 있으면 5월에 어차피 신고할 때만 유리한 쪽을 고른다. */
@@ -114,14 +118,18 @@ export const MORTGAGE_CAP = { both: 20_000_000, either: 18_000_000, plain: 8_000
 const MORTGAGE_CAP_2023 = { both: 18_000_000, either: 15_000_000, plain: 5_000_000, short: 3_000_000, old: 5_000_000 };
 
 const payFields = ["settledTax", "pension", "health", "employment"] as const;
-type PayField = typeof payFields[number];
-type PayDetail = Pick<Pay, PayField> & { docId: string };
+type PayField = typeof payFields[number] | "cost" | "payer" | "payerNo" | "industry" | "until" | "paidOn";
+type PayDetail = Pick<Pay, typeof payFields[number]> &
+  Partial<Pick<Pay, "cost" | "payer" | "payerNo" | "industry" | "until" | "paidOn">> & { docId: string; sourceV?: 1 };
 export interface Pay {
   details?: PayDetail[];
   manualFields?: PayField[];
   /** 직장 연말정산이 끝난 뒤의 결정 소득세. 5월 합산 신고에 사용한다. */
   settledTax?: number;
-  /** 3.3% 영수증에 적힌 업종구분 */
+  /** 원본에 명시된 실제 지급일. date는 귀속을 나타낸다. */
+  paidOn?: string;
+  withholdingNote?: string;
+  /** 사업소득 영수증에 적힌 업종구분 */
   industry?: string;
   /** 근무기간 마지막 날 */
   until?: string;
@@ -164,6 +172,18 @@ export type DeductCategory =
 export type PayMethod = "card" | "debit" | "cash";
 
 export interface DeductItem {
+  /** 개인 카드표 한 그룹의 원본 거래. docIds의 단일 파일에 속한다. */
+  purchases?: CardRecord[];
+  /** 미리보기/수동 수정의 반영액과 별도로 항상 원본 금액을 보존한다. */
+  cardBaseAmount?: number;
+  cardDuplicates?: number;
+  cardReviewed?: true;
+  /** 자동 기여액과 중복 불명 상태를 기록해, 수동 편집의 원본 범위가 바뀌면 다시 확인한다. */
+  cardComputedAmount?: number;
+  cardApprovedBase?: number;
+  cardUncertain?: boolean;
+  cardApprovedUncertain?: boolean;
+  cardClassEdited?: true;
   bundleAmounts?: { docId: string; amount: number }[];
   amountEdited?: boolean;
   payConfirmed?: boolean;
@@ -329,10 +349,8 @@ export const FREELANCE_CODES: { code: string; label: string; base: number; over:
   ["940911", "모집·채권회수 수당", 15.8], ["940923", "대출 모집인", 28.6], ["940924", "신용카드 모집인", 29.2], ["940929", "중고차 판매원", 24.2], ["940928", "통학버스 기사", 19.8], ["940917", "심부름 용역", 25.6], ["940919", "이삿짐 운반", 27.6], ["940915", "목욕관리사", 39.7],
   ["940927", "관광통역 안내사", 17.0], ["940902", "꽃꽂이·요리 강사", 22.3], ["940304", "가수", 5.7], ["940301", "작곡가", 5.8], ["940305", "성악가", 26.6], ["940500", "연예 보조", 16.2], ["940905", "댄서·유흥접객원", 23.5], ["940901", "바둑기사", 16.9],
 ] as const).map(([code, label, standard]) => { const [base, over] = expenseRate(code)!; return { code, label, base, over, standard }; });
-/** 3%를 그대로 떼는 업종: 보험 모집, 음료 배달, 방문판매 (소득세법 제129조①3나) */
-const KEEPS_THREE = new Set(["940906", "940907", "940908"]);
 /** 프리랜서 수입에서 떼는 소득세율(%). 2027년에 받은 돈부터 2%다 (법률 제22151호 부칙 제16조). */
-export const freelanceTaxRate = (year: number, code: string | null = null) => year >= 2027 && !KEEPS_THREE.has(code ?? "") ? 2 : 3;
+export const freelanceTaxRate = (year: number, code: string | null = null) => year >= 2027 && !keepsThree(code) ? 2 : 3;
 /** 지방소득세까지 더한 이름: 3.3% 또는 2.2% */
 export const freelanceTaxName = (year: number, code: string | null = null) => `${freelanceTaxRate(year, code) * 11 / 10}%`;
 export const RATE_NOTICE = { year: 2025, title: "국세청 고시 제2026-14호(2025년 귀속 경비율)" };
@@ -544,13 +562,39 @@ function reconcileBundle(item: DeductItem) {
 
 const payConflict = "같은 급여 자료의 결정세액이나 보험료가 달라요. 원본을 봐 주세요.";
 
-function payDetail(docId: string, { settledTax, pension, health, employment }: Pick<Pay, PayField>): PayDetail {
-  return { docId, settledTax, pension, health, employment };
+const paySourceConflict = "같은 지급자료의 필요경비·업종·근무기간이 달라요. 원본을 확인해 주세요.";
+const ambiguousPayment = "같은 귀속일·금액인 사업소득 자료가 있지만 실제 지급일이 없어 중복인지 확인할 수 없어요. 원본을 확인해 주세요.";
+const checkPaySources = (check?: string) => check === payConflict || check === paySourceConflict;
+function payDetail(docId: string, source: Pick<Pay, PayField>): PayDetail {
+  const { settledTax, pension, health, employment, cost, payer, payerNo, industry, until, paidOn } = source;
+  return { docId, sourceV: 1, settledTax, pension, health, employment, cost, payer, payerNo, industry, until, paidOn };
+}
+const payerDigits = (value?: string) => (value ?? "").trim().replace(/[\s-]/g, "");
+const payerName = (value: string) => value.normalize("NFC").trim().replace(/\s+/g, " ");
+/** 번호가 다르면 동명이인이다. 번호가 빠진 자료를 여러 후보 중 첫 줄에 임의 연결하지 않는다. */
+function payCandidates(rows: Pay[], kind: Pay["kind"], date: string, incoming: NonNullable<Extraction["pay"]>): Pay[] {
+  const id = payerDigits(incoming.payerNo), name = payerName(incoming.payer);
+  const numbered: Pay[] = [], named: Pay[] = [];
+  for (const row of rows) {
+    if ((row.check && !checkPaySources(row.check)) || row.kind !== kind || row.gross !== incoming.gross ||
+        row.tax !== incoming.tax || (kind === "yearly" ? row.date.slice(0,4) !== date.slice(0,4) : row.date !== date)) continue;
+    // 귀속월을 같게 표시하는 정기 지급도 실제 지급일이 다르면 각기 다른 지급이다.
+    if (kind === "freelance" && row.paidOn && incoming.paidOn && row.paidOn !== incoming.paidOn) continue;
+    const other = payerDigits(row.payerNo);
+    if (other && id) {
+      if (other !== id) continue;
+      if (isBizNo(id)) { numbered.push(row); continue; }
+    }
+    if (name && payerName(row.payer) === name) named.push(row);
+  }
+  const possible = numbered.length ? numbered : named;
+  const dated = kind === "freelance" && incoming.paidOn ? possible.filter(row => row.paidOn === incoming.paidOn) : [];
+  return dated.length ? dated : possible;
 }
 
 function reconcilePay(pay: Pay) {
   if (!pay.details?.length) return;
-  if (pay.check === payConflict) delete pay.check;
+  if (checkPaySources(pay.check)) delete pay.check;
   for (const key of payFields) {
     if (pay.manualFields?.includes(key)) continue;
     // 보험료는 미인식 시 0으로 들어온다. 결정세액은 명시적인 0과 미인식을 구분한다.
@@ -563,12 +607,30 @@ function reconcilePay(pay: Pay) {
     if (key === "settledTax") pay.settledTax = value;
     else pay[key] = value ?? 0;
   }
+  // 새 원본은 비용 0원도 값이다. 옛 details가 저장하지 않은 필드는 현재 값을 함부로 지우지 않는다.
+  const full = pay.details.every(d => d.sourceV === 1);
+  for (const key of ["cost", "industry", "until", "paidOn"] as const) {
+    if (pay.manualFields?.includes(key)) continue;
+    const values = new Set(pay.details.map(d => d[key]).filter(v => v !== undefined && v !== ""));
+    if (!full && pay[key] !== undefined) values.add(pay[key]!);
+    if (values.size > 1) { if (full) delete pay[key]; pay.check ??= paySourceConflict; continue; }
+    if (full || values.size) Object.assign(pay, { [key]: [...values][0] });
+  }
+  if (full) {
+    const ids = pay.details.map(d => d.payerNo).filter((v): v is string => !!v);
+    if (!pay.manualFields?.includes("payerNo")) pay.payerNo = ids.sort()[0];
+    // 같은 번호의 표기 다른 이름은 하나로 셈하되, 원본 삭제 시 남은 이름으로 되돌린다.
+    if (!pay.manualFields?.includes("payer")) {
+      const names = pay.details.map(d => d.payer).filter((v): v is string => !!v);
+      pay.payer = names.sort()[0] ?? "";
+    }
+  }
   if (pay.tax + pay.health + pay.employment + pay.pension > pay.gross) pay.check ??= payConflict;
   if (pay.details.length === 1) delete pay.details;
 }
 
 export function markPayEdits(pay: Pay, patch: Partial<Pay>) {
-  const changed = payFields.filter(key => patch[key] !== undefined);
+  const changed = ([...payFields, "cost", "payer", "payerNo", "industry", "until"] as const).filter(key => patch[key] !== undefined);
   if (changed.length) pay.manualFields = [...new Set([...(pay.manualFields ?? []), ...changed])];
 }
 
@@ -580,6 +642,8 @@ export function updateEmployer(book: PersonalBook, year: number, prior?: Pay) {
   const previous = prior ?? book.pays.find(p => inYear(p) && p.employerSource);
   if (previous) {
     delete previous.employerSource;
+    const kept = book.pays.find(p => p.id === previous.id);
+    if (kept) delete kept.employerSource;
     if (target.company !== previous.payer || target.companyNo !== (previous.payerNo ?? "")) return;
   } else if (target.company || target.companyNo) return;
   const end = (p: Pay) => p.kind === "yearly" ? p.until : p.date;
@@ -607,19 +671,23 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
 
   if (found.pay) {
     if (found.pay.gross <= 0) return failDoc(found.type, found.type === "freelance_statement"
-      ? "3.3% 수입을 읽지 못했어요. 금액이 보이는 사업소득 원천징수영수증을 올려 주세요."
+      ? "사업소득 지급총액을 읽지 못했어요. 금액이 보이는 사업소득 원천징수영수증을 올려 주세요."
       : found.type === "other_statement" ? "강연료·원고료 금액을 읽지 못했어요. 지급총액, 필요경비, 소득세가 보이는 기타소득 원천징수영수증을 올려 주세요."
       : "급여를 읽지 못했어요. 연간 총급여와 소득세를 확인해 주세요.");
     const kind = found.type === "freelance_statement" ? "freelance" : found.type === "other_statement" ? "other" : found.type === "wage_statement" ? "yearly" : "payslip";
     const date = found.date ?? `${book.year}-12-31`;
-    const check = found.check ?? (found.date ? undefined : "귀속일을 읽지 못했어요. 날짜와 금액을 확인해 주세요.");
-    const twin = book.pays.find((pay) => !check && (!pay.check || pay.check === payConflict) && pay.kind === kind && pay.gross === found.pay!.gross && pay.tax === found.pay!.tax && pay.payer === found.pay!.payer &&
-      (kind === "yearly" ? pay.date.slice(0, 4) === date.slice(0, 4) : pay.date === date));
+    let check = found.check ?? (found.date ? undefined : "귀속일을 읽지 못했어요. 날짜와 금액을 확인해 주세요.");
+    const candidates = check ? [] : payCandidates(book.pays, kind, date, found.pay);
+    if (candidates.length > 1) check = "같은 이름·금액인 지급자료가 여러 건이에요. 지급처 사업자번호와 원본을 확인해 주세요.";
+    if (candidates.length === 1 && kind === "freelance" && (!found.pay.paidOn || !candidates[0]!.paidOn)) check = ambiguousPayment;
+    const twin = !check && candidates.length === 1 ? candidates[0] : undefined;
     if (twin) {
+      const prior = twin.employerSource ? { ...twin } : undefined;
       twin.details ??= twin.docIds.map(id => payDetail(id, twin));
       twin.details.push(payDetail(docId, found.pay));
       twin.docIds.push(docId);
       reconcilePay(twin);
+      if (isWage(twin)) updateEmployer(book, Number(date.slice(0,4)), prior);
       const doc = okDoc(found.type, twin.check ?? "이미 있는 자료라 원본만 연결했어요.", [], 0);
       if (twin.check) doc.status = "check";
       return { doc: { ...doc, duplicateCount: 1 }, itemIds: [] };
@@ -628,8 +696,9 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
     book.pays.push(pay);
     if (!check && isWage({ kind }) && date.startsWith(String(book.year))) updateEmployer(book, book.year);
     settleIncome(book, pay);
-    const doc = okDoc(found.type, `${kind === "freelance" ? "3.3% 소득" : kind === "other" ? "강연료·원고료" : kind === "yearly" ? "총급여" : "급여"} ${won(pay.gross)}, 뗀 소득세 ${won(pay.tax)}`, [
+    const doc = okDoc(found.type, `${kind === "freelance" ? "사업소득" : kind === "other" ? "강연료·원고료" : kind === "yearly" ? "총급여" : "급여"} ${won(pay.gross)}, 뗀 소득세 ${won(pay.tax)}`, [
         { label: "귀속일", value: found.date ?? "미확인" },
+        ...(kind === "freelance" ? [{ label: "실제 지급일", value: pay.paidOn ?? "미확인" }] : []),
         { label: "받은 돈", value: won(pay.gross) },
         { label: "뗀 소득세", value: won(pay.tax) },
         ...(pay.pension ? [{ label: "국민연금", value: won(pay.pension) }] : []),
@@ -703,7 +772,7 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
     dateMissing: !found.date || undefined,
     check: found.check ?? (found.date ? undefined : "거래일을 읽지 못했어요. 원본에서 확인해 주세요."),
   };
-  const twin = book.items.find((other) => other.source === "receipt" && !other.check && !item.check && sameItem(other, item));
+  const twin = book.items.find((other) => other.source === "receipt" && other.cardBaseAmount === undefined && !other.check && !item.check && sameItem(other, item));
   if (twin) {
     twin.docIds.push(docId);
     return { doc: { ...okDoc(found.type, "이미 있는 영수증이라 원본만 연결했어요.", [], 0), duplicateCount: 1 }, itemIds: [] };
@@ -729,7 +798,7 @@ export const itemLabel = (item: Pick<DeductItem, "category" | "pay">) =>
     : DEDUCT_LABEL[item.category];
 
 /** 카드 내역 파일은 줄마다 넣지 않고 공제 종류별 합계로 묶는다. */
-export function ingestPersonalTable(book: PersonalBook, table: TableResult, docId: string): PersonalIngest {
+export function ingestPersonalTable(book: PersonalBook, table: TableResult, docId: string, deferCardReconcile = false): PersonalIngest {
   // 원래 결제가 다른 파일에 있는 취소도 쓴 돈에서 뺀다. 한 줄 때문에 파일 전체를 돌려보내지 않는다.
   const loose = table.rows.filter((row) => row.check === REFUND_CHECK && row.date.startsWith(String(book.year))).length;
   const pending = table.rows.find((row) => row.check && row.check !== REFUND_CHECK);
@@ -742,11 +811,18 @@ export function ingestPersonalTable(book: PersonalBook, table: TableResult, docI
     const picked = classifyPersonal(`${row.merchant} ${row.hint}`, row.evidence, row.debit, row.date);
     // 상호별 자격과 지급일이 다르므로 체육시설 후보는 한 행씩 원본과 대조한다.
     const academy = picked.category === "usage" && isAcademy(row.merchant);
-    const key = picked.sportsCandidate ? `sports:${count}` : `${picked.category}:${picked.pay}${academy ? ":academy" : ""}`;
+    // 카드와 다른 증빙을 한 묶음에 섞지 않아 원본 행 합계를 정확히 재계산한다.
+    const card = row.evidence === "card" && !row.bank;
+    const key = picked.sportsCandidate ? `sports:${count}` : `${picked.category}:${picked.pay}${academy ? ":academy" : ""}:${card ? "card" : "other"}`;
     const group = groups.get(key) ?? {
       id: nextId("i"), docIds: [docId], ...picked, date: row.date, name: picked.sportsCandidate ? row.merchant : academy ? "학원비" : "", amount: 0, source: "receipt" as const, count: 0,
     };
     group.amount += row.total;
+    if (card) {
+      const { date, merchant, merchantNo, direction, evidence, total, approvalNo, originalApprovalNo, cardNo, partialRefund } = row;
+      (group.purchases ??= []).push({ date, merchant, merchantNo, direction, evidence, total, approvalNo, originalApprovalNo, cardNo, partialRefund });
+      group.cardBaseAmount = group.amount;
+    }
     if (!Number.isSafeInteger(group.amount)) return failDoc("table", "개인 지출 합계가 계산 범위를 넘었어요. 금액과 단위를 확인해 주세요.");
     group.count += 1;
     if (row.date > group.date) group.date = row.date;
@@ -756,6 +832,7 @@ export function ingestPersonalTable(book: PersonalBook, table: TableResult, docI
     name: item.sportsCandidate ? item.name : `${item.name || (table.rows.every((row) => row.bank) ? "통장 이체" : "카드 내역")} ${count}건` }));
   if (items.length === 0) return failDoc("table", `${book.year}년에 쓴 내역이 없어요.`);
   book.items.push(...items);
+  if (!deferCardReconcile) reconcilePersonalCards(book.items);
   return {
     doc: okDoc("table", `${book.year}년 지출 ${count}건을 공제 종류별로 나눴어요.${loose ? ` 원래 결제를 못 찾은 취소 ${loose}건도 뺐어요.` : ""}`, items.map((item) => ({ label: itemLabel(item), value: won(item.amount) })), items.length),
     itemIds: items.map((item) => item.id),
@@ -864,8 +941,10 @@ export interface PersonalReturn {
   paidUnknown: boolean;
   /** 회사에서 정산을 끝낸 세금(결정세액)을 몰라 월급에서 뗀 세금으로 어림했다. 연말정산에서 돌려받았다면 환급이 실제보다 크게 나온다. */
   paidGuess: boolean;
-  /** 3.3% 수입을 영수증 없이 통장에 들어온 돈으로 어림했다. */
+  /** 영수증 없는 순액 자료라 신고에 쓸 수 없다(역산 보류 포함). */
   freelanceGuess: boolean;
+  /** 단일 공제율이 확인되지 않아 순액 역산과 확정 합계를 보류한다. */
+  freelanceNetHeld: boolean;
 }
 
 export interface OtherIncome { gross: number; cost: number; income: number; tax: number; guess: boolean; must: boolean }
@@ -996,9 +1075,17 @@ function compute(book: PersonalBook, itemized: boolean, joined: boolean): Person
   const free = pays.filter((pay) => pay.kind === "freelance");
   const net = freelanceNet(book, free.length > 0);
   // 소득세와 그 10%인 지방소득세를 뗀 돈이 통장에 들어온다.
-  const cut = freelanceTaxRate(year, answers.freelanceCode), cutName = freelanceTaxName(year, answers.freelanceCode);
-  const freelance = net ? Math.round(net * 1000 / (1000 - cut * 11)) : free.reduce((acc, pay) => acc + pay.gross, 0);
-  if (net) reviewReasons.add(`${cutName} 수입을 통장에 받은 돈으로 어림했어요. 신고하려면 사업소득 원천징수영수증을 올려 주세요.`);
+  // 12월에 일하고 1월에 받은 돈처럼 지급 시기가 다르면 설정에서 실제로 뗀 비율을 고른다.
+  // 고르지 않았으면 그해 받은 돈의 일반 비율로 어림하고, 섞였다고 답한 때만 영수증을 기다린다.
+  const netRate = answers.freelanceNetRate;
+  const cut = netRate === "2.2" && !keepsThree(answers.freelanceCode) ? 2 : netRate === "3.3" ? 3 : netRate == null ? freelanceTaxRate(year, answers.freelanceCode) : 0;
+  const pendingFree = net > 0 && book.pays.some(p => p.kind === "freelance" && p.check && (p.dateMissing || p.date.startsWith(`${year}-`)));
+  const netHeld = net > 0 && !cut;
+  const freelance = net && !netHeld ? Math.round(net * 1000 / (1000 - cut * 11)) : free.reduce((acc, pay) => acc + pay.gross, 0);
+  if (pendingFree) reviewReasons.add("사업소득 원천징수영수증에 확인할 금액이 있어요. 확인하기 전까지는 통장에 받은 돈으로 어림해요.");
+  if (netHeld) reviewReasons.add("사업소득 실입금의 공제율이 확인되지 않거나 섞여서 총수입과 뗀 세금의 역산을 보류했어요. 지급별 원천징수영수증을 올려 주세요.");
+  else if (net) reviewReasons.add(`${cut * 11 / 10}% 수입을 통장에 받은 돈으로 어림했어요. 신고하려면 사업소득 원천징수영수증을 올려 주세요.`);
+  for (const pay of free) if (pay.withholdingNote) reviewReasons.add(pay.withholdingNote);
   const other = otherIncome(book);
   if (joined && other.guess) reviewReasons.add("강연료·원고료는 통장에 받은 돈으로 어림했어요. 신고하려면 기타소득 원천징수영수증을 올려 주세요.");
   const combined = freelance > 0 || multiple || joined;
@@ -1023,7 +1110,7 @@ function compute(book: PersonalBook, itemized: boolean, joined: boolean): Person
   const freelanceIncome = freelance - freelanceExpense;
   const income = wageIncome + freelanceIncome + (joined ? other.income : 0);
   // 3.3% 수입도 있다고 했으면 금액을 적기 전에도 5월 신고다. 0원이라고 답하면 연말정산으로 끝난다.
-  const filing = combined || (answers.job === "both" && answers.freelanceNet == null) || (!gross && (answers.job === "freelancer" || answers.job === "both")) ? "income_tax" : "year_end";
+  const filing = combined || netHeld || (answers.job === "both" && answers.freelanceNet == null) || (!gross && (answers.job === "freelancer" || answers.job === "both")) ? "income_tax" : "year_end";
 
   const sums: Partial<Record<DeductCategory, number>> = {};
   const usage: CardUsage = { card: 0, debit: 0, cash: 0, culture: 0, market: 0, transit: 0 };
@@ -1031,7 +1118,7 @@ function compute(book: PersonalBook, itemized: boolean, joined: boolean): Person
   for (const item of book.items) {
     const status = itemStatus(item, book, bundles);
     if (!status.ok) {
-      if (item.date.startsWith(String(year)) && sportsTooEarly(item)) reviewReasons.add(status.why);
+      if (item.date.startsWith(String(year)) && (sportsTooEarly(item) || item.check === CARD_OVERLAP_CHECK || item.check === CARD_SOURCE_CHECK)) reviewReasons.add(status.why);
       continue;
     }
     if (item.sportsCandidate && item.date >= SPORTS_START && item.category === "usage" && cultureRate(gross, year)) reviewReasons.add(sportsReview);
@@ -1226,7 +1313,7 @@ function compute(book: PersonalBook, itemized: boolean, joined: boolean): Person
   const finalTax = tax - reduction - credits.total;
   // 소득세법 제81조의5: 산출세액 중 장부 없는 소득 몫의 20%. 지난해 수입 4,800만원 미만은 빼 준다 (시행령 제147조①·제132조④).
   // 회사가 연말정산해 주는 보험 모집·음료 배달·방문판매 소득만 있으면 뺀다 (같은 항 제3호, 법 제73조①4). 복식부기 의무자는 아니다.
-  const exempt = KEEPS_THREE.has(answers.freelanceCode ?? "") && lastFree < 75_000_000 && !gross && !joined;
+  const exempt = keepsThree(answers.freelanceCode) && lastFree < 75_000_000 && !gross && !joined;
   const unkept = freelance > 0 && !simpleOk && income > 0 && !exempt ? Math.floor(tax * freelanceIncome / income * 0.2) : 0;
   // 지난해 영수증으로 확인한 때에만 예상 세금에 넣는다. 모르는 수입을 넘겨짚지 않는다.
   const penalty = lastFree >= 48_000_000 ? unkept : 0;
@@ -1240,8 +1327,8 @@ function compute(book: PersonalBook, itemized: boolean, joined: boolean): Person
     deductions: { basic, extra, pension, health, loan, housing, card: hasWage ? card.deduction : 0, yellowUmbrella: yellow, personalPension, youthFund, employeeStock, growthFund, over: capped - others, total },
     extras, loans: { lease, mortgage },
     base, rate, minus, tax, reduction, credits, bases, pensionRate, rentRate, finalTax, penalty, withheld,
-    refund: withheld - finalTax - penalty, ready: gross > 0 || freelance > 0 || joined,
-    paidUnknown: gross > 0 && !wages.length && answers.withheld == null, paidGuess: unsettled && wages.length > 0, freelanceGuess: net > 0,
+    refund: withheld - finalTax - penalty, ready: !netHeld && (gross > 0 || freelance > 0 || joined),
+    paidUnknown: gross > 0 && !wages.length && answers.withheld == null, paidGuess: unsettled && wages.length > 0, freelanceGuess: net > 0, freelanceNetHeld: netHeld,
   };
 }
 
@@ -1557,5 +1644,13 @@ export function removePersonalDoc(book: PersonalBook, docId: string): void {
     pay.details = pay.details.filter(detail => detail.docId !== docId);
     reconcilePay(pay);
   }
+  // 같은 귀속일·금액 묶음에서 하나만 남으면 중복 보류만 푼다. 많은 후보를 서로 대조하지 않는다.
+  if (hadDoc.size && book.pays.some(p => p.check === ambiguousPayment)) {
+    const key = (p: Pay) => p.date + "/" + p.gross + "/" + p.tax;
+    const counts = new Map<string, number>();
+    for (const p of book.pays) if (p.kind === "freelance") counts.set(key(p), (counts.get(key(p)) ?? 0) + 1);
+    for (const p of book.pays) if (p.check === ambiguousPayment && counts.get(key(p)) === 1) delete p.check;
+  }
   if (prior) updateEmployer(book, Number(prior.date.slice(0,4)), prior);
+  reconcilePersonalCards(book.items);
 }

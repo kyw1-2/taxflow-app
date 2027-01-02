@@ -6,6 +6,7 @@ type Target = [string, string];
 function businessTarget(note: string, changed: boolean): Target | undefined {
   if (/^등록증의 업종/.test(note)) return ["/#questions", "업종 고르기"];
   if (/^강연료·원고료에서 뗀/.test(note)) return ["/settings#otherTax", "뗀 세금 적기"];
+  if (/^폐업일 뒤 날짜/.test(note)) return ["/#questions", "거래한 때 답하기"];
   if (/^업종마다/.test(note)) return ["/settings#bizType", "업태·종목 확인"];
   if (/^개업일|^부가세를 안 내도/.test(note)) return ["/settings#openDate", "개업일 확인"];
   if (/세입자에게 받은 보증금|세입자 목록에/.test(note)) return ["/settings#tenants", "세입자 적기"];
@@ -26,6 +27,8 @@ function personalTarget(note: string, annualPay: boolean): Target | undefined {
   if (/^혼인공제|^혼인신고/.test(note)) return ["/settings#married", "혼인신고 연도 확인"];
   if (/^하는 일이나/.test(note)) return ["/settings#freelanceCode", "업종·수입 확인"];
   if (/^[23]\.[23]% 수입을/.test(note)) return ["/settings#freelanceNet", "받은 돈 고치기"];
+  if (/^사업소득 실입금의 공제율/.test(note)) return ["/settings#freelanceNetRate", "뗀 비율 고르기"];
+  if (/^사업소득 원천징수영수증에 확인할/.test(note)) return ["/files", "소득 자료 확인"];
   if (/^강연료·원고료는 통장에/.test(note)) return ["/settings#otherNet", "받은 돈 고치기"];
   if (/^강연료·원고료는 이미/.test(note)) return ["/settings#otherJoin", "합칠지 고르기"];
   if (/^\d{4}년 수입이 3,600만원 이상/.test(note)) return ["/settings#bigFreelance", "직전 연도 수입 확인"];

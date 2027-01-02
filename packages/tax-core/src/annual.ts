@@ -1,9 +1,9 @@
 import { depositInterest, letsProperty } from "./rent";
 import { inYear } from "./ledger";
 import { needsCheck, SALES_INCLUDED } from "./sales";
-import { appliedOf, closingDue, filingDay, type Book, type Entry } from "./model";
+import { afterClosing, appliedOf, closingDue, filingDay, type Book, type Entry } from "./model";
 import { cardIssueRule, vatFilingCredit } from "./rates";
-import { calculateVat, consumerReview, consumerTrade, eInvoiceDuty, eligiblePurchase, lateInvoices, sentInTime, servesOf, supplyDay } from "./tax";
+import { calculateVat, consumerReview, consumerTrade, eInvoiceDuty, eligiblePurchase, lateInvoices, sentInTime, servesOf, supplyDay, VAT_CLOSING_REVIEW, vatClosingConflict } from "./tax";
 
 export const industries = {
   "15": "소매·재생재료 수집 판매·음식점",
@@ -91,6 +91,7 @@ export function needsConsumerAnswer(book: Book) {
 export function annualReview(book: Book) {
   const { start, end } = annualRange(book);
   const review: string[] = [];
+  if (vatClosingConflict(book)) review.push(VAT_CLOSING_REVIEW);
   const types = new Set(book.docs.filter(d => d.type === "business_registration" && d.status === "done")
     .flatMap(d => d.fields.filter(f => f.label === "과세 유형").map(f => f.value)));
   if (types.size > 1 || book.answers.taxpayerChanged) review.push("과세 유형이 바뀌었거나 등록증마다 달라요. 바뀐 해에는 앞뒤 기간을 나눠 신고해야 해서 여기서는 셈하지 않아요.");
@@ -114,7 +115,7 @@ export function simpleVat(book: Book) {
   else if (!rate) blocked.push("등록증의 업종을 골라 주세요.");
   if (year < 2022) blocked.push("간이과세 신고는 2022년부터 셈해요.");
   else if (halves.includes("과세유형 전환 확인")) blocked.push("지난 매출로 보면 일반과세로 바뀌는 해일 수 있어요. 세무서에서 받은 유형 전환 안내를 확인해 주세요.");
-  const rows = book.entries.filter(e => inYear(e, year));
+  const rows = book.entries.filter(e => inYear(e, year) && !afterClosing(e, book));
   // 간이과세자는 영수증에 부가세를 따로 적지 않으므로(제36조①) 부가세 0원만으로 면세라고 볼 수 없다. 계산서로 판 것만 면세다.
   const sold = rows.filter(e => e.direction === "sale"), sales = sold.filter(e => e.evidence !== "invoice");
   const invoiced = sales.filter(e => e.evidence === "tax_invoice");

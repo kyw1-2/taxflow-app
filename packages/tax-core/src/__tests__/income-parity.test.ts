@@ -1,5 +1,5 @@
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
-import { expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import { type Entry, type FormId, businessFilings, businessForms, calculateIncome, createBook, createPersonalBook } from "../index";
 import { renderForm } from "../../../../services/api/src/forms-pdf";
 import type { Workspace } from "../../../../services/api/src/store";
@@ -62,9 +62,17 @@ async function cells(id: FormId, state: Workspace) {
   } finally { await task.destroy(); }
 }
 
-it("지어낸 장부 60개 · 감가상각, 이월결손금, 기부금이 든 종합소득세를 홈, 신고서 표, PDF에서 원 단위로 대조한다", async () => {
-  const seen = { asset: 0, loss: 0, gifts: 0, over: 0, deemed: 0, refund: 0 };
-  for (const [index, state] of books().entries()) {
+// The same seeded 60 books and assertions, divided so slow PDF rendering
+// cannot time out the entire collection. Keep the original total coverage check.
+let scenarios:Workspace[];
+const seen = { asset: 0, loss: 0, gifts: 0, over: 0, deemed: 0, refund: 0 };
+beforeAll(()=>{scenarios=books();});
+afterAll(()=>{for(const [name,count] of Object.entries(seen)) expect(count,name).toBeGreaterThan(3);});
+const batch=10;
+it.each(Array.from({length:Math.ceil(size/batch)},(_,i)=>({start:i*batch,end:Math.min(size,(i+1)*batch)})))(
+  "지어낸 장부 [$start,$end) · 종합소득세 홈, 표, PDF 원 단위 대조",async({start,end})=>{
+  for(let index=start;index<end;index++){
+    const state=scenarios[index]!;
     const b = state.business, r = calculateIncome(b), forms = businessForms(b), label = `seed ${seed} case ${index}`;
     const [ledger, income] = [forms.find(f => f.id === "ledger")!, forms.find(f => f.id === "income")!];
     const line = (form: typeof ledger, no: string) => form.lines.find(l => l.no === no)?.amount ?? 0;
@@ -91,5 +99,4 @@ it("지어낸 장부 60개 · 감가상각, 이월결손금, 기부금이 든 �
     for (const [no, y] of [["19", 440], ["20", 462], ["21", 484], ["23", 529], ["25", 573], ["31", 595], ["32", 744], ["37", 766]] as const)
       expect(main!(546, y), `${label} 신고서 (${no})`).toBe(line(income, no));
   }
-  for (const [name, count] of Object.entries(seen)) expect(count, name).toBeGreaterThan(3);
 }, 60_000);

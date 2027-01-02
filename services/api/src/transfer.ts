@@ -5,10 +5,11 @@ import { promisify } from "node:util";
 import { crc32, deflateRaw } from "node:zlib";
 import {
   type Book, type Doc, type PersonalBook, DEDUCT_CATEGORIES, EVIDENCE_LABEL, EXPENSE_ACCOUNTS, appliedOf, businessForms, businessMaterials, createBook, createPersonalBook,
-  personalForms, personalMaterials, personalQuestions,
+  personalForms, personalMaterials, personalQuestions, validCardSource,
 } from "@taxflow/tax-core";
 import { z } from "zod";
 import { ArchiveError, type Member, members } from "./archive";
+import { recoveryPositions } from "./row-recovery";
 import { type Mode, type Workspace, DATA_DIR, REPO_ROOT, syncDirectory, readRegular, readOriginal, saveOriginal, todayKst } from "./store";
 import { type CardItem, MAX_DOCS, MAX_SHARED_DOCS, refreshTables } from "./upload";
 
@@ -147,10 +148,10 @@ const businessAnswers = z.looseObject({
   yellowUmbrella:value,nationalPension:value,healthInsurance:value,incomePrepaid:value,carriedLoss:value,vatPrepaid:value,
   wageGross:value,otherIncome:value,otherTax:value,wageTax:value,wagePension:value,wageHealth:value,wageEmployment:value,wageCard:value,wageHousing:value,wageCredits:value,
   relief:z.enum(["startup","small"]).nullable(),simpleRate:yes,standardRate:yes,faithful:yes,rentPaid:value,medicalSelf:value,medicalFamily:value,educationChild:value,educationUniv:value,
-  sharedCosts:yes,smallPriorSales:yes,lateFiling:yes,consumerFacing:yes,vehicle:z.enum(["passenger","deductible"]).nullable(),
+  sharedCosts:yes,smallPriorSales:yes,lateFiling:yes,consumerFacing:yes,afterClose:yes,vehicle:z.enum(["passenger","deductible"]).nullable(),
 }).partial();
 const personalAnswers = z.looseObject({
-  selfFiling:yes,job:z.enum(["employee","freelancer","both","other"]).nullable(),gross:value,withheld:value,freelanceNet:value,otherNet:value,otherJoin:yes,
+  selfFiling:yes,job:z.enum(["employee","freelancer","both","other"]).nullable(),gross:value,withheld:value,freelanceNet:value,freelanceNetRate:z.enum(["2.2","3.3","mixed"]).nullable(),otherNet:value,otherJoin:yes,
   spouse:yes,olderChildren:value,youngerChildren:value,newborn:value,parents:value,seniors:value,
   disabled:value,married:yes,noHouse:yes,smallCompany:z.enum(["youth","other","no"]).nullable(),
   freelanceCode:z.string().nullable(),bigFreelance:yes,freelanceCosts:value,siblings:value,elder:value,single:yes,woman:yes,lateFiling:yes,spouseGross:value,
@@ -161,6 +162,7 @@ const docs = z.array(z.looseObject({
   id: key, previewId: key.optional(), name: z.string().max(400).regex(/^[^\\/\x00-\x1f]+$/), ext: z.string().max(20), size: z.number().int().nonnegative(), sha256: z.string(), type: z.string(),
   status: z.enum(["done", "check", "failed"]), message: z.string(), entryCount: z.number(), duplicateCount: z.number(),
   fields: z.array(z.object({ label: z.string(), value: z.string() })),
+  rowIds:z.array(key).optional(),removed:z.array(z.number().int().nonnegative()).optional(),
   family: z.object({ year: z.number().int(), born: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).max(50) }).optional(),
 })).max(MAX_DOCS);
 const year = z.number().int().min(2000).max(2100);
@@ -186,12 +188,25 @@ const businessSchema = z.looseObject({
     serves: z.enum(["shared", "taxed", "exempt"]).optional(),
   }).refine(e => !!e.check || (e.supply + e.vat === e.total && entryDate.safeParse(e.date).success))).max(200_000),
 });
+// Legacy purchases already existed; retain them while validating typed source rows.
+const cardSourceRow = z.looseObject({
+  date:z.string().max(10),direction:z.enum(["sale","purchase"]),evidence:z.enum(["tax_invoice","invoice","card","cash_receipt","cash_receipt_personal","simple_receipt","etc"]),
+  merchant:z.string(),total:amount,merchantNo:z.string().optional(),approvalNo:z.string().optional(),
+  originalApprovalNo:z.string().optional(),cardNo:z.string().optional(),partialRefund:z.boolean().optional(),
+});
+const cardSourceFields = {
+  purchases:z.array(cardSourceRow).max(200_000).optional(),cardBaseAmount:amount.optional(),
+  cardComputedAmount:amount.optional(),cardApprovedBase:amount.optional(),
+  cardUncertain:z.boolean().optional(),cardApprovedUncertain:z.boolean().optional(),
+  cardDuplicates:z.number().int().nonnegative().optional(),
+  cardReviewed:z.literal(true).optional(),cardClassEdited:z.literal(true).optional(),
+};
 const personalSchema = z.looseObject({
   version:z.literal(2).optional(), demo:z.boolean().optional(), materialSkips,
   year, docs, person: z.record(z.string(),z.string()), answers:personalAnswers,
   pastAnswers:z.record(z.string(),personalAnswers).optional(), filed,
-  pays: z.array(z.looseObject({ ...line, kind:z.enum(["yearly","freelance","payslip","other"]), payer:z.string(), payerNo:z.string().optional(), gross: amount, cost: amount.optional(), tax: amount, settledTax:amount.optional(), pension:amount, health:amount, employment:amount })).max(20_000),
-  items: z.array(z.looseObject({ ...line, name: z.string(), category: z.enum(DEDUCT_CATEGORIES), amount })).max(200_000),
+  pays: z.array(z.looseObject({ ...line, kind:z.enum(["yearly","freelance","payslip","other"]), payer:z.string(), payerNo:z.string().optional(), paidOn:z.iso.date().optional(), withholdingNote:z.string().max(250).optional(), gross: amount, cost: amount.optional(), tax: amount, settledTax:amount.optional(), pension:amount, health:amount, employment:amount })).max(20_000),
+  items: z.array(z.looseObject({ ...line, ...cardSourceFields, name: z.string(), category: z.enum(DEDUCT_CATEGORIES), amount })).max(200_000),
 });
 const fileSchema = z.looseObject({
   version: z.literal(2), mode: z.enum(["business", "personal"]).nullish(), business: businessSchema.optional(), personal: personalSchema.optional(),
@@ -233,6 +248,14 @@ export async function readBackup(data: Buffer, limit: number) {
   // 아이디는 파일 이름이 되므로 받은 값을 쓰지 않고 새로 매긴다.
   const ids = new Map<string, string>();
   const renamed = parsed as unknown as { business?: Book; personal?: PersonalBook };
+  if (renamed.personal?.items.some(item => item.cardBaseAmount !== undefined
+    ? item.source !== "receipt" || !validCardSource(item)
+    : item.cardReviewed !== undefined || item.cardComputedAmount !== undefined || item.cardApprovedBase !== undefined
+      || item.cardUncertain !== undefined || item.cardApprovedUncertain !== undefined || item.cardDuplicates !== undefined
+      || item.cardClassEdited !== undefined)) {
+    throw new ArchiveError("카드 원본의 거래·합계가 맞지 않아요. 기존 장부는 그대로 두었어요.");
+  }
+
   const expected = new Map<string,Doc>();
   // 먼저 양쪽 번호를 모두 알아야 사업자 거래에서 개인 원본을 가리킨 경우도 걸러진다.
   const books = [renamed.business, renamed.personal];
@@ -255,21 +278,28 @@ export async function readBackup(data: Buffer, limit: number) {
       if (doc.previewId) doc.previewId = ids.get(doc.previewId)!;
       if (!b.demo || doc.size) expected.set(doc.id,doc);
     }
-    // 상호, 회사명, 거래 번호 등 우연히 원본 번호와 같은 문자열은 바꾸지 않는다.
+    // 상호, 회사명, 거래 번호 등 우연히 원본 번호와 같은 문자열은 바꾸지 않는다. 다른 장부의 원본을 가리키면 거절한다.
     const reference = (old: string) => {
       if (ids.has(old) && !local.has(old)) throw new ArchiveError(notBackup);
       return local.get(old) ?? old;
     };
-    for (const row of "entries" in b ? b.entries : [...b.pays,...b.items]) row.docIds = row.docIds.map(reference);
-    const refs = "entries" in b ? b.entries.map(e=>e.sources) :
-      [...b.pays.map(p=>p.details),...b.items.map(i=>i.bundleAmounts)];
-    for (const group of refs) {
+    const rows = "entries" in b ? b.entries : [...b.pays,...b.items];
+    for (const row of rows) {
+      row.docIds = row.docIds.map(reference);
+      const group = "direction" in row ? row.sources : "kind" in row ? row.details : row.bundleAmounts;
       if (group === undefined) continue;
       if (!Array.isArray(group)) throw new ArchiveError(notBackup);
       for (const s of group) {
         if (typeof s?.docId !== "string") throw new ArchiveError(notBackup);
         s.docId = reference(s.docId);
       }
+    }
+    // 삭제 위치가 어긋난 옛 백업도 장부는 살린다. 어느 줄을 지웠는지 모르니 같은 파일을 다시 올려도 줄을 되살리지 않는다.
+    const rowsById = new Map(rows.map(row => [row.id,row]));
+    for (const doc of b.docs as (Doc & {rowIds?:string[];removed?:number[]})[]) {
+      const removed = recoveryPositions(doc,rowsById);
+      if (removed?.length) doc.removed = removed;
+      else delete doc.removed;
     }
   }
   const today = todayKst();

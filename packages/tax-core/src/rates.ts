@@ -98,6 +98,23 @@ export function minimumTax(tax: number, share = 1): number {
 }
 
 /**
+ * 조특법 §132②: 사업소득에 대한 산출세액 기준으로 남은 감면·공제 가능액.
+ * 종합소득으로 환산한 최저한세(노란우산 소득공제 탐색용)와 달리 세액감면 한도에는
+ * 근로·기타소득 몫을 더하지 않는다. 비율을 먼저 실수로 만들지 않고 마지막에 원 단위 절사한다.
+ * before와 after는 최저한세 대상 소득공제 전후의 종합소득산출세액, own은 사업소득금액이다.
+ */
+export function businessMinimumRoom(before: number, after: number, own: number, income: number): number {
+  if (own <= 0 || income <= 0) return after;
+  const divisor = BigInt(income), numerator = BigInt(own);
+  const prior = BigInt(before) * numerator;
+  const first = 30_000_000n * divisor;
+  const low = prior < first ? prior : first;
+  const floor = 35n * low + 45n * (prior - low);
+  const room = BigInt(after) * numerator * 100n - floor;
+  return room <= 0n ? 0 : Number(room / (divisor * 100n));
+}
+
+/**
  * 노란우산(제86조의3)은 최저한세 대상이라, 빼고 난 세금이 최저한세보다 적어지지 않는 만큼만 뺀다.
  * room은 노란우산을 빼기 전 과세표준이다. 세율 구간 때문에 식 대신 가장 큰 금액을 찾는다.
  */

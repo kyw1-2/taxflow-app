@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { businessMinimumRoom } from "../rates";
 import { calculateIncome, calculatePersonal, createBook, createPersonalBook, minimumTax, umbrellaWithinMinimum, type Entry } from "../index";
 
 const sale = (total: number): Entry => ({ id: "s", docIds: [], date: "2026-05-01", merchant: "합성", direction: "sale", evidence: "invoice",
@@ -19,6 +20,16 @@ test("최저한세는 산출세액 3천만원까지 35%, 넘는 부분은 45%다
   // 종합소득의 절반만 사업소득이면 3천만원은 사업소득 몫에 맞춘다.
   expect(minimumTax(80_000_000, 0.5)).toBe(30_000_000);
   expect(minimumTax(510_000, 0)).toBe(0);
+});
+
+test("사업분 감면 여유는 소득공제 전후와 3천만원 경계를 따로 계산한다", () => {
+  expect(businessMinimumRoom(80_000_000, 75_000_000, 1, 2)).toBe(22_500_000);
+  expect(businessMinimumRoom(40_000_000, 35_000_000, 1, 1)).toBe(20_000_000);
+  expect(businessMinimumRoom(60_000_000, 60_000_000, 1, 2)).toBe(19_500_000);
+  expect(businessMinimumRoom(60_000_002, 60_000_002, 1, 2)).toBe(19_500_000);
+  expect(businessMinimumRoom(3, 3, 1, 2)).toBe(0); // 정확한 원 미만 감면액은 올리지 않는다.
+  expect(businessMinimumRoom(100, 20, 1, 1)).toBe(0);
+  expect(businessMinimumRoom(100, 100, 0, 1)).toBe(100);
 });
 
 test("소득 1천만원에 노란우산 600만원이면 552만 5천원까지만 뺀다", () => {

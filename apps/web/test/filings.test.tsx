@@ -105,7 +105,7 @@ it.each([
   const detail = renderToStaticMarkup(<MemoryRouter><FormsPage /></MemoryRouter>);
   expect(detail).toContain(`<h1>${form.title}</h1>`);
   expect(detail).toContain(`href="/forms/${filing.id}"`);
-  expect(detail).toContain(`href="/api/forms/${filing.id}.pdf?book=business&amp;download=1"`);
+  expect(detail).toContain(`href="/api/forms/${filing.id}.pdf?book=business&amp;period=${business.period.year}-${business.period.half}&amp;download=1"`);
   expect(detail).toContain("합성 업종");
   expect(detail).toContain(filing.id === "vat-simple" ? "부가가치세 → 정기신고" : "증명·등록·신청");
   expect(detail).not.toContain("숫자를 누르면 복사");

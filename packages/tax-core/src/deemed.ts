@@ -1,5 +1,6 @@
 import type { Book, Entry, Period } from "./model";
 import { inPeriod } from "./ledger";
+import { afterClosing } from "./model";
 
 /** 과세유흥장소. 음식점업이지만 공제율은 2/102다. */
 const CLUBS = new Set(["552201", "552202", "552203", "552204", "552206"]);
@@ -36,7 +37,7 @@ const trade = (book: Book) => {
 };
 
 /** 면세로 산 원재료. 계산서와 부가세가 0원으로 찍힌 카드·현금영수증만 증명서류가 된다 (시행령 제84조⑤). */
-export const exemptGoods = (book: Book, period: Period) => book.entries.filter(entry => inPeriod(entry, period)
+export const exemptGoods = (book: Book, period: Period) => book.entries.filter(entry => inPeriod(entry, period) && !afterClosing(entry, book)
   && entry.direction === "purchase" && entry.use === "business" && entry.account === "goods"
   && (entry.evidence === "invoice" || (["card", "cash_receipt"].includes(entry.evidence) && entry.vat === 0 && !entry.vatMissing)));
 

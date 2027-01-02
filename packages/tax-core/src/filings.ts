@@ -2,7 +2,7 @@ import { annualRange, exemptStatus, simpleVat } from "./annual";
 import { inYear } from "./ledger";
 import { closedBefore, filingDay, isFiled, vatKey, vatPeriod, type Book } from "./model";
 import { certifiedDuty } from "./bookkeeping";
-import { calculateIncome, calculateVat, incomeDue, isExemptSale } from "./tax";
+import { calculateIncome, calculateVat, incomeDue, isExemptSale, vatClosingConflict } from "./tax";
 
 /** 이 사업자가 해야 하는 신고 하나. 가까운 것부터 준다. */
 export interface Filing {
@@ -34,7 +34,7 @@ export function businessFilings(book: Book, today?: string): Filing[] {
     // 문을 닫은 뒤에는 부가세 신고가 없다. 그해 소득세만 남는다.
   } else if (profile.taxpayer === "general") {
     const vat = calculateVat(book);
-    list.push({ id: "vat", title: `${period.half === 1 ? "상" : "하"}반기 부가세`, ...range, amount: vat.payable, form: "vat", note: null, review: vat.review });
+    list.push({ id: "vat", title: `${period.half === 1 ? "상" : "하"}반기 부가세`, ...range, amount: vatClosingConflict(book) ? null : vat.payable, form: "vat", note: null, review: vat.review });
   } else if (profile.taxpayer === "simplified") {
     const vat = simpleVat(book);
     list.push({ id: "vat-simple", title: "간이과세자 부가세", ...annualRange(book), amount: vat.payable, form: "vat-simple",

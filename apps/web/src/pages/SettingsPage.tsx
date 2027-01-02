@@ -175,6 +175,7 @@ function BusinessSettings() {
           {profile.taxpayer !== "exempt" && <Choice id="consumerFacing" label="카드 공제 대상 업종·직전 연도 공급가액 10억원 이하" value={answers.consumerFacing === null && !consumerTrade(box.business) ? null : String(answers.consumerFacing ?? true)} options={YES} onChange={(value) => answer({ consumerFacing: value === "true" })} />}
           {general && (answers.smallPriorSales != null || buildQuestions(box.business).some(question => question.answerKey === "smallPriorSales")) &&
             <Choice id="smallPriorSales" label={`${period.year - 1}년 공급가액 3억원 미만 (면세 포함)`} value={answers.smallPriorSales == null ? null : String(answers.smallPriorSales)} options={YES} onChange={(value) => answer({ smallPriorSales: value === "true" })} />}
+          {answers.afterClose != null && profile.closeDate && <Choice id="afterClose" label="폐업일 뒤 날짜의 거래를 부가세에 넣기" value={String(answers.afterClose)} options={YES} onChange={(value) => answer({ afterClose: value === "true" })} />}
           {profile.taxpayer !== "exempt" && <Choice id="vehicle" wide label="업무에 쓰는 차" value={answers.vehicle} options={[["passenger", "일반 승용차"], ["deductible", "경차·화물차·9인승 이상"]]} onChange={(vehicle) => answer({ vehicle: vehicle as Answers["vehicle"] })} />}
           {(general || simple) && (answers.sharedCosts != null || sellsExempt(box.business)) && <Choice id="sharedCosts" wide label="면세 상품에도 함께 쓴 비용" value={String(answers.sharedCosts ?? true)}
             options={[["true", "월세·전기 등을 함께 써요"], ["false", "과세 상품에만 써요"]]} onChange={value => answer({ sharedCosts: value === "true" })} />}
@@ -224,6 +225,8 @@ function PersonalSettings() {
             {!onlyFree && <Field id="withheld" label="한 해 동안 이미 낸 소득세" hint="기납부 소득세 · 지방소득세는 빼고 적어 주세요." money value={answers.withheld === null ? "" : comma(answers.withheld)} onSave={(value) => act("PATCH", "/api/personal", { answers: { withheld: value ? toNumber(value) : null } })} />}
           </>}
           {net && <Field id="freelanceNet" label={`${freelanceTaxName(year, answers.freelanceCode)} 떼고 통장에 받은 돈`} hint="원천징수영수증을 올리면 영수증 금액을 써요." money value={answers.freelanceNet == null ? "" : comma(answers.freelanceNet)} onSave={(value) => act("PATCH", "/api/personal", { answers: { freelanceNet: value ? toNumber(value) : null } })} />}
+          {net && year >= 2026 && !!answers.freelanceNet && <Choice id="freelanceNetRate" label="받은 돈에서 실제로 뗀 비율" value={answers.freelanceNetRate ?? (freelanceTaxName(year, answers.freelanceCode) === "2.2%" ? "2.2" : "3.3")}
+            options={[["2.2", "모두 2.2%"], ["3.3", "모두 3.3%"], ["mixed", "섞였어요"]]} onChange={(value) => answer({ freelanceNetRate: value as PersonalAnswers["freelanceNetRate"] })} />}
           {freelance && <Choice label="직접 전자신고 예정" value={String(answers.selfFiling !== false)} options={YES} onChange={(value) => answer({ selfFiling: value === "true" })} />}
           {text("name", "이름")}{!onlyFree && <>{text("company", "회사 이름")}{text("companyNo", "회사 사업자등록번호")}</>}
           {freelance && <>{text("mobile", "휴대전화")}{text("address", "주소")}</>}

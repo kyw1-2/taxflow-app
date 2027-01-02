@@ -205,7 +205,7 @@ it("원본이 없거나 바뀐 백업, 경로·보관함이 섞인 백업은 원
   await sendFile("/api/documents","매출.csv",table("2025-09-11,손님,50000,5000,55000,12345678"));
   const before = await business();
   const saved = (await send("GET","/api/backup.zip")).rawPayload;
-  for (const flaw of ["누락","변조","이름","방문자","금액","날짜","중복","유형"]) {
+  for (const flaw of ["누락","변조","이름","방문자","금액","날짜","중복","유형","다른 장부 원본 참조"]) {
     const zip = await JSZip.loadAsync(saved);
     const file = Object.keys(zip.files).find(f=>f.startsWith("originals/"))!;
     const state = JSON.parse(await zip.file("workspace.json")!.async("string"));
@@ -217,6 +217,13 @@ it("원본이 없거나 바뀐 백업, 경로·보관함이 섞인 백업은 원
     if (flaw==="금액") state.business.entries[0].total++;
     if (flaw==="중복") state.business.docs.push(state.business.docs[0]);
     if (flaw==="유형") state.business.profile.birth=123;
+    if (flaw==="다른 장부 원본 참조") {
+      const p=createPersonalBook("2025-12-31");
+      p.demo=true;
+      p.docs=[{...state.business.docs[0],id:"other-book-doc",size:0}];
+      state.personal=p;
+      state.business.entries[0].docIds=["other-book-doc"];
+    }
     zip.file("workspace.json",JSON.stringify(state));
     expect.soft((await sendFile("/api/restore","backup.zip",await zip.generateAsync({type:"nodebuffer"}))).statusCode,flaw).toBe(400);
   }
@@ -383,4 +390,34 @@ it("세입자 목록을 저장하고 백업에서 되살린다", async () => {
   expect(await listed()).toEqual([]);
   expect((await sendFile("/api/restore", "backup.zip", saved)).statusCode).toBe(200);
   expect(await listed()).toEqual([{ id: "t1", ...row }]);
+});
+
+it("카드 지출 원본의 보존 합계와 행이 어긋난 백업은 기존 장부를 변경하지 않는다",async()=>{
+ await send("POST","/api/mode",{mode:"personal"});
+ await send("POST","/api/clear",{mode:"personal"});
+ const csv="카드이용내역\n이용일,가맹점,이용금액,승인번호,카드번호\n2025-10-02,합성문구,33000,84011234,1234-56**-****-7890\n";
+ const loaded=(await sendFile("/api/documents","card.csv",csv)).json().state.personal;
+ expect(loaded.items.some((item:{cardBaseAmount?:number})=>item.cardBaseAmount===33000)).toBe(true);
+ const reply=await send("GET","/api/backup.zip");
+ expect(reply.statusCode).toBe(200);
+ const zip=await JSZip.loadAsync(reply.rawPayload);
+ const state=JSON.parse(await zip.file("workspace.json")!.async("string"));
+ const source=state.personal.items.find((item:{cardBaseAmount?:number})=>item.cardBaseAmount===33000);
+ expect(source.purchases[0].total).toBe(33000);
+ const changed=(await send("PATCH","/api/personal",{person:{name:"합성 최신 사용자"}})).json().personal;
+ for (const mutate of [(item:typeof source)=>{item.cardBaseAmount=33001;},
+  (item:typeof source)=>{item.purchases[0].total="33000";},
+  (item:typeof source)=>{item.docIds=[];},
+  (item:typeof source)=>{item.cardReviewed="true";}]) {
+  const broken=structuredClone(state);
+  mutate(broken.personal.items.find((item:{id:string})=>item.id===source.id));
+  zip.file("workspace.json",JSON.stringify(broken));
+  expect((await sendFile("/api/restore","broken-card.zip",await zip.generateAsync({type:"nodebuffer"}))).statusCode).toBe(400);
+  expect((await send("GET","/api/state")).json().personal).toEqual(changed);
+ }
+ zip.file("workspace.json",JSON.stringify(state));
+ expect((await sendFile("/api/restore","valid-card.zip",await zip.generateAsync({type:"nodebuffer"}))).statusCode).toBe(200);
+ const restored=(await send("GET","/api/state")).json().personal;
+ expect(restored.items.find((item:{id:string})=>item.id===source.id)).toMatchObject({cardBaseAmount:33000,amount:33000});
+ expect(restored.items.find((item:{id:string})=>item.id===source.id).docIds).toEqual([restored.docs[0].id]);
 });

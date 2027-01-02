@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
-import { expect, it } from "vitest";
+import { beforeAll, expect, it } from "vitest";
 import { businessFilings, businessForms, calculateVat, createBook, createPersonalBook, type Entry } from "../index";
 import { efileBlock, efileInput } from "../../../../services/api/src/efile";
 import { renderForm } from "../../../../services/api/src/forms-pdf";
@@ -106,13 +106,22 @@ async function pdfCells(data: Uint8Array) {
   } finally { await task.destroy(); }
 }
 
-it("합성 장부 240개 · 홈, 신고서 표, 저장한 PDF와 101·102를 원 단위로 대조한다", async () => {
-  const books = ledgers(), files = decode(books);
+// 같은 240개를 한 번만 생성·직렬화한다. PDF 검사만 나눠 느린 환경에서 한 번의
+// 60초 제한으로 전체 검사가 소실되지 않게 하고, 실패한 장부 범위를 보고한다.
+let books: ReturnType<typeof ledgers>, files: Row[][];
+beforeAll(() => {
+  books = ledgers(); files = decode(books);
   expect(files).toHaveLength(size);
   const deemed = books.map(({ state }) => calculateVat(state.business).deemed).filter(d => d !== null);
   expect(deemed.length).toBeGreaterThan(20);
   expect(deemed.some(d => d.amount > d.limit) && deemed.some(d => d.amount < d.limit)).toBe(true);
-  for (const [index, { state, today, simple }] of books.entries()) {
+}, 60_000);
+
+const batch = 30;
+const batches = Array.from({length:Math.ceil(size / batch)}, (_,i) => ({start:i * batch, end:Math.min((i+1) * batch,size)}));
+it.each(batches)("합성 장부 [$start,$end) · 홈, 표, PDF와 101·102 원 단위 대조", async ({start,end}) => {
+  for (let index=start; index<end; index++) {
+    const { state, today, simple } = books[index]!;
     const id = simple ? "vat-simple" : "vat";
     const form = businessForms(state.business).find(f => f.id === id)!;
     const home = businessFilings(state.business).find(f => f.id === id)!;

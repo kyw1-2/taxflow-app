@@ -1,0 +1,9 @@
+# 국세 신고기한 달력
+
+검증 범위: **2025-01-01~2027-12-31**, 2027-01-02 기준 전국 공통 국세 기한. 지방세와 세목·행위별 특별기한은 이 표만으로 판정하지 않는다. 세무서·업종·지역별 직권연장, 신청에 의한 연장, 전산장애는 개별 공지를 따르며 자동 보정하지 않는다. 2027년 중 새 임시공휴일을 지정하거나 이후 연도 월력요항을 공고하면 표와 테스트를 갱신해야 한다. 지원연도 밖에서는 예전처럼 주말만 순연하므로 법정기한을 보장하지 않는다.
+
+* [국세기본법 제5조](https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1031283871), [공휴일에 관한 법률](https://www.law.go.kr/lsInfoP.do?lsId=014112), [관공서의 공휴일에 관한 규정](https://www.law.go.kr/LSW/lsInfoP.do?lsId=002404). 토요일·일요일, 법정 공휴일·대체일, 노동절에 해당하면 그 다음 날로, 그 날도 해당하면 이어서 순연한다.
+* [부가가치세법 제49조 제1항](https://www.law.go.kr/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1031739975) 및 [같은 법 제67조 제1항 (간이과세)](https://law.go.kr/LSW/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1031739737). 폐업이 속한 달의 다음 달 25일에 위 기한 특례를 적용한다. 예: 2026-11-15 폐업 → 원래 12-25 → 성탄절과 주말 후 **12-28**. 간이과세자 2026-08-31 폐업 → 원래 09-25(추석) → **09-28**.
+* [우주항공청 2025년 월력요항](https://www.kasa.go.kr/prog/bbsArticle/BBSMSTR_000000000010/view.do?bbsId=BBSMSTR_000000000010&nttId=B000000000633Wg5pO7) 및 이후 정부 지정: [1월 27일 임시공휴일](https://www.korea.kr/news/policyNewsView.do?newsId=148938559), [6월 3일 대통령선거 임시공휴일](https://www.korea.kr/news/policyNewsView.do?newsId=148941443). 2025-05-01은 당시 국세기본법의 근로자의 날 특례. [국세청의 2024년 2기 부가세 1월 31일 마감 안내](https://s.nts.go.kr/webtv/na/ntt/selectNttInfo.do?mi=10675&nttSn=1339757) 유지.
+* [우주항공청 2026년 월력요항](https://www.kasa.go.kr/prog/plcyBrf/brief/kor/sub01_01_04/view.do?plcyBrfNo=202), [2026년 노동절·제헌절 지정](https://m.korea.kr/briefing/pressReleaseView.do?newsId=156758983), [전국동시지방선거 6월 3일](https://www.korea.kr/news/policyNewsView.do?newsId=148965740).
+* [우주항공청 2027년 월력요항](https://www.kasa.go.kr/prog/plcyBrf/brief/kor/sub01_01_04/view.do?plcyBrfNo=431), [한국천문연구원 2027년 날짜 대조표](https://astro.kasi.re.kr/kor/life/post/calendarData?search_year=2027). 노동절·제헌절 등의 대체일을 포함한다. 일요일이라는 이유만으로 모든 명절에 대체일을 만들지 않는다(예: 2027-06-06 다음 월요일은 현충일 대체공휴일이 아님).
