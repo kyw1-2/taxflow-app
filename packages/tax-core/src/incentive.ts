@@ -80,23 +80,25 @@ function offer({ year, home, pay, extra, kids, childCredit, notes, unsure, wageO
       `${year}년 6월 1일에 온 가족의 집·땅·전세금·차·예금을 더해 2억4천만원보다 적어야 해요. 빚은 빼 주지 않고, 1억7천만원부터는 절반만 줘요.`,
       ...notes,
     ],
-    basis: [...(work ? [basis("조세특례제한법", "제100조의3"), basis("조세특례제한법", "제100조의5")] : []), ...(child ? [basis("조세특례제한법", "제100조의29")] : [])],
+    basis: [...(work ? [basis("조세특례제한법", "제100조의3"), basis("조세특례제한법", "제100조의5")] : []), ...(child ? [basis("조세특례제한법", "제100조의28"), basis("조세특례제한법", "제100조의29")] : [])],
   }];
 }
 
 export function personalIncentive(book: PersonalBook, result: PersonalReturn, today: string): Saving[] {
   const { answers } = book;
   // 월급이 한 달 평균 500만원 이상이면 신청할 수 없다 (시행령 제100조의2④2).
-  if (!result.ready || result.gross >= 60_000_000) return [];
-  const kids = (answers.olderChildren ?? 0) + (answers.youngerChildren ?? 0), other = answers.spouse === true ? 0 : answers.spouseGross ?? 0;
+  if (!result.ready || result.gross >= 60_000_000 || (!result.gross && !result.freelance)) return [];
+  // 기본공제를 받는 배우자에게도 급여가 있을 수 있다 (제100조의3①2·제100조의28①2).
+  const kids = (answers.olderChildren ?? 0) + (answers.youngerChildren ?? 0), other = answers.spouseGross ?? 0;
   // 제100조의3⑤3: 부부의 총급여액 등이 각각 300만원 이상일 때만 맞벌이 가구다.
   // 배우자 소득만으로 판정하면 신청자의 소득이 적은 가구에 높은 한도·장려금을 잘못 안내한다.
   const own = result.gross + Math.floor(result.freelance * 0.9);
   const home: Household = own >= 3_000_000 && other >= 3_000_000 ? "two" : answers.spouse || other || kids ? "one" : "alone";
-  return offer({ year: result.year, home, kids, extra: result.other.income, pay: own + other, childCredit: result.credits.child, wageOnly: result.gross > 0 && !result.freelance,
+  return offer({ year: result.year, home, kids, extra: result.other.income, pay: own + other, childCredit: result.credits.child,
+    wageOnly: result.gross > 0 && !result.freelance && !result.other.gross,
     notes: [
-      ...(other ? [] : [`배우자도 벌면 두 사람 소득을 더하고, ${short(incentiveLimit(result.year, "two"))}보다 적으면 돼요.`]),
-      ...(kids ? ["자녀는 18세 미만만 세요."] : []),
+      ...(other ? [] : ["배우자 소득이 있으면 기본공제 여부와 관계없이 두 사람 소득을 더해 확인하세요."]),
+      ...(kids ? ["부양자녀는 연 소득금액이 100만원 이하이고 그해 18세 미만인 날이 있어야 해요. 법에서 정한 장애인은 나이 제한이 없어요."] : []),
       ...(result.freelance ? ["프리랜서 수입은 90%만 소득으로 쳐요."] : []),
       ...(result.other.income ? ["강연료·원고료는 비용을 뺀 소득을 더해서 자격을 봐요."] : []),
     ] }, today);
