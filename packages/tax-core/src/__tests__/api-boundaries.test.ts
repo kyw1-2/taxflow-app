@@ -51,7 +51,7 @@ it("다른 방문자와 다른 장부의 원본·수정 경로 분리", async ()
   const store = await import("../../../../services/api/src/store");
   const owner="1".repeat(48);
   await store.withWorkspace(owner,async ws=>{
-    ws.business.docs.push({id:"doc",ext:"csv",name:"test.csv"} as typeof ws.business.docs[number]);
+    ws.business.docs.push({id:"doc",ext:"csv",name:"test.csv",size:9} as typeof ws.business.docs[number]);
     await store.saveOriginal(owner,"doc",Buffer.from("synthetic"));
   });
   expect((await a("GET","documents/doc/file")).body).toBe("synthetic");
