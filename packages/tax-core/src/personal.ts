@@ -749,6 +749,7 @@ export function ingestPersonal(book: PersonalBook, found: Extraction, docId: str
     });
     const doc = okDoc(found.type, `${year}년 공제 항목 ${items.length}개를 읽었어요.${year !== book.year ? " 선택한 연도와 달라 계산에서 제외했어요." : ""}${found.bundleGaps?.length ? ` ${found.bundleGaps.join(", ")} 항목은 여기서 계산하지 않으니 회사에 낼 때 빠지지 않았는지 확인해 주세요.` : ""}`,
       items.map(item => ({ label: itemLabel(item), value: won(item.amount) })), items.length);
+    doc.summary = doc.message;
     if (linked.some(item => item.check === bundleConflict)) {
       doc.status = "check";
       doc.message = bundleConflict;

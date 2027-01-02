@@ -4,6 +4,7 @@ import {
   type Entry,
   type DeductItem,
   type TableRow,
+  DOC_LABEL,
   createBook, createPersonalBook,
   bankPages,
   classifyPersonal,
@@ -70,6 +71,18 @@ export type CardItem = DeductItem;
 
 /** Recompute document review after a committed change. */
 export function refreshTables(workspace: Workspace) {
+  // 표와 마찬가지로 낱장 증빙도 원본 설명과 현재의 확인 사유를 분리한다. 옛 장부도 포함한다.
+  for (const doc of workspace.business.docs as IndexedDoc[]) {
+    if (!doc.summary && doc.status !== "failed" && (doc.entryCount || doc.duplicateCount) &&
+        ["card_receipt","cash_receipt","simple_receipt","tax_invoice","invoice"].includes(doc.type)) {
+      doc.summary = doc.status === "check" ? DOC_LABEL[doc.type] : doc.message;
+    }
+  }
+  for (const doc of workspace.personal.docs as IndexedDoc[]) {
+    if (!doc.summary && doc.type === "year_end_bundle" && doc.status !== "failed" && doc.entryCount) {
+      doc.summary = doc.status === "check" ? DOC_LABEL[doc.type] : doc.message;
+    }
+  }
   refreshPersonalReview(workspace.personal);
   settleManual(workspace.business);
   refreshDocumentReview(workspace.business.docs,workspace.business.entries);

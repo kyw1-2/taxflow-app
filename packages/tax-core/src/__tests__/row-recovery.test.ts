@@ -29,6 +29,37 @@ beforeAll(async()=>{
 afterAll(async()=>{await app?.close();await rm(dir,{recursive:true,force:true});vi.unstubAllEnvs();});
 const csv="카드이용내역\n이용일,가맹점,이용금액,승인번호\n2026-10-01,합성 A,11000,123001\n2026-10-02,합성 B,22000,123002\n";
 const up=(c:string,route:string,name:string,data:Buffer|string)=> app.inject({method:"POST",url:"/api/"+route,headers:{cookie:c,"content-type":"multipart/form-data; boundary=r"},payload:Buffer.concat([Buffer.from('--r\r\nContent-Disposition: form-data; name="file"; filename="'+name+'"\r\n\r\n'),Buffer.from(data),Buffer.from('\r\n--r--\r\n')])});
+it("세액 충돌이 풀리면 남은 사업 영수증도 다시 확인하라고 하지 않는다",async()=>{
+ const cookie="tf_box="+store.newVisitorId(),headers={cookie};
+ await app.inject({method:"POST",url:"/api/mode",headers,payload:{mode:"business"}});
+ const table="카드이용내역\n이용일,가맹점,이용금액,승인번호,부가세\n2025-10-05,합성문구,11000,84529123,500";
+ const id=(await up(cookie,"documents","table.csv",table)).json().results[0].docId;
+ const read=vi.spyOn(await import("../../../../services/api/src/read"),"readDocument").mockResolvedValue({kind:"pages",
+   pages:[["신용카드 매출전표","합성문구","거래일시 2025-10-05","승인번호 84529123","공급가액 10,000","부가세 1,000","합계 11,000"]]});
+ try {
+   const before=(await up(cookie,"documents","receipt.jpg","synthetic receipt")).json().state.business;
+   expect(before.entries).toHaveLength(1);expect(before.docs.map((d:{status:string})=>d.status)).toEqual(["check","check"]);
+   const after=(await app.inject({method:"DELETE",url:"/api/documents/"+id,headers})).json().business;
+   expect(after.entries[0].check).toBeUndefined();
+   expect(after.docs[0].status).toBe("done");expect(after.docs[0].message).not.toContain("달라요");
+ } finally {read.mockRestore();}
+});
+it("간소화 항목에 한 번 답하면 양쪽 원본의 금액 확인 안내가 함께 풀린다",async()=>{
+ const cookie="tf_box="+store.newVisitorId(),headers={cookie};
+ await app.inject({method:"POST",url:"/api/mode",headers,payload:{mode:"personal"}});
+ const page=(sum:string)=>["2025년 귀속 소득·세액공제증명서류","[보장성 보험, 장애인전용보장성보험]","인별합계금액 "+sum];
+ const read=vi.spyOn(await import("../../../../services/api/src/read"),"readDocument")
+   .mockResolvedValueOnce({kind:"pages",pages:[page("110,000")]}).mockResolvedValue({kind:"pages",pages:[page("120,000")]});
+ try {
+   await up(cookie,"documents","one.pdf","synthetic one");
+   const b=(await up(cookie,"documents","two.pdf","synthetic two")).json().state.personal as PersonalBook;
+   expect(b.items).toHaveLength(1);expect(b.items[0]!.check).toBeTruthy();
+   expect.soft(b.docs.map(d=>d.status)).toEqual(["check","check"]);
+   const saved=await app.inject({method:"PATCH",url:"/api/items/"+b.items[0]!.id,headers,payload:{confirm:true,date:b.items[0]!.date,amount:120000}});
+   const after=saved.json().personal as PersonalBook;
+   expect(after.items[0]!.check).toBeUndefined();expect(after.docs.map(d=>d.status)).toEqual(["done","done"]);
+ } finally {read.mockRestore();}
+});
 it("합쳐진 영수증 줄을 삭제한 뒤 두 원본을 다시 올려도 한 줄로 복원한다",async()=>{
  const cookie="tf_box="+store.newVisitorId(),headers={cookie};
  await app.inject({method:"POST",url:"/api/mode",headers,payload:{mode:"personal"}});
