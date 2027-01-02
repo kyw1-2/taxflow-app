@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
-import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { expect, it } from "vitest";
 import { businessFilings,businessForms,createBook,createPersonalBook,filingRange,lateBusiness,simpleVat,type Entry,type FormId } from "../index";
 import { efileBlock,efileInput } from "../../../../services/api/src/efile";
@@ -56,6 +56,35 @@ async function pdf(b:ReturnType<typeof ledger>,id:FormId){
   const task=getDocument({data:bytes,verbosity:0});
   try{
     const page=await (await task.promise).getPage(1);
+    if(id==="exempt-status"){
+      // getTextContent는 이웃한 두 칸을 한 문자열로 묶을 수 있다. 인쇄 명령별로 시작·끝 좌표를 잰다.
+      const {fnArray,argsArray}=await page.getOperatorList();
+      let size=0,left=0,y=0;
+      const values:{left:number;right:number;y:number;amount:number}[]=[];
+      for(const [i,op] of fnArray.entries()){
+        const args=argsArray[i];
+        if(op===OPS.setFont)size=args[1];
+        if(op===OPS.setTextMatrix){
+          const matrix=args[0];
+          left=matrix[4]*1.7;
+          y=(page.view[3]!-matrix[5]-size*0.35)*1.7;
+        }
+        if(op!==OPS.showText||!(Math.abs(y-650)<4||Math.abs(y-799)<4))continue;
+        let text="",right=left;
+        for(const glyph of args[0]){
+          if(typeof glyph==="number"){right-=glyph*size*1.7/1000;continue;}
+          right+=glyph.width*size*1.7/1000;
+          text+=glyph.unicode;
+        }
+        if(/^-?[0-9,]+$/.test(text))values.push({left,right,y,amount:Number(text.replaceAll(",",""))});
+      }
+      return (x:number,row:number)=>{
+        const item=values.find(v=>Math.abs(v.y-row)<4&&Math.abs(v.right-x)<4);
+        expect(item,JSON.stringify(values)).toBeDefined();
+        expect(values.some(v=>v!==item&&Math.abs(v.y-row)<4&&v.left<item!.right&&v.right>item!.left)).toBe(false);
+        return item!.amount;
+      };
+    }
     const text=(await page.getTextContent()).items.filter(t=>"str" in t).filter(t=>t.str.trim());
     return (x:number,y:number)=>Number(text.filter(t=>t.fontName===text.at(-1)?.fontName&&Math.abs((t.transform[4]+t.width)*1.7-x)<4&&
       Math.abs((page.view[3]!-t.transform[5]-t.height*0.35)*1.7-y)<4).map(t=>t.str.replace(/[ ,]/g,"")).join(""));
@@ -108,7 +137,7 @@ it("면세 1,000건 독립 검산 · 연간 매출 및 적격증명 11칸",async
     expect(file,JSON.stringify(view)).not.toBeNull();
     expect([[587,602],[660,673],[647,660],[905,918],[673,686],[701,716],[716,731],[731,746],[746,761],[883,896],[686,701]]
       .map(([a,z])=>Number(file!.bytes.toString("ascii",a,z))),String(i)).toEqual(answer);
-    if(allPdf||i%101===0){
+    if(allPdf||i%101===0||i===520){
       const cell=await pdf(b,"exempt-status");
       if(allPdf&&(i+1)%100===0)console.info("exempt",i+1);
       expect([297,377,600,746,912].map(x=>cell(x,650)).concat([339,419,577,669,912,256].map(x=>cell(x,799)))).toEqual(answer);
