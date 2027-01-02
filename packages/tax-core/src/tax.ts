@@ -20,7 +20,7 @@ import {
   birthCredit, childCredit,
   incomeTaxOn,
   pensionCreditBase,
-  minimumTax,
+  minimumTax, businessMinimumRoom,
   pensionNote,
   umbrellaNote,
   umbrellaWithinMinimum,
@@ -744,7 +744,10 @@ function computeIncome(book: Book, year: number, insured: boolean, withOther: bo
   // 세액감면과 가산세는 사업소득의 몫으로만 셈한다.
   const otherShare = otherLeft ? Number(BigInt(tax) * BigInt(otherLeft) / BigInt(income)) : 0, ownTax = tax - wageShare - otherShare;
   // 세액감면이 세액공제보다 먼저다 (소득세법 제60조①). 전액 감면이 아니면 최저한세 아래로 못 내린다 (조특법 제132조②4).
-  const minimumRoom = Math.max(0, tax - minimumTax(incomeTaxOn(beforeUmbrella), share));
+  // 근로·기타소득의 산출세액은 사업분의 감면 여유가 아니다. 부동산임대 특례의
+  // 적용 여부는 자료를 더 확인해야 하므로 이 변경에서는 기존 임대 경로와 구분한다.
+  const priorTax = incomeTaxOn(beforeUmbrella);
+  const minimumRoom = rental ? Math.max(0, tax - minimumTax(priorTax, share)) : businessMinimumRoom(priorTax, tax, businessIncome, income);
   const offer = answers.relief ? reliefOffer(book.profile, answers.relief, year, revenue) : null;
   const wanted = offer ? Math.min(Math.floor(ownTax * Math.round(offer.rate * 100) / 100), reliefCap(offer.kind, book.profile.openDate)) : 0;
   const reliefAmount = offer && offer.rate < 1 ? Math.min(wanted, minimumRoom) : wanted;

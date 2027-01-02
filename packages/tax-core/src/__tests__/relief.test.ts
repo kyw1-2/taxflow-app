@@ -78,6 +78,25 @@ it("월급이 있으면 사업소득 몫의 세금만 감면한다", () => {
   expect(cut.finalTax).toBeLessThan(plain.finalTax);
 });
 
+it.each([60_000_000, 600_000_000])("75퍼센트 창업감면 최저한세는 월급을 제외한 사업분에서 지킨다: 매출 %i원", sales => {
+  const book = shop({ ...young, openDate: "2026-01-02", address: "경기도 화성시" }, sales);
+  Object.assign(book.answers, { wageGross: 50_000_000, wageTax: 1_000_000, selfFiling: true });
+  const plain = taxOf(book);
+  const cut = taxOf(book, "startup");
+  const own = BigInt(plain.businessIncome), whole = BigInt(plain.income);
+  // 독립 산식: 종합소득산출세액 중 사업소득 안분액에 35/45%. 원 단위 감면 여유만 인정.
+  const allocated = BigInt(plain.tax) * own;
+  const first = 30_000_000n * whole;
+  const low = allocated < first ? allocated : first;
+  const floor = low * 35n + (allocated - low) * 45n;
+  const room = Number((allocated * 100n - floor) / (whole * 100n));
+  expect(cut.relief?.rate).toBe(0.75);
+  expect(cut.relief?.amount).toBe(room);
+  expect(cut.credits.efile).toBe(0);
+  const form = businessForms(book).find(f => f.id === "income")!;
+  expect(form.lines.find(line => line.no === "24")?.amount).toBe(room);
+});
+
 it("창업과 특별감면의 명시적 제외 업종 및 물류 예외를 구분한다", () => {
   const offers = (bizType: string, bizItem: string) => {
     const p = shop({ bizType, bizItem }).profile;
