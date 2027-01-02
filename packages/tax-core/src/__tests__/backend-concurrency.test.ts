@@ -99,3 +99,22 @@ it("만료된 되돌리기 작업은 삭제된 보관함을 다시 만들지 않
  await store.expireUndo(owner,undoId);
  expect(await stat(path.dirname(store.uploadsDir(owner))).then(()=>true,()=>false)).toBe(false);
 });
+
+it("두 읽기 스냅샷 중 하나를 끝내도 다른 스냅샷의 원본은 유지하고 마지막 종료 후 회수한다",async()=>{
+ const c=cookie(),owner=c.slice("tf_box=".length);await mode(c);
+ const state=(await upload(c)).json().state;
+ const id=state.business.docs[0].id;
+ const a=await store.pinWorkspace(owner,()=>[id]);
+ const b=await store.pinWorkspace(owner,()=>[id]);
+ try{
+  await app.inject({method:"POST",url:"/api/clear",headers:{cookie:c},payload:{mode:"business"}});
+  const alive=()=>stat(path.join(store.uploadsDir(owner),id)).then(()=>true,()=>false);
+  await a.release();await a.release();
+  expect(await alive()).toBe(true);
+  // A synthetic clock advancing by a day must not expire an active read snapshot.
+  await store.sweepVisitors(Date.now()+25*60*60*1000);
+  expect(await alive()).toBe(true);
+  await b.release();
+  expect(await alive()).toBe(false);
+ }finally{await a.release();await b.release();}
+});
