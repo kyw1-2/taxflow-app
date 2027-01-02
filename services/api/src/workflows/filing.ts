@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
-import { businessForms,personalForms,type FormView,type FormId } from "@taxflow/tax-core";
+import { appliedOf,businessForms,calculateVat,cardSlips,exemptInvoices,exemptStatus,formLineSources,
+  groupInvoices,personalForms,selectPeriod,simpleVat,type Doc,type Entry,type FormView,type FormId,type InvoiceParty } from "@taxflow/tax-core";
 import { version } from "../../package.json";
 import { z } from "zod";
 import type { Workspace } from "../store";
@@ -16,7 +17,7 @@ const snapshotShape=z.strictObject({
   workspaceRevision:hashShape,engineVersion:z.string().max(50),ruleVersion:z.string().max(100),formId:z.enum(formIds),title:z.string().max(160),
   formCells:z.array(cell).max(5000),sourceRefs:z.array(ref).max(5000),heldReasonIDs:z.array(z.string().max(250)).max(1000),
   status:snapshotStatus,createdAt:z.iso.datetime(),receiptHash:hashShape.optional(),result:z.object({label:z.string().max(200),amount:z.number().safe()}).nullable(),
-  digest:hashShape,
+  sourceScope:z.literal("form").optional(),digest:hashShape,
 });
 export const filingSchema=z.strictObject({snapshots:z.array(snapshotShape).max(50)}).superRefine((value,ctx)=>{
   const seen=new Set<string>();
@@ -72,8 +73,46 @@ export function compareResult(form:FormId,saved:FormView["result"],current:FormV
   const a=signedMetric(form,saved),b=signedMetric(form,current);
   return a&&b&&a.kind===b.kind?{resultDelta:b.amount-a.amount,resultDeltaMeaning:a.kind}:{resultDelta:null,resultDeltaMeaning:null};
 }
-function sourceRefs(book:WorkflowBook){
-  return book.docs.filter(d=>typeof d.sha256==="string"&&/^[a-f0-9]{64}$/i.test(d.sha256)).map(d=>({sha256:d.sha256.toLowerCase(),name:d.name,size:d.size}));
+function filingDocs(book:WorkflowBook,form:FormId,period:string,receiptHash?:string){
+  const [year,half]=period.split("-").map(Number);
+  const ids=new Set<string>();
+  const add=(rows:{docIds:string[]}[])=>{for(const row of rows)for(const id of row.docIds)ids.add(id);};
+  if("entries" in book){
+    // 다른 기간을 열어 둔 동안에도 판본의 기간으로 원본을 찾는다.
+    const b={...book,answers:{...book.answers},pastAnswers:{...book.pastAnswers},pastVat:{...book.pastVat}};
+    selectPeriod(b,{year,half:half===1?1:2});
+    const trace=new Map<string,Entry[]>();
+    if(form==="vat"){
+      calculateVat(b,b.period,trace);
+      exemptInvoices(b,trace);
+    }else if(form==="vat-simple")simpleVat(b,trace);
+    else if(form==="exempt-status")exemptStatus(b,trace);
+    else if(form==="card-slips")cardSlips(b,trace);
+    else if(partyForms.has(form)){
+      const parties=new Map<InvoiceParty,Entry[]>();
+      groupInvoices(b,form.endsWith("sales")||form==="sales-invoices"?"sale":"purchase",
+        form.startsWith("exempt")?"invoice":"tax_invoice",parties);
+      for(const rows of parties.values())add(rows);
+    }else if(form==="ledger"||form==="income"){
+      const lines=businessForms(b).find(f=>f.id===form)?.lines??[];
+      for(const [index,line] of lines.entries()){
+        const {rows,applied}=formLineSources(b,form,line,index);
+        add(rows);
+        for(const d of applied)ids.add(d.id);
+      }
+    }
+    for(const rows of trace.values())add(rows);
+    if(form==="vat"||form==="vat-simple"){
+      for(const d of b.docs)if(appliedOf(d).some(a=>a.key==="vatPrepaid"&&a.year===year&&
+        a.half===half&&a.amount===b.answers.vatPrepaid))ids.add(d.id);
+    }
+  }else{
+    add([...book.pays,...book.items].filter(row=>row.date.startsWith(period+"-")));
+  }
+  return book.docs.filter(d=>ids.has(d.id)||!!receiptHash&&d.sha256?.toLowerCase()===receiptHash);
+}
+function sourceRefs(docs:Doc[]){
+  return docs.filter(d=>typeof d.sha256==="string"&&/^[a-f0-9]{64}$/i.test(d.sha256)).map(d=>({sha256:d.sha256.toLowerCase(),name:d.name,size:d.size}));
 }
 export function createSnapshot(ws:Workspace,input:z.infer<typeof makeInput>,fail:WorkflowContext["fail"]){
   const book=activeBook(ws);if(!book||!ws.mode)return fail("먼저 장부를 골라 주세요.",409);
@@ -85,13 +124,14 @@ export function createSnapshot(ws:Workspace,input:z.infer<typeof makeInput>,fail
   if(input.status==="receiptAttached"&&(!input.receiptHash||!sourceHash(book,input.receiptHash)))
     return fail("현재 보관함의 접수 확인 자료를 골라 주세요.",409);
   if(input.status!=="receiptAttached"&&input.receiptHash)return fail("접수 자료 상태를 확인해 주세요.");
+  const docs=filingDocs(book,form.id,formPeriod(book,form.id),input.receiptHash);
   const payload={
     id:input.id,mode:ws.mode,taxKind:form.id,period:formPeriod(book,form.id),workspaceRevision:input.revision,
     engineVersion:version,ruleVersion:`embedded-${version}`,formId:form.id,title:form.title,
-    formCells:numericCells(form),sourceRefs:sourceRefs(book),
+    formCells:numericCells(form),sourceRefs:sourceRefs(docs),
     heldReasonIDs:[...(form.estimateOnly?["estimateOnly"]:[]),...form.missing.map(m=>`${m.kind}:${m.key}`),
-      ...(book.docs.some(d=>typeof d.sha256!=="string"||!(/^[a-f0-9]{64}$/i.test(d.sha256)))?["unverified-source-digest"]:[])],
-    status:input.status,createdAt:new Date().toISOString(),...(input.receiptHash?{receiptHash:input.receiptHash}:{}),result:form.result,
+      ...(docs.some(d=>typeof d.sha256!=="string"||!(/^[a-f0-9]{64}$/i.test(d.sha256)))?["unverified-source-digest"]:[])],
+    status:input.status,createdAt:new Date().toISOString(),...(input.receiptHash?{receiptHash:input.receiptHash}:{}),result:form.result,sourceScope:"form",
   };
   const snapshot=snapshotShape.parse({...payload,digest:digest(payload)});
   workflowState(book).filing={snapshots:[...state.snapshots,snapshot]};
@@ -100,8 +140,10 @@ export function snapshotDiff(ws:Workspace,id:string,fail:WorkflowContext["fail"]
   const book=activeBook(ws);if(!book)return fail("장부를 골라 주세요.",409);
   const saved=filingData(book).snapshots.find(s=>s.id===id);
   if(!saved)return fail("신고 판본을 찾지 못했어요.",404);
-  const sources=sourceRefs(book),before=new Set(saved.sourceRefs.map(s=>s.sha256)),after=new Set(sources.map(s=>s.sha256));
-  const sourceChanges={removed:saved.sourceRefs.filter(s=>!after.has(s.sha256)),added:sources.filter(s=>!before.has(s.sha256))};
+  const sources=sourceRefs(filingDocs(book,saved.formId,saved.period,saved.receiptHash)),before=new Set(saved.sourceRefs.map(s=>s.sha256));
+  // 이전 판본에는 보관함 전체가 들어 있다. 다른 서식에 남아 있는 파일을 삭제로 보지 않는다.
+  const retained=new Set((saved.sourceScope?sources:sourceRefs(book.docs)).map(s=>s.sha256));
+  const sourceChanges={removed:saved.sourceRefs.filter(s=>!retained.has(s.sha256)),added:sources.filter(s=>!before.has(s.sha256))};
   const comparable=saved.mode===ws.mode&&saved.period===formPeriod(book,saved.formId);
   const current=comparable?forms(ws).find(f=>f.id===saved.formId):undefined;
   if(!current)return {saved,sourceChanges,comparable:false,reason:"같은 장부·신고기간·서식을 먼저 열어 주세요."};
@@ -129,7 +171,7 @@ export function registerFilingRoutes(app:FastifyInstance,ctx:WorkflowContext){
     const ws=await ctx.read(req,reply),book=activeBook(ws);if(!book)return ctx.fail("장부를 골라 주세요.",409);
     return {revision:ctx.revision(ws),snapshots:filingData(book).snapshots,period:bookPeriod(book),
       forms:forms(ws).map(f=>({id:f.id,title:f.title,result:f.result,estimateOnly:!!f.estimateOnly,held:f.missing.length})),
-      sources:sourceRefs(book)};
+      sources:sourceRefs(book.docs)};
   });
   app.post("/api/filing-snapshots",async(req,reply)=>{
     const input=makeInput.safeParse(req.body);if(!input.success)return ctx.fail("판본과 확인 상태를 확인해 주세요.");
