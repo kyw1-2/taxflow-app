@@ -124,6 +124,9 @@ type CrossMatch={rows:CandidateRow[];fit:Fit};
 const crossBase=(proof:ReceiptProof)=>baseKeys({...proof,category:"usage"});
 const broadKey=(base:string)=>base+"/*";
 const authBucket=(base:string,auth:string)=>base+"/"+JSON.stringify(auth);
+// 날짜·가게와 충분한 길이의 승인번호가 모두 같으면 금액 오독도 대조한다.
+const approvalKeys=(proof:ReceiptProof,auth:string)=>
+  crossBase(auth.length<6 ? proof : {...proof,amount:0}).map(base=>authBucket(base,auth));
 const proofFact=(proof:ReceiptProof)=>[proof.date,proof.amount,proof.category,nameKey(proof.name),numberKey(proof.merchantNo),
   proof.pay,proof.evidence,authKey(proof.approvalNo),receiptCardIdentity(proof.cardNo)];
 /** 카드로 냈을 때 카드 사용액에도 함께 들어가는 별도 공제. 영수증의 공제는 살리고 카드 사용액만 표의 것 하나로 센다. */
@@ -170,11 +173,9 @@ export function reconcileReceiptCards(items:DeductItem[]) {
     const proof:ReceiptProof={docId:"",date:row.date,amount:row.total,category:group.category,name:row.merchant,pay:group.pay,
       evidence:row.evidence,merchantNo:row.merchantNo,approvalNo:row.approvalNo,cardNo:receiptCardIdentity(row.cardNo)};
     const candidate={group,proof};
-    for (const base of crossBase(proof)) {
-      // 번호가 확인된 거래는 다른 번호의 같은 금액·상호를 순회하지 않는다.
-      put(broadKey(base),candidate);
-      put(authBucket(base,authKey(proof.approvalNo)),candidate);
-    }
+    const auth=authKey(proof.approvalNo);
+    for (const base of crossBase(proof)) put(broadKey(base),candidate);
+    for (const key of approvalKeys(proof,auth)) put(key,candidate);
   }
 
   const matches=new Map<DeductItem,CrossMatch>();
@@ -186,7 +187,7 @@ export function reconcileReceiptCards(items:DeductItem[]) {
     for (const proof of receipt.receiptProofs ?? []) {
       if (proof.evidence!=="card" || !proof.date) continue;
       const auth=authKey(proof.approvalNo);
-      const keys=crossBase(proof).flatMap(base=>auth ? [authBucket(base,auth),authBucket(base,"")] : [broadKey(base)]);
+      const keys=auth ? [...approvalKeys(proof,auth),...approvalKeys(proof,"")] : crossBase(proof).map(broadKey);
       const found=new Set<CandidateRow>();
       for (const key of keys) {
         const bucket=index.get(key) ?? [];
@@ -196,6 +197,10 @@ export function reconcileReceiptCards(items:DeductItem[]) {
       }
       if (overflow || found.size>MAX_CANDIDATES) {overflow=true;break;}
       for (const candidate of found) {
+        if (proof.amount!==candidate.proof.amount) {
+          if (sameCard(proof.cardNo,candidate.proof.cardNo)) seen.set(candidate,false);
+          continue;
+        }
         // 분류가 달라도 같은 결제일 수 있다. 먼저 결제 자체의 근거만 대조한다.
         const match=relation({...proof,category:"usage"},{...candidate.proof,category:"usage"});
         if (match==="distinct" || match==="other") continue;

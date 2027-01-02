@@ -78,6 +78,28 @@ describe("개인 개별 영수증과 카드 사용표의 교차 대조",()=>{
     expect(receiptItem(book).check).toBeUndefined();
   });
 
+  it.each([true,false])("같은 날·가게·승인의 금액만 다르면 영수증만 보류하고 확인을 유지한다 (%s)",receiptFirst=>{
+    const book=newBook();
+    if(receiptFirst)addReceipt(book);
+    addTable(book,"table",[{...row,approvalNo:"00"+approvalNo,total:22000,supply:20000,vat:2000}]);
+    if(!receiptFirst)addReceipt(book);
+    const item=receiptItem(book);
+    expect(item.check).toBe(RECEIPT_CARD_CHECK);
+    expect(total(book)).toBe(22000);
+    expect(item.receiptCardReviewKey).toBeTruthy();
+    item.receiptCardApprovedKey=item.receiptCardReviewKey;
+    reconcileReceiptCards(book.items);
+    expect(item.check).toBeUndefined();expect(total(book)).toBe(33000);
+    removePersonalDoc(book,"table");
+    expect(receiptItem(book).receiptCardApprovedKey).toBeUndefined();expect(total(book)).toBe(11000);
+  });
+
+  it.each([{approvalNo:undefined},{approvalNo:"123"},{cardNo:"1111"},{date:"2026-10-06"}])("금액이 다르고 승인 근거가 약하거나 다른 거래는 묻지 않는다 (%j)",patch=>{
+    const book=newBook();addReceipt(book);
+    addTable(book,"table",[{...row,...patch,total:22000,supply:20000,vat:2000}]);
+    expect(receiptItem(book).check).toBeUndefined();expect(total(book)).toBe(33000);
+  });
+
   it("카드로 낸 의료비는 의료비로 공제하고 카드 사용액은 표의 것 하나만 센다",()=>{
     const book=newBook();addReceipt(book,"receipt",{type:"medical_receipt"});
     expect(receiptItem(book).category).toBe("medicalSelf");
